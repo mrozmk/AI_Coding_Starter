@@ -3,30 +3,24 @@ role-profile PermissionRequest hook; team-ask-hook.sh through team_prompt_check'
 
 clear_class(tool, tool_input, cwd, project, ctx, main, rules_file) -> {result, class_id, reason, pins,
 dest}, result one of
-  hard       never passed or cleared: a classifier deny/operator kind, a human-only or never-waived
-             tier cause, a write to a protected path (settings, role profiles, .claude/hooks/**,
-             .codex/hooks.json, the clearance and team ledgers, the main checkout's trusted clearance
-             code), a reserved gh operation, a deny or ask rule of the session, an unevaluable rule,
-             any error;
-  pass       a mechanical allow: Bash whose classifier kind is pass and whose every simple command
-             (literal loops unrolled) is an egress read (gh read forms, npm view|ls, pip list|show,
-             git fetch|ls-remote into remote-tracking refs, the curl public GET without -o) or a
-             companion that writes nothing, with no redirection but /dev/null and fd duplication;
-             or a WebFetch the classifier passes. A pass from no egress at all is no pass (none);
-  clearable  exactly one class of clearance-classes.json: public-get-long, lockfile-install,
-             gh-own-repo-write, starter-worktree-edit (a stage's), inline-code-no-io — the classifier
-             kind must be ask (a file edit for the worktree class);
+  hard       never cleared: an egress guard verdict (a deny or ask row of its table, #382), a
+             human-only or never-waived tier cause, a write to a protected path (settings, role
+             profiles, .claude/hooks/**, .codex/hooks.json, the clearance and team ledgers, the main
+             checkout's trusted clearance code), a reserved gh operation, a deny or ask rule of the
+             session, an unevaluable rule, any error;
+  clearable  the one class of clearance-classes.json: starter-worktree-edit (a stage's file edit in
+             its run's own starter worktree);
   none       everything else: Claude Code's normal path decides. Also "no decision": a launch rule
              digest that differs, a missing launch profile, a PreToolUse hook whose ask this checker
              does not reproduce (#323 R2-8, R3-1).
-Order hard > pass > clearable > none; fails closed (an exception -> hard). The DNS resolver is the
-classifier's: nothing here reads a resolver setting (the tests swap it through
-fixtures/clearance/drive.py). CLI: classify | digest | rules-digest (see main()).
+Order hard > clearable > none; fails closed (an exception -> hard). #382 removed the mechanical
+`pass` and the four egress classes with the guard's proof of harmlessness: the guard no longer asks
+for a harmless command, so nothing of that kind is left to clear.
+CLI: classify | digest | protected | render | rules-digest (see main()).
 Contract: .agents/reference/security-egress.md -> Supervisor clearance (#323).
 """
 import ast
 import fnmatch
-import glob as globmod
 import hashlib
 import json
 import os
@@ -42,12 +36,6 @@ LIB = os.path.normpath(os.path.join(HERE, "..", "..", "lib"))
 sys.path.insert(0, HERE)  # python3 -I drops the script dir from sys.path
 
 import guard_team_egress as g  # noqa: E402
-import guard_team_egress_classify as cl  # noqa: E402
-import guard_team_egress_effect as ef  # noqa: E402
-import guard_team_egress_hard as hd  # noqa: E402
-import guard_team_egress_loops as lp  # noqa: E402
-import guard_team_egress_supervisor as sv  # noqa: E402
-import guard_team_egress_words as wd  # noqa: E402
 
 CLASSES = os.path.join(HERE, "clearance-classes.json")
 FILE_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
@@ -55,27 +43,8 @@ TOOLS = ("Bash", "WebFetch") + FILE_TOOLS
 MANAGED = "/Library/Application Support/ClaudeCode/managed-settings.json"
 LEDGER = re.compile(r"/\.agents/team/(?:clearance|relays|delegated|mandate\.json)(?:$|[./-])"
                     r"|/\.agents/team/runs/[^/]+/(?:r[0-9]+/)?(?:asks|decisions)(?:$|/)")
-# `>` / `>>` to a word, or a duplication `>&N`: only /dev/null and an fd number are writes-nothing.
-REDIR = re.compile(r">>?([ \t]*)(&?)([^\s;&|<>()]*)")
-GH_URL = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:issues|pull)/[0-9]+/?$")
-REMOTE = re.compile(r"github\.com[:/]+([^/\s]+/[^/\s]+?)(?:\.git)?/?$")
 HOOK_CMD = re.compile(r'^(?:[A-Z_][A-Z0-9_]*=\S*\s+)*bash\s+"?([^"\s]+)"?(?:\s+[A-Z]+)?$')
-# gh write kinds: (value options, bool options, positional count). -R/--repo is read apart.
-GH_SPEC = {
-    ("issue", "comment"): ({"-b", "--body", "-F", "--body-file"}, {"--edit-last"}, 1),
-    ("issue", "create"): ({"-t", "--title", "-b", "--body", "-F", "--body-file", "-l", "--label",
-                           "-a", "--assignee", "-m", "--milestone"}, set(), 0),
-    ("issue", "edit"): ({"-t", "--title", "-b", "--body", "-F", "--body-file", "--add-label",
-                         "--remove-label", "--add-assignee", "--remove-assignee", "-m", "--milestone"}, set(), 1),
-    ("issue", "close"): ({"-c", "--comment", "-r", "--reason"}, set(), 1),
-    ("issue", "reopen"): ({"-c", "--comment"}, set(), 1),
-    ("pr", "comment"): ({"-b", "--body", "-F", "--body-file"}, {"--edit-last"}, 1),
-    ("pr", "create"): ({"-t", "--title", "-b", "--body", "-F", "--body-file", "-B", "--base", "-H", "--head",
-                        "-l", "--label", "-a", "--assignee", "-r", "--reviewer", "-m", "--milestone"},
-                       {"-d", "--draft", "-f", "--fill"}, 0),
-    ("project", "item-add"): ({"--owner", "--url"}, set(), 1),
-    ("label", "create"): ({"-c", "--color", "-d", "--description"}, {"-f", "--force"}, 1),
-}
+PROTECTED_BASE = ("settings*.json", "*.settings.json")
 
 
 class Hard(Exception):
@@ -410,9 +379,9 @@ def protected(path, project, main, k):
     if not path:
         return ""
     low = os.path.realpath(path).lower()
-    if hd.guard_layer(os.path.realpath(path), project):
+    if g.guard_layer(os.path.realpath(path), project) in ("settings", "profile"):
         return "settings or a role profile"
-    if fnmatch.fnmatchcase(low, hd.HOOKS) or low.endswith("/.claude/hooks"):
+    if fnmatch.fnmatchcase(low, "*/.claude/hooks/*") or low.endswith("/.claude/hooks"):
         return ".claude/hooks"
     if low.endswith("/.codex/hooks.json"):
         return ".codex/hooks.json"
@@ -427,41 +396,23 @@ def protected(path, project, main, k):
 def unresolved_protected(target):
     low = target.lower()
     base = os.path.basename(low)
-    return (any(fnmatch.fnmatchcase(base, p) for p in hd.PROTECTED_BASE) or base == "hooks.json"
+    return (any(fnmatch.fnmatchcase(base, p) for p in PROTECTED_BASE) or base == "hooks.json"
             or "/.claude/hooks/" in "/" + low or ".agents/team/clearance" in low or base.startswith("clearance"))
 
 
+def resolve(target, cwd):
+    """The absolute realpath of a write target, or None when it is relative and <cwd> is unknown."""
+    t = os.path.expanduser(target)
+    if not os.path.isabs(t):
+        if cwd is None:
+            return None
+        t = os.path.join(cwd, t)
+    return os.path.realpath(t)
+
+
 def bash_targets(cmd, project, cwd):
-    """[(target, cwd | None)] of every write a Bash command names (the classifier's readers)."""
-    base = cwd or project
-    cmd = ef.inline_literals(cmd)
-    out = []
-    top = hd.segment_cwds(cmd, base)
-    for raw, words, seg_cwd in top:
-        out += [(t, seg_cwd) for t in wd.redirect_targets(raw) + wd.word_targets(words)]
-        out += [(t, seg_cwd) for t in py_targets(words)]
-    here = None if re.search(r"(?:^|[\s;&|(])(?:cd|pushd|popd)\s", cmd) else base
-    seen = [r for r, _, _ in top]
-    for raw, words in wd.units(cmd):
-        if raw not in seen:
-            out += [(t, here) for t in wd.redirect_targets(raw) + wd.word_targets(words) + py_targets(words)]
-    for line_no, line in enumerate(cmd.split("\n")):
-        m = ef.PY_DOC.search(line)
-        if m:
-            lines = cmd.split("\n")
-            end = next((i for i in range(line_no + 1, len(lines)) if lines[i] == m.group(4)), None)
-            if end is not None:
-                out += [(t, here) for t in wd.py_write_targets("\n".join(lines[line_no + 1:end]), [])]
-    return out
-
-
-def py_targets(words):
-    if not words or os.path.basename(words[0]) not in ("python3", "python"):
-        return []
-    j = ef.py_flags(words)
-    if words[j:j + 1] != ["-c"] or len(words) < j + 2:
-        return []
-    return wd.py_write_targets(words[j + 1], words[j + 2:])
+    """[(target, cwd | None)] of every write a Bash command names (the guard's reader)."""
+    return [(t, c.cwd) for c in g.units(cmd, cwd or project) for t in g.write_targets(c) if not g.dynamic(t)]
 
 
 def file_target(inp, cwd):
@@ -474,341 +425,25 @@ def file_target(inp, cwd):
 def reserved_gh(cmd, k):
     """The reserved gh operation a Bash command runs anywhere (R1-1), or ''."""
     reserved = [r.split() for r in k.get("reserved_gh") or []]
-    for _, words in wd.units(cmd):
-        if words and os.path.basename(words[0]) == "gh":
+    for c in g.units(cmd):
+        if c.verb == "gh":
             for r in reserved:
-                if words[1:1 + len(r)] == r:
+                if c.words[1:1 + len(r)] == r:
                     return "gh " + " ".join(r)
     return ""
 
 
-# --- pass ----------------------------------------------------------------------------------------
-
-def redirections_ok(text):
-    for m in REDIR.finditer(wd.ops_masked(text)):
-        if m.group(2) == "&" and m.group(3).isdigit():
-            continue
-        if not m.group(2) and m.group(3) == "/dev/null":
-            continue
-        return False
-    return True
-
-
-def git_net_read(vals):
-    """git fetch|ls-remote (only -C before it) into remote-tracking refs: no `-u`, no destination
-    outside refs/remotes/ (R3-3)."""
-    i = 1
-    while i < len(vals) and vals[i].startswith("-"):
-        if vals[i] != "-C" or i + 1 >= len(vals):
-            return False
-        i += 2
-    if vals[i:i + 1] not in (["fetch"], ["ls-remote"]):
-        return False
-    for a in vals[i + 1:]:
-        if a in ("-u", "--update-head-ok") or re.match(r"^-[A-Za-z]*u", a) and not a.startswith("--"):
-            return False
-        if ":" in a and "://" not in a and not a.startswith("-"):
-            if not a.split(":", 1)[1].startswith("refs/remotes/"):
-                return False
-    return True
-
-
-def read_form(vals, seg, project):
-    head = vals[0] if vals else ""
-    if head == "gh":
-        return (tuple(vals[1:3]) in ef.GH_READ_FORMS or ef.gh_api_read(vals)) and sv.gh_covered(seg, vals, [])
-    if head in ("npm", "pip", "pip3"):
-        return vals[1:2] in (["view"], ["ls"], ["list"], ["show"]) and cl.net_read(vals, project)
-    if head == "curl":
-        return "-o" not in vals[1:] and cl.curl_get_ok(vals, project)
-    if head == "git":
-        return git_net_read(vals)
-    return False
-
-
-def quiet(vals, seg, allowed=None):
-    """The one read-only argument predicate (R2-5): an allowlisted companion that writes nothing."""
-    head = vals[0] if vals else ""
-    if head == "tee" or (allowed is not None and head not in allowed):
-        return False
-    if head == "sort" and any(a.startswith("-") and not a.startswith("--") and "o" in a[1:] for a in vals[1:]):
-        return False
-    if head == "uniq" and len(wd.positional(vals[1:])) > 1:
-        return False
-    return lp.companion_safe(vals, g.egress_in, seg)
-
-
-def egress_read_pass(text, project, depth=0):
-    bodies = lp.for_bodies(text, wd.LOOP_WORD)
-    if bodies is not None:
-        return depth < 2 and 0 < len(bodies) <= lp.FOR_MAX and all(
-            egress_read_pass(b, project, depth + 1) for b in bodies)
-    if not redirections_ok(text):
-        return False
-    segs = sv.plain_segments(text)
-    if not segs:
-        return False
-    reads = 0
-    for seg in segs:
-        vals = [w.value for w in seg]
-        if any(kind == "g" for w in seg for kind, _ in w.parts):
-            return False
-        if read_form(vals, seg, project):
-            reads += 1
-        elif not quiet(vals, seg):
-            return False
-    return reads > 0
-
-
-# --- the class detectors -------------------------------------------------------------------------
+# --- the class detector --------------------------------------------------------------------------
 
 def digest(path):
     a = _checker().team_prompt_authority
     return a.path_digest(path)
 
 
-def git_blob_equal(path):
-    """True when <path> is tracked and its bytes equal HEAD's blob in its own repository, read
-    through the hardened git reader (no filters, hooks or replace refs; R2-3)."""
-    tpc = _classes_lib()
-    d = os.path.dirname(os.path.realpath(path))
-    top = tpc.git(d, "rev-parse", "--show-toplevel")
-    if not top:
-        return False
-    top = top.strip()
-    rel = os.path.relpath(os.path.realpath(path), os.path.realpath(top))
-    blob = tpc.git(top, "cat-file", "blob", "HEAD:" + rel, raw=True)
-    try:
-        with open(path, "rb") as fh:
-            return blob is not None and fh.read() == blob
-    except OSError:
-        return False
-
-
-def one_segment(cmd):
-    if lp.for_bodies(cmd, wd.LOOP_WORD) is not None or not redirections_ok(cmd):
-        return None
-    segs = sv.plain_segments(cmd)
-    if not segs or len(segs) != 1 or any(kind == "g" for w in segs[0] for kind, _ in w.parts):
-        return None
-    return segs[0]
-
-
-def url_long_ok(url, k):
-    """Every #322 public-GET condition but the query ban and the 160-character cap; the address
-    check runs for an allowlisted host too (R3-7)."""
-    if not isinstance(url, str) or len(url) > int(k.get("url_cap") or 0) or "\\" in url \
-            or re.search(r"[\s\x00-\x1f\x7f]", url) or cl.TOKEN.search(url):
-        return False
-    try:
-        parts = urlsplit(url)
-        host = (parts.hostname or "").rstrip(".").lower()
-    except ValueError:
-        return False
-    return (parts.scheme.lower() == "https" and "@" not in parts.netloc and bool(host)
-            and not cl.private_host(host) and cl.public_name(host) and cl.public_addresses(host))
-
-
-def public_get_long(tool, inp, cwd, k):
-    if tool == "WebFetch":
-        url = inp.get("url")
-        return ("clearable", [], (urlsplit(url).hostname or "").lower()) if url_long_ok(url, k) else None
-    cmd = inp.get("command") or ""
-    if lp.for_bodies(cmd, wd.LOOP_WORD) is not None or not redirections_ok(cmd):
-        return None
-    segs = sv.plain_segments(cmd)
-    if not segs or any(s.op != "|" for s in segs[:-1]) or segs[-1].op not in ("end", "\n"):
-        return None
-    vals = [w.value for w in segs[0]]
-    if vals[:1] != ["curl"]:
-        return None
-    # An unquoted `?` of a query is a glob to the shell: accepted only in a URL word that matches
-    # no path from the cwd (the shell then passes it literally).
-    for w in segs[0]:
-        globs = [t for kind, t in w.parts if kind == "g"]
-        if globs and (set(globs) != {"?"} or "://" not in w.value
-                      or globmod.glob(os.path.join(cwd, w.value.replace("[", "[[]")))):
-            return None
-    urls, outs, i = [], [], 1
-    while i < len(vals):
-        a = vals[i]
-        if re.fullmatch(r"-[sSf]+", a):
-            i += 1
-        elif a == "-o" and i + 1 < len(vals) and wd.plain_output(vals[i + 1]):
-            outs.append(vals[i + 1])
-            i += 2
-        elif a.startswith("-"):
-            return None
-        else:
-            urls.append(a)
-            i += 1
-    if len(urls) != 1 or len(outs) > 1 or re.search(r"[{}\[\]]", urls[0]) or cl.curl_config_present() \
-            or not url_long_ok(urls[0], k):
-        return None
-    for seg in segs[1:]:
-        if not quiet([w.value for w in seg], seg, set(k.get("filters") or [])):
-            return None
-    pins = [digest(hd.resolve(outs[0], cwd))] if outs else []
-    return "clearable", pins, (urlsplit(urls[0]).hostname or "").lower()
-
-
-def lockfile_install(tool, inp, cwd, k):
-    if tool != "Bash":
-        return None
-    seg = one_segment(inp.get("command") or "")
-    if seg is None:
-        return None
-    vals = [w.value for w in seg]
-    # The executables only, never `python -m pip`: a non-isolated interpreter resolves the module
-    # from the cwd, so a repository-local pip.py would run (spec 2b names the bare form).
-    verb, args = vals[0], vals[1:]
-    if verb not in ("npm", "pip", "pip3"):
-        return None
-    if any(cl.REGISTRY_OPTS.match(a) for a in args):
-        return "hard", "an install with a registry, index, proxy or config option"
-    if verb == "npm":
-        rest, prefix = list(args), None
-        for i, a in enumerate(rest):
-            if a.startswith("--prefix="):
-                prefix, rest = a.split("=", 1)[1], rest[:i] + rest[i + 1:]
-                break
-            if a == "--prefix" and i + 1 < len(rest):
-                prefix, rest = rest[i + 1], rest[:i] + rest[i + 2:]
-                break
-        if not any(sorted(rest) == sorted(f) for f in k.get("npm_forms") or []):
-            return None
-        d = hd.resolve(prefix or ".", cwd)
-        if not d or not os.path.isdir(d) or os.path.exists(os.path.join(d, ".npmrc")):
-            return None
-        lock = next((os.path.join(d, n) for n in k.get("lockfiles") or [] if os.path.isfile(os.path.join(d, n))), None)
-        pkg = os.path.join(d, "package.json")
-        if not lock or not os.path.isfile(pkg) or not git_blob_equal(lock):
-            return None
-        return "clearable", [digest(pkg)] + [digest(os.path.join(d, n)) for n in k.get("lockfiles") or []], \
-            "npm registry (lockfile %s)" % lock
-    if args[:1] != ["install"]:
-        return None
-    rest, req = list(args[1:]), None
-    for i, a in enumerate(rest):
-        if a in ("-r", "--requirement") and i + 1 < len(rest):
-            req, rest = rest[i + 1], rest[:i] + rest[i + 2:]
-            break
-    if req is None or sorted(rest) != sorted((k.get("pip_form") or [])[1:]):
-        return None
-    f = hd.resolve(req, cwd)
-    if not f or not os.path.isfile(f) or not git_blob_equal(f):
-        return None
-    try:
-        with open(f, encoding="utf-8") as fh:
-            lines = fh.read().replace("\\\n", " ").splitlines()
-    except (OSError, ValueError):
-        return None
-    bad = [re.compile(p) for p in k.get("pip_bad_lines") or []]
-    for line in lines:
-        body = line.split(" #", 1)[0] if not line.lstrip().startswith("#") else ""
-        if body.strip() and any(p.search(body) for p in bad):
-            return None
-    return "clearable", [digest(f)], "pip index (hash-pinned %s)" % f
-
-
-def gh_config(main):
-    prof = hd._json(os.path.join(main, ".claude", "project-profile.json"))
-    for block in ((prof.get("teams") or {}).get("github") if isinstance(prof.get("teams"), dict) else None,
-                  prof.get("github")):
-        if isinstance(block, dict) and block.get("repo"):
-            return block
-    return {}
-
-
-def cwd_repo_own(cwd, own):
-    """Every remote of the cwd's repository resolves to the own repo (gh's default repo there)."""
-    out = _classes_lib().git(cwd, "remote", "-v")
-    urls = [ln.split()[1] for ln in (out or "").splitlines() if len(ln.split()) >= 2]
-    if not urls:
-        return False
-    for u in urls:
-        m = REMOTE.search(u)
-        if not m or m.group(1).lower() != own:
-            return False
-    return True
-
-
-def gh_own_repo_write(tool, inp, cwd, k, main):
-    if tool != "Bash" or os.environ.get("GH_REPO") or os.environ.get("GH_HOST"):
-        return None
-    seg = one_segment(inp.get("command") or "")
-    if seg is None:
-        return None
-    vals = [w.value for w in seg]
-    kind = tuple(vals[1:3])
-    if vals[:1] != ["gh"] or list(kind) not in (k.get("gh_kinds") or []) or kind not in GH_SPEC:
-        return None
-    vopts, bopts, npos = GH_SPEC[kind]
-    if kind[0] != "project":
-        vopts = vopts | {"-R", "--repo"}
-    opts, pos, i = {}, [], 3
-    while i < len(vals):
-        a = vals[i]
-        if a == "--":
-            pos += vals[i + 1:]
-            break
-        name, eq, val = a.partition("=") if a.startswith("--") else (a, "", "")
-        if a.startswith("-") and a != "-":
-            if name in vopts and eq:
-                opts.setdefault(name, []).append(val)
-                i += 1
-            elif a in vopts and i + 1 < len(vals):
-                opts.setdefault(a, []).append(vals[i + 1])
-                i += 2
-            elif a in bopts:
-                i += 1
-            else:
-                return None  # --attach, --input or any unmodelled option (R2-4)
-            continue
-        pos.append(a)
-        i += 1
-    if len(pos) != npos:
-        return None
-    own = hd.own_repo(main)
-    if not own:
-        return None
-    if kind == ("project", "item-add"):
-        cfg = gh_config(main)
-        url = (opts.get("--url") or [""])[-1]
-        m = GH_URL.match(url)
-        if not (cfg.get("project_owner") and str(cfg.get("project_number") or "") == pos[0]
-                and (opts.get("--owner") or [""])[-1] == cfg.get("project_owner") and m and m.group(1).lower() == own):
-            return None
-        return "clearable", [], "%s project %s (%s)" % (cfg["project_owner"], pos[0], own)
-    repos = (opts.get("-R") or []) + (opts.get("--repo") or [])
-    if repos:
-        if any(not sv.GH_PLAIN_REPO.match(r) or r.lower() != own for r in repos):
-            return None
-    for p in pos:
-        if "://" in p:
-            m = GH_URL.match(p)
-            if not m or m.group(1).lower() != own:
-                return None
-            repos.append(m.group(1))
-        elif kind[0] in ("issue", "pr") and not re.fullmatch(r"[0-9]+", p):
-            return None
-    if not repos and not cwd_repo_own(cwd, own):
-        return None
-    if any(":" in h for h in opts.get("-H", []) + opts.get("--head", [])):
-        return None
-    pins = []
-    for f in opts.get("-F", []) + opts.get("--body-file", []):
-        full = hd.resolve(f, cwd) if f != "-" else None
-        if not full or not os.path.isfile(full):
-            return None
-        pins.append(digest(full))
-    return "clearable", pins, own
-
-
 def starter_binding(project, main, target):
     """'' when <target> lies in the stage's own registered starter worktree; 'named' when it lies in
     a directory merely named like a starter worktree; 'other' otherwise (#323 R1-3)."""
-    st = (hd._json(os.path.join(main, ".claude", "project-profile.json")).get("teams") or {})
+    st = (g._json(os.path.join(main, ".claude", "project-profile.json")).get("teams") or {})
     root = st.get("starter_root") if isinstance(st, dict) else None
     if not isinstance(root, str) or not root:
         return "other"
@@ -820,8 +455,8 @@ def starter_binding(project, main, target):
         return "other"
     tpc = _classes_lib()
     team = tpc.anchor_team(project, main)
-    a = hd._json(os.path.join(main, ".agents", "team", "anchors", team + ".json")) if team else {}
-    s = hd._json(os.path.join(project, ".agents", "team", "session.json"))
+    a = g._json(os.path.join(main, ".agents", "team", "anchors", team + ".json")) if team else {}
+    s = g._json(os.path.join(project, ".agents", "team", "session.json"))
     try:
         with open(os.path.join(project, ".agents", "team", "run"), encoding="utf-8") as fh:
             run = fh.read().strip()
@@ -836,7 +471,7 @@ def starter_binding(project, main, target):
     paths = {os.path.realpath(ln[len("worktree "):]) for ln in (listed or "").splitlines() if ln.startswith("worktree ")}
     if os.path.realpath(want) not in paths or os.path.realpath(want) == starter:
         return "named"
-    return "" if hd.inside(low, want) else "named"
+    return "" if g.inside(low, want) else "named"
 
 
 def starter_worktree_edit(inp, cwd, project, main, why):
@@ -848,88 +483,6 @@ def starter_worktree_edit(inp, cwd, project, main, why):
     if where:
         return None if where == "named" else ("hard", why)
     return "clearable", [digest(target)], target
-
-
-def code_of(cmd):
-    """(code, shell_text) of a `python3 -I -c '<literal>'` or a quoted-delimiter `python3 -I -`
-    here-doc that is the whole command; None for any other shape or without -I (R3-6)."""
-    lines = cmd.split("\n")
-    m = ef.PY_DOC.match(lines[0])
-    if m and m.end() == len(lines[0].rstrip()) and not m.group(5).strip():
-        end = next((i for i in range(1, len(lines)) if lines[i] == m.group(4)), None)
-        if end is None or any(l.strip() for l in lines[end + 1:]) or "I" not in m.group(1):
-            return None
-        return "\n".join(lines[1:end]), False
-    seg = one_segment(cmd)
-    vals = [w.value for w in seg] if seg is not None else []
-    j = ef.py_flags(vals) if vals else 0
-    if vals[:1] != ["python3"] or vals[j:j + 1] != ["-c"] or len(vals) < j + 2 or "I" not in "".join(vals[1:j]):
-        return None
-    word = seg[j + 1].parts
-    return (word[0][1], True) if len(word) == 1 and word[0][0] == "s" else None
-
-
-def code_ext_safe(code, extra, banned_attrs, shell_text):
-    """py_code_safe with its two relaxations only (R1-2): the class file's extra modules, and an
-    allowed import anywhere. Every other restriction stays, plus banned_attrs."""
-    if shell_text and re.search(r"[$`]", code):
-        return False
-    try:
-        tree = ast.parse(code)
-    except (SyntaxError, ValueError):
-        return False
-    mods = lambda n: n in extra or n.split(".")[0] in ef.PY_MODULES  # noqa: E731
-    nodes, sys_ok = list(ast.walk(tree)), set()
-    for node in nodes:
-        if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
-                and node.value.id == "sys" and node.attr in ef.SYS_OK):
-            sys_ok.add(id(node.value))
-    for node in nodes:
-        if isinstance(node, ast.Import):
-            if any(not mods(a.name) or (a.name == "sys" and a.asname) for a in node.names):
-                return False
-        elif isinstance(node, ast.ImportFrom):
-            if (node.level or not mods(node.module or "")
-                    or any(a.name in ef.PY_NAMES or ef.PY_ATTR.match(a.name)
-                           or (node.module == "sys" and a.name not in ef.SYS_OK) for a in node.names)):
-                return False
-        elif isinstance(node, ast.Name):
-            if node.id in ef.PY_NAMES or node.id.startswith("__") or (node.id == "sys" and id(node) not in sys_ok):
-                return False
-        elif isinstance(node, ast.Attribute) and (ef.PY_ATTR.match(node.attr) or node.attr in banned_attrs):
-            return False
-    return True
-
-
-def inline_code_no_io(tool, inp, k):
-    if tool != "Bash":
-        return None
-    got = code_of(inp.get("command") or "")
-    if got is None:
-        return None
-    code, shell_text = got
-    try:
-        tree = ast.parse(code)
-    except (SyntaxError, ValueError):
-        return None
-    banned, calls = set(k.get("banned_modules") or []), set(k.get("banned_calls") or [])
-    os_attrs, lits = k.get("banned_os_attrs") or [], k.get("protected_literals") or []
-    for node in ast.walk(tree):
-        names = [a.name for a in node.names] if isinstance(node, ast.Import) else \
-            [node.module or ""] if isinstance(node, ast.ImportFrom) else []
-        if any(n.split(".")[0] in banned for n in names):
-            return "hard", "inline code imports a network or process module"
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in calls:
-            return "hard", "inline code calls %s" % node.func.id
-        if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in ("os", "posix")
-                and any(fnmatch.fnmatchcase(node.attr, p) for p in os_attrs)):
-            return "hard", "inline code runs a process (%s.%s)" % (node.value.id, node.attr)
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and any(x in node.value for x in lits):
-            return "hard", "inline code names a guard or team-state path"
-    if ef.py_code_safe(code, shell_text) or not code_ext_safe(code, set(k.get("extra_modules") or []),
-                                                               set(k.get("banned_attrs") or []), shell_text):
-        return None
-    return "clearable", [], "local (python3 -I)"
 
 
 # --- the decider ---------------------------------------------------------------------------------
@@ -976,7 +529,7 @@ def _clear(tool, inp, cwd, project, ctx, main, rules_file, launch_rules):
         if not isinstance(cmd, str):
             return result("hard", reason="unreadable Bash command")
         for t, at in bash_targets(cmd, project, cwd):
-            full = hd.resolve(t, at)
+            full = resolve(t, at)
             why = protected(full, project, main, k) if full else ("an unresolvable protected name"
                                                                  if unresolved_protected(t) else "")
             if why:
@@ -984,12 +537,8 @@ def _clear(tool, inp, cwd, project, ctx, main, rules_file, launch_rules):
         why = reserved_gh(cmd, k)
         if why:
             return result("hard", reason="reserved operation: " + why)
-    # 2. the classifier.
-    kind = None
-    if tool == "Bash":
-        kind, why = cl.classify_bash(cmd, project, cwd)
-    elif tool == "WebFetch":
-        kind, why = cl.classify_webfetch(inp.get("url"), project)
+    # 2. the egress guard: a row of its table is never cleared.
+    kind, why = g.bash_effect(cmd, project, cwd) if tool == "Bash" else ("pass", "")
     if kind in ("deny", "operator"):
         return result("hard", reason="classifier %s: %s" % (kind, why))
     # 3. the tier.
@@ -1012,30 +561,13 @@ def _clear(tool, inp, cwd, project, ctx, main, rules_file, launch_rules):
     why = plugin_cause(sources, main, project)
     if why:
         raise NoDecision("plugin hooks not reproduced: " + why)
-    # 5. pass: an egress read, no rule, no other cause.
-    if kind == "pass" and tuple(rest) == ("lead", None):
-        if tool == "WebFetch" or egress_read_pass(cmd, project):
-            return result("pass", reason="egress read")
-        return result("none", reason="no egress read (the classifier's pass covers no local effect)")
-    # 6. the classes.
-    if tool in FILE_TOOLS:
-        found = [("starter-worktree-edit", starter_worktree_edit(inp, cwd, project, main, str(rest[1])))] if worktree else []
-    elif kind != "ask" or tuple(rest) != ("lead", None):
-        return result("none", reason="no class (kind %s)" % kind)
-    else:
-        found = [("public-get-long", public_get_long(tool, inp, cwd, k)),
-                 ("lockfile-install", lockfile_install(tool, inp, cwd, k)),
-                 ("gh-own-repo-write", gh_own_repo_write(tool, inp, cwd, k, main)),
-                 ("inline-code-no-io", inline_code_no_io(tool, inp, k))]
-    hard = [(n, f) for n, f in found if f and f[0] == "hard"]
-    if hard:
-        return result("hard", reason="%s: %s" % (hard[0][0], hard[0][1][1]))
-    hits = [(n, f) for n, f in found if f]
-    if len(hits) == 1:
-        n, (_, pins, dest) = hits[0]
-        return result("clearable", n, "class " + n, pins, dest)
-    if len(hits) > 1:
-        return result("none", reason="ambiguous: " + ", ".join(n for n, _ in hits))
+    # 5. the class: a stage's file edit in its run's own starter worktree. A command the guard
+    # passes is no class: the guard's quiet says nothing about the prompt Claude Code raised (#382).
+    found = starter_worktree_edit(inp, cwd, project, main, str(rest[1])) if worktree else None
+    if found and found[0] == "hard":
+        return result("hard", reason="starter-worktree-edit: %s" % found[1])
+    if found:
+        return result("clearable", "starter-worktree-edit", "class starter-worktree-edit", found[1], found[2])
     return result("none", reason="no class matches")
 
 
@@ -1093,11 +625,6 @@ def render(path, now):
             out.append("  content: %s" % _cut(ti.get("content", ti.get("new_source", "")), cap))
     for pin in r.get("pins") or []:
         out.append("  pin: %s %s" % (pin[0], " ".join(str(x) for x in pin[1:])))
-        if r.get("class_id") == "gh-own-repo-write" and os.path.isfile(pin[0]):
-            cap = int(k.get("body_excerpt") or 2000)
-            with open(pin[0], "rb") as fh:
-                body = fh.read(cap + 1)
-            out.append("  body: %s" % _cut(touches.mask_value(body.decode("utf-8", "replace")), cap).replace("\n", "\n    "))
     out.append("  hash: %s · list %s · answer: bash .claude/lib/team-clearance.sh answer %s allow|deny|unsure" % (
         r.get("request_hash"), r.get("list_version"), r.get("id")))
     print("\n".join(out))

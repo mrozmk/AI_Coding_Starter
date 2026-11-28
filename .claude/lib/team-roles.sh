@@ -187,13 +187,19 @@ claude_version_ok() {  # ≥ 2.1.295, the first with hook `onFailure`
   [ $(( a * 1000000 + b * 1000 + c )) -ge 2001295 ]
 }
 
-# Auto mode lets the classifier approve egress; only the clone's guard-team-egress hook keeps the
-# prompt, so a clone that cannot enforce it launches manual. Prints why, rc 1 when ready.
+# Auto mode lets the classifier approve every command; only the clone's guard-team-egress hook keeps
+# the short table of dangerous effects (#382), so a clone that cannot enforce it launches manual.
+# Every part the guard imports must be there: a guard that cannot load asks on every command.
+# Prints why, rc 1 when ready.
 auto_blocker() {
-  local h="$CLONE/.claude/hooks"
+  local h="$CLONE/.claude/hooks" p
   if [ ! -f "$h/guard-team-egress.sh" ] || [ ! -f "$h/lib/guard_team_egress.py" ]; then
     echo "the clone has no guard-team-egress hook"; return 0
   fi
+  for p in $(sed -n 's/^from \(guard_[a-z_]*\) import.*/\1/p; s/^import \(guard_[a-z_]*\).*/\1/p' \
+      "$h/lib/guard_team_egress.py" | sort -u); do
+    [ -f "$h/lib/$p.py" ] || { echo "the clone's egress guard lacks lib/$p.py"; return 0; }
+  done
   if ! jq -e 'def reg($m): any(.hooks.PreToolUse[]? | select(.matcher == $m) | .hooks[]?;
       ((.command // "") | contains("guard-team-egress.sh")) and .onFailure == "block");
       reg("WebFetch") and reg("Bash")' "$CLONE/.claude/settings.json" >/dev/null 2>&1; then

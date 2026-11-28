@@ -1,13 +1,13 @@
 #!/bin/bash
-# PreToolUse(WebFetch, Bash) guard, team mode only: auto mode would let the classifier approve
-# egress, so an unlisted WebFetch host or an egress tool in command position asks
-# (lib/guard_team_egress.py, by effect: lib/guard_team_egress_classify.py, #322). Never allows;
-# denies a hard deny class (body/upload from a file, /dev/tcp, a token in a URL, a download piped
-# into a shell, a write into settings or a role profile, a stage's hook write outside its clone and
-# starter worktree). Fail-closed: no python3 / a crash asks.
+# PreToolUse(WebFetch, Bash) guard, team mode only (#382): a short table of dangerous effects in a
+# Bash command (lib/guard_team_egress.py) — it denies a secret sent in a request body, a bash socket,
+# downloaded code executed and a Bash write into the guard layer; it asks the Operator for a push
+# to a foreign host, a gh write to someone else's repo, a heavy account operation, a remote shell
+# or copy and the install of a package the project lacks. Everything else passes with no output,
+# a command it cannot parse and every WebFetch included. Never allows. A guard that cannot run at
+# all (no python3, a crash at start) asks.
 # Contract: .agents/reference/security-egress.md, .agents/reference/team-mode.md
-# The Supervisor's local allow rules (main checkout only): lib/guard_team_egress_supervisor.py.
-# Supervisor touch log: every Supervisor ask appends to .agents/touches/<yyyy-mm>.jsonl.
+# Supervisor touch log: every Supervisor ask or deny appends to .agents/touches/<yyyy-mm>.jsonl.
 
 # The fail-closed ask's touch-log line (the Python writer records every other verdict). Known limit:
 # the shell has no no-follow / non-blocking open, so this checks, then appends — a path swapped in

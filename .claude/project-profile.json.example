@@ -97,6 +97,8 @@
     "clone_name": "<repo>-{team}",
     "required_tools": ["git", "jq", "claude", "codex", "gh"],
     "seed_files": [".claude/settings.local.json", ".agents/memory/user-profile.md"],
+    "own_repos": [],
+    "_own_repos_doc": "OPTIONAL — the project's own repos beyond `github.repo` and `origin`, which always count: `OWNER/REPO` slugs, or a whole remote URL for a host other than github.com. The team egress guard (security-egress.md → the table, rows 4 and 5) asks for a `git push` or a writing `gh` command toward a repo outside this list; a project with one repo leaves it empty.",
     "starter_root": null,
     "_starter_root_doc": "OPTIONAL — only in the project that develops the starter itself: the path (relative to the repo root) of a local checkout of the starter, e.g. `../<starter checkout>`. Set → team-starter-land.sh lands a team's starter worktree branch on the starter's `main` before the team's merge; absent/null → the helper refuses (exit 2). Every other project leaves it out.",
     "env_file_required": false,

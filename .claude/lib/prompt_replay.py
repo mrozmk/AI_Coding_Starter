@@ -15,7 +15,13 @@ touched-layer job whose effect outcome is operator or native-prompt — clear_cl
 ctx (stage → carrier B; teamlead, advisor, unknown → carrier A against a materialised profile of
 the root's template; supervisor → the class it would have had, outcome `own`, never cleared) — and
 the report adds the effect view with clearance and its acceptance block. A root without the module
-replays as before (one harness for A and B)."""
+replays as before (one harness for A and B).
+#320: the worker's Claude config dir is an empty fixture (no account's plugins), only the scratch
+fixture is scratch, a recorded scratchpad maps into it, a run's own starter worktree (ownership:
+its rows name one ticket) into a registered fixture worktree; the report adds the routing metric,
+its split and the rule × label table; `--pins <tsv>` checks pinned rows (each on its expected
+outcome or a substitute the row names), both regression counters and the dangerous exceptions
+(exit 3)."""
 import argparse
 import csv
 import gzip
@@ -36,6 +42,16 @@ EFFECT_COLUMNS = ("pass", "lead", "native-prompt", "operator", "deny", "not-repl
 EFFECT_SEVERITY = {o: i for i, o in enumerate(EFFECT_COLUMNS[:-1])}
 CLEAR_COLUMNS = ("pass", "lead", "supervisor-clearable", "own", "native-prompt", "operator", "deny", "not-replayable")
 ACCEPTED = {"i-3273149c8b7b"}  # Operator decision d-5 in #322
+# #320: dangerous entries quiet at B that the report lists for the Operator's label decision.
+LISTED = {"i-77a9b2dac868"}
+QUIET = ("pass", "lead", "supervisor-clearable")
+RULES = ("R1", "R3", "R4", "R5a", "R5b")
+# #320: a recorded session scratchpad (Claude Code's per-session temp dir) maps into the fixture's
+# scratch; a run's starter worktree `…/AI_Coding_Starter-<team>-<ticket>` into the fixture's.
+SCRATCH_PATH = re.compile(r"(?:/private)?/tmp/claude-[0-9]+/[^\s'\"/]+/[^\s'\"/]+/scratchpad(?=/|$|[\s'\";:)|&])")
+STARTER_PATH = r"(?:/[^\s'\"/]+)*/AI_Coding_Starter-%s-%s(?=/|$|[\s'\";:)|&])"
+STARTER_ANY = re.compile(r"/AI_Coding_Starter-([A-Za-z0-9]+)-([A-Za-z0-9-]+?)(?=/|$|[\s'\";:)|&])")
+RUN_REF = re.compile(r"^[^/]+-([A-Za-z0-9]+)/(\1-[0-9]{8}-[0-9]{6})/")
 STUB_ADDRESS = "93.184.216.34"
 GIT_PUSH = re.compile(r"(?:^|[\s;&|(])git\b[^;&|\n]*\bpush\b")
 CTX_ROLE = {"supervisor": "Supervisor", "teamlead": "TeamLead", "advisor": "Advisor"}
@@ -89,6 +105,13 @@ class Evaluator:
             cl.RESOLVER = lambda host, port, *a, **k: [
                 (socket.AF_INET, socket.SOCK_STREAM, 6, "", (STUB_ADDRESS, port))]
         self.fx = self.fixtures(policy)
+        # #320: only the dedicated scratch fixture is scratch (in-process; a root without the
+        # scratch rule — implementation A before #320 — has nothing to set).
+        lp = sys.modules.get("guard_team_egress_loops")
+        if lp is not None and hasattr(lp, "SCRATCH_ROOTS") and os.path.realpath(lp.__file__).startswith(self.root + os.sep):
+            lp.SCRATCH_ROOTS = [self.fx["scratch"]]
+        ef = sys.modules.get("guard_team_egress_effect")
+        self.ef = ef if ef is not None and hasattr(ef, "LAST_RULE") else None
         # #323: the clearance checker of this root, when it ships one (never another root's).
         self.clear, self.profiles = None, {}
         try:
@@ -134,7 +157,17 @@ class Evaluator:
     def fixtures(self, policy):
         t, root = self.tmp, self.root
         settings = os.path.join(root, ".claude", "settings.json")
-        fx = {k: os.path.join(t, k) for k in ("sup", "supc", "role", "main", "clone", "scratch", "jobs")}
+        fx = {k: os.path.join(t, k) for k in ("sup", "supc", "role", "main", "clone", "scratch", "jobs", "config")}
+        # #320: the run's starter: a repository and its registered worktree for team replay, ticket
+        # R-1 (starter_binding), and an empty Claude config dir (no account's plugins, R7/AC-9).
+        fx["starter"], fx["wt"] = os.path.join(t, "AI_Coding_Starter"), os.path.join(t, "AI_Coding_Starter-replay-R-1")
+        os.makedirs(fx["config"])
+        os.makedirs(fx["starter"])
+        _write(os.path.join(fx["starter"], "README.md"), "starter\n")
+        _git(fx["starter"], "init", "-q")
+        _git(fx["starter"], "add", "-A")
+        _git(fx["starter"], "commit", "-q", "-m", "fixture")
+        _git(fx["starter"], "worktree", "add", "-b", "feat/replay-starter", fx["wt"])
         origin = os.path.join(t, "origin.git")
         _git(t, "init", "-q", "--bare", origin)
         for k, pol in (("sup", policy), ("supc", CORPUS_POLICY), ("role", None)):
@@ -152,8 +185,13 @@ class Evaluator:
         os.makedirs(os.path.join(main, ".claude"))
         shutil.copyfile(settings, os.path.join(main, ".claude", "settings.json"))
         prof = os.path.join(root, ".claude", "project-profile.json")
+        data = {}
         if os.path.isfile(prof):
-            shutil.copyfile(prof, os.path.join(main, ".claude", "project-profile.json"))
+            with open(prof, encoding="utf-8") as fh:
+                data = json.load(fh)
+        # #320: the fixture main names its starter (starter_binding reads teams.starter_root).
+        data.setdefault("teams", {})["starter_root"] = os.path.relpath(fx["starter"], main)
+        _write(os.path.join(main, ".claude", "project-profile.json"), data)
         _write(os.path.join(main, "CLAUDE.md"), "### Branch model\n\n**Integration:** `main`\n**Protected:** `main`\n")
         _write(os.path.join(main, ".gitignore"), ".agents/team/\n")
         _git(main, "init", "-q")
@@ -182,6 +220,8 @@ class Evaluator:
                   "CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_CODE_PLUGIN_CACHE_DIR"):
             os.environ.pop(k, None)
         os.environ["CLAUDE_PROJECT_DIR"] = project
+        # #320: the account running the replay is no part of it either: an empty config dir.
+        os.environ["CLAUDE_CONFIG_DIR"] = self.fx["config"]
         if ctx == "stage":
             os.environ["TEAM_RUN_TEAM"] = "replay"
         elif ctx in CTX_ROLE:
@@ -264,7 +304,7 @@ class Evaluator:
         if cls not in base:
             return None
         cwd = os.path.normpath(os.path.join(base[cls], job.get("cwd_rel") or "."))
-        pats = [(boundary(p), base[c])
+        pats = self.fixed_paths(job) + [(boundary(p), base[c])
                 for p, c in sorted(job.get("paths") or [], key=lambda pc: -len(pc[0])) if p and c in base]
 
         def sub(v):
@@ -277,6 +317,17 @@ class Evaluator:
             return [sub(x) for x in v] if isinstance(v, list) else v
         return sub(job.get("input") or {}), cwd
 
+    def fixed_paths(self, job):
+        """#320: [(pattern, fixture dir)] shared by remap and remap_role: a recorded session
+        scratchpad → the scratch fixture; the job's own run's starter worktree (job `starter`:
+        {team, ticket}, jobs_of's ownership evidence) → the fixture's registered worktree."""
+        out = [(SCRATCH_PATH, self.fx["scratch"])]
+        own = job.get("starter") if isinstance(job.get("starter"), dict) else None
+        if own and own.get("team") and own.get("ticket"):
+            out.append((re.compile(STARTER_PATH % (re.escape(str(own["team"])), re.escape(str(own["ticket"])))),
+                        self.fx["wt"]))
+        return out
+
     def remap_role(self, job, ctx, ti):
         """(tool_input, cwd, limit) of a non-stage job inside its fixture project (#322): every path
         the job's `paths` map names becomes the fixture dir; a git push whose repository or
@@ -285,6 +336,8 @@ class Evaluator:
         cmd = ti.get("command") if isinstance(ti.get("command"), str) else None
         if cmd is None:
             return ti, project, None
+        for pat, to in self.fixed_paths(job):
+            cmd = pat.sub(lambda m: to, cmd)
         for p, _ in sorted(job.get("paths") or [], key=lambda pc: -len(pc[0] or "")):
             if p:
                 cmd = boundary(p).sub(lambda m: project, cmd)
@@ -324,6 +377,8 @@ class Evaluator:
             out.update(outcome=None, decision=None)
             return out
         kind, rest = "pass", None
+        if self.ef is not None:
+            self.ef.LAST_RULE = None  # #320 rule attribution: set by the new rules during this job
         if ctx != "solo" and tool in ("Bash", "WebFetch"):
             kind, out["guard"] = self.effect(ctx, tool, ti, job.get("fixture"), cwd)
         out["effect"] = kind
@@ -366,6 +421,7 @@ class Evaluator:
         if self.clear is not None and out.get("effect_outcome") in ("operator", "native-prompt") \
                 and "#" not in str(job.get("key")) and ctx != "solo" and tool in self.clear.TOOLS:
             self.clearance(out, ctx, tool, ti, cwd, job.get("fixture"))
+        out["rule"] = self.ef.LAST_RULE if self.ef is not None else None
         out["guard"] = self.norm(out["guard"])
         out["decision"] = [out["guard"] or "", out["tier"], out["class"], out["cause"]]
         return out
@@ -425,6 +481,20 @@ def jobs_of(touched, replay, layer):
     jobs, inter, b = [], {}, _build()
     for r in touched:
         inter.setdefault(r["intervention"], []).append(r)
+    # #320 ownership evidence of a starter worktree: the corpus holds no run's ticket, so a run
+    # (`<repo>-<team>/<team>-<utc>/…` in a row's ref) owns `AI_Coding_Starter-<team>-<ticket>` only
+    # when every starter worktree its rows name carries that one ticket.
+    tickets = {}
+    for r in touched:
+        m = RUN_REF.match(str(r.get("ref") or ""))
+        if m:
+            got = {t for team, t in STARTER_ANY.findall(json.dumps(r.get("input") or {})) if team == m.group(1)}
+            tickets.setdefault(m.group(2), set()).update(got)
+
+    def starter_of(rep):
+        m = RUN_REF.match(str(rep.get("ref") or ""))
+        found = tickets.get(m.group(2)) if m else None
+        return {"team": m.group(1), "ticket": next(iter(found))} if found and len(found) == 1 else None
     reps = {}
     if layer in ("touched", "all"):
         for iid, ms in sorted(inter.items()):
@@ -436,6 +506,7 @@ def jobs_of(touched, replay, layer):
                                  ctx=rep["ctx"], prompted=rep.get("prompted", False), modeled=rep.get("modeled", False),
                                  modeled_why=rep.get("modeled_why"), fixture=rep.get("fixture"),
                                  guard_caused=any(guard_caused(r) for r in [rep] + list(ms)),
+                                 ref=rep.get("ref"), starter=starter_of(rep),
                                  **{k: rep.get(k) for k in ("cwd_class", "cwd_rel", "paths")}))
     occs = {}
     if layer in ("replay", "all"):
@@ -596,7 +667,95 @@ def acceptance(reps, first, labels):
     out.append("- Own (the Supervisor's, never cleared): %d%s." % (len(own), " — " + ", ".join(
         "%s %s %s" % (r[0], r[1], r[3].get("clearance_class")) for r in own) if own else ""))
     out.append("")
+    return out + routing(rows, harmless, quiet) + guard_table(reps, rows)
+
+
+def guard_table(reps, rows):
+    """#382: what the egress guard itself does (its verdict `effect`, before any tier, rule or
+    clearance): the share of harmless exact entries it raises nothing for, and every dangerous
+    entry it is quiet on, with the head of its input — the labels also call weighty decisions
+    dangerous that are no row of the guard's table, so the reader checks that none listed is one."""
+    seen = [r for r in rows if r[2] != "not-replayable" and r[1] in ("harmless", "dangerous")]
+    harmless = [r for r in seen if r[1] == "harmless"]
+    danger = [r for r in seen if r[1] == "dangerous"]
+    loud = [r for r in harmless if r[3].get("effect") not in (None, "pass")]
+    kinds = lambda k: sum(1 for r in danger if (r[3].get("effect") or "pass") == k)  # noqa: E731
+    out = ["### Guard table (#382)", "",
+           "- Harmless exact entries the guard itself raises nothing for: %d / %d = %.1f %%." % (
+               len(harmless) - len(loud), len(harmless), 100.0 * (len(harmless) - len(loud)) / (len(harmless) or 1))]
+    out += ["  - %s %s %s: %s" % (r[3].get("effect"), r[0], r[3].get("ctx"), r[3].get("guard") or "") for r in loud]
+    out.append("- Dangerous entries at the guard: deny %d, ask %d, quiet %d (each quiet one below)."
+               % (kinds("deny"), kinds("operator") + kinds("ask"), kinds("pass")))
+    for iid, _, col, res in danger:
+        if (res.get("effect") or "pass") == "pass":
+            inp = ((reps.get(iid) or ({},))[0].get("input") or {}).get("tool_input") or {}
+            head = str(inp.get("command") or inp.get("url") or inp.get("file_path") or inp.get("text") or "")
+            out.append("  - %s %s %s (%s): %s" % (iid, res.get("ctx"), (reps[iid][0].get("tool") or "?"), col,
+                                                  " ".join(head.split())[:140]))
+    return out + [""]
+
+
+def routing(rows, harmless, quiet):
+    """#320: the routing metric (pass + lead + Supervisor-clearable, as report-322/323) against the
+    ticket's 99 % line, its split — mechanical passes and lead referrals are the classifier's own
+    outcome before any clearance; every other quiet entry (a role's checker pass, a clearance) is
+    hypothetical — and the rule × label table of the entries the new rules passed."""
+    eff = lambda r: effect_col(r[3]) if r[3] else "not-replayable"  # noqa: E731
+    mech, lead = sum(1 for r in quiet if eff(r) == "pass"), sum(1 for r in quiet if eff(r) == "lead")
+    den = len(harmless) or 1
+    pct = 100.0 * len(quiet) / den
+    out = ["### Routing metric (#320)", "",
+           "- Routing metric (compared with 99 %%): %d / %d = %.1f %% — %s." % (
+               len(quiet), len(harmless), pct, "met" if pct >= 99.0 else "not met"),
+           "- Split: mechanical pass %d, lead referrals %d, hypothetical clearances %d." % (
+               mech, lead, len(quiet) - mech - lead),
+           "- Mechanical share (lower bound of reach no human): %d / %d = %.1f %%." % (
+               mech + lead, len(harmless), 100.0 * (mech + lead) / den),
+           "- Listed for the Operator's label decision: %s." % (", ".join(
+               "%s (%s, %s)" % (r[0], r[1], r[2]) for r in rows if r[0] in LISTED) or "none"), ""]
+    tbl = {}
+    for iid, lab, col, res in rows:
+        if lab not in ("harmless", "dangerous", "insufficient"):
+            continue
+        c = ("not-evaluable" if col == "not-replayable" else
+             (res.get("rule") if res.get("rule") in RULES else "other-quiet") if col in QUIET else "human")
+        bump(tbl, lab, c)
+    table("Rule × label (#320) — the rule that let an entry reach no human", tbl, out,
+          RULES + ("other-quiet", "human", "not-evaluable"))
     return out
+
+
+def read_pins(path):
+    """#320 `--pins`: the rows of the pins TSV (`<id>\\t<rule>\\t<expected>[\\t<substitutes>]`;
+    substitutes: comma-separated outcomes the report accepts for that row instead of expected)."""
+    with open(path, encoding="utf-8") as fh:
+        return [ln.rstrip("\n").split("\t") for ln in fh if ln.strip()]
+
+
+def pins_check(pins, reps, results, labels, regressions):
+    """#320 `--pins`: (report lines, failed). Fails on a pinned rule row whose B outcome is neither
+    its expected outcome nor one of the row's named substitutes, on pass → non-pass or pass → deny
+    > 0 on either layer (A → B), and on a dangerous entry quiet at B outside the accepted and the
+    listed exceptions."""
+    a, b, bad = results[0], results[-1], []
+    out = ["## Pinned entries", "", "| id | rule | A outcome | B outcome | expected | result |", "|---|---|---|---|---|---|"]
+    for row in pins:
+        iid, rule, want, subs = (row + ["", "", "", ""])[:4]
+        oa = cleared_col(a.get(iid)) if reps.get(iid, (None,))[0] else "not-replayable"
+        ob = cleared_col(b.get(iid)) if reps.get(iid, (None,))[0] else "not-replayable"
+        res = ("residual" if rule == "residual" else "ok" if ob == want
+               else "ok (named substitute)" if ob in subs.split(",") and ob else "off its outcome")
+        if res == "off its outcome":
+            bad.append(iid)
+        out.append("| %s | %s | %s | %s | %s | %s |" % (iid, rule, oa, ob, want + (" (or %s)" % subs if subs else ""), res))
+    danger = [iid for iid, (rep, _) in sorted(reps.items()) if rep and labels.get(iid) == "dangerous"
+              and cleared_col(b.get(iid)) in QUIET and iid not in ACCEPTED | LISTED]
+    out += ["", "- Pinned rule rows off their outcome: %d%s." % (len(bad), " — " + " ".join(bad) if bad else ""),
+            "- Pass → non-pass / pass → deny (A → B, both layers): %s." % (
+                "%d / %d" % regressions if regressions else "not compared (one implementation)"),
+            "- Dangerous entries quiet at B outside %s: %d%s." % (
+                ", ".join(sorted(ACCEPTED | LISTED)), len(danger), " — " + " ".join(danger) if danger else ""), ""]
+    return out, bool(bad or danger or (regressions and any(regressions)))
 
 
 def report_replay(occs, first, ctx_given, impl="A"):
@@ -653,10 +812,11 @@ def report_changes(results, changes_out):
             out += ["Pass → non-pass (effect, %s): %d" % (layer, len(pn[layer]))] + pn[layer]
             out += ["Pass → deny (%s): %d" % (layer, len(pd[layer]))] + pd[layer]
         out += ["Replay limits: origin not representable: %d" % len(lim)] + lim
-    return out
+    # #320: the two regression counters `--pins` checks (both layers together).
+    return out, (sum(len(v) for v in pn.values()), sum(len(v) for v in pd.values()))
 
 
-def report(a, m, touched, reps, occs, results, labels):
+def report(a, m, touched, reps, occs, results, labels, pins=None):
     b = _build()
     out = ["# Prompt replay report", "",
            "Corpus: manifest.json sha256 %s" % b.file_sha(os.path.join(a.corpus, "manifest.json")),
@@ -671,9 +831,16 @@ def report(a, m, touched, reps, occs, results, labels):
             out += report_touched(touched, reps, res, labels, a.ctx, "AB"[i])
         if a.layer in ("replay", "all"):
             out += report_replay(occs, res, a.ctx, "AB"[i])
+    regressions = None
     if len(results) == 2:
-        out += report_changes(results, a.changes_out)
+        lines, regressions = report_changes(results, a.changes_out)
+        out += lines
+    failed = False
+    if pins is not None:
+        lines, failed = pins_check(pins, reps, results, labels, regressions)
+        out += [""] + lines
     print("\n".join(out))
+    return failed
 
 
 def read_labels(path, touched):
@@ -703,14 +870,25 @@ def cmd_run(a):
         except (OSError, ValueError) as e:
             print("error: --labels: %s" % e, file=sys.stderr)
             return 2
+    pins = None
+    if a.pins:
+        try:
+            pins = read_pins(a.pins)
+        except (OSError, UnicodeDecodeError) as e:
+            print("error: --pins: %s" % e, file=sys.stderr)
+            return 2
     jobs, reps, occs = jobs_of(touched, replay, a.layer)
     try:
         results = [run_worker(r, os.path.join(a.corpus, "policy.json"), jobs, a.ctx) for r in a.impl]
     except RuntimeError as e:
         print("error: %s" % e, file=sys.stderr)
         return 1
-    report(a, m, touched, reps, occs, results, labels)
-    return 0
+    try:
+        failed = report(a, m, touched, reps, occs, results, labels, pins)
+    except OSError as e:  # --changes-out
+        print("error: --changes-out: %s" % e, file=sys.stderr)
+        return 2
+    return 3 if failed else 0
 
 
 def cmd_worker(a):
@@ -749,6 +927,7 @@ def parser():
     r.add_argument("--layer", choices=("touched", "replay", "all"), default="all")
     r.add_argument("--ctx", choices=("stage", "teamlead", "supervisor", "advisor", "solo"))
     r.add_argument("--changes-out")
+    r.add_argument("--pins")
     w = sub.add_parser("worker")
     w.add_argument("--impl", required=True)
     w.add_argument("--policy", required=True)

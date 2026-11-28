@@ -454,7 +454,7 @@ editp "$CREAL/.claude/team/sessions/TeamLead.settings.json" .claude/team/session
   '"allow": []' '"allow": ["Bash(*)"]'
 tier "tier: operator — settings edit" "(j) guard profile edit"
 # #322: a Bash write into settings is a hard deny class of the effect classifier (was a settings edit)
-bashp "cp /tmp/s .claude/settings.json"; tier "tier: operator — refuse (egress denied): write into settings" "(j) settings via Bash"
+bashp "cp /tmp/s .claude/settings.json"; tier "tier: operator — refuse (egress denied): a write into the guard layer (settings.json)" "(j) settings via Bash"
 echo "team-smoke-22: (j) settings edit operator tier OK"
 # ---- (k) a project-added ask is the Operator's; a baseline ask is the lead's ----------------------
 case_mark "(k) a project-added ask is the Operator'"
@@ -506,7 +506,7 @@ case_mark "never waived: deny, SQL, unreadable; egr"
 bashp "git rebase -i HEAD~2"; tier "tier: operator — refuse (deny-tier)" "(never) deny"
 bashp "sqlcmd -Q 'DROP TABLE x'"; tier "tier: operator — refuse (" "(never) SQL"
 bashp 'echo "unbalanced'; tier "tier: operator — refuse: command quoting cannot be parsed" "(never) unreadable"
-bashp "curl https://example.invalid/x"; tier "tier: operator — egress" "(egress) curl"
+bashp "ssh h.example.invalid x"; tier "tier: operator — egress" "(egress) ssh"
 echo "team-smoke-22: tier never-waived + egress OK"
 
 # ---- sender: an ask answer — caller rules, tier, form, decision relay, answers.md, the marker -------

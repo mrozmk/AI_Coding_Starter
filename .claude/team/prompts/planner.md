@@ -54,7 +54,7 @@ Shell hygiene: write files and Codex prompts with the Write tool (in the scratch
 heredoc in Bash — pass a prompt to `codex-bg.sh` as `PROMPT="$(cat <file>)"`. Keep each Bash call
 short, one action. Never `rm -rf`: write to a new output directory instead.
 Edit the run notes and every other file with the Edit tool, never with `python3 -`, `python3 -c`
-or `sed -i` through a here-doc: the egress guard stops an inline interpreter for the Operator.
+or `sed -i` through a here-doc: an edit made by the Edit tool is the one the permission rules and the reviewers see.
 Network reads go through WebFetch; `curl`/`wget` hits the egress gate (also in every research
 sub-agent's brief).
 

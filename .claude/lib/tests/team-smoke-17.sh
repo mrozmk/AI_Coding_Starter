@@ -49,8 +49,9 @@ $PC --block < "$WORK/hist" > "$WORK/blk" || fail "(77) --block found no block"
 printf 'Fetch\n  https://example.com/x\nDo you want to proceed?\n❯ 1. Yes\n' > "$WORK/fetch"
 $PC "$MAIN" < "$WORK/fetch" 2> "$WORK/out" && fail "(77) WebFetch approved"
 has "egress" "$WORK/out" && has "not bound" "$WORK/out" || fail "(77) an unbound WebFetch refusal does not say egress / not bound"
-# #322: a Fetch prompt bound to its one pending WebFetch call is judged by the effect classifier,
-# through the pane and through --input-json alike; an allowlisted read passes, a token is refused.
+# A Fetch prompt bound to its one pending WebFetch call, through the pane and through --input-json
+# alike. #382: a WebFetch is no row of the guard's table — whatever its host or query, it is no
+# egress cause (data in a GET query is the guard's stated limit).
 fx_fetch() {  # fx_fetch <url> — the pane (the real layout) and the transcript of one pending WebFetch call
   { printf '─%.0s' $(seq 120); printf '\n Fetch\n %s\n Do you want to allow Claude to fetch this content?\n' "$1"
     printf ' ❯ 1. Yes\n   2. No\n Esc to cancel\n'; } > "$WORK/fetchb"
@@ -63,12 +64,11 @@ $PC "$MAIN" --strict --transcript "$WORK/fetchb.jsonl" < "$WORK/fetchb" 2> "$WOR
   || { cat "$WORK/out"; fail "(77) a bound allowlisted WebFetch is refused through the pane"; }
 [ "$($PC "$MAIN" --input-json "$WORK/fetchb.json" | sed -n 1p)" = "tier: lead" ] \
   || fail "(77) an allowlisted WebFetch is not lead through --input-json"
-fx_fetch "https://developer.mozilla.org/x?token=abc123def456"
+fx_fetch "https://developer.mozilla.org/x?y=abc123def456"
 $PC "$MAIN" --strict --transcript "$WORK/fetchb.jsonl" < "$WORK/fetchb" 2> "$WORK/out" \
-  && fail "(77) a token URL approved through the pane"
-has "egress" "$WORK/out" || fail "(77) the token URL refusal does not say egress"
-$PC "$MAIN" --input-json "$WORK/fetchb.json" | grep -q "^tier: operator — refuse (egress denied)" \
-  || fail "(77) a token URL is not refused through --input-json"
+  || { cat "$WORK/out"; fail "(77) a bound WebFetch with a query is refused through the pane"; }
+[ "$($PC "$MAIN" --input-json "$WORK/fetchb.json" | sed -n 1p)" = "tier: lead" ] \
+  || fail "(77) a WebFetch with a query is not lead through --input-json"
 R="$(printf 'x token=abc --password p Bearer q\n' | bash -c ". $SRC/.claude/lib/team-lib.sh; team_redact")"
 [ "$R" = "x token=*** --password *** Bearer ***" ] || fail "(77) redaction: $R"
 printf 'Bash command\n  az storage blob list --sas-token s3cr3t\nDo you want to proceed?\n❯ 1. Yes\n' \

@@ -11,7 +11,7 @@ with the reason on stderr. Default: the newest prompt in the history is the one 
 --strict: team_prompt.py must read a complete active permission prompt; --transcript also checks
 the original input of its unique pending tool_use.
 Refused too: a prompt whose command cannot be read (never approve what was not read), egress by
-the #322 effect classifier (a non-pass kind; a WebFetch URL only when bound to its pending call) and
+the egress guard's table (#382: a deny or ask row; a WebFetch URL only when bound to its pending call) and
 an unreadable policy, an Edit/Write of .claude/settings*.json or a Bash command naming one
 and, with a --main other than <root>, an Edit/Write outside <root> or a Bash path under <main>
 (the classes trust its .git, CLAUDE.md and .agents/team/). --block prints the

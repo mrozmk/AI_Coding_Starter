@@ -3,6 +3,42 @@
 Changes that need an action, or a second look, in a project that already runs the team layer.
 Newest first.
 
+## The egress guard is a short table of dangerous effects (#382)
+
+**Before:** the guard asked for every command that named a network-capable tool (`gh`, `curl`,
+`python3 -c`, `npm`, a `git push` behind a variable …) unless it could prove the command harmless,
+and it asked for a command it could not parse. The Supervisor had local `gh` rules and an
+inline-Python opt-in to lift some of those prompts.
+
+**Now:** the guard recognises nine effects and nothing else (`security-egress.md` → the table). It
+**denies** a secret sent in a request body, a bash socket, downloaded code executed and a Bash
+write into `.claude/settings*.json`, a role profile or `.claude/hooks/**`; it **asks** for a push
+to a foreign host, a `gh` write to someone else's repo, a heavy account operation, a remote shell
+or copy and the install of a package the project lacks. Everything else passes without a prompt —
+reads, commits, inline `python3`, publications on the project's own repos, a command it cannot
+parse, every `WebFetch`. Seven guard modules are retired; the guard is `guard_team_egress.py` with
+three parts (`_read`, `_deny`, `_ask`). The Supervisor clearance keeps one class
+(`starter-worktree-edit`); its four egress classes and its mechanical `pass` are gone.
+
+**Do:**
+- Run `/setup:teams`: the manifest adds the three parts and removes the retired modules. A clone
+  on an older base keeps its old guard until its branch is rebased.
+- **Name the project's own repos** if there is more than one: `teams.own_repos` in
+  `.claude/project-profile.json` (`["owner/second-repo"]`, or a whole remote URL for a host other
+  than github.com). `github.repo` and `origin` count already. A push or a `gh` write to a repo
+  outside that list asks.
+- The `Bash(gh …)` rules and the `Bash(python3 -)` / `Bash(python3 -c *)` opt-in in
+  `.claude/settings.local.json` no longer matter to the guard; they stay ordinary Claude Code
+  allow rules. Remove the ones you added only for the guard.
+- A team run: an install the guard asks about goes to the TeamLead (it follows from the ticket or
+  the plan, or the lead opens a decision); every other ask of the guard is the Operator's. A Bash
+  write into the clone's `.claude/hooks/**` is now denied for every session — edit hooks with the
+  Edit or Write tool.
+- An enforced clearance switch drops to shadow (the class list changed): type a new one if you use
+  it.
+- After a week, read the touch log: `kind: permission`, `reason: guard` should be a handful of
+  lines, none for a local read, a commit, a local `python3` or a `gh` read.
+
 ## The Operator can delegate team decisions to the Supervisor (mandate)
 
 **Before:** every decision the TeamLead escalated reached the Operator.

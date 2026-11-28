@@ -23,7 +23,7 @@ import sys
 
 RUNNERS = {"bash", "sh", "zsh", "source", "."}
 SEPARATORS = set(";&|()!\n")
-# ---- the one wrapper table both classifiers share (this file and guard_team_egress.py) ----------
+# ---- the one wrapper table both guards share (this file and guard_team_egress_read.py) ----------
 # A wrapper runs the command that follows its own options (and, for some, one positional word).
 WRAPPERS = {"sudo", "time", "env", "nohup", "command", "exec", "xargs", "nice", "timeout",
             "stdbuf", "flock", "watch", "chrt", "ionice", "caffeinate"}
@@ -129,7 +129,7 @@ SHELL_ASK = re.compile(r"\bdelete[ \t]+(top\s*\(\s*\d+\s*\)[ \t]+)?from[ \t]+" +
 SQL_PARTS = re.compile(r"'(?:[^']|'')*'|\[(?:[^\]]|\]\])*\]|\"(?:[^\"]|\"\")*\"|/\*.*?\*/|--[^\n]*",
                        re.S)
 MENTIONS_SQL = re.compile(r"sqlcmd|\.sql\b", re.I)
-SUBST = re.compile(r"\$\(|`|\)")  # also the egress guard's (guard_team_egress_words.nested_texts)
+SUBST = re.compile(r"\$\(|`|\)")
 DOC_HEREDOC = re.compile(r"<<-?[ \t]*(['\"])(\w+)\1")
 SCRIPT_REF = re.compile(r"\.(sh|sql)\b")
 CD_WORD = re.compile(r"(^|[\s;&|(])cd\s")

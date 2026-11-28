@@ -673,10 +673,8 @@ smoke_repos() {
     "$SRC/.claude/lib/team_wrapup.py" "$SEED/.claude/lib/"
   mkdir -p "$SEED/.claude/hooks/lib"
   cp "$SRC/.claude/hooks/lib/guard_destructive_sql.py" "$SRC/.claude/hooks/lib/guard_team_egress.py" \
-    "$SRC/.claude/hooks/lib/guard_team_egress_supervisor.py" \
-    "$SRC/.claude/hooks/lib/guard_team_egress_loops.py" "$SRC/.claude/hooks/lib/guard_team_egress_effect.py" \
-    "$SRC/.claude/hooks/lib/guard_team_egress_classify.py" "$SRC/.claude/hooks/lib/guard_team_egress_words.py" \
-    "$SRC/.claude/hooks/lib/guard_team_egress_hard.py" "$SRC/.claude/hooks/lib/guard_team_egress_operator.py" \
+    "$SRC/.claude/hooks/lib/guard_team_egress_read.py" "$SRC/.claude/hooks/lib/guard_team_egress_deny.py" \
+    "$SRC/.claude/hooks/lib/guard_team_egress_ask.py" \
     "$SEED/.claude/hooks/lib/"
   cp "$SRC/.claude/hooks/guard-team-egress.sh" "$SEED/.claude/hooks/"
   cp "$SRC/.claude/lib/notify.sh" "$SEED/.claude/lib/"  # lead_notify's sender (fixture HOME outbox)
