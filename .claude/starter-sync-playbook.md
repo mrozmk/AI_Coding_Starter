@@ -121,8 +121,15 @@ Show me:
 
 In order:
 
-1. Copy category A (new + changed) — `cp -r` from `/tmp/ai-coding-starter-sync/` into the project
-2. Perform the category B merge — `settings.json` first, then `index.md`, then `.gitignore`
+1. Copy category A (new + changed) — `cp -r` from `/tmp/ai-coding-starter-sync/` into the project,
+   **except `.claude/hooks/**`**: with the team layer installed the egress guard denies a Bash write
+   there (`cp`, `mv`, `rm`, `sed -i`, a redirection — row 7 of `.agents/reference/security-egress.md`),
+   with no override. Write each new or changed hook file with the Edit or Write tool, then
+   `chmod +x .claude/hooks/*.sh`; remove a retired hook with `git rm <path>` (Edit and Write cannot
+   delete a file).
+2. Perform the category B merge — `settings.json` first, then `index.md`, then `.gitignore`.
+   `.claude/settings*.json` is under the same rule: change it with the Edit or Write tool, never
+   by a shell command that writes or moves a file over it.
 3. **Sanity check:**
    - All links in the copied commands resolve (`rg -o '\[.*?\]\(.*?\.md.*?\)' .claude/commands/`)
    - `.agents/memory/index.md` contains the `Loader Convention` section

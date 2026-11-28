@@ -115,7 +115,7 @@ def foreign_push(c, project):
 
 GH_READS = {"view", "list", "status", "diff", "checks", "watch", "download", "clone", "checkout", "ls",
             "item-list", "field-list"}
-GH_HEAVY = {"repo": {"delete", "archive", "unarchive", "rename", "edit"}, "secret": {"set", "delete", "remove"},
+GH_HEAVY = {"repo": {"create", "delete", "archive", "unarchive", "rename", "edit"}, "secret": {"set", "delete", "remove"},
             "variable": {"set", "delete"}, "release": {"create", "delete", "edit", "upload", "delete-asset"},
             "workflow": {"run", "enable", "disable"}}
 GH_API_VALUE = ("-X", "--method", "-f", "-F", "--field", "--raw-field", "-H", "--header", "--input",
@@ -185,8 +185,7 @@ def remote_shell(c):
         return ""
     if v in ("ssh", "scp", "sftp", "ftp", "telnet", "nc", "ncat", "netcat"):
         return "a remote shell or copy (%s)" % v
-    if v == "rsync" and (any(re.match(r"^(?:-e|--rsh)", a) for a in args) or any(
-            re.match(r"^rsync://|^[^/\s:]+:", a) for a in positional(args))):
+    if v == "rsync" and any(re.match(r"^rsync://|^[^/\s:]+:", a) for a in positional(args, ("-e", "--rsh"))):
         return "rsync to a remote host"
     return ""
 

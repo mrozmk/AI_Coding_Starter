@@ -1,5 +1,6 @@
 """The deny rows of the egress guard's table (guard_team_egress.py, #382) — refused mechanically:
-row 1 a secret sent in a request body, row 2 a raw socket, row 3 downloaded code executed, row 7 a
+row 1 a secret sent in a request body, row 2 a raw socket, row 3 downloaded code executed (also a
+file the same command downloads and then runs), row 7 a
 Bash write into the guard layer (.claude/settings*.json, a role profile, .claude/hooks/**). Each
 detector judges one simple command (a Cmd of guard_team_egress_read) and returns the reason, or ''.
 """
@@ -22,7 +23,7 @@ FETCHERS = {"curl", "wget", "gh"}
 STDIN_PATHS = {"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}
 PMARK = re.compile(r"\x02(\d+)\x02")
 CODE_OPT = re.compile(r"^-[A-Za-z]*[ceEpr]$|^--(?:eval|print)$")
-NET_DEV = re.compile(r"^/dev/(?:tcp|udp)/")
+NET_DEV = re.compile(r"^/dev/(?:tcp|udp)/(?!(?:localhost|127(?:\.\d+){3}|::1)(?:/|$))")  # loopback passes
 # The high-confidence token formats of leak-patterns.sh, and a bearer token.
 TOKEN = re.compile(
     r"-----BEGIN[A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|gh[pousr]_[0-9A-Za-z]{36}"
@@ -129,8 +130,8 @@ def body_secret(c, tainted=()):
 
 
 def raw_socket(c):
-    """Row 2: a shell opens /dev/tcp or /dev/udp — a redirection target, or the operand of exec /
-    source / . / a shell."""
+    """Row 2: a shell opens /dev/tcp or /dev/udp toward anything but localhost / a loopback address
+    — a redirection target, or the operand of exec / source / . / a shell."""
     return (any(op != "<<<" and NET_DEV.match(t) for op, t in c.redirs)
             or (c.verb in SHELLS_I | {"exec", "source", "."} and any(NET_DEV.match(w) for w in c.words[1:])))
 
@@ -182,6 +183,35 @@ def download_run(c):
             code += [t for op, t in c.redirs if op == "<<<"]
     return v + " runs code a download builds" if any(marked_fetch(c, w) for w in code) else ""
 
+
+def download_outputs(c):
+    """The literal file names this command downloads to (`curl -o`, `wget -O`), normalised."""
+    args = c.words[1:]
+    out = ([val for cls, val in curl_options(args) if cls == "output"] if c.verb == "curl" else
+           option_values(args, ("-O", "--output-document")) if c.verb == "wget" else [])
+    return {os.path.normpath(t) for t in out if t and t != "-" and not dynamic(t)}
+
+
+def runs_download(c, got):
+    """Row 3: the reason when this command runs a file whose same literal name an earlier command
+    of the same text downloaded (<got>, from download_outputs): the script operand of a shell, an
+    interpreter, `source` / `.`, or the command itself (`./x.sh`); else ''."""
+    v, w = c.verb, c.words
+    if v in SHELLS_I or v in INTERP:
+        opt, script = SHELL_C if v in SHELLS_I else CODE_OPT, ""
+        for x in w[1:]:
+            if opt.match(x) or x == "-m":
+                break
+            if not x.startswith("-"):
+                script = x
+                break
+    elif v in ("source", "."):
+        script = "".join(w[1:2])
+    else:
+        script = w[0] if w and "/" in w[0] else ""
+    if script and not dynamic(script) and os.path.normpath(script) in got:
+        return "a file downloaded in the same command is run (%s)" % script[:80]
+    return ""
 
 
 # --- row 7: a Bash write into the guard layer -----------------------------------------------------

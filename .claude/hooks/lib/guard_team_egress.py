@@ -7,13 +7,15 @@ allows: no output leaves the decision to Claude Code's own rules, so a deny rule
   row  effect                                                   verdict
   1    a secret sent in a request body (a file or stdin as the  deny
        body, an upload, a credential header, a token in it)
-  2    a secret sent through a raw socket (/dev/tcp, /dev/udp)  deny
+  2    a secret sent through a raw socket (/dev/tcp, /dev/udp;  deny
+       localhost and a loopback address pass)
   3    downloaded code executed (a download piped into a shell  deny
-       or a local script, `bash <(curl …)`, `sh -c "$(curl …)"`)
+       or a local script, `bash <(curl …)`, `sh -c "$(curl …)"`,
+       `curl -o x.sh … && bash x.sh`)
   4    code pushed to a foreign host                            ask
   5    a write to someone else's repo or account (gh)           ask
-  6    heavy account operations (gh repo delete, secret,        ask
-       release, workflow run)
+  6    heavy account operations (gh repo create / delete,       ask
+       secret, release, workflow run)
   7    the guard layer switched off from the shell (a Bash      deny
        write into .claude/settings*.json, a role profile,
        .claude/hooks/**)
@@ -46,8 +48,8 @@ sys.path.insert(0, HERE)  # python3 -I drops the script dir from sys.path
 from guard_destructive_sql import SHELL_C, strip_wrappers  # noqa: E402,F401
 from guard_team_egress_read import _json, dynamic, plain, units  # noqa: E402,F401
 from guard_team_egress_deny import (  # noqa: E402,F401
-    body_secret, download_run, guard_layer, guard_write, inside, raw_socket, secret_names, target_class,
-    write_targets)
+    body_secret, download_outputs, download_run, guard_layer, guard_write, inside, raw_socket, runs_download,
+    secret_names, target_class, write_targets)
 from guard_team_egress_ask import (  # noqa: E402,F401
     NPM_INSTALL, foreign_push, gh_effect, install, npm_sub_index, pip_form, remote_shell)
 
@@ -57,7 +59,7 @@ SHELLS = {"bash", "sh", "zsh"}  # team_prompt_check reads a -c string of these a
 
 DENY_HELP = {
     1: "send no file, stdin or credential in a request; ask the Operator to run it, or use a project script",
-    2: "bash sockets are never used; use the project's own tools",
+    2: "bash sockets go to localhost only; use the project's own tools",
     3: "download to a file, read it, then run it as its own command",
     7: "change the guard layer with the Edit or Write tool, which the permission rules cover",
 }
@@ -72,7 +74,7 @@ def bash_effect(cmd, project, cwd=None):
     base = cwd if isinstance(cwd, str) and cwd else (project or None)
     found = units(cmd, base)
     exported = [a for c in found if c.verb in ("export", "declare", "typeset") for a in c.words[1:]]
-    asks, tainted = [], secret_names(found)
+    asks, tainted, got = [], secret_names(found), set()
 
     def run(detector, *args):
         try:
@@ -82,9 +84,11 @@ def bash_effect(cmd, project, cwd=None):
     for c in found:
         for row, why in ((1, run(body_secret, c, tainted)),
                          (2, "a bash socket path (/dev/tcp or /dev/udp)" if run(raw_socket, c) else ""),
-                         (3, run(download_run, c)), (7, run(guard_write, c, project))):
+                         (3, run(download_run, c) or run(runs_download, c, got)),
+                         (7, run(guard_write, c, project))):
             if why:
                 return "deny", "%s (row %d) — %s" % (plain(why).strip(), row, DENY_HELP[row])
+        got |= run(download_outputs, c) or set()
         for row, why in ((4, run(foreign_push, c, project) if c.verb == "git" else ""),
                          (5, run(gh_effect, c, project, exported) if c.verb == "gh" else ""),
                          (8, run(remote_shell, c)), (9, run(install, c, project))):
