@@ -3,9 +3,10 @@
 Imported by the checker, never run: every function takes the checker module `c` (its Refuse,
 parsers and rule matchers), so both share one Refuse class and one implementation of each check.
 
-Egress by the effect classifier (#322: guard_team_egress.bash_effect / webfetch_effect — deny →
-"refuse (egress denied)", operator/ask → "egress: …", pass → no egress cause; one decider, no
-blanket Fetch cause and no egress regex). Then the human-only causes — what only the Operator may
+Egress by the guard's table (#382: guard_team_egress.bash_effect — a deny row → "refuse (egress
+denied)", an ask row → "egress: …", anything else → no egress cause; one decider, no blanket Fetch
+cause and no egress regex; an ask that is only row 9, an install, with no human-only cause goes to
+the TeamLead). Then the human-only causes — what only the Operator may
 approve: an Edit/Write (or a Bash command naming) .claude/settings*.json or a guard profile
 .claude/team/sessions/*.settings.json, git remote add/set-url, a recursive rm with a target outside the clone and
 the temp roots, and an ask match whose rule is not in the starter's baseline
@@ -210,6 +211,9 @@ def human_causes(c, root, main, extra, header, cmds, inp, text, cwd=None):
             # A new remote plus the allowed git push sends the repository to an unapproved host.
             human += ["egress: git remote %s" % w[2] for w in map(c.argv_plain, c.canonical(cmd))
                       if w[:2] == ["git", "remote"] and w[2:3] in (["add"], ["set-url"])]
+            # #382: the guard passes a merge on an own repo; a stage's merge stays the Operator's.
+            human += ["merge: gh pr merge" for u in c.guard_team_egress.units(cmd)
+                      if u.verb == "gh" and u.words[1:3] == ["pr", "merge"]]
             human += delete_causes(c, root, cmd, cwd)
         # The live guard's argument order: (command, cwd, project).
         decision, reason = guard_destructive_sql.classify(cmd, cwd or root, root)
@@ -274,9 +278,10 @@ def tool_rule_tier(c, root, extra, tool, inp=None):
 
 def tier_full(c, root, main, extra, tool, header, cmds, inp, text, cwd):
     """→ (kind, why, eligible, rest) for one structured permission. kind/why: ("class", name) |
-    ("lead", None) | ("operator", cause). Egress by the effect classifier (#322): a deny kind →
-    operator "refuse (egress denied): …"; an operator or ask kind → operator "egress: …" — reported
-    before any other cause, but only after every independent check ran; a pass → no egress cause.
+    ("lead", None) | ("operator", cause). Egress by the guard's table (#382): a deny row →
+    operator "refuse (egress denied): …"; an ask row → operator "egress: …" — reported
+    before any other cause, but only after every independent check ran; a pass → no egress cause;
+    an ask that is only an install (row 9) beside no human-only cause → lead.
     Then the human-only causes and every never-waived refusal (operator); a prompt no rule explains
     keeps a checkpoint (lead, never automatic: a hook's own ask leaves no trace in the payload); ask
     matches in an enabled class → class. eligible: the only cause is an operator/ask egress kind
@@ -316,6 +321,10 @@ def tier_full(c, root, main, extra, tool, header, cmds, inp, text, cwd):
             name, _ = team_prompt_classes.classify(root, main, header, inp, cwd,
                                                    [(t, r) for t, r, _ in asks], session)
         rest = ("class", name) if name else ("lead", "ask")
+    # #382 row 9: an install with no other cause is the TeamLead's (it follows from the ticket or the
+    # plan, or the lead opens an Operator decision); eligible: an allowed batch may answer it first.
+    if egress and rest[0] == "lead" and all(k == "pass" or str(r).endswith("(row 9)") for k, r in effects):
+        return ("lead", None, True, rest)
     if egress:
         return ("operator", egress, not human, rest)
     return (rest[0], rest[1] if rest[0] != "lead" else None, False, rest)

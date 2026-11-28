@@ -30,7 +30,7 @@ live acceptance line.
 | The doorbell's socket sender: a deadline, a wider socket refused with no byte sent, 0600 delivery | P4 | implemented | smoke-15 (2) — a stub receiver socket | to verify (E08, E24) |
 | Role-to-role mail round-trip (Reviewer only in `pair`) | P2, P5 | implemented | agent-mail-unittest (73) | to verify (E09) |
 | A menu is answered exactly once | P1 | implemented | smoke-4 (1), smoke-5 (13) | to verify (E11) |
-| Deny / ask outside an enabled class is never auto-approved | P1, P8 | implemented | smoke-12 (16), smoke-policy (1), guard-team-egress-test (126), guard-destructive-sql-test (87) | to verify (E12) |
+| Deny / ask outside an enabled class is never auto-approved | P1, P8 | implemented | smoke-12 (16), smoke-policy (1), guard-team-egress-test (table), guard-destructive-sql-test (87) | to verify (E12) |
 | An old run or a stale fingerprint is refused | P1 | implemented | smoke-4 (1), smoke-5 (13) (E15) | — offline only |
 | Rollback hands control back to one owner | P5, P7 | implemented | smoke-sessions (10), smoke-kit (6) | to verify (E19) |
 | Menu keystroke path | P1 | implemented | — | to verify (E20, attended) — never run: no TTY, Operator-only |

@@ -30,11 +30,16 @@ opt-in step and both with `"onFailure": "block"`: the egress guard (`guard-team-
 `Bash` and `WebFetch`) and the destructive-SQL guard (`guard-destructive-sql.sh`, under `Bash`:
 `DROP`/`TRUNCATE` of a table, database or schema is denied, any other SQL write asks). The
 template's own shared settings carry neither; a project gets them only through `/setup:teams`.
-The egress guard is a **best-effort guard over `Bash` and `WebFetch`, not an allowlist**:
-`WebSearch` and MCP tools are out of its scope. What it catches and what it does not:
-[`security-egress.md`](../../.agents/reference/security-egress.md).
+The egress guard is **a short table of dangerous effects, not an allowlist**: it denies a secret
+sent in a request body, a bash socket, downloaded code executed and a Bash write into the guard
+layer; it asks for a push to a foreign host, a `gh` write to someone else's repo, a heavy account
+operation, a remote shell or copy and the install of a package the project lacks. Everything else
+passes without a prompt, a command it cannot parse included; `WebFetch`, `WebSearch` and MCP tools
+are out of its scope. The table, the project's own repos (`teams.own_repos` in the profile) and
+what it does not catch: [`security-egress.md`](../../.agents/reference/security-egress.md).
 
-In the main checkout the Supervisor can lift the guard's `gh` prompt per clone with `Bash(gh …)` allow rules in `.claude/settings.local.json` — never for a team role, the TeamLead or an Advisor, never from `settings.json` — also for compounds of covered `gh` commands with allowlisted companions (`| jq`, `| head`, `cd <path>`, …), and, with `Bash(python3 -)` / `Bash(python3 -c *)`, for opt-in inline Python. Every Supervisor prompt is logged to `.agents/touches/`. Rule forms and limits: [`security-egress.md`](../../.agents/reference/security-egress.md) → Local `gh` rules for the Supervisor.
+Every Supervisor ask or deny of the guard is logged to `.agents/touches/` — the log the guard is
+measured by (at most a handful of guard prompts in a week of normal work).
 
 ## The prompt check
 

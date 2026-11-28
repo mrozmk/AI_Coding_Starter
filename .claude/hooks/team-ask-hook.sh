@@ -69,10 +69,10 @@ if [ "$EV" = PreToolUse ]; then
       out_pre_deny "the clearance ledger is written by team-clearance.sh only"; exit 0 ;; esac
     # #322 (Operator decision d-2): settings and role profiles of a live guard layer (all but a
     # fixture tree inside a repository) are never edited by a stage; the hooks only in its own clone
-    # or its run's starter worktree. One decider with the Bash classifier (target_class):
+    # or its run's starter worktree. One decider with the egress guard's row 7 (target_class, #382):
     # exit 0 = deny, 1 = not, else refused.
     case "$P" in *.json|*/.claude/hooks/*)
-      python3 -I "$MAIN/.claude/hooks/lib/guard_team_egress_hard.py" target-class "$PO" "$CLONE"; TC=$?
+      python3 -I "$MAIN/.claude/hooks/lib/guard_team_egress.py" target-class "$PO" "$CLONE"; TC=$?
       [ "$TC" -le 1 ] || guard_refuse "the guard layer check failed — refused"
       [ "$TC" = 1 ] && exit 0
       case "$P" in */.claude/hooks/*)
@@ -481,9 +481,9 @@ case "$EV:$TOOL" in
       "tier: operator — "*) tier=operator; cause="${line#tier: operator — }" ;;
       *) exit 0 ;;
     esac
-    # #322: one unused entry of an allowed batch may answer an egress-only operator tier — authority
-    # `operator (batch d-<n>)` (batch_claim, team-ask-batch.sh).
-    if [ "$tier" = operator ] && [ "$(sed -n 's/^batch: //p' <<<"$out")" = eligible ] && ! stopped \
+    # #322: one unused entry of an allowed batch may answer an egress-only operator tier, or (#382) a
+    # lead-tier install before the lead is rung — authority `operator (batch d-<n>)` (batch_claim).
+    if [ "$tier" != class ] && [ "$(sed -n 's/^batch: //p' <<<"$out")" = eligible ] && ! stopped \
         && batch_claim; then
       exit 0
     fi

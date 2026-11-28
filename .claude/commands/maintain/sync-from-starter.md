@@ -197,6 +197,7 @@ If the decision is anything other than `keep project`/skip, **spawn one subagent
 - Exact source path(s) under `/tmp/ai-coding-starter-sync/...` and exact destination path(s) in the project.
 - The decision (`apply` verbatim copy / `adapt` with the specific adjustments you and the user agreed / `partial` with the precise hunks to take) — be explicit; the subagent has none of this conversation's context.
 - For `adapt`: spell out every ecosystem adjustment (path remaps, command-name remaps like `/cleanup-workflow`→`/maintain:cleanup-workflow`, frontmatter `name:` for slash-command+skill mounting, project language rules). The subagent must NOT invent adaptations beyond the list.
+- The method for `.claude/hooks/**` and `.claude/settings*.json`: the Edit or Write tool only (read the source, write the destination), then `chmod +x` for a `*.sh`; a retired hook is removed with `git rm <path>`. With the team layer installed the egress guard denies a Bash write into those paths (`cp`, `mv`, `rm`, `sed -i`, a redirection, `jq … > tmp && mv` — row 7 of `.agents/reference/security-egress.md`), with no override, so the subagent must not try one.
 - Post-edit obligations: restore exec bit for `*.sh` (`chmod +x`), keep within the single file/cluster scope, touch nothing else.
 - Tell the subagent its final message is a result, not user-facing — it should report back the paths it wrote and any deviation it had to make.
 

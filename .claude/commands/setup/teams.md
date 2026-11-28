@@ -84,7 +84,7 @@ For every `conflict (shared — merge by hand)` line give one instruction: which
 ## Report (Polish)
 
 Status table, conflicts with instructions, the `alfa` clone path, the allow/ask permission note, the agent-mail kit (not installed, or the channel mode reuse/extend/fresh, key, box and the Reviewer step), and the reminder: **the profile must be committed and pushed to the trunk before the first `/start-team`** (clones read `origin/<trunk>`).
-Add one sentence: the Supervisor's local egress rules are listed in `.claude/settings.local.json.example` (read-only `gh` rules; the wider `gh` rules and the inline-Python opt-in as a commented choice); `/setup:teams` never writes `settings.local.json`.
+Add one sentence: the egress guard stops only the effects of its table (`security-egress.md`); when the project has more than one repo of its own, list the others under `teams.own_repos` in the profile — a push or a `gh` write outside that list asks. `/setup:teams` never writes `settings.local.json`.
 Then the next step — role sessions: `bash .claude/lib/supervisor-sessions.sh check`, then `/roles`
 (starts the standing roles) and `bash .claude/lib/supervisor-sessions.sh preflight`.
 Optional, Herdr users only: print (never run) the Herdr notification mod's install line,

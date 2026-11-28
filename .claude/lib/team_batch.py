@@ -125,7 +125,7 @@ def install_inputs(command, cwd):
         return None, [], []
     verb = os.path.basename(words[0])
     args = words[1:]
-    from guard_team_egress_hard import NPM_INSTALL, npm_sub_index, pip_form
+    from guard_team_egress import NPM_INSTALL, npm_sub_index, pip_form
     # Only a leading installer has its inputs read; one behind `cd … &&`, a wrapper or a pipe would
     # run with no pin at all, so it is refused here.
     verb, args = pip_form(verb, args)
@@ -162,7 +162,6 @@ def install_inputs(command, cwd):
 
 def prepare(a):
     import guard_team_egress as g
-    from guard_team_egress_effect import inline_literals
     try:
         with open(a.file, encoding="utf-8") as fh:
             data = json.load(fh)
@@ -177,7 +176,7 @@ def prepare(a):
                 or not isinstance(e.get("cwd"), str) or not os.path.isabs(e["cwd"]):
             raise Refused("entry %d needs a command and an absolute cwd" % k)
         cmd, cwd = e["command"], os.path.realpath(e["cwd"])
-        if "\n" in cmd or re.search(r"[$`]", inline_literals(cmd)):
+        if "\n" in cmd or re.search(r"[$`]", cmd):
             raise Refused("entry %d holds an expansion the Operator cannot read as literal text" % k)
         kind, why = g.bash_effect(cmd, a.project, cwd)
         if kind == "deny":

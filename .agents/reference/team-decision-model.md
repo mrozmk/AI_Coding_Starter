@@ -38,8 +38,9 @@ Every answer the lead sends to a stage names an authority and lands in `runs/<ru
 **Human-only** (`teams.teamlead.human_only`, default `settings-profiles` + `prod-ask`): any edit of
 settings or permission profiles, an ask rule the project added beyond the starter's baseline
 (`.claude/team/baseline-ask.json` — the production group), egress (`git remote add|set-url`, and
-— #322 — what the effect classifier gives `deny`, `operator` or `ask`; a `pass` read is no egress,
-`security-egress.md` → Effect classes), and an irreversible delete outside the clone or inside its
+— #382 — a row of the egress guard's table: a deny row is refused, an ask row is the Operator's,
+except an install, which is the TeamLead's; a command off the table is no egress,
+`security-egress.md` → the table), a stage's `gh pr merge`, and an irreversible delete outside the clone or inside its
 git dir. The lead may itself deny or reformulate an unbound egress ask (`--deny … --authority
 teamlead`, `team-lead.md` §6); an allow stays the Operator's, also as one batch decision (§7). Deny rules,
 destructive SQL and an unreadable prompt are refused for everyone, the Operator included. A

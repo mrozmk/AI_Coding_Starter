@@ -5,7 +5,7 @@
 # occurrence. Compared: the `### Effect view` tables only (r1e).
 ### Effect view — label × candidate outcome
 | row | pass | lead | native-prompt | operator | deny | not-replayable |
-| unlabelled | 2 | 2 | 1 | 5 | 1 | 4 |
+| unlabelled | 4 | 2 | 2 | 3 | 0 | 4 |
 ### Effect view — unique calls × candidate outcome
 | row | pass | lead | native-prompt | operator | deny | not-replayable |
-| calls | 7 | 0 | 0 | 8 | 1 | 0 |
+| calls | 12 | 0 | 0 | 1 | 3 | 0 |

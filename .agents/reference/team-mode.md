@@ -167,7 +167,7 @@ is ignored with a `warn:`); in mode cli the override takes only `cli=…` entrie
 role, the cli role defaults to `auto` (`TEAM_CLI_PERMISSION`). `/start-team … --permission-mode manual` writes `coder=//manual qa=//manual` (cli:
 `cli=//manual`; mode lead: `coder=//manual qa=//manual cli=//manual`) — mandatory for tickets editing `.claude/settings*.json` (the classifier
 refuses that as self-modification). `auto` is honoured only when the clone has the
-`guard-team-egress` hook (both files, registered under `WebFetch` and `Bash` with `"onFailure":
+`guard-team-egress` hook (the hook, its logic and every part it imports, registered under `WebFetch` and `Bash` with `"onFailure":
 "block"` — `/setup:teams` (`team-setup.sh`) registers both; the template's shared settings do not) and `claude --version` ≥ 2.1.295; otherwise the runner launches `manual`, prints `warn:
 <role> launches in manual mode — <why>` and records `permission_mode: "manual"`.
 
@@ -203,10 +203,13 @@ shows invalid overrides as `invalid — <message>`.
 **Routine — everything else.** Decide, then log it under `## Unattended decisions`.
 
 **Auto mode: what still prompts.** In auto mode the classifier approves ordinary commands (reads,
-builds, tests) without a prompt. Only `ask`-tier rules, team egress (the PreToolUse hook
-`guard-team-egress`, best-effort: a `WebFetch` host outside the allowlist, an egress-capable verb in
-command position, a network `git` command to an unlisted host — list in `security-egress.md`; a
-loopback `nc -z` is not) and other forced prompts appear. A
+builds, tests) without a prompt. Only `ask`-tier rules, the team egress guard (the PreToolUse hook
+`guard-team-egress`, #382: a short table of dangerous effects and nothing else — it **asks** for a
+push to a foreign host, a `gh` write to someone else's repo, a heavy account operation, a remote
+shell or copy and the install of a package the project lacks, and **denies** a secret sent in a
+request body, a bash socket, downloaded code executed and a Bash write into the guard layer; the
+table is in `security-egress.md`) and other forced prompts appear. A guard deny names its row and
+what to do instead — do that. A
 **classifier denial** is a material question: coder/qa/cli write `blocked`, planner/wrapup ask,
 nobody works around it — never turn a denial into an alternative spelling of the same action.
 

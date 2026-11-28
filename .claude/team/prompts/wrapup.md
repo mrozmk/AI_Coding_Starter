@@ -100,7 +100,7 @@ refuse the write as "outside .agents/memory/" and strand the run: name the candi
 (github: `list --out <scratchpad file>` to de-duplicate follow-ups), never `gh` directly. Write a
 memory entry with the Edit or Write tool; edit JSON (`wrapup-state.json`, the proposals file) with
 `jq … > <file>.tmp && mv <file>.tmp <file>` or the Write tool. Never run inline interpreter code
-(`python3 -`, `python3 -c`, `node -e`): the team's egress guard sends it to the Operator.
+(`python3 -`, `python3 -c`, `node -e`) to change a file: an edit belongs to the Write or Edit tool.
 
 **With a per-run TeamLead** (`.agents/team/teamlead.json` exists): in step 1 also read the lead's
 notes `.agents/team/runs/{{RUN}}/teamlead-notes.md` (one file per run, every round). The TeamLead

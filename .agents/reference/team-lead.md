@@ -372,12 +372,13 @@ ask is published:
 |---|---|---|
 | `class` | ask matches only, in one enabled `team_prompt_classes.py` class (Bash, file edits) | the hook, at once: answer `authority: class`, an `answers.md` line, no ring |
 | `lead` | no human-only cause — a baseline ask match, no rule at all (a guard's own `ask` leaves no trace in the payload), an MCP or other unevaluated tool with a baseline rule or none | the lead: `--allow` or `--deny` |
-| `operator` | egress by the #322 effect classifier (`guard_team_egress.bash_effect` / `webfetch_effect`, `security-egress.md` → Effect classes): a `deny` kind → cause `refuse (egress denied): …` (the hook refuses it at once, never filed, never approved), an `operator` or `ask` kind → `egress: …` — reported first, but only after every other check ran; a `pass` kind gives no egress cause (no blanket WebFetch cause, no egress regex: a prompted pass read or public WebFetch is `lead`), a settings or guard-profile edit, a project-added ask rule (Bash, Edit/Write, a tool name, a bare `mcp__<server>`, or a parameterized rule of an unevaluated tool — `Skill(<name>)` / `Skill(<name> *)` by the skill name, `Read(<glob>)` and any argument it cannot judge as covered), a recursive `rm` outside the clone and the temp roots or unresolvable; and what the old table never waived — the SQL guard, an edit or path outside the clone, a recursive `rm` of the clone root or `.git` | only an Operator decision, **allow or deny** (§7); the lead opens it |
+| `operator` | egress by the guard's table (#382: `guard_team_egress.bash_effect`, `security-egress.md` → the table): a deny row → cause `refuse (egress denied): …` (the hook refuses it at once, never filed, never approved), an ask row → `egress: …` — reported first, but only after every other check ran; a command off the table gives no egress cause (no blanket WebFetch cause, no egress regex: a prompted read, a public WebFetch or a publication on an own repo is `lead`); row 9 alone — an install with no other cause — is `lead` too (the **install** class below); a stage's `gh pr merge` (the merge is the Supervisor's), a settings or guard-profile edit, a project-added ask rule (Bash, Edit/Write, a tool name, a bare `mcp__<server>`, or a parameterized rule of an unevaluated tool — `Skill(<name>)` / `Skill(<name> *)` by the skill name, `Read(<glob>)` and any argument it cannot judge as covered), a recursive `rm` outside the clone and the temp roots or unresolvable; and what the old table never waived — the SQL guard, an edit or path outside the clone, a recursive `rm` of the clone root or `.git` | only an Operator decision, **allow or deny** (§7); the lead opens it |
 
 Relative operands resolve against the payload's `cwd`; the clone root stays the boundary.
-The checker prints three lines: the tier, `retry: <key>|none` and `batch: eligible|no` — eligible
-only when the one cause is an `operator`/`ask` egress kind and every other check found nothing
-(§7, Batch decision).
+The checker prints the tier, `retry: <key>|none`, `batch: eligible|no` — eligible only when the
+one cause is an ask row of the guard's table and every other check found nothing (§7, Batch
+decision; a lead-tier install is eligible too: an allowed batch may answer it before the lead is
+rung) — and `clearance: …`.
 
 **The lead's egress deny (#322).** An operator-tier `permission` ask whose stored cause starts
 `egress:` and to which no decision is bound (no `decisions/d-*.md` with `bind_ask` naming it,
@@ -409,6 +410,11 @@ Operator's relay answers it).
   a decision only when it finds a material conflict itself (two brief lines that cannot both hold,
   a brief line against a later Operator decision), a constraint that changed since the brief was
   written, or the stage requests a scope change (next class).
+- **install** (#382, row 9 of the guard's table) — a `lead`-tier permission ask whose command
+  installs a package the project does not have yet (`npm install <pkg>`, `pip install <pkg>`,
+  `npx <pkg>` …): allow when the package follows from the ticket, the spec or the plan and comes
+  from the default registry; otherwise open an Operator decision (`--ask a-<n>`, reason
+  human-only).
 - **escalated** — the lead opens a decision with `--ask a-<n>`: scope beyond the ticket; dropping or
   weakening a criterion (a re-wording that weakens it included); an answer that would have the
   lead contradict an Operator decision (an answered decision, a CLAUDE.md or `decisions.md`
@@ -527,8 +533,8 @@ Each entry answers once. `team-lead.sh decision revoke <team> d-<n> --why "<line
 Supervisor) ends the remaining entries.
 
 **Supervisor clearance — carrier B (#323).** After the batch match found nothing, an operator-tier
-permission whose checker line reads `clearance: clearable <class>` — a Supervisor-clearable class (public-get-long,
-lockfile-install, gh-own-repo-write, starter-worktree-edit, inline-code-no-io —
+permission whose checker line reads `clearance: clearable <class>` — the one Supervisor-clearable class,
+starter-worktree-edit (#382 removed the four egress classes —
 [security-egress.md](security-egress.md) → Supervisor clearance) goes to the Supervisor first, and
 only when no earlier ask of this session for this very request has an answer waiting (that answer
 wins, an Operator deny included). Shadow (the default): a `shadow` touch line, then the ask below.
@@ -840,7 +846,8 @@ decision in plain text and the Operator types the reply.
   then on the request, tiers `lead` — or (#323 T3) tiers `operator — egress: …` with `batch:
   eligible` (the egress is its only cause) and a `clearance:` line of `pass`, `none` or
   `clearable <class>` (never `hard`, never `undecided` — a guard or plugin hook the checker does
-  not reproduce): an `ask`-kind egress is delegable, a hard egress class never. For such an ask the lead's
+  not reproduce). Since #382 every egress verdict is a row of the guard's table and its `clearance:`
+  line is `hard`, so no egress ask is delegable; the rule stays for the checker's line. For such an ask the lead's
   `decision open … --reason no-rule|lead-unsure` is accepted only when the main checkout's checker
   verifies it at open (exit 2 otherwise: "an operator-tier ask stays human-only unless its only cause
   is a non-hard egress"); without a reason an operator-tier ask keeps `human-only`, and an explicit

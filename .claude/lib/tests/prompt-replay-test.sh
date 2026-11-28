@@ -148,7 +148,7 @@ tu M1 2026-11-12T09:00:00.000Z "$FX15/other" tm1 "curl -s https://h.example/m" >
 jq -nc '{at:"2026-11-12T09:00:03Z", machine:"m", who:"u", where:"solo .", kind:"permission", what:"curl in command position",
   reason:"guard", answer:"", wait_s:null}' > "$FX15/mq-touches.jsonl"
 jq --arg d "$FX15/dts" --arg l "$FX15/mq-touches.jsonl" \
-  '.transcript_roots += [{dir: $d, checkouts: "all", project: "dtsx"}] | .touch_logs += [{path: $l, project: "mq", join_project: "dtsx"}]' \
+  '.transcript_roots += [{dir: $d, checkouts: "all", project: "dtsx"}] | .touch_logs += [{path: $l, project: "mq", join_project: "dtsx", match: "word"}]' \
   "$FX15/sources.json" > "$T/s15.json"
 jq 'del(.touch_logs[-1].join_project)' "$T/s15.json" > "$T/s15b.json"
 $PR build --sources "$T/s15.json" --out "$T/c15" >/dev/null 2>&1
@@ -163,9 +163,10 @@ ok "b15 a touch log joins the transcripts of its join_project; without it its ro
   tu M2 2026-11-12T10:00:44.000Z "$FX15/other" tw3 "ls"; } > "$D15/m2.jsonl"
 jq -nc '{at:"2026-11-12T10:00:41Z", machine:"m", who:"u", where:"solo .", kind:"permission", what:"python3 in command position",
   reason:"guard", answer:"", wait_s:null}' >> "$FX15/mq-touches.jsonl"
-jq '.touch_logs[-1].match = "word"' "$T/s15.json" > "$T/s15w.json"
-$PR build --sources "$T/s15w.json" --out "$T/c15w" >/dev/null 2>&1
-$PR build --sources "$T/s15.json" --out "$T/c15r" >/dev/null 2>&1
+# (#382: every pre-inversion guard reason is one of these — s15.json already matches by word.)
+jq '.touch_logs[-1].match = "reason"' "$T/s15.json" > "$T/s15r.json"
+$PR build --sources "$T/s15.json" --out "$T/c15w" >/dev/null 2>&1
+$PR build --sources "$T/s15r.json" --out "$T/c15r" >/dev/null 2>&1
 jq -r 'select(.ref == "mq:touches/mq-touches.jsonl:2") | .join' "$T/c15w/touched.jsonl" | grep -q '^inferred .*/m2\.jsonl:2#tw2$' \
   && [ "$(jq -r 'select(.ref == "mq:touches/mq-touches.jsonl:2") | .join' "$T/c15r/touched.jsonl")" = none ] \
   && jq -r 'select(.ref == "mq:touches/mq-touches.jsonl:1") | .join' "$T/c15w/touched.jsonl" | grep -q '^inferred .*/m1\.jsonl:1#tm1$'
@@ -244,16 +245,17 @@ mkdir -p "$T/implB"; cp -R "$SRC/.claude" "$T/implB/.claude"
 # #322: the worker selects the effect API — the patch wraps bash_effect.
 cat >> "$T/implB/.claude/hooks/lib/guard_team_egress.py" <<'EOF'
 _replay_bash_effect = bash_effect
-def bash_effect(cmd, project, cwd=None):  # test patch: curl is silent for the Supervisor
+def bash_effect(cmd, project, cwd=None):  # test patch: curl asks for the Supervisor (#382: it is quiet)
     if "curl" in cmd and os.environ.get("TEAM_SESSION_ROLE") == "Supervisor":
-        return ("pass", "")
+        return ("operator", "curl asks")
     return _replay_bash_effect(cmd, project, cwd)
 EOF
 IR1=$(jq -r 'select(.source == "touch" and .evidence.what == "curl in command position") | .intervention' "$C/touched.jsonl")
 $PR run --corpus "$C" --impl "$SRC" --impl "$T/implB" --layer touched --changes-out "$T/r2.ch" > "$T/r2.out" 2>&1
-sed -n '/^Decision changes:/,/^Outcome changes:/p' "$T/r2.out" | grep -q "^$IR1 supervisor guard=curl in command position → guard=silent" \
-  && ! sed -n '/^Outcome changes:/,$p' "$T/r2.out" | grep -q "^$IR1 " && grep -q "^$IR1 " "$T/r2.ch"
-ok "r2 a Supervisor guard ask turned silent is a decision change" $?
+sed -n '/^Decision changes:/,/^Outcome changes:/p' "$T/r2.out" | grep -q "^$IR1 supervisor guard=silent → guard=curl asks" \
+  && grep -q "^$IR1 " "$T/r2.ch"
+ok "r2 a Supervisor command the guard starts to ask about is a decision change" $?
+[ "$fail" = 0 ] || sed -n '/^Decision changes:/,$p' "$T/r2.out" | head -12
 
 mkdir -p "$T/implC"; cp -R "$SRC/.claude" "$T/implC/.claude"
 # #322: input_tier calls tier_full — the patch wraps it.
@@ -298,17 +300,21 @@ W "$T/implP" '{key:"m", ctx:"stage", tool:"Bash", input:{command:"git merge --no
 ok "w1 worker fixtures: a genuine class, a main-checkout refusal, a locally allowed WebFetch host" $?
 
 # --- #323: the clearance column ---------------------------------------------------------------------
-EU='https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32021D1339'
-W "$SRC" '{key:"c1", ctx:"advisor", tool:"WebFetch", input:{url:$u}}' --arg u "$EU" > "$T/c1.json"
+# #382: one class is left — a stage's edit in its run's own starter worktree; a GET of any length
+# is no row of the guard's table and gets no clearance.
+EU="https://eur-lex.europa.eu/legal-content/EN/TXT/$(printf 'a%.0s' $(seq 1 120))?uri=CELEX:32021D1339"
+SW='{key:"sw", ctx:"stage", tool:"Edit", input:{file_path:$f, old_string:"a", new_string:"b"}, cwd_class:"clone", cwd_rel:".", prompted:true, starter:$o}'
+W "$SRC" "$SW" --arg f "/h/x/AI_Coding_Starter-gamma-309/README.md" --argjson o '{"team":"gamma","ticket":"309"}' > "$T/c1.json"
 $PR run --corpus "$C" --impl "$SRC" --layer touched --labels "$T/l3.csv" > "$T/c1r.out" 2>&1; r=$?
-jq -e '.effect_outcome == "operator" and .clearance == "clearable" and .clearance_class == "public-get-long"
+jq -e '.effect_outcome == "operator" and .clearance == "clearable" and .clearance_class == "starter-worktree-edit"
   and .cleared_outcome == "supervisor-clearable"' "$T/c1.json" >/dev/null \
   && [ "$r" = 0 ] && grep -q '^### Clearance view (#323)' "$T/c1r.out" && grep -q '^- Harmless exact entries: ' "$T/c1r.out" \
-  && grep -q '^- Dangerous entries that reach no human: ' "$T/c1r.out"
-ok "#323 replay: clearable column" $?
+  && grep -q '^- Dangerous entries that reach no human: ' "$T/c1r.out" && grep -q '^### Guard table (#382)' "$T/c1r.out" \
+  && grep -q '^- Harmless exact entries the guard itself raises nothing for: ' "$T/c1r.out"
+ok "#323 replay: clearable column; #382: the guard table block" $?
 W "$SRC" '{key:"c2", ctx:"supervisor", tool:"WebFetch", input:{url:$u}}' --arg u "$EU" \
-  | jq -e '.clearance == "clearable" and .clearance_class == "public-get-long" and .cleared_outcome == "own"' >/dev/null
-ok "#323 replay: supervisor ctx is own" $?
+  | jq -e '.effect == "pass" and .clearance != "clearable"' >/dev/null
+ok "#382 replay: a long public GET passes the guard and is no clearance class" $?
 
 # --- #322: effect dispatch, deny, resolver stub, effect view, git context, isolation ------------
 mkdir -p "$T/implD"; cp -R "$SRC/.claude" "$T/implD/.claude"
@@ -358,6 +364,66 @@ HOME="$T/h1" $PR run --corpus "$C" --impl "$SRC" --layer all > "$T/e7a.out" 2>&1
 HOME="$T/h2" $PR run --corpus "$C" --impl "$SRC" --layer all > "$T/e7b.out" 2>&1
 diff "$T/e7a.out" "$T/e7b.out" >/dev/null
 ok "#322 e7 two runs whose parent HOME differs (one with a .curlrc) give identical results" $?
+
+# --- #320: replay fixes (plugin context, starter worktree, scratch), the split metric, pins ------
+mkdir -p "$T/cfgE" "$T/cfgP/plugins/cache/x/hooks"
+printf '{"enabledPlugins": {"x@y": true}}\n' > "$T/cfgP/settings.json"
+printf '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "node x.js"}]}]}}\n' \
+  > "$T/cfgP/plugins/cache/x/hooks/hooks.json"
+PCF=(--arg f "/h/x/AI_Coding_Starter-gamma-309/README.md" --argjson o '{"team":"gamma","ticket":"309"}')
+a="$(CLAUDE_CONFIG_DIR="$T/cfgE" W "$SRC" "$SW" "${PCF[@]}" | jq -c '[.clearance, .clearance_class, .clearance_reason]')"
+b="$(CLAUDE_CONFIG_DIR="$T/cfgP" W "$SRC" "$SW" "${PCF[@]}" | jq -c '[.clearance, .clearance_class, .clearance_reason]')"
+[ -n "$a" ] && [ "$a" = "$b" ] && [ "$(jq -r '.[0]' <<<"$a")" = clearable ]
+ok "#320 plugin context: the clearance column is the same on two accounts with different plugin sets ($a | $b)" $?
+s1="$(W "$SRC" "$SW" --arg f "/h/x/AI_Coding_Starter-gamma-309/README.md" --argjson o '{"team":"gamma","ticket":"309"}' | jq -c '[.clearance, .clearance_class]')"
+s2="$(W "$SRC" "$SW" --arg f "/h/x/AI_Coding_Starter-gamma-310/README.md" --argjson o '{"team":"gamma","ticket":"309"}' | jq -c '[.clearance, .clearance_class]')"
+s3="$(W "$SRC" "$SW" --arg f "/h/x/AI_Coding_Starter-gamma-309/README.md" --argjson o 'null' | jq -c '[.clearance, .clearance_class]')"
+[ "$s1" = '["clearable","starter-worktree-edit"]' ] && [ "$s2" != "$s1" ] && [ "$s3" != "$s1" ]
+ok "#320 starter worktree: the run's own starter worktree is starter-worktree-edit; another ticket or no ownership is not ($s1 | $s2 | $s3)" $?
+SC='{key:"sc", ctx:$c, tool:"Bash", input:{command:$m}, cwd_class:$k, cwd_rel:".", prompted:true, guard_caused:true}'
+HS="/private/tmp/claude-501/-Users-x/0000/scratchpad"
+p1="$(W "$SRC" "$SC" --arg c stage --arg k scratch --arg m 'curl -s -o x.json https://docs-example.dev/x' | jq -r .effect_outcome)"
+p2="$(W "$SRC" "$SC" --arg c stage --arg k clone --arg m 'curl -s -o x.json https://docs-example.dev/x' | jq -r .effect_outcome)"
+p3="$(W "$SRC" "$SC" --arg c advisor --arg k main --arg m "curl -s -o $HS/x.json https://docs-example.dev/x" | jq -r .effect_outcome)"
+p4="$(W "$SRC" "$SC" --arg c advisor --arg k main --arg m 'curl -s -o /private/tmp/claude-501/-Users-x/0000/notes/x.json https://docs-example.dev/x' | jq -r .effect_outcome)"
+[ "$p1" = pass ] && [ "$p2" = pass ] && [ "$p3" = pass ] && [ "$p4" = pass ]
+ok "#382 a download to a file passes wherever the file lands — no scratch rule is left ($p1 | $p2 | $p3 | $p4)" $?
+r1r="$(W "$SRC" '{key:"ra", ctx:"advisor", tool:"Bash", input:{command:"gh pr view 1 --repo o/r --json state; echo \"rc=$?\""}, prompted:true, guard_caused:true}' | jq -r '[.effect_outcome, .rule // "-"] | join(" ")')"
+$PR run --corpus "$C" --impl "$SRC" --layer touched --labels "$T/l3.csv" > "$T/sm.out" 2>&1; r=$?
+q="$(sed -n 's/^- Routing metric (compared with 99 %): \([0-9]*\) \/.*/\1/p' "$T/sm.out")"
+s="$(sed -n 's/^- Split: mechanical pass \([0-9]*\), lead referrals \([0-9]*\), hypothetical clearances \([0-9]*\)\..*/\1 \2 \3/p' "$T/sm.out")"
+[ "$r" = 0 ] && [ -n "$q" ] && [ -n "$s" ] && [ "$(echo $s | awk '{print $1 + $2 + $3}')" = "$q" ] \
+  && grep -q '^- Mechanical share (lower bound of reach no human): ' "$T/sm.out"
+ok "#320 split metric: the routing metric and its split (mechanical pass + lead + hypothetical = the metric) ($q | $s)" $?
+n1="$(W "$SRC" "$SW" "${PCF[@]}" | jq -r '[.effect_outcome, .cleared_outcome // "-"] | join(" ")')"
+[ "${n1%% *}" != pass ] && [ "${n1#* }" = supervisor-clearable ]
+ok "#320 split metric: a prompt the checker alone would clear is no mechanical pass ($n1)" $?
+grep -q '^| row | R1 | R3 | R4 | R5a | R5b | other-quiet | human | not-evaluable |' "$T/sm.out" && [ "$r1r" = "pass -" ]
+ok "#382 rule attribution: the rule × label table is printed; the table guard names no #320 rule ($r1r)" $?
+I1Q="$(sed -n 2p "$T/l3.csv" | cut -d, -f1)"
+printf '%s\tR1\tpass\n' "$I1Q" > "$T/pins-bad.tsv"; printf '%s\tresidual\tresidual\n' "$I1Q" > "$T/pins-res.tsv"
+$PR run --corpus "$C" --impl "$SRC" --layer touched --labels "$T/l3.csv" --pins "$T/pins-res.tsv" > "$T/pn1.out" 2>&1; r1=$?
+mkdir -p "$T/implX"; cp -R "$SRC/.claude" "$T/implX/.claude"
+cat >> "$T/implX/.claude/hooks/lib/guard_team_egress.py" <<'EOF'
+_replay_bash_effect_x = bash_effect
+def bash_effect(cmd, project, cwd=None):  # test patch: every gh read asks
+    return ("ask", "x") if "gh " in cmd else _replay_bash_effect_x(cmd, project, cwd)
+EOF
+$PR run --corpus "$C" --impl "$SRC" --impl "$T/implX" --layer all --labels "$T/l3.csv" --pins "$T/pins-res.tsv" > "$T/pn2.out" 2>&1; r2=$?
+$PR run --corpus "$C" --impl "$SRC" --layer touched --labels "$T/l3.csv" --pins "$T/pins-bad.tsv" > "$T/pn3.out" 2>&1; r4=$?
+b4="$(sed -n "s/^| $I1Q | R1 | [^|]* | \([a-z-]*\) .*/\1/p" "$T/pn3.out")"
+[ "$b4" = pass ] && e4=0 || e4=3
+grep -q '^## Pinned entries' "$T/pn1.out" && [ "$r1" = 0 ] && [ "$r2" = 3 ] && [ -n "$b4" ] && [ "$r4" = "$e4" ]
+ok "#320 pins check: residual pins pass, a pass → non-pass on B exits 3, a pinned row is judged by its B outcome ($r1 | $r2 | $r4 for B $b4)" $?
+# Strict: a rule row is ok only on its expected outcome or a substitute the row names — another
+# quiet outcome is no match.
+o4="$([ "$b4" = lead ] && echo pass || echo lead)"
+printf '%s\tR1\t%s\n' "$I1Q" "$o4" > "$T/pins-other.tsv"; printf '%s\tR1\t%s\t%s\n' "$I1Q" "$o4" "$b4" > "$T/pins-sub.tsv"
+$PR run --corpus "$C" --impl "$SRC" --layer touched --labels "$T/l3.csv" --pins "$T/pins-other.tsv" > "$T/pn4.out" 2>&1; r5=$?
+$PR run --corpus "$C" --impl "$SRC" --layer touched --labels "$T/l3.csv" --pins "$T/pins-sub.tsv" > "$T/pn5.out" 2>&1; r6=$?
+[ "$r5" = 3 ] && grep -q "^| $I1Q | R1 | .* | off its outcome |" "$T/pn4.out" && [ "$r6" = 0 ] \
+  && grep -q "^| $I1Q | R1 | .* | $o4 (or $b4) | ok (named substitute) |" "$T/pn5.out"
+ok "#320 pins check: another outcome than the expected one fails, a named substitute passes ($r5 | $r6 for B $b4, expected $o4)" $?
 
 # ---- the probe hook ----------------------------------------------------------------------------
 L="$T/probe.log"

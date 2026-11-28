@@ -1,6 +1,6 @@
-# Excerpt of .claude/lib/tests/fixtures/guard-corpus.txt (three rows) for prompt-replay-test.sh:
-# the egress guard's expected verdict for the Supervisor in a main checkout with no local gh rules
-# and the Bash(python3 -) / Bash(python3 -c *) opt-ins. Format: <ask|none>|<command>.
+# Three rows in the format of the retired guard corpus (replaced by fixtures/guard-table.txt, #382) for prompt-replay-test.sh:
+# the egress guard's expected verdict (#382: a row of its table asks or denies, the rest is none)
+# for the Supervisor in a main checkout. Format: <ask|none|deny>|<command>.
 none|gh issue view 172 --repo o/r --json body --jq .body
 none|gh pr view 261 --repo o/r --json state,mergeCommit --jq '.state, .mergeCommit.oid'
-ask|gh issue create --repo o/r --title x --body-file b.md
+ask|ssh h.example.invalid uptime

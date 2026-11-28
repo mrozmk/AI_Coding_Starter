@@ -5,8 +5,8 @@
 # carrier B), the T3 narrowing, the touch-log kinds and the materialised profiles. The fixture is
 # team-batch-test.sh's shape: a main checkout (a copy of this .claude/, its session-host driver a
 # stub that records rings), a fixture clone, a starter with registered worktrees, a registered
-# Supervisor whose transcript the test appends typed messages and tool calls to, `gh` a stub and
-# an offline resolver (fixtures/clearance/drive.py). No screen, no session, no network.
+# Supervisor whose transcript the test appends typed messages and tool calls to and `gh` a stub.
+# No screen, no session, no network.
 # Usage: bash team-clearance-test.sh [--section <name>]…   (checker classes pass rules shadow enforce
 #   refusals switch seal ledger stage write-guard T3 log profiles; default: all)
 # Exit 1 on any FAIL, on a fixture setup error, or when the selected sections ran no PASS (R1-12).
@@ -127,7 +127,7 @@ CK() {  # CK <ctx> <tool> <cwd|-> <tool_input json> [extra args…] → $T/ck.ou
   ctxof "$ctx" || return 1
   [ "$cwd" != - ] || cwd="$CP"
   jq -n --arg t "$tool" --argjson i "$inp" --arg c "$cwd" '{tool_name: $t, tool_input: $i, cwd: $c}' > "$T/ck.in" || return 1
-  (cd "$cwd" && env ${CE:+TEAM_SESSION_ROLE=$CE} CLAUDE_PROJECT_DIR="$CP" python3 -I "$FX/drive.py" "$MAIN/.claude/hooks/lib" \
+  (cd "$cwd" && env ${CE:+TEAM_SESSION_ROLE=$CE} CLAUDE_PROJECT_DIR="$CP" python3 -I "$MAIN/.claude/hooks/lib/guard_team_egress_clear.py" \
     classify --input-json "$T/ck.in" --project "$CP" --ctx "$CX" --main "$MAIN" ${CR:+--rules "$CR"} "$@") > "$T/ck.out" 2> "$T/ck.err"
   CKRC=$?
   CKR="$(sed -n 's/^result: //p' "$T/ck.out")"
@@ -146,25 +146,15 @@ if want checker || want classes || want pass || want rules; then
   done < "$FX/inputs.txt"
   # AC-8 and AC-7 by name (the plan's proofs name these cases in this file).
   CK advisor Bash - '{"command":"curl -o f https://docs.python.org/3/"}'
-  ok '[ "$CKR" = none ]' "#323 pass: curl -o is not a pass"
+  ok '[ "$CKR" = none ]' "#323 pass: a command the guard passes is none, never a pass (#382)"
   CK asks WebFetch - '{"url":"https://docs.python.org/3/","prompt":"p"}'
   ok '[ "$CKR" = hard ]' "#323 rules: project ask on WebFetch is hard"
 fi
 CLEAR="$MAIN/.claude/hooks/lib/guard_team_egress_clear.py"
 if want checker; then
-  # R1-8: production reads no resolver setting — an unresolvable public name stays none there.
-  U='{"command":"curl -s https://zz323-unresolvable-host-example.com/x?y=1"}'
-  CK advisor Bash - "$U"; viadrive="$CKR"
-  jq -n --argjson i "$U" --arg c "$MAIN" '{tool_name: "Bash", tool_input: $i, cwd: $c}' > "$T/u.json"
-  prod="$(cd "$MAIN" && TEAM_CLEARANCE_RESOLVER=stub TEAM_SESSION_ROLE=Advisor python3 -I "$CLEAR" classify --input-json "$T/u.json" \
-    --project "$MAIN" --ctx advisor --main "$MAIN" --rules "$T/Advisor.settings.json" | sed -n 's/^result: //p')"
-  ok '[ "$viadrive" = clearable:public-get-long ] && [ "$prod" = none ] && ! grep -q "TEAM_CLEARANCE_RESOLVER" "$CLEAR"' \
-    "#323 checker: production ignores a resolver env (drive $viadrive, production $prod)"
-  # R2-3: the lockfile is compared with HEAD's blob through the hardened reader — no clean filter runs.
-  git -C "$LOCK" config filter.x.clean "touch $T/invoked; cat"; printf '* filter=x\n' > "$LOCK/.gitattributes"
-  CK advisor Bash "$LOCK" '{"command":"npm ci --ignore-scripts"}'
-  ok '[ "$CKR" = clearable:lockfile-install ] && [ ! -e "$T/invoked" ]' "#323 checker: an inert clean filter is never invoked ($CKR)"
-  rm -f "$LOCK/.gitattributes"; git -C "$LOCK" config --unset filter.x.clean
+  # #382: the checker imports the guard only — no module of the old proof path, no resolver.
+  ok '! grep -qE "guard_team_egress_(classify|effect|hard|loops|operator|supervisor|words)|RESOLVER" "$CLEAR"' \
+    "#323 checker: imports the guard's table only"
   # R1-6: the policy digest covers the load closure of the trusted code; a missing member fails closed.
   d1="$(python3 -I "$CLEAR" digest --main "$MAIN")"; drc=$?
   cp "$MAIN/.claude/hooks/lib/clearance-classes.json" "$T/classes.keep"
@@ -174,15 +164,15 @@ if want checker; then
   jq '.trusted_code -= [".claude/lib/session-host-lib.sh"]' "$T/classes.keep" > "$MAIN/.claude/hooks/lib/clearance-classes.json"
   python3 -I "$CLEAR" digest --main "$MAIN" > "$T/d3" 2>&1; d3rc=$?
   cp "$T/classes.keep" "$MAIN/.claude/hooks/lib/clearance-classes.json"
-  ok '[ "$drc" = 0 ] && [[ "$d1" =~ ^1-[0-9a-f]{16}$ ]] && [ "$d2rc" = 1 ] && grep -q "team_transcript.py" "$T/d2"' \
+  ok '[ "$drc" = 0 ] && [[ "$d1" =~ ^2-[0-9a-f]{16}$ ]] && [ "$d2rc" = 1 ] && grep -q "team_transcript.py" "$T/d2"' \
     "#323 checker: an imported module missing from trusted_code fails closed ($d1; $(cat "$T/d2"))"
   ok '[ "$d3rc" = 1 ] && grep -q "session-host-lib.sh" "$T/d3"' \
     "#323 checker: a library sourced after || with a quoted dirname path fails closed ($(cat "$T/d3"))"
   # R2-8 / R3-1: a launch rule digest that differs, a missing profile, a foreign guard → no decision.
   rd="$(python3 -I "$CLEAR" rules-digest --project "$MAIN" --rules "$T/Advisor.settings.json")"
-  CK advisor Bash - '{"command":"gh issue view 1"}' --launch-rules "$rd"; same="$CKR"
+  CK advisor Bash - '{"command":"gh issue view 1"}' --launch-rules "$rd"; same="$CKR:$(sed -n 's/^reason: //p' "$T/ck.out")"
   CK advisor Bash - '{"command":"gh issue view 1"}' --launch-rules 0000; other="$CKR"
-  ok '[ "$same" = pass ] && [ "$other" = none ] && grep -q "rules changed" "$T/ck.out"' "#323 checker: the profile replaced after launch gives no decision ($same / $other)"
+  ok '[ "$same" = "none:no class matches" ] && [ "$other" = none ] && grep -q "rules changed" "$T/ck.out"' "#323 checker: the profile replaced after launch gives no decision ($same / $other)"
   jq '.hooks.PreToolUse = [{matcher: "Bash", hooks: [{type: "command", command: "python3 -I /x/permission_probe.py hook --log /tmp/p.log"}]}]' \
     "$T/Advisor.settings.json" > "$T/Foreign.settings.json"
   CR_KEEP="$T/Advisor.settings.json"; cp "$T/Foreign.settings.json" "$T/Advisor.settings.json"
@@ -200,13 +190,14 @@ if want checker; then
   jq -n --arg m "$PG/mk" '{mk: {installLocation: $m}}' > "$T/cc/plugins/known_marketplaces.json"
   jq -n --arg q "$PG/quiet" --arg a "$PG/asker" '{plugins: {"quiet@mk": [{installPath: $q}], "asker@mk": [{installPath: $a}]}}' > "$T/cc/plugins/installed_plugins.json"
   plug() { printf '{"enabledPlugins": {"%s": true}}\n' "$1" > "$T/cc/settings.json"; CK advisor Bash - '{"command":"gh issue view 1"}'; rm -f "$T/cc/settings.json"; }
-  plug quiet@mk; pq="$CKR"; plug asker@mk; pa="$CKR"; pa_why="$(sed -n 's/^reason: //p' "$T/ck.out")"; plug ghost@mk; pg="$CKR"
+  plug quiet@mk; pq="$CKR:$(sed -n 's/^reason: //p' "$T/ck.out")"; plug asker@mk; pa="$CKR"; pa_why="$(sed -n 's/^reason: //p' "$T/ck.out")"; plug ghost@mk; pg="$CKR"
   ok '[ "$pa" = none ] && grep -q "plugin hooks not reproduced" <<<"$pa_why"' "#323 checker: a plugin with an asking PreToolUse hook gives no decision ($pa; $pa_why)"
-  ok '[ "$pq" = pass ]' "#323 checker: a hook-free plugin leaves the decision unchanged ($pq)"
+  ok '[ "$pq" = "none:no class matches" ]' "#323 checker: a hook-free plugin leaves the decision unchanged ($pq)"
   ok '[ "$pg" = none ]' "#323 checker: an unresolvable plugin gives no decision ($pg)"
-  CK advisor Bash - '{"command":"gh issue comment 5 --body x"}' --binding '{"session_id":"s","role":"Advisor"}'
+  HE="$(jq -nc --arg f "$WT/README.md" '{file_path: $f, old_string: "starter", new_string: "starter (hash)"}')"
+  CK stage Edit - "$HE" --binding '{"session_id":"s","role":"coder"}'
   h1="$(sed -n 's/^hash: //p' "$T/ck.out")"
-  CK advisor Bash - '{"command":"gh issue comment 5 --body x"}' --binding '{"session_id":"t","role":"Advisor"}'
+  CK stage Edit - "$HE" --binding '{"session_id":"t","role":"coder"}'
   h2="$(sed -n 's/^hash: //p' "$T/ck.out")"
   ok '[[ "$h1" =~ ^[0-9a-f]{64}$ ]] && [ "$h1" != "$h2" ]' "#323 checker: the request hash binds the session"
 fi
@@ -238,7 +229,7 @@ LIBRUN() {  # LIBRUN <function> <args…> — a team-clearance.sh helper from th
 }
 LV() { python3 -I "$CLEAR" digest --main "$MAIN"; }
 shadow_line() {  # shadow_line [host] — one shadow line of the current list version
-  LIBRUN clearance_log "$MAIN" shadow Fable "fixture shadow" "" "$(jq -nc --arg v "$(LV)" --arg h "${1:-claude}" '{result: "would-clear", class: "gh-own-repo-write", request_hash: "x", list_version: $v, host: $h}')"
+  LIBRUN clearance_log "$MAIN" shadow Fable "fixture shadow" "" "$(jq -nc --arg v "$(LV)" --arg h "${1:-claude}" '{result: "would-clear", class: "starter-worktree-edit", request_hash: "x", list_version: $v, host: $h}')"
 }
 seal() { [ -f "$MAIN/.agents/team/clearance.json" ] && shasum -a 256 < "$MAIN/.agents/team/clearance.json" | cut -d' ' -f1; }
 mode() { LIBRUN clearance_mode "${2:-claude}" "${1:-$(seal)}" "$MAIN"; cat "$T/lr.out"; }
@@ -250,7 +241,11 @@ mkreq() {  # mkreq <tool> <tool_input json> [<who json>] [cwd] → RID (empty wh
   LIBRUN clearance_open "$MAIN" "$RP" "${3:-$WHO_ADV}"; RID="$(cat "$T/lr.out")"
 }
 claim() { LIBRUN clearance_claim "$MAIN" "$1" "${2:-$RP}"; CLM="$(cat "$T/lr.out")"; }
-GHW='{"command":"gh issue comment 5 --body-file '"$MAIN"'/body.md"}'
+# The one clearable request (#382): a stage's edit in its run's own starter worktree.
+WHO_ST="$(jq -nc --arg p "$CLONE" --arg r "$RUN" '{ctx: "stage", project: $p, rules: "", role: "coder", session_id: "sid-1",
+  team: "beta", run: $r, attempt: 1, ticket: "9", host: "claude", wait: 120}')"
+WTQ="$(jq -nc --arg f "$WT/README.md" '{file_path: $f, old_string: "starter", new_string: "starter (ledger)"}')"
+mkst() { mkreq Edit "$WTQ" "${1:-$WHO_ST}" "$CLONE"; }
 grant_now() {  # grant_now — a fresh typed switch for claude and its grant, the shadow floor met
   say_sup "clearance enforce claude for 2d" 1; CL grant
 }
@@ -289,27 +284,27 @@ if want switch || want seal || want refusals || want ledger; then
 fi
 
 if want refusals; then
-  mkreq Bash "$GHW"; R1="$RID"
+  mkst; R1="$RID"
   SANS "$R1" allow; claim "$R1"; c1="$CLM"; claim "$R1"; c2="$CLM:$LRRC"
   ok '[[ "$R1" =~ ^c-[0-9]+-[0-9a-f]{16}$ ]] && [ "$c1" = allow ]' "#323 refusals: a transcript-evidenced answer is claimed ($R1 → $c1)"
   ok '[ "$c2" = ":1" ]' "#323 refusals: replayed clearance ($c2)"
   cp "$MAIN/.agents/team/clearance/used/$R1.json" "$T/ans.keep"; rm -f "$MAIN/.agents/team/clearance/answers/$R1.json"
   cp "$T/ans.keep" "$MAIN/.agents/team/clearance/answers/$R1.json"; claim "$R1"; CL answer "$R1" allow
   ok '[ -z "$CLM" ] && [ "$CLRC" = 1 ]' "#323 refusals: an answer restored after a claim is refused ($(cat "$T/cl.out"))"
-  W1="$(jq -c '.wait = 1' <<<"$WHO_ADV")"; mkreq Bash "$GHW" "$W1"; sleep 2; SANS "$RID" allow
+  W1="$(jq -c '.wait = 1' <<<"$WHO_ST")"; mkst "$W1"; sleep 2; SANS "$RID" allow
   e1="$CLRC"
   ok '[ "$e1" = 1 ] && grep -q "expired" "$T/cl.out"' "#323 refusals: expired clearance ($(cat "$T/cl.out"))"
-  mkreq Bash "$GHW"; R3="$RID"
+  mkst; R3="$RID"
   jq -n --arg id "$R3" --arg h "$(j "$MAIN/.agents/team/clearance/requests/$R3.json" .request_hash)" --arg s "$(j "$MAIN/.agents/team/clearance.json" .id)" \
     --arg lv "$(LV)" '{id: $id, request_hash: $h, verdict: "allow", list_version: $lv, switch_id: $s, answered_at: "x", session_id: "sup-1"}' \
     > "$MAIN/.agents/team/clearance/answers/$R3.json"
   claim "$R3"
   ok '[ -z "$CLM" ]' "#323 refusals: forged clearance (no transcript)"
-  mkreq Bash "$GHW"; R4="$RID"; SANS "$R4" allow; a4="$CLRC"
+  mkst; R4="$RID"; SANS "$R4" allow; a4="$CLRC"
   jq '.request_hash = "0000"' "$MAIN/.agents/team/clearance/answers/$R4.json" > "$T/a4" && cat "$T/a4" > "$MAIN/.agents/team/clearance/answers/$R4.json"
   claim "$R4"
   ok '[ "$a4" = 0 ] && [ -z "$CLM" ]' "#323 refusals: forged clearance (wrong hash)"
-  mkreq Bash "$GHW"; R5="$RID"; mkreq Bash "$GHW"; R5b="$RID"
+  mkst; R5="$RID"; mkst; R5b="$RID"
   sup_call "bash .claude/lib/team-clearance.sh answer $R5b allow"
   jq -n --arg id "$R5" --arg h "$(j "$MAIN/.agents/team/clearance/requests/$R5.json" .request_hash)" --arg s "$(j "$MAIN/.agents/team/clearance.json" .id)" \
     --arg lv "$(LV)" '{id: $id, request_hash: $h, verdict: "allow", list_version: $lv, switch_id: $s, answered_at: "x", session_id: "sup-1"}' \
@@ -317,11 +312,11 @@ if want refusals; then
   claim "$R5"; f5="$CLM"
   CL answer "c-999-$(printf '%016d' 0)" allow; f5b="$CLRC"
   ok '[ -z "$f5" ] && [ "$f5b" = 1 ]' "#323 refusals: forged clearance (wrong id) — the evidence names another request; an id with no request is refused"
-  mkreq Bash "$GHW"; R6="$RID"; RQ="$MAIN/.agents/team/clearance/requests/$R6.json"
-  jq '.payload.tool_input.command = "gh pr merge 3"' "$RQ" > "$T/r6" && cat "$T/r6" > "$RQ"; CL answer "$R6" allow
+  mkst; R6="$RID"; RQ="$MAIN/.agents/team/clearance/requests/$R6.json"
+  jq --arg f "$WT/.claude/settings.json" '.payload.tool_input.file_path = $f' "$RQ" > "$T/r6" && cat "$T/r6" > "$RQ"; CL answer "$R6" allow
   ok '[ "$CLRC" = 1 ] && grep -q "re-derives to hard" "$T/cl.out" && [ ! -e "$MAIN/.agents/team/clearance/answers/$R6.json" ]' "#323 refusals: hard class ($(cat "$T/cl.out"))"
   revoked() {  # revoked <label> <change cmd> <restore cmd>
-    mkreq Bash "$GHW"; local r="$RID"; SANS "$r" allow; local a="$CLRC"; eval "$2"; claim "$r"; local got="$CLM"; eval "$3"
+    mkst; local r="$RID"; SANS "$r" allow; local a="$CLRC"; eval "$2"; claim "$r"; local got="$CLM"; eval "$3"
     ok '[ -n "$r" ] && [ "$a" = 0 ] && [ -z "$got" ]' "#323 refusals: revoked list ($1)"
   }
   revoked "typed revoke" 'say_sup "revoke clearance"' 'grant_now'
@@ -331,24 +326,23 @@ if want refusals; then
   revoked "trusted code changed" 'printf "\n# x\n" >> "$MAIN/.claude/lib/team_prompt_check.py"' 'cp "$T/keep.team_prompt_check.py" "$MAIN/.claude/lib/team_prompt_check.py"'
   revoked "baseline changed" 'jq ". + [\"Bash(x*)\"]" "$T/keep.baseline-ask.json" > "$MAIN/.claude/team/baseline-ask.json"' 'cp "$T/keep.baseline-ask.json" "$MAIN/.claude/team/baseline-ask.json"'
   revoked "helper changed" 'printf "\n# x\n" >> "$MAIN/.claude/lib/team_prompt_settings.py"' 'cp "$T/keep.team_prompt_settings.py" "$MAIN/.claude/lib/team_prompt_settings.py"'
-  mkreq Bash "$GHW"; R7="$RID"; SANS "$R7" allow; a7="$CLRC"; cp "$MAIN/body.md" "$T/body.keep"; printf 'another body\n' > "$MAIN/body.md"; claim "$R7"
-  p7="$CLM"; cp "$T/body.keep" "$MAIN/body.md"
+  mkst; R7="$RID"; SANS "$R7" allow; a7="$CLRC"; cp "$WT/README.md" "$T/body.keep"; printf 'starter, changed since\n' > "$WT/README.md"; claim "$R7"
+  p7="$CLM"; cp "$T/body.keep" "$WT/README.md"
   ok '[ -n "$R7" ] && [ "$a7" = 0 ] && [ -z "$p7" ]' "#323 refusals: pin changed after answer"
-  mkreq Bash "$GHW"; R8="$RID"; (cd "$MAIN" && env -u TEAM_SESSION_ROLE bash "$MAIN/.claude/lib/team-clearance.sh" answer "$R8" allow) > "$T/cl.out" 2>&1; a8=$?
+  mkst; R8="$RID"; (cd "$MAIN" && env -u TEAM_SESSION_ROLE bash "$MAIN/.claude/lib/team-clearance.sh" answer "$R8" allow) > "$T/cl.out" 2>&1; a8=$?
   ok '[ "$a8" = 1 ] && [ ! -e "$MAIN/.agents/team/clearance/answers/$R8.json" ]' "#323 refusals: only the Supervisor answers"
-  mkreq Bash '{"command":"gh pr merge 3"}'
+  mkreq Edit "$(jq -nc --arg f "$WT/.claude/settings.json" '{file_path: $f, old_string: "{", new_string: "{ "}')" "$WHO_ST" "$CLONE"
   ok '[ -z "$RID" ]' "#323 refusals: a hard payload files no request"
+  mkreq Bash '{"command":"gh issue comment 5 --body x"}'
+  ok '[ -z "$RID" ]' "#323 refusals: a command the guard passes files no request (#382: no egress class)"
 fi
 
 if want ledger; then
-  WHO_ST="$(jq -nc --arg p "$CLONE" --arg r "$RUN" '{ctx: "stage", project: $p, rules: "", role: "coder", session_id: "sid-1",
-    team: "beta", run: $r, attempt: 1, ticket: "9", host: "claude", wait: 120}')"
   mkreq Edit "$(jq -nc --arg f "$WT/README.md" '{file_path: $f, old_string: "starter", new_string: "starter, edited by the stage"}')" "$WHO_ST" "$CLONE"
   R9="$RID"; CL pending
   ok '[ -n "$R9" ] && grep -qF "$R9 — class starter-worktree-edit" "$T/cl.out" && grep -q "starter, edited by the stage" "$T/cl.out" && grep -q "answer $R9 allow|deny|unsure" "$T/cl.out"' \
     "#323 ledger: pending renders the edit and the full id ($(head -c 300 "$T/cl.out"))"
-  mkreq Bash "$GHW"; CL pending
-  ok 'grep -q "body: body of the comment" "$T/cl.out" && grep -q "pin: .*body.md" "$T/cl.out"' "#323 ledger: pending renders the body file and its pin"
+  ok 'grep -q "pin: .*README.md" "$T/cl.out"' "#323 ledger: pending renders the edited file's pin"
   ok '[ "$(stat -f %Lp "$MAIN/.agents/team/clearance/requests" 2>/dev/null || stat -c %a "$MAIN/.agents/team/clearance/requests")" = 700 ]' "#323 ledger: the state dir is private"
 fi
 
@@ -391,16 +385,16 @@ GH5='{"command":"gh issue comment 5 --body x"}'
 
 if want shadow; then
   CL pause; rm -f "$MAIN"/.agents/touches/*.jsonl
-  for c in 'pass|{"command":"gh issue view 1"}|would-pass' 'hard|{"command":"gh pr merge 3"}|hard' \
-           "clearable|$GH5|would-clear" 'none|{"command":"rm x"}|none'; do
+  for c in 'read|{"command":"gh issue view 1"}|none' 'hard|{"command":"gh pr merge 3"}|hard' \
+           "own-write|$GH5|none" 'none|{"command":"rm x"}|none'; do
     hp PermissionRequest Bash "$(cut -d'|' -f2 <<<"$c")"; s0="$(shadows)"; HK sh
     ok '[ "$HRC" = 0 ] && [ ! -s "$T/sh.out" ] && [ "$(shadows)" = $((s0 + 1)) ] && [ "$(lastshadow)" = "$(cut -d"|" -f3 <<<"$c")" ]' \
       "#323 shadow: no output for every result — $(cut -d'|' -f1 <<<"$c") logs $(lastshadow)"
   done
   ok '[ "$(shadows)" = 4 ]' "#323 shadow: one shadow line per call"
-  shadow_line; grant_now; hp PermissionRequest Bash "$GH5"; HK sx TEAM_CLEARANCE_HOST=codex HSEAL="$(seal)"
+  shadow_line; grant_now; hp PermissionRequest Bash '{"command":"gh pr merge 3"}'; HK sx TEAM_CLEARANCE_HOST=codex HSEAL="$(seal)"
   HSEAL="$(seal)" HK sx2 TEAM_CLEARANCE_HOST=codex
-  ok '[ "$(mode)" = enforce ] && [ ! -s "$T/sx2.out" ] && [ "$(lastshadow)" = would-clear ] && cat "$MAIN"/.agents/touches/*.jsonl | jq -se "map(select(.kind == \"shadow\")) | last | .clearance.host == \"codex\"" >/dev/null' \
+  ok '[ "$(mode)" = enforce ] && [ ! -s "$T/sx2.out" ] && [ "$(lastshadow)" = hard ] && cat "$MAIN"/.agents/touches/*.jsonl | jq -se "map(select(.kind == \"shadow\")) | last | .clearance.host == \"codex\"" >/dev/null' \
     "#323 shadow: codex is always shadow (a verified switch and its seal)"
   hp PermissionRequest Bash "$GH5"; HRULES=0000 HSEAL="$(seal)" HK sr
   ok '[ ! -s "$T/sr.out" ]' "#323 shadow: a launch rule digest that differs never allows"
@@ -408,40 +402,14 @@ fi
 
 if want enforce; then
   rm -f "$MAIN"/.agents/touches/*.jsonl; shadow_line; grant_now; S="$(seal)"; touch "$MAIN/.sup-alive"
-  suploop & SUPLOOP=$!
   hp PermissionRequest Bash '{"command":"gh issue view 1"}'; HSEAL="$S" HK e1
-  ok '[ "$HOUT" = allow ]' "#323 enforce: pass allows ($(cat "$T/e1.out"))"
+  ok '[ ! -s "$T/e1.out" ]' "#323 enforce: a command the guard passes gives no output (#382: no mechanical pass)"
   hp PermissionRequest Bash '{"command":"gh pr merge 3"}'; HSEAL="$S" HK e2
   ok '[ ! -s "$T/e2.out" ]' "#323 enforce: hard gives no output"
   hp PermissionRequest Bash '{"command":"rm x"}'; HSEAL="$S" HK e3
   ok '[ ! -s "$T/e3.out" ]' "#323 enforce: none gives no output"
-  echo allow > "$T/sup-verdict"; : > "$RINGS"; hp PermissionRequest Bash "$GH5"; HSEAL="$S" HK e4
-  ok '[ "$HOUT" = allow ] && ls "$MAIN"/.agents/team/inbox/Supervisor/new/*-Fable-clearance.md >/dev/null 2>&1 && grep -q "Supervisor inbox: clearance" "$RINGS" && cat "$MAIN"/.agents/touches/*.jsonl | jq -se "map(select(.kind == \"cleared\" and .answer == \"allow\" and .clearance.authority == \"supervisor (cleared)\")) | length == 1" >/dev/null' \
-    "#323 enforce: Supervisor allow allows (request, doorbell, cleared line) ($(cat "$T/e4.out" "$T/loop.out" 2>/dev/null | head -c 300))"
-  echo deny > "$T/sup-verdict"; hp PermissionRequest Bash "$GH5"; HSEAL="$S" HK e5
-  ok '[ "$HOUT" = deny ] && jq -e ".hookSpecificOutput.decision.message | test(\"the Supervisor denied this request \\\\(c-\")" "$T/e5.out" >/dev/null' \
-    "#323 enforce: Supervisor deny denies ($(cat "$T/e5.out"))"
-  echo unsure > "$T/sup-verdict"; hp PermissionRequest Bash "$GH5"; HSEAL="$S" HK e6
-  ok '[ ! -s "$T/e6.out" ]' "#323 enforce: unsure gives no output"
-  echo none > "$T/sup-verdict"; hp PermissionRequest Bash "$GH5"; t0=$(date +%s); HWAIT=3 HSEAL="$S" HK e7; t1=$(date +%s)
-  ok '[ ! -s "$T/e7.out" ] && [ $((t1 - t0)) -lt 25 ]' "#323 enforce: timeout gives no output ($((t1 - t0)) s)"
-  rm -f "$MAIN/.sup-alive"; n0="$(ls "$MAIN/.agents/team/clearance/requests" | wc -l | tr -d ' ')"
-  echo allow > "$T/sup-verdict"; hp PermissionRequest Bash "$GH5"; HSEAL="$S" HK e8
-  ok '[ ! -s "$T/e8.out" ] && [ "$(ls "$MAIN/.agents/team/clearance/requests" | wc -l | tr -d " ")" = "$n0" ]' "#323 enforce: absent Supervisor gives no output (no request filed)"
-  touch "$MAIN/.sup-alive"; hp PermissionRequest Bash "$GH5"; HROLE=Supervisor HRULES="$RDS" HSEAL="$S" HK e9
-  ok '[ ! -s "$T/e9.out" ] && [ "$(lastshadow)" = own ] && [ "$(ls "$MAIN/.agents/team/clearance/requests" | wc -l | tr -d " ")" = "$n0" ]' \
-    "#323 enforce: own Supervisor request is own"
-  # R1-9: an answer whose transcript evidence arrives late still allows before the deadline.
-  : > "$T/sup-verdict"; hp PermissionRequest Bash "$GH5"
-  ( sleep 4; for f in "$MAIN"/.agents/team/clearance/requests/c-*.json; do id="$(basename "$f" .json)"
-      [ -e "$MAIN/.agents/team/clearance/answers/$id.json" ] || [ -e "$T/seen.$id" ] || { touch "$T/seen.$id"
-        (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor bash "$MAIN/.claude/lib/team-clearance.sh" answer "$id" allow) >/dev/null 2>&1
-        sleep 3; sup_call "bash .claude/lib/team-clearance.sh answer $id allow"; }; done ) &
-  HSEAL="$S" HK e10; wait $! 2>/dev/null
-  ok '[ "$HOUT" = allow ]' "#323 enforce: delayed transcript evidence still allows"
   ok '! grep -l "updatedInput\|updatedPermissions" "$T"/e*.out >/dev/null 2>&1 && ! grep -q "updatedInput\|updatedPermissions" "$MAIN/.claude/hooks/team-clearance-hook.sh"' \
     "#323 enforce: never updatedInput"
-  kill "$SUPLOOP" 2>/dev/null; wait "$SUPLOOP" 2>/dev/null; SUPLOOP=""
 fi
 
 if want write-guard; then
@@ -551,23 +519,15 @@ if want T3; then
   }
   echo "- **Delegated to the Supervisor.** apply it" > "$RD/lead-1.prompt.md"
   say_sup "mandate no-rule for 1d team beta"; TM grant
-  sp Bash "$GH5"; cp "$T/sp.json" "$T/sp-t1.json"
-  (cd "$CLONE" && env CLAUDE_PROJECT_DIR="$CLONE" TEAM_ASK_TIMEOUT=120 bash "$MAIN/.claude/hooks/team-ask-hook.sh" < "$T/sp-t1.json" > "$T/t1.out" 2> "$T/t1.err") & HP=$!
-  A="a-$(( $(asks) + 1 ))"; i=0; while [ ! -e "$AD/$A.json" ] && [ "$i" -lt 100 ]; do sleep 0.2; i=$((i + 1)); done
-  TL decision open beta --ask "$A" --options "allow|deny" --reason no-rule; D1="$(did)"; o1="$TLRC"
-  TL decision list beta; lst="$(cat "$T/tl.out")"
-  SD "$D1" "$A" "$D1 allow"; s1="$SDRC"
-  L "$A" --allow --authority delegated --decision "$DDIR/$D1.md" --why "Supervisor (delegated)"; wait "$HP"
-  ok '[ "$TMRC" = 0 ] && [ "$o1" = 0 ] && grep -qx "delegate: supervisor" "$DDIR/$D1.md" && grep -q "^$D1 pending \[delegated to the Supervisor\]" <<<"$lst" && [ "$s1" = 0 ] && [ "$(j "$T/t1.out" .hookSpecificOutput.decision.behavior)" = allow ]' \
-    "#323 T3: ask-kind egress delegable — open, mandate routing, delegated answer, delivery ($(head -c 200 "$T/tm.out") | $(head -c 200 "$T/sd.out") | $(head -c 200 "$T/l.out"))"
-  # A guard the checker does not reproduce leaves no egress-only proof: `clearance: undecided`.
+  sp Edit "$WTE"; cp "$T/sp.json" "$T/sp-t1.json"
+  # A guard the checker does not reproduce leaves no proof: `clearance: undecided` (a stage edit in its worktree).
   CSL="$CLONE/.claude/settings.local.json"; [ ! -f "$CSL" ] || cp "$CSL" "$T/csl.keep"
-  printf '%s\n' '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "python3 -I /x/permission_probe.py hook"}]}]}}' > "$CSL"
+  printf '%s\n' '{"hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "python3 -I /x/permission_probe.py hook"}]}]}}' > "$CSL"
   jq -c '{tool_name, tool_input, cwd}' "$T/sp-t1.json" > "$T/t1-in.json"
   python3 -I "$MAIN/.claude/lib/team_prompt_check.py" "$CLONE" --input-json "$T/t1-in.json" --main "$MAIN" > "$T/t1-check.out" 2>&1
   if [ -f "$T/csl.keep" ]; then mv "$T/csl.keep" "$CSL"; else rm -f "$CSL"; fi
   eo() { (cd "$MAIN" && . .claude/lib/team-mandate.sh && mandate_egress_only "$1"); }
-  ok 'grep -qx "clearance: undecided" "$T/t1-check.out" && ! eo "$(cat "$T/t1-check.out")" && ! eo "$(printf "batch: eligible\nclearance: hard")" && eo "$(printf "batch: eligible\nclearance: none")" && eo "$(printf "batch: eligible\nclearance: clearable public-get-long")" && ! eo "$(printf "batch: no\nclearance: none")"' \
+  ok 'grep -qx "clearance: undecided" "$T/t1-check.out" && ! eo "$(cat "$T/t1-check.out")" && ! eo "$(printf "batch: eligible\nclearance: hard")" && eo "$(printf "batch: eligible\nclearance: none")" && eo "$(printf "batch: eligible\nclearance: clearable starter-worktree-edit")" && ! eo "$(printf "batch: no\nclearance: none")"' \
     "#323 T3: a guard the checker does not reproduce is not delegable ($(tr '\n' ' ' < "$T/t1-check.out" | head -c 300))"
   sp Bash '{"command":"gh pr merge 3"}'; cp "$T/sp.json" "$T/sp-t2.json"
   (cd "$CLONE" && env CLAUDE_PROJECT_DIR="$CLONE" TEAM_ASK_TIMEOUT=60 bash "$MAIN/.claude/hooks/team-ask-hook.sh" < "$T/sp-t2.json" > "$T/t2.out" 2> "$T/t2.err") & HP=$!

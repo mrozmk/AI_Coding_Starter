@@ -101,7 +101,8 @@ ent() {  # ent <command> [pins json] [outputs json] [cwd] — one batch entry
 bfile() { jq -n --argjson e "$2" '{entries: $e}' > "$1"; }   # bfile <file> <entries json array>
 utc_ago() { date -u -r $(( $(date +%s) - $1 )) +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$(( $(date +%s) - $1 ))" +%Y-%m-%dT%H:%M:%SZ; }
 P="$CLONE/web"
-C1="npm --prefix $P install --package-lock-only"; C2="npm --prefix $P ci"; C3="curl -s -o $P/x.txt https://dl.example.invalid/x.txt"
+# #382: entries the guard asks about — an install of a package the project lacks (row 9), a remote copy (row 8).
+C1="npm --prefix $P install left-pad --package-lock-only"; C2="npm --prefix $P install left-pad"; C3="scp $P/x.txt dl.example.invalid:x.txt"
 fresh_web() { rm -rf "$P"; mkdir -p "$P"; printf '{"name":"w","version":"1.0.0"}\n' > "$P/package.json"; }
 
 # ================================================================================================
@@ -138,7 +139,7 @@ ok '[ "$TLRC" = 0 ] && [ "$BOUT" != allow ] && grep -q "^revoked_at: " "$D"' "#3
 # A symlinked prefix retargeted after the approval: the install would read other files than the pins.
 newrun gs; fresh_web; printf '{"lockfileVersion":3}\n' > "$P/package-lock.json"
 rm -rf "$CLONE/web2" "$CLONE/wl"; cp -R "$P" "$CLONE/web2"; ln -s "$P" "$CLONE/wl"
-CS="npm --prefix $CLONE/wl ci"; ES="$(ent "$CS" "[\"$CLONE/wl/package.json\",\"$CLONE/wl/package-lock.json\"]")"
+CS="npm --prefix $CLONE/wl install left-pad"; ES="$(ent "$CS" "[\"$CLONE/wl/package.json\",\"$CLONE/wl/package-lock.json\"]")"
 bfile "$T/bs.json" "[$ES,$ES]"; openb "$T/bs.json"
 try sl1 "$CS"; SL1="$BOUT"
 rm "$CLONE/wl"; ln -s "$CLONE/web2" "$CLONE/wl"
@@ -206,15 +207,15 @@ D31="npm --prefix $P ci 2>&1 | tail -3; echo \"rc=\${PIPESTATUS[0]}\""
 bfile "$T/b6.json" "[$(ent "$D31" "[\"$P/package.json\",\"$P/package-lock.json\"]")]"
 TL decision open beta --batch "$T/b6.json"
 ok '[ "$TLRC" = 3 ] && grep -q "expansion" "$T/tl.out"' "#322 batch: d-31 literal refusal — a \${PIPESTATUS[0]} pipeline is refused at open ($(cat "$T/tl.out"))"
-R31="npm --prefix $P ci"
+R31="npm --prefix $P install left-pad"
 bfile "$T/b7.json" "[$(ent "$R31" "[\"$P/package.json\",\"$P/package-lock.json\"]")]"
 openb "$T/b7.json"; try d31 "$R31"
 ok '[ "$BOUT" = allow ]' "#322 batch: d-31 reformulated — its literal form matches"
 newrun g5; fresh_web
 bfile "$T/b8.json" "[$(ent "$C3")]"; openb "$T/b8.json"
-cp "$MAIN/.claude/hooks/lib/guard_team_egress_classify.py" "$T/classify.keep"
-printf 'raise RuntimeError("broken")\n' >> "$MAIN/.claude/hooks/lib/guard_team_egress_classify.py"
-try ce "$C3"; cp "$T/classify.keep" "$MAIN/.claude/hooks/lib/guard_team_egress_classify.py"
+cp "$MAIN/.claude/hooks/lib/guard_team_egress_deny.py" "$T/classify.keep"
+printf 'raise RuntimeError("broken")\n' >> "$MAIN/.claude/hooks/lib/guard_team_egress_deny.py"
+try ce "$C3"; cp "$T/classify.keep" "$MAIN/.claude/hooks/lib/guard_team_egress_deny.py"
 ok '[ "$BOUT" != allow ]' "#322 batch: a classifier error → no batch answer"
 # A pending Operator denial of the same request wins over an overlapping allowed batch.
 newrun g6; fresh_web
