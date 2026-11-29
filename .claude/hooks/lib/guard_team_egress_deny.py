@@ -36,11 +36,21 @@ CRED_HEADER = re.compile(r"^\s*(?:proxy-)?authorization\s*:|^\s*cookie\s*:|token
 # --- rows 1-3 -------------------------------------------------------------------------------------
 
 CURL_VALUE = set("XdFuUHKEToberwxyzYCcDmPtQAe")
-CURL_SHORT = {"d": "data", "F": "form", "u": "creds", "H": "header", "T": "upload", "o": "output"}
+CURL_SHORT = {"d": "data", "F": "form", "u": "creds", "H": "header", "T": "upload", "o": "output", "x": "proxy",
+              "K": "config"}
 CURL_LONG = {"--data": "data", "--data-binary": "data", "--data-ascii": "data", "--json": "data",
              "--data-raw": "literal", "--form-string": "literal", "--data-urlencode": "urlencode",
              "--form": "form", "--user": "creds", "--oauth2-bearer": "creds", "--header": "header",
-             "--upload-file": "upload", "--output": "output", "--request": "value", "--url": "url"}
+             "--upload-file": "upload", "--output": "output", "--request": "value", "--url": "url",
+             "--proxy": "proxy", "--preproxy": "proxy", "--resolve": "override", "--connect-to": "override",
+             "--config": "config"}
+WGET_VALUE = ("-e", "--execute", "-O", "--output-document", "-o", "--output-file", "-a", "--append-output", "-U",
+              "--user-agent", "--header", "--post-data", "--post-file", "--body-data", "--body-file", "--method",
+              "-P", "--directory-prefix", "-t", "--tries", "-T", "--timeout", "-w", "--wait", "--user",
+              "--password", "--http-user", "--http-password", "-B", "--base", "-Q", "--quota", "-l", "--level",
+              "-A", "-R", "-D", "-I", "-X")
+GH_REPO_SCOPED = {"issue", "pr", "run", "release", "repo", "workflow", "secret", "variable", "label", "cache",
+                  "ruleset"}
 
 
 def curl_options(args):
@@ -89,19 +99,58 @@ def secret_names(found):
     return out
 
 
-def body_secret(c, tainted=()):
+def gh_hosts(args, env):
+    """Row 1: the hosts the repo selectors of a gh command name — a host-qualified -R / --repo /
+    GH_REPO (HOST/OWNER/REPO), and every http(s) URL among its arguments (a body URL only adds a
+    destination, which can only void the private exemption). Row 5 reads selectors on its own."""
+    hosts = set()
+    for repo in option_values(args, ("-R", "--repo")) + [e.split("=", 1)[1] for e in env if e.startswith("GH_REPO=")]:
+        parts = repo.strip("/").split("/")
+        hosts |= {host_of(parts[0])} if len(parts) >= 3 and "." in parts[0] else set()
+    return hosts | {host_of(u) for a in args for u in re.findall(r"https?://[^\s\"'<>]+", a)}
+
+
+def destinations(c, proxies):
+    """Row 1: every host this request may reach — its URLs, a proxy the command or its text sets,
+    gh's host; None when the guard cannot know them (curl --resolve / --connect-to / a config
+    file, wget URLs from a file). An env value only adds a destination; only the request's own
+    prefix GH_HOST (or `gh api --hostname`) replaces github.com."""
+    v, args, hosts = c.verb, c.words[1:], set(proxies.get("proxy", []))
+    if v == "curl":
+        opts = curl_options(args)
+        if any(cls in ("override", "config") for cls, _ in opts):
+            return None
+        hosts |= {host_of(val) for cls, val in opts if cls in ("url", "proxy")}
+    elif v == "wget":
+        execs = option_values(args, ("-e", "--execute"))
+        if option_values(args, ("-i", "--input-file")) or any(re.match(r"(?i)^\s*input\s*=", e) for e in execs):
+            return None
+        hosts |= {host_of(u) for u in positional(args, WGET_VALUE)}
+        hosts |= {host_of(e.split("=", 1)[1]) for e in execs if re.match(r"(?i)^\s*(?:https?|ftp)_proxy\s*=", e)}
+    elif v == "gh":
+        env = [w for w in c.prefix if w.startswith("GH_REPO=")] + ["GH_REPO=" + r for r in proxies.get("GH_REPO", [])]
+        own = {host_of(w.split("=", 1)[1]) for w in c.prefix if w.startswith("GH_HOST=")}
+        named, selected = set(option_values(args, ("--hostname",))), gh_hosts(args, env)
+        group = "".join(positional(args, ("-R", "--repo"))[:1])
+        # gh takes its repo from the checkout when no selector names one: GH_HOST is only the fallback.
+        keep = not ((group == "api" and (named or own)) or (group in GH_REPO_SCOPED and selected))
+        hosts |= {host_of(h) for h in named} | own | selected | set(proxies.get("GH_HOST", [])) | (
+            {"github.com"} if keep else set())
+    return hosts if hosts and all(h and not dynamic(h) for h in hosts) else None
+
+
+def body_secret(c, tainted=(), proxies=None):
     """Row 1: the reason when this request carries a file, stdin, a credential or the content of a
     secret file out (`gh issue list --search "$(cat .env)"`, also through a variable assigned in
-    the same command), or ''."""
-    v, args, urls, why = c.verb, c.words[1:], [], ""
+    the same command), or ''. <proxies>: the proxy / GH_HOST / GH_REPO values the command's text
+    sets anywhere (guard_team_egress.env_values). No row when every destination is private."""
+    v, args, why = c.verb, c.words[1:], ""
     if v in FETCHERS and (any(n in tainted for w in args for n in VAR_NAME.findall(w)) or any(
             reads_secret(c.body_units[int(k)]) for w in args for k in MARK.findall(w) if int(k) < len(c.body_units))):
         why = v + " sends the content of a secret file"
     if v == "curl":
         for cls, val in curl_options(args):
-            if cls == "url":
-                urls.append(val)
-            elif cls == "upload" or (cls == "data" and val.startswith("@")) or (
+            if cls == "upload" or (cls == "data" and val.startswith("@")) or (
                     cls == "form" and ("=@" in val or "=<" in val)) or (
                     cls == "urlencode" and re.match(r"^[^=]*@", val)):
                 why = why or "curl sends a file or stdin as the request body"
@@ -110,7 +159,6 @@ def body_secret(c, tainted=()):
             elif cls in ("data", "literal", "form", "urlencode", "header") and TOKEN.search(val):
                 why = why or "curl sends a token in the request"
     elif v == "wget":
-        urls = positional(args)
         if any(re.match(r"^--(?:post|body)-file(?:=|$)", a) for a in args):
             why = "wget sends a file as the request body"
         elif any(re.match(r"^--(?:http-)?(?:user|password)(?:=|$)", a) for a in args) or any(
@@ -119,14 +167,15 @@ def body_secret(c, tainted=()):
     elif v == "gh":
         if positional(args)[:1] == ["api"] and (any(a == "--input" or a.startswith("--input=") for a in args) or any(
                 "=@" in f for f in option_values(args, ("-F", "--field")))):
-            return "gh api sends a file or stdin as the request body"
-        if any(CRED_HEADER.search(h) for h in option_values(args, ("-H", "--header"))):
-            return "gh api sends a credential header"
+            why = why or "gh api sends a file or stdin as the request body"
+        elif any(CRED_HEADER.search(h) for h in option_values(args, ("-H", "--header"))):
+            why = why or "gh api sends a credential header"
         # A secret file as an operand or an option's value: `gh gist create .env`, `--body-file .env`.
-        if any(SECRET_FILE.search(a.split("=", 1)[-1].lstrip("@")) for a in args):
-            return "gh sends a secret file"
-    # No row: a request toward a private or loopback address.
-    return "" if why and urls and all(private_host(host_of(u)) for u in urls) else why
+        elif any(SECRET_FILE.search(a.split("=", 1)[-1].lstrip("@")) for a in args):
+            why = why or "gh sends a secret file"
+    # No row: a request whose every destination is a private or loopback address.
+    dests = destinations(c, proxies or {}) if why else None
+    return "" if dests and all(private_host(h) for h in dests) else why
 
 
 def raw_socket(c):

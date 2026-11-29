@@ -33,7 +33,7 @@ Keys, in this order:
 | `who` | string | 100 | `$USER`, same filter |
 | `where` | string | 200 | `team <team> / <ticket> / <role>` (role `TeamLead` for the lead) or `solo <path relative to the main checkout>` (`solo .` at its root, `solo ?` outside it) |
 | `kind` | string | — | what stopped: `question` · `permission` · `plan` · `text` · `decision` · `restart` · `other` — or `block`: a hook refused a call with no human involved (written only by `touches.sh block`; never an Operator touch) — or (#323) `cleared`: a Supervisor clearance answer a hook claimed (reason `supervisor`, `answer` allow/deny) and `shadow`: what the clearance hook would have done (reason `hook`), both written only by `touches.sh clear`, never an Operator touch, reported in their own sections |
-| `clearance` | object, optional | line | #323 `cleared`/`shadow` lines only, strings: `id`, `class`, `request_hash`, `list_version`, `authority` (`supervisor (cleared)`), `result` (`would-pass` · `would-clear` · `own` · `hard` · `none`), `host` |
+| `clearance` | object, optional | line | #323 `cleared`/`shadow` lines only, strings: `id`, `class`, `request_hash`, `list_version`, `authority` (`supervisor (cleared)`), `result` (`would-clear` · `own` · `hard` · `none`), `host` |
 | `what` | string | 200 | one line: the question, or `<tool>: <command or path>` |
 | `reason` | string | — | why a human was needed (below) |
 | `answer` | string | 200 | the human's words, or `allow` / `deny` / `deny: <instead>`; empty when unknown |

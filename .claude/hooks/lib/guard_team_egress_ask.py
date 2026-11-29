@@ -4,6 +4,9 @@ account operations, row 8 remote shells and copies, row 9 installing a package t
 not have yet. Each detector returns the reason, or '' — a command it cannot read passes. The
 project's own repos: `teams.own_repos` of the profile, `github.repo` / `teams.github.repo`, origin.
 """
+import ast
+import configparser
+import fnmatch
 import functools
 import os
 import re
@@ -38,22 +41,29 @@ def repo_slug(url):
     return m.group(1).lower() if m else ""
 
 
-@functools.lru_cache(maxsize=16)
-def own_repos(project):
-    """(slugs, urls) of the project's own repos: `teams.own_repos` of the profile (an `OWNER/REPO`
-    or a whole remote URL per entry), `github.repo` / `teams.github.repo`, and origin's URLs."""
+def listed_repos(project):
+    """The raw entries naming the project's own repos: `teams.own_repos` of the profile (an
+    `OWNER/REPO` or a whole remote URL per entry), `github.repo` / `teams.github.repo`."""
     prof = _json(os.path.join(project, ".claude", "project-profile.json")) if project else {}
     teams = prof.get("teams") if isinstance(prof.get("teams"), dict) else {}
     listed = teams.get("own_repos") if isinstance(teams.get("own_repos"), list) else []
     for block in (teams.get("github"), prof.get("github")):
         if isinstance(block, dict) and isinstance(block.get("repo"), str):
             listed = listed + [block["repo"]]
-    urls = set(git_lines(project, ("remote", "get-url", "--all", "origin")) or []) if project else set()
+    return [e for e in listed if isinstance(e, str) and e]
+
+
+def origin_urls(project):
+    return git_lines(project, ("remote", "get-url", "--all", "origin")) or [] if project else []
+
+
+@functools.lru_cache(maxsize=16)
+def own_repos(project):
+    """(slugs, urls) of the project's own repos: the listed entries and origin's URLs."""
+    urls = set(origin_urls(project))
     slugs = {repo_slug(u) for u in urls} - {""}
-    for entry in listed:
-        if not isinstance(entry, str) or not entry:
-            continue
-        if "://" in entry or "@" in entry:
+    for entry in listed_repos(project):
+        if "://" in entry or "@" in entry or ":" in entry:
             urls.add(entry)
             slugs.add(repo_slug(entry))
         else:
@@ -61,14 +71,78 @@ def own_repos(project):
     return frozenset(slugs - {""}), frozenset(urls)
 
 
+UNREADABLE = ("?",)
+GIT_FAMILY = {"ssh": "ssh", "git+ssh": "ssh", "ssh+git": "ssh", "https": "https", "http": "http", "git": "git"}
+GIT_PORT = {"ssh": 22, "https": 443, "http": 80, "git": 9418}
+GITHUB_HOSTS = {"github.com", "www.github.com", "ssh.github.com"}
+
+
+def git_address(word):
+    """(family, host, port, path) of a git address, one canonical form for every spelling; None
+    for no address (a remote name, a local path); UNREADABLE for an address the guard cannot read
+    (another scheme, a `transport::address` remote helper — the helper defines its meaning).
+    github.com folds `www.` / `ssh.`, family, port and path case; another host keeps its family,
+    port and path case, and an ssh path keeps being absolute (`/x`) or home-relative (`x`)."""
+    if "::" in word:
+        return UNREADABLE
+    m = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*)://([^/]*)(/.*)?$", word)
+    if m:
+        fam = GIT_FAMILY.get(m.group(1).lower())
+        hm = re.match(r"^([^:\[\]]+)(?::(\d*))?$", m.group(2).rpartition("@")[2]) if fam else None
+        if not hm:
+            return UNREADABLE
+        host, port, path = hm.group(1).lower(), int(hm.group(2) or GIT_PORT[fam]), m.group(3) or ""
+        path = path[3:] if fam == "ssh" and path.startswith("/~/") else path if fam == "ssh" else path.lstrip("/")
+    else:
+        m = re.match(r"^(?:[^@/:]+@)?([^/:@]+):(.*)$", word)  # scp: no `/` before the first `:`
+        if not m or len(m.group(1)) < 2:  # a one-letter host is a Windows drive: a local path
+            return None
+        fam, host, port, path = "ssh", m.group(1).lower(), 22, re.sub(r"^~/", "", m.group(2))
+    path = re.sub(r"\.git$", "", path.rstrip("/"))
+    if host in GITHUB_HOSTS:
+        return ("github", "github.com", None, path.strip("/").lower())
+    return (fam, host, port, path)
+
+
+@functools.lru_cache(maxsize=16)
+def own_addresses(project):
+    """The canonical addresses of the project's own repos, from the raw entries and origin."""
+    out = set()
+    for entry in listed_repos(project) + origin_urls(project):
+        a = git_address(entry)
+        if a and a is not UNREADABLE:
+            out.add(a)
+        elif a is None and re.match(r"^[\w.-]+/[\w.-]+$", entry):
+            out.add(("github", "github.com", None, entry.lower()))
+    return frozenset(out)
+
+
 def own_dest(dest, project):
     """True when a push destination is one of the project's own repos, a local path, or unknown
-    (built at run time: what the guard cannot read passes)."""
+    (built at run time: what the guard cannot read passes). An unreadable address is not own."""
     if dynamic(dest) or dest.startswith(("/", ".", "~")) or dest.lower().startswith("file://"):
         return True
-    slugs, urls = own_repos(project)
-    slug = repo_slug(dest)
-    return slug in slugs if slug else dest in urls or dest.rstrip("/") in {u.rstrip("/") for u in urls}
+    a = git_address(dest)
+    return a is None or (a is not UNREADABLE and a in own_addresses(project))
+
+
+def remote_defs(c):
+    """{name: [urls]} of the remotes this git command defines or re-points: `git remote add`,
+    `git remote set-url`, `git config remote.<name>.url|pushurl`. A dynamic word adds nothing."""
+    w, i, out = c.words, 1, {}
+    while i < len(w) and w[i].startswith("-"):
+        i += 2 if w[i] in ("-C", "-c") else 1
+    sub, args = "".join(w[i:i + 1]), w[i + 1:]
+    if sub == "remote" and args[:1] in (["add"], ["set-url"]) and "--delete" not in args:
+        pos = positional(args[1:], ("-t", "-m"))
+        out = {pos[0]: [pos[1]]} if len(pos) >= 2 else {}
+    elif sub == "config" and not any(a.startswith(("--get", "--unset", "--remove", "--rename", "-l", "--list"))
+                                     for a in args):
+        pos = positional(args, ("--file", "-f", "--type", "--default", "--comment"))
+        pos = pos[1:] if pos[:1] == ["set"] else pos
+        m = re.match(r"(?i)^remote\.(.+)\.(?:push)?url$", "".join(pos[:1]))
+        out = {m.group(1): [pos[1]]} if m and len(pos) >= 2 else {}
+    return {k: [u for u in v if not dynamic(u)] for k, v in out.items() if not dynamic(k)}
 
 
 
@@ -77,9 +151,11 @@ def own_dest(dest, project):
 PUSH_VALUE = ("--repo", "-o", "--push-option", "--receive-pack", "--exec")
 
 
-def foreign_push(c, project):
+def foreign_push(c, project, remotes=None):
     """Row 4: the reason when this `git push` goes outside the project's own repos, or ''. A
-    destination the guard cannot resolve (a repo behind a variable, no such remote) passes."""
+    destination the guard cannot resolve (a repo behind a variable, no such remote) passes.
+    <remotes>: the URLs the same command gave a remote (remote_defs) — added to git's, never
+    replacing them."""
     w, i, repo, dests = c.words, 1, c.cwd or project or None, []
     while i < len(w) and w[i].startswith("-"):
         if w[i] == "-C" and i + 1 < len(w):
@@ -95,7 +171,7 @@ def foreign_push(c, project):
     args = w[i + 1:]
     pos = option_values(args, ("--repo",)) or positional(args, PUSH_VALUE)[:1]
     remote = None
-    if pos and (re.search(r"://|^[^/\s]+@[^/\s]+:|^[./~]", pos[0]) or dynamic(pos[0])):
+    if pos and (git_address(pos[0]) is not None or re.match(r"^[./~]", pos[0]) or dynamic(pos[0])):
         dests.append(pos[0])
     elif pos:
         remote = pos[0]
@@ -105,8 +181,9 @@ def foreign_push(c, project):
             ["branch.%s.remote" % branch] if branch else [])
         remote = next((got[0] for got in (git_lines(repo, ("config", "--get", k)) for k in keys) if got),
                       "origin")
-    if remote and repo:
-        dests += git_lines(repo, ("remote", "get-url", "--push", "--all", remote)) or []
+    if remote:
+        dests += (git_lines(repo, ("remote", "get-url", "--push", "--all", remote)) or [] if repo else []) + list(
+            (remotes or {}).get(remote, []))
     bad = [d for d in dests if not own_dest(d, project)]
     # The reason goes into the touch log: never with a URL's userinfo.
     where = re.sub(r"//[^/@\s]*@", "//", plain(bad[0]))[:80] if bad else ""
@@ -237,9 +314,126 @@ def in_package_json(spec, dirs, binary=False):
     return False
 
 
+def pep503(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+REQ_NAME = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?=$|\[|[=<>!~;@]|\s)")
+# The tables of pyproject.toml whose arrays hold requirements (None: every key), and the tables
+# whose keys are package names — per file: a Pipfile table in pyproject.toml declares nothing.
+TOML_ARRAYS = {"project": ("dependencies",), "project.optional-dependencies": None, "dependency-groups": None,
+               "tool.uv": ("dev-dependencies",)}
+TOML_KEYS = {"pyproject.toml": ("tool.poetry.dependencies", "tool.poetry.dev-dependencies",
+                                "tool.poetry.group.*.dependencies"), "Pipfile": ("packages", "dev-packages")}
+
+
+def req_name(line):
+    """The PEP 508 name of one requirement, or '' (a comment, an option, a bare URL or path)."""
+    line = re.sub(r"(?:^|\s)#.*$", "", line).strip()
+    m = REQ_NAME.match(line) if not line.startswith("-") else None
+    return m.group(1) if m else ""
+
+
+def uncomment(line):
+    """A TOML line without its comment (a `#` outside quotes)."""
+    q = None
+    for i, ch in enumerate(line):
+        if q:
+            q = None if ch == q else q
+        elif ch in "\"'":
+            q = ch
+        elif ch == "#":
+            return line[:i]
+    return line
+
+
+def toml_array(text):
+    """(the top-level strings, closed) of a TOML array starting at text[0] == '['; an element that
+    is an inline table or a nested array is skipped whole."""
+    out, depth, i = [], 0, 0
+    while i < len(text):
+        ch = text[i]
+        if ch in "\"'":
+            j = text.find(ch, i + 1)
+            if j < 0:
+                return out, False
+            out += [text[i + 1:j]] if depth == 1 else []
+            i = j + 1
+            continue
+        depth += 1 if ch in "[{" else -1 if ch in "]}" else 0
+        if depth == 0:
+            return out, True
+        i += 1
+    return out, False
+
+
+def toml_names(text, fname):
+    """The packages a pyproject.toml or Pipfile declares: requirement arrays and package-name keys
+    of the declaration tables only."""
+    out, table, buf = [], "", None
+    for line in map(uncomment, text.splitlines()):
+        if buf is not None:
+            buf += " " + line
+        else:
+            m = re.match(r"^\s*\[\s*([^\[\]]+?)\s*\]\s*$", line)
+            if m:
+                table = m.group(1).replace('"', "").replace("'", "")
+                continue
+            m = re.match(r"""^\s*("[^"]*"|'[^']*'|[A-Za-z0-9_.-]+)\s*=\s*(.*)$""", line)
+            if not m:
+                continue
+            key, val = m.group(1).strip("\"'"), m.group(2).strip()
+            if any(fnmatch.fnmatch(table, t) for t in TOML_KEYS[fname]) and key != "python":
+                out.append(key)
+            elif fname == "pyproject.toml" and table in TOML_ARRAYS and val.startswith("[") and (
+                    TOML_ARRAYS[table] is None or key in TOML_ARRAYS[table]):
+                buf = val
+        if buf is not None:
+            got, closed = toml_array(buf)
+            if closed:
+                out, buf = out + [req_name(s) for s in got], None
+    return out
+
+
+def setup_py_names(text):
+    """The literal install_requires / tests_require / extras_require of setup() in a setup.py."""
+    out = []
+    for node in ast.walk(ast.parse(text)):
+        f = getattr(node, "func", None)
+        if not isinstance(node, ast.Call) or (getattr(f, "id", None) or getattr(f, "attr", None)) != "setup":
+            continue
+        for kw in node.keywords:
+            try:
+                val = ast.literal_eval(kw.value)
+            except Exception:  # noqa: BLE001 — not a literal: declares nothing
+                continue
+            vals = [val] if kw.arg in ("install_requires", "tests_require") else list(val.values()) if (
+                kw.arg == "extras_require" and isinstance(val, dict)) else []
+            out += [s for v in vals if isinstance(v, (list, tuple)) for s in v if isinstance(s, str)]
+    return [req_name(s) for s in out]
+
+
+def declared_python(path, fname):
+    """The package names the Python manifest <path> declares."""
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        text = fh.read(1 << 20)
+    if fname == "setup.py":
+        return setup_py_names(text)
+    if fname in TOML_KEYS:
+        return toml_names(text, fname)
+    if fname == "setup.cfg":
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.read_string(text)
+        vals = [cp.get("options", "install_requires", fallback="")] + (
+            list(cp["options.extras_require"].values()) if cp.has_section("options.extras_require") else [])
+        return [req_name(ln) for v in vals for ln in v.splitlines()]
+    return [req_name(ln) for ln in text.splitlines()]
+
+
 def in_python_manifest(spec, dirs):
-    name = re.split(r"[=<>!~\[;@ ]", spec)[0]
-    pat = re.compile(r"(?i)(?<![\w.-])" + re.escape(name).replace(r"\-", "[-_.]").replace("_", "[-_.]") + r"(?![\w.-])")
+    """True when a Python manifest in <dirs> declares the package <spec> names (PEP 503 names); a
+    mention in a comment, a description or a tool table declares nothing."""
+    want = pep503(re.split(r"[=<>!~\[;@ ]", spec)[0])
     for d in dirs:
         try:
             names = [f for f in os.listdir(d) if f in PIP_FILES or re.match(r"^requirements.*\.txt$", f)]
@@ -247,11 +441,10 @@ def in_python_manifest(spec, dirs):
             continue
         for f in names:
             try:
-                with open(os.path.join(d, f), encoding="utf-8", errors="replace") as fh:
-                    if pat.search(fh.read(1 << 20)):
-                        return True
-            except OSError:
-                pass
+                if want in {pep503(n) for n in declared_python(os.path.join(d, f), f) if n}:
+                    return True
+            except Exception:  # noqa: BLE001 — a manifest the guard cannot read declares nothing
+                continue
     return False
 
 

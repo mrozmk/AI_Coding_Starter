@@ -8,17 +8,14 @@
 #     (.agents/team/clearance*) → deny; settings, role profiles, .claude/hooks/**, .codex/hooks.json,
 #     a team ledger or the main checkout's trusted clearance code → ask (the human dialog).
 #   PermissionRequest (fails open: any error → no output, the normal dialog): the checker
-#     (guard_team_egress_clear.py) sorts the request into pass | hard | clearable | none.
-#     shadow (the default; Codex always): one `shadow` touch line, no output, for every result.
-#     enforce (the Operator's switch verifies now, names host claude, and equals the seal): pass →
-#     allow; hard or none → no output; clearable in the Supervisor's own session → no output, logged
-#     `own`; clearable with no live registered Supervisor → no output; otherwise a request in the
-#     main checkout and a `clearance` doorbell, then the wait until 15 s before the 300 s timeout:
-#     a claimed Supervisor allow → allow, a claimed deny → deny, anything else → no output.
-#   Never a rewritten input or a permission update, never an allow on a timeout or in shadow.
+#     (guard_team_egress_clear.py) sorts the request — for a role session only hard or none: no
+#     class applies outside a stage (#387).
+#     shadow (the default; Codex always): one `shadow` touch line, no output.
+#     enforce (the Operator's switch verifies now, names host claude, and equals the seal): no
+#     output (the human dialog).
+#   Never an allow or a deny on this path, never a rewritten input or a permission update.
 # Bash 3.2 + jq. Contract: .agents/reference/security-egress.md → Supervisor clearance (#323).
 set -o pipefail
-ENTRY=$(date +%s)
 HOOK_DIR="$(cd "$(dirname "$0")" && pwd)"
 MAIN="$(cd "$HOOK_DIR/../.." && pwd)"
 PROJECT="${CLAUDE_PROJECT_DIR:-$PWD}"
@@ -95,33 +92,8 @@ out="$(clearance_classify "$MAIN" "$TMPF" "$WHO")" || exit 0
 res="$(sed -n 's/^result: //p' <<<"$out")"; cls="$(sed -n 's/^class: //p' <<<"$out")"
 [ -n "$res" ] || exit 0
 MODE="$(clearance_mode "$HOST" "$SEAL" "$MAIN")"
-WHAT="$(clearance_what "$TMPF")"
-logline() {  # logline <kind> <result> [<id>] [<answer>]
-  clearance_log "$MAIN" "$1" "${ROLE:-session} $SID" "$WHAT" "${4:-}" \
-    "$(clearance_entry "$MAIN" "$2" "$cls" "$HOST" "${3:-}" "$([ "$1" = cleared ] && echo "supervisor (cleared)")")"
-}
-shadow_of() { case "$res" in pass) echo would-pass ;; clearable) [ "$CTX" = supervisor ] && echo own || echo would-clear ;; *) echo "$res" ;; esac; }
 if [ "$MODE" != enforce ]; then
-  logline shadow "$(shadow_of)"
-  exit 0
+  clearance_log "$MAIN" shadow "${ROLE:-session} $SID" "$(clearance_what "$TMPF")" "" \
+    "$(clearance_entry "$MAIN" "$res" "$cls" "$HOST" "" "")"
 fi
-case "$res" in
-  pass) jq -n '{hookSpecificOutput: {hookEventName: "PermissionRequest", decision: {behavior: "allow"}}}'; exit 0 ;;
-  clearable) ;;
-  *) exit 0 ;;
-esac
-if [ "$CTX" = supervisor ]; then logline shadow own; exit 0; fi
-clearance_supervisor_live "$MAIN" || exit 0
-id="$(clearance_open "$MAIN" "$TMPF" "$WHO")" && [ -n "$id" ] || exit 0
-clearance_ring "$MAIN" "$id" "$([ -n "$TEAM" ] && echo "$TEAM" || echo "${ROLE:-adhoc-session}")"
-v="$(clearance_wait "$MAIN" "$id" $(( ENTRY + WAIT )) "$TMPF")"
-case "$v" in
-  allow)
-    logline cleared clearable "$id" allow
-    jq -n '{hookSpecificOutput: {hookEventName: "PermissionRequest", decision: {behavior: "allow"}}}' ;;
-  deny)
-    logline cleared clearable "$id" deny
-    jq -n --arg m "the Supervisor denied this request ($id)" '{hookSpecificOutput: {hookEventName: "PermissionRequest",
-      decision: {behavior: "deny", message: $m}}}' ;;
-esac
 exit 0

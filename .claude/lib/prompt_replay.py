@@ -50,6 +50,12 @@ RULES = ("R1", "R3", "R4", "R5a", "R5b")
 # scratch; a run's starter worktree `…/AI_Coding_Starter-<team>-<ticket>` into the fixture's.
 SCRATCH_PATH = re.compile(r"(?:/private)?/tmp/claude-[0-9]+/[^\s'\"/]+/[^\s'\"/]+/scratchpad(?=/|$|[\s'\";:)|&])")
 STARTER_PATH = r"(?:/[^\s'\"/]+)*/AI_Coding_Starter-%s-%s(?=/|$|[\s'\";:)|&])"
+# #387: a recorded starter checkout (no `-<team>-<ticket>` suffix) and a temporary worktree under
+# Claude Code's temp dir map into the fixture's starter and a git-root fixture — as a cwd and in text.
+STARTER_CWD = re.compile(r"(?:^|/)AI_Coding_Starter(/.*)?$")
+TEMP_WT_CWD = re.compile(r"^(?:/private)?/tmp/claude-[0-9]+/wt-[^/]+(/.*)?$")
+STARTER_TEXT = re.compile(r"(?:/[^\s'\"/]+)*/AI_Coding_Starter(?=/|$|[\s'\";:)|&])")
+TEMP_WT_TEXT = re.compile(r"(?:/private)?/tmp/claude-[0-9]+/wt-[^\s'\"/]+(?=/|$|[\s'\";:)|&])")
 STARTER_ANY = re.compile(r"/AI_Coding_Starter-([A-Za-z0-9]+)-([A-Za-z0-9-]+?)(?=/|$|[\s'\";:)|&])")
 RUN_REF = re.compile(r"^[^/]+-([A-Za-z0-9]+)/(\1-[0-9]{8}-[0-9]{6})/")
 STUB_ADDRESS = "93.184.216.34"
@@ -178,6 +184,11 @@ class Evaluator:
             # #322: a repository with an origin, so a non-stage push resolves its destination.
             _git(fx[k], "init", "-q")
             _git(fx[k], "remote", "add", "origin", origin)
+        # #387: the guard corpus's own repo, so a row naming another repo (o/r) is foreign there.
+        _write(os.path.join(fx["supc"], ".claude", "project-profile.json"), {"github": {"repo": "own/repo"}})
+        fx["wtx"] = os.path.join(t, "worktree-x")
+        os.makedirs(fx["wtx"])
+        _git(fx["wtx"], "init", "-q")
         os.makedirs(fx["scratch"])
         os.makedirs(fx["jobs"])
         # The stage: a distinct main + clone pair with a runner anchor (team-smoke-12.sh fixture).
@@ -326,12 +337,32 @@ class Evaluator:
         if own and own.get("team") and own.get("ticket"):
             out.append((re.compile(STARTER_PATH % (re.escape(str(own["team"])), re.escape(str(own["ticket"])))),
                         self.fx["wt"]))
-        return out
+        return out + [(STARTER_TEXT, self.fx["starter"]), (TEMP_WT_TEXT, self.fx["wtx"])]
+
+    def placed_cwd(self, job, project):
+        """#387: the cwd of a non-stage job in its fixture — a starter checkout or a temporary
+        worktree first, then the main / scratch class as remap() reads it, else the project root.
+        A mapped path that leaves its fixture root is unmappable (the project root)."""
+        rec = job.get("cwd") if isinstance(job.get("cwd"), str) else ""
+        m1, m2 = STARTER_CWD.search(rec), TEMP_WT_CWD.match(rec)
+        if m1 or m2:
+            root, rest = (self.fx["starter"], m1.group(1)) if m1 else (self.fx["wtx"], m2.group(1))
+        elif job.get("cwd_class") in ("main", "scratch"):
+            root = project if job["cwd_class"] == "main" else self.fx["scratch"]
+            rest = "/" + (job.get("cwd_rel") or ".")
+        else:
+            return project
+        path = os.path.normpath(root + (rest or ""))
+        if not (path + os.sep).startswith(root + os.sep):
+            return project
+        os.makedirs(path, exist_ok=True)
+        return path
 
     def remap_role(self, job, ctx, ti):
         """(tool_input, cwd, limit) of a non-stage job inside its fixture project (#322): every path
-        the job's `paths` map names becomes the fixture dir; a git push whose repository or
-        destination the fixture cannot represent gets the limit `origin not representable`."""
+        the job's `paths` map names becomes the fixture dir, the cwd is placed (placed_cwd, #387); a
+        git push whose repository or destination the fixture cannot represent gets the limit
+        `origin not representable`."""
         project = self.project_of(ctx, job.get("fixture"))
         cmd = ti.get("command") if isinstance(ti.get("command"), str) else None
         if cmd is None:
@@ -352,7 +383,7 @@ class Evaluator:
             other = re.search(r"\bgit\s+-C\s", cmd) or re.search(r"(?:^|[;&|(\n])\s*(?:cd|pushd)\s", cmd)
             if dest != "origin" or other:
                 limit = "origin not representable"
-        return dict(ti, command=cmd), project, limit
+        return dict(ti, command=cmd), self.placed_cwd(job, project), limit
 
     def evaluate(self, job):
         ctx = job.get("ctx") or "unknown"
@@ -506,7 +537,7 @@ def jobs_of(touched, replay, layer):
                                  ctx=rep["ctx"], prompted=rep.get("prompted", False), modeled=rep.get("modeled", False),
                                  modeled_why=rep.get("modeled_why"), fixture=rep.get("fixture"),
                                  guard_caused=any(guard_caused(r) for r in [rep] + list(ms)),
-                                 ref=rep.get("ref"), starter=starter_of(rep),
+                                 ref=rep.get("ref"), starter=starter_of(rep), cwd=(rep.get("input") or {}).get("cwd"),
                                  **{k: rep.get(k) for k in ("cwd_class", "cwd_rel", "paths")}))
     occs = {}
     if layer in ("replay", "all"):

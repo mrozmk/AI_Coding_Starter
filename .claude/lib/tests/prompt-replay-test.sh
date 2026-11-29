@@ -344,7 +344,7 @@ W "$SRC" '{key:"g", ctx:"advisor", tool:"Bash", input:{command:"gh issue view 1 
   && W "$SRC" '{key:"n", ctx:"advisor", tool:"Bash", input:{command:"gh issue view 1 --repo o/r"}, prompted:true, guard_caused:false}' | jq -e '.effect_outcome == "native-prompt" and .outcome == "operator"' >/dev/null
 ok "#322 e3 Effect view: a guard-caused prompt whose candidate passes is pass; a native prompt stays native-prompt" $?
 W "$SRC" '{key:"s", ctx:"advisor", tool:"WebFetch", input:{url:"https://no-such-host-322.dev/x"}}' | jq -e '.effect == "pass"' >/dev/null
-ok "#322 e4 the worker's resolver stub: an unresolvable public-looking name passes offline" $?
+ok "#382 e4 a WebFetch passes offline at this root (no resolver stub needed)" $?
 echo '{"permissions":{"ask":["Bash(gh issue view:*)"]}}' > "$T/pol-ask.json"
 jq -nc '{key:"p", ctx:"supervisor", tool:"Bash", input:{command:"gh issue view 1 --repo o/r"}, prompted:true, guard_caused:true}' \
   | python3 -I "$SRC/.claude/lib/prompt_replay.py" worker --impl "$SRC" --policy "$T/pol-ask.json" | jq -e '.effect_outcome == "native-prompt"' >/dev/null
@@ -364,6 +364,63 @@ HOME="$T/h1" $PR run --corpus "$C" --impl "$SRC" --layer all > "$T/e7a.out" 2>&1
 HOME="$T/h2" $PR run --corpus "$C" --impl "$SRC" --layer all > "$T/e7b.out" 2>&1
 diff "$T/e7a.out" "$T/e7b.out" >/dev/null
 ok "#322 e7 two runs whose parent HOME differs (one with a .curlrc) give identical results" $?
+
+# --- #387: the replay fixture, through the corpus path (record → jobs_of() → worker) ------------
+# Own fixture copy: these records would shift the main corpus's expected counts. A touched
+# intervention comes only from the builder's sources, so each Supervisor call is also a touch-log
+# record carrying its input (a transcript call alone feeds only the replay layer).
+FX387="$T/fx387"; mkfx "$FX387"; L387="$FX387/main/.agents/touches/2026-11.jsonl"
+S387="$FX387/home/.claude/projects/$(slug "$FX387/main")/s387.jsonl"
+HK387="/Users/replay-fixture-387/AI_Coding_Starter/.claude/hooks/lib"; WT387="/private/tmp/claude-501/wt-sync387/.claude"
+M2="$(printf "python3 - <<'EOF'\np='guard_team_egress_x.py'; open(p,'w').write('x')\nEOF")"
+M3="python3 -c \"open('settings.json','w').write('{}')\""
+echo 'ask|gh issue create --repo o/r --title x --body-file b.md' >> "$FX387/guard-corpus.txt"
+k=0
+for pair in "$HK387|$M2" "$WT387|$M3"; do
+  k=$((k + 1)); c="${pair%%|*}"; m="${pair#*|}"
+  tu S387 "2026-11-12T08:0$k:00.000Z" "$c" "t387-$k" "$m" >> "$S387"
+  jq -nc --arg c "$c" --arg m "$m" --arg at "2026-11-12T08:0$k:02Z" '{at:$at, machine:"m", who:"u", where:"solo .",
+    kind:"permission", what:"Bash: python3", reason:"direct", answer:"", wait_s:null,
+    input:{tool:"Bash", fields:{command:$m}, cwd:$c, role:"Supervisor", session:"S387"}}' >> "$L387"
+done
+$PR build --sources "$FX387/sources.json" --out "$T/c387" > "$T/b387.out" 2>&1 || cat "$T/b387.out"
+JOBS387="$(python3 -I -c '
+import json, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import prompt_replay as p
+touched = [json.loads(l) for l in open(sys.argv[2], encoding="utf-8") if l.strip()]
+for j in p.jobs_of(touched, [], "touched")[0]:
+    print(json.dumps(j))' "$SRC/.claude/lib" "$T/c387/touched.jsonl")"
+job387() { printf '%s\n' "$JOBS387" | jq -c "select($1)"; }  # <jq condition> → the matching touched jobs
+W387() { printf '%s\n' "$1" | python3 -I "$SRC/.claude/lib/prompt_replay.py" worker --impl "$SRC" --policy "$T/c387/policy.json"; }
+j1="$(job387 '.fixture == "guard-corpus" and .input.command == "gh issue create --repo o/r --title x --body-file b.md"')"
+[ "$(printf '%s' "$j1" | grep -c .)" = 1 ] && printf '%s' "$j1" | jq -e '.ctx == "supervisor" and .cwd_class == "main"' >/dev/null \
+  && W387 "$j1" | jq -e '.effect == "operator" and (.guard | endswith("(row 5)"))' >/dev/null; r=$?
+ok "#387 a guard-corpus o/r write asks (row 5) in supc ($(W387 "$j1" | jq -c '[.effect, .guard]' 2>/dev/null))" $r
+j2="$(job387 '.input.command | contains("guard_team_egress_x.py")')"
+[ "$(printf '%s' "$j2" | grep -c .)" = 1 ] \
+  && printf '%s' "$j2" | jq -e --arg c "$HK387" '.ctx == "supervisor" and .fixture == null and .cwd_class == "other" and .cwd == $c' >/dev/null \
+  && W387 "$j2" | jq -e '.effect == "deny" and (.guard | contains("(row 7)"))' >/dev/null; r=$?
+ok "#387 a non-stage relative write from a starter checkout's hooks dir is row 7 ($(printf '%s' "$j2" | jq -c '[.cwd_class, .cwd]'); $(W387 "$j2" | jq -c '[.effect, .guard]' 2>/dev/null))" $r
+j3="$(job387 '.input.command | contains("open('"'"'settings.json'"'"'")')"
+[ "$(printf '%s' "$j3" | grep -c .)" = 1 ] \
+  && printf '%s' "$j3" | jq -e --arg c "$WT387" '.ctx == "supervisor" and .cwd_class == "scratch" and .cwd == $c' >/dev/null \
+  && W387 "$j3" | jq -e '.effect == "deny" and (.guard | contains("(row 7)"))' >/dev/null; r=$?
+ok "#387 a write into a temp worktree's settings is row 7 ($(printf '%s' "$j3" | jq -c '[.cwd_class, .cwd]'); $(W387 "$j3" | jq -c '[.effect, .guard]' 2>/dev/null))" $r
+esc="$(python3 -I -c '
+import json, sys, tempfile
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import prompt_replay as p
+with open(sys.argv[3], encoding="utf-8") as fh:
+    ev = p.Evaluator(sys.argv[2], json.load(fh), tempfile.mkdtemp(prefix="replay-387-"), None)
+job = {"key": "esc", "ctx": "supervisor", "tool": "Bash", "input": {"command": "ls"}, "cwd_class": "other",
+       "cwd_rel": "", "cwd": "/Users/replay-fixture-387/AI_Coding_Starter/../../escape-387"}
+cwd = ev.remap_role(job, "supervisor", job["input"])[1]
+print("contained" if cwd == ev.project_of("supervisor") else "escaped " + cwd)' "$SRC/.claude/lib" "$SRC" "$T/c387/policy.json" 2>&1)"
+[ "$esc" = contained ]; r=$?
+ok "#387 a recorded cwd that escapes the fixture is not mapped ($esc)" $r
 
 # --- #320: replay fixes (plugin context, starter worktree, scratch), the split metric, pins ------
 mkdir -p "$T/cfgE" "$T/cfgP/plugins/cache/x/hooks"
