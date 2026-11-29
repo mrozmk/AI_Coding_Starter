@@ -179,7 +179,7 @@ New chat → /prime → /quick-change <what to change> → /commit
 **Optional (per integration):**
 - **Jira Cloud + `mcp-atlassian`** — needed for `/jira`, `/confluence` and every command that reads a ticket (`/start-task`, `/brainstorm <KEY>`, `/prime-ba`, `/qa-verify`, `/pr-create`, `/pr-merge`, the team commands). The starter ships the skill itself but does not require Jira to function. See [Jira integration setup](#jira-integration-optional) below.
 - **`uvx`** (from [uv](https://github.com/astral-sh/uv)) — runtime for the `mcp-atlassian` MCP server, only if you wire up Jira.
-- **MCP Playwright** — needed for browser work: `/qa-verify` UI checks under its `mcp` or `subagent` driver (the default `script` driver runs the project's own Playwright), `/design-ui`, `/gates:design-quality-check`, `/seo-geo-audit`.
+- **MCP Playwright** — needed for browser work: `/qa-verify` UI checks under its `mcp` or `subagent` driver (the default `script` driver runs the project's own Playwright), `/design-ui`, `/gates:design-quality-check` (follows `browser_driver` like `/qa-verify`: the project's Playwright by default, else the MCP), `/seo-geo-audit`.
 - **`/wcag-audit`** — Node ≥ 22.12, Google Chrome (or `install.sh --with-chromium`) and a one-time `bash .claude/skills/wcag-audit/install.sh` (pinned engines into `~/.cache/wcag-audit/`, never the repo).
 - **Team layer** — macOS, a session host (Herdr or `tmux` — `teams.session_host: "auto"`, the default, takes Herdr when it answers, else tmux), `python3`, `perl` and the Codex CLI (`sqlite3` only for the optional agent-mail kit); see [Team supervision](#team-supervision-opt-in). See [MCP Playwright setup](#mcp-playwright-optional) below.
 
@@ -192,7 +192,7 @@ These three MCP servers extend the shipped commands. All three are already decla
 | MCP | What it does | Repo | Used by |
 |-----|--------------|------|---------|
 | **context7** | Fetches up-to-date library / API docs on demand | [upstash/context7](https://github.com/upstash/context7) | Any command researching external libs (`/plan-feature` Phase 2, `/architect` stack research, `/execute`, `/recon`) |
-| **playwright-mcp** | Browser automation — drives a real browser for testing and UI verification | [microsoft/playwright-mcp](https://github.com/microsoft/playwright-mcp) | `/qa-verify` (drivers `mcp` and `subagent`), `/design-ui`, `/gates:design-quality-check`, `/seo-geo-audit` |
+| **playwright-mcp** | Browser automation — drives a real browser for testing and UI verification | [microsoft/playwright-mcp](https://github.com/microsoft/playwright-mcp) | `/qa-verify` (drivers `mcp` and `subagent`), `/design-ui`, `/gates:design-quality-check` (driver `mcp`), `/seo-geo-audit` |
 | **mcp-atlassian** | Jira Cloud — create / edit / search / transition Epics, Tasks, Bugs | [sooperset/mcp-atlassian](https://github.com/sooperset/mcp-atlassian) | `/jira`, `/confluence`, `/start-task`, `/brainstorm <KEY>`, `/prime-ba`, `/qa-verify`, `/recon`, PR and team commands |
 
 **Installing outside this project** (the `.mcp.json` entries already cover it here):

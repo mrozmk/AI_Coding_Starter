@@ -190,7 +190,7 @@ stub() {  # <dir> <pkg> <version> [noentry] — a package the probe can only res
 QOUT=""
 qrun() {  # <dir> <label> [VAR=value …] — run the probe, assert exit 0, keep its output
   local d="$1" l="$2" rc; shift 2
-  QOUT=$(cd "$d" && env "$@" CLAUDE_PROJECT_DIR="$d" bash "$QAP" 2>/dev/null </dev/null); rc=$?
+  QOUT=$(cd "$d" && env "$@" CLAUDE_PROJECT_DIR="$d" bash "$QAP" ${QARGS:-} 2>/dev/null </dev/null); rc=$?
   CHECKS=$((CHECKS + 1)); [ "$rc" -eq 0 ] || bad "$l" "qa-probe exit $rc"
 }
 qhas() {  # <label> <exact line>
@@ -425,6 +425,23 @@ qnet "$Q" ready-glob "$ROOT_OK" "$LOC_OK" "$(rec 'https://g.test/[1-3]' 200 -)"
 qhas ready-glob "readiness g: ok — 200"
 CHECKS=$((CHECKS + 1))
 [ "$(grep -v 'dep.test\|loc.test' "$Q/log")" = 'https://g.test/[1-3]' ] || bad ready-glob "not one literal transfer"
+
+# 13. --browser-only: the browser lines, no network request
+Q="$T/qa browser only"; repo "$Q"
+qaenv "$Q" "$NET"', "browser_driver":"mcp", "readiness_checks":[{"name":"r","url":"https://r.test/"}]'
+bo_fail=$fail; fail=0
+QARGS=--browser-only qnet "$Q" browser-only "$ROOT_OK" "$LOC_OK"
+qhas browser-only "browser-driver: mcp"
+qhas browser-only "$PW_NONE"
+qhas browser-only "mode: browser-only — deployed, build-sha, local and readiness probes skipped"
+CHECKS=$((CHECKS + 1))
+[ ! -s "$Q/log" ] || bad browser-only "curl called: $(tr '\n' ' ' < "$Q/log")"
+BO_NET='^(deployed-host|deployed-sha|probe [^:]*|local-host|RESOLVED-BASE_URL|readiness[^:]*):'
+CHECKS=$((CHECKS + 1))
+! grep -qE "$BO_NET" <<<"$QOUT" \
+  || bad browser-only "network line printed: $(grep -E "$BO_NET" <<<"$QOUT" | tr '\n' '|')"
+[ "$fail" -eq 0 ] && echo "prime-probes-test: case browser-only-no-network OK"
+[ "$bo_fail" -eq 0 ] || fail=1
 
 [ "$fail" -eq 0 ] || exit 1
 echo "prime-probes-test: OK ($CHECKS checks)"

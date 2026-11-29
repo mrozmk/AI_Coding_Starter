@@ -188,20 +188,31 @@ Vendor prefixes where the design uses them, mobile viewport-unit handling, subpi
 
 ---
 
-## 6. Live visual validation (Playwright MCP) — optional
+## 6. Live visual validation
 
-If the project's dev server (or a reachable deployed URL) is available, validate rendering — otherwise do a static-only audit and say so.
+The live comparison is part of the gate, not an extra: the static audit of §2–§5 always runs, and a verdict of `passed` also needs the live comparison below to have fully run (§9). The browser-driver contract belongs to `/qa-verify` — this section **cites** its sections by name and restates none of them.
 
-1. `mcp__playwright__browser_navigate` to the page hosting the section (use the project's local dev URL; ask if unknown — do **not** assume a hardcoded host).
-2./3. `mcp__playwright__browser_resize` to each width in `.claude/qa-env.json → pointer_sweep_widths` (height **900**) and `touch_sweep_widths` (height **812**), screenshot the section at each — the config carries widths only; heights are fixed so runs are comparable. Both unset → 1440×900 and 375×812, and the report states `widths: fallback (qa-env.json sweep widths unset)`.
-4. If the section has multiple locales, repeat per locale.
-5. `mcp__playwright__browser_snapshot` — capture the accessibility tree.
-6. `mcp__playwright__browser_console_messages` — flag errors/warnings.
-7. Obtain the **reference render**: if Figma MCP is the source, use the node image from §3 (`mcp__figma__get_image`); otherwise render the static artifact at the same viewports and screenshot the matching section.
-8. Compare side-by-side; note every visible difference (alignment, color saturation, spacing, rendering).
-9. `mcp__playwright__browser_close` — after the comparison, and also when §6 stops early (the dev server is gone, a navigation fails) after a browser was opened. It closes only the browser this session's MCP server started; a "no open browser" answer is fine. Never close a browser by process name.
+1. **Who runs this.** The spawned `@orchestrator-designer` inside `/check-implementation`, or the main session on a manual `/gates:design-quality-check`. The auditor never starts a server — no running app → static only.
+2. **Driver.** Run `bash .claude/lib/qa-probe.sh --browser-only` once (no network request — only the local lines: `browser-driver:`, `playwright:`, `browser-launch:`, the sweep widths, the artifacts dir). The effective driver follows `/qa-verify` Phase 0 step 3b and its Driver sections, with two design-gate readings: configured `subagent` → `mcp` (the auditor already is the sub-agent), and the roster checked for `mcp__playwright__*` is the auditor's own tools. No driver → `LIVE: static only — no browser driver: <the playwright line> and no browser MCP tools`.
+3. **Live targets.** `LIVE_URLS` (`<section>=<url>`, one per audited section) from the caller; a manual run may ask the user. Never `base_url` (the deployed host does not serve the working tree), never a guessed route; a section without one is missing — `no live URL for <section>`. **Locales:** a section rendered in several locales the plan or the content sources name is captured once per locale.
+4. **Required capture set** — derived before the first navigation: section × locale × sweep/width key (`pointer/w1440`, `touch/w768` — the sweep is part of the key, so one width in both lists is two entries; this key is the `<tag>` of the `LIVE:` forms), plus, per section, the matching **reference view** (Figma `get_image`, a static render, or an existing rendered PNG of the reference). A reference view that cannot be obtained is a missing entry like a missing capture (`LIVE: partial — missing reference <section> — <reason>`) — resolve it **before** the sweep. Under `mcp` a local `file://` mockup may be blocked by the server (the pinned `@playwright/mcp` blocks `file://` by default): render it with `bash .claude/lib/design-render.sh <mockup.html> <ARTIFACTS_DIR>/ref-s<i>` (its fixed 1440 / 390 shots stand in for the nearest sweep width, and the report says so) or use an existing PNG.
+5. **Provenance.** For each URL's port: `lsof -nP -iTCP:<port> -sTCP:LISTEN -t` → every pid listening on it → `lsof -a -p <pid> -d cwd -Fn` for each. **Every** listener's cwd at or under the worktree root → `provenance worktree`; two listeners on one port (IPv4 and IPv6 loopback, two addresses) whose checkouts differ or cannot be read → `provenance not verified`; anything else (another checkout, a container, a non-local host, no `lsof`) → `provenance not verified` (the captures are still taken and compared). The limit: the cwd proves **which checkout** runs the server, not that its build is fresh — a watch/HMR dev server serves the working tree, a preview server of an earlier build does not, so `LIVE_URLS` names the dev server (`qa-env.json → local_serve_command`), and a capture that visibly lacks the audited change is a finding, never a pass. **Findings observed only on a `provenance not verified` server** (a live-only delta, a console error) are listed under `UNVERIFIED:` with their source URL — never under `GAPS:`: they may belong to another checkout, so no fixer acts on them. Static findings stay in `GAPS:`.
+6. **Before the first capture** — `/qa-verify` → Lane S → "Before the first browser row" steps 1–2 (the owner-aware committable-directory guard, including the browser MCP server's `--output-dir` under `mcp`, then the atomic reservation), with `ARTIFACTS_DIR = <artifacts_dir>/design-<UTC yyyymmdd-hhmmss>`. A refusal → `LIVE: static only — artifacts dir <dir> is committable` (or the guard's own reason), no file written.
+7. **Driver `script`.** Write each script with the Write tool into `ARTIFACTS_DIR` from the `/qa-verify` skeleton (between the `qa-script:begin` / `qa-script:end` markers of `qa-verify.md`) and run it with `node --no-global-search-paths <script> > <script without .mjs>.json` (Bash timeout = the script's hard limit + 30000 ms), one at a time. Every skeleton rule holds (isolated context, `browser_launch`, timeouts, hard-limit timer, the main-response check, the mount predicate before and after the wait, the browser closed by the script). The gate adapts the skeleton in **exactly three declared deltas**: (a) the observation block — wait for the section's locator, viewport screenshot, the section's aria snapshot, the section crop, no criterion assertions; (b) `page.on('console')` and `page.on('pageerror')` installed right after `newPage()`, their messages into `result.observed["<tag>.console"]`; (c) the viewport height — one script per section, locale and sweep, at height 900 for the pointer sweep and 812 for the touch sweep.
+   **File names are index-based and path-safe:** before the first navigation give each section/locale pair an index (`s<i>`, `l<j>`) and name every artifact `design-s<i>[-l<j>]-<pointer|touch>[-ref]` (+ `.mjs` / `.json` / `-<tag>.png`); the report maps each index to its section and locale label — a section given as a filename (`components/Footer`) or two labels that would collide never produce a subdirectory or an overwrite. Two screenshots per capture, under both drivers, with the skeleton's suffixes: `<base>-<tag>-viewport.png` (before anything scrolls) and `<base>-<tag>.png` (the element crop).
+   **Locales:** each required locale is selected by the URL or switch the plan names, applied in every fresh context (the skeleton opens one per width) before the capture. A direct locale URL is the capture's own mount target; a switch is used only when it keeps the pathname (a cookie, a query, an in-page toggle), because the skeleton's mount predicate compares one pathname before and after the wait; a switch that navigates to another path needs the plan to name that localized URL, else the locale is missing. The rendered locale is checked (`document.documentElement.lang` or the visible locale marker the plan names) before the capture counts; selection not establishable → that locale's captures are missing. A static HTML reference is rendered the same way (`…-ref.mjs`, a `file://` target).
+8. **Driver `mcp`.** First `/qa-verify`'s `` `browser_launch — every driver` `` check (also after a `script` → `mcp` fallback; a key not established → `LIVE: static only — browser_launch.<key> not established in the mcp browser (<observed>)`). Then per section and locale: navigate, the mount rule of `/qa-verify` Driver `mcp`, each pointer width × 900 and each touch width × 812; **per width a fresh navigation** after the resize (and the mount check again), so a previous crop's scroll never shows in the next viewport; then `browser_snapshot` first, locate the section in it (its ref), then a viewport screenshot (before anything scrolls) and an element screenshot of that ref, each to a full path under `ARTIFACTS_DIR` (`qa-runtime-ui.md` → Artifacts; the index-based names of item 7). A section not found in the snapshot → that capture is missing (never a viewport image counted as the section). `browser_console_messages` per capture.
+9. **Bounds — no unattended wait.** Under `script` every run is one Bash call with the hard-limit timeout above; a permission prompt for it is the intended human gate (`qa-verify.md` Driver `script`). Under `mcp` every wait carries the tool's own timeout argument where it has one, a navigation or wait timeout ends that capture, a profile reported in use stops the live comparison (`qa-runtime-ui.md` → Browser hazards) — never a retry loop. The accepted residual risk: one MCP call in flight is bounded only by the server's own timeouts; the spawn runs in the foreground of the calling session, where the Operator can interrupt it. **Unavailable vs refused:** no driver, no server, no URL, a guard refusal → `LIVE: static only — <reason>` and nothing else; a **denied** permission prompt or a **classifier refusal** of a browser action → `LIVE: static only — browser action refused: <reason>` **and** a `BLOCKERS:` line `browser action refused: <action> — <reason>` (a denial is a material question — `team-mode.md` §4) — never retried in another spelling.
+10. **Sweep widths.** Each width in `.claude/qa-env.json → pointer_sweep_widths` (height **900**) and `touch_sweep_widths` (height **812**) — the config carries widths only; heights are fixed so runs are comparable. Both unset → 1440×900 and 375×812, and the report states `widths: fallback (qa-env.json sweep widths unset)`. Only one list set → only that sweep runs, the other reported `unset`.
+11. **Evidence.** Every screenshot the comparison cites is opened (Read the image) before it is compared — `/qa-verify`'s "a visual row is never decided from computed values alone". The console is reported per capture (`console: <n> errors, <n> warnings`); every error and page error is a finding (§5.16), warnings are listed.
+12. Obtain the **reference render**: if Figma MCP is the source, use the node image from §3 (`mcp__figma__get_image`); otherwise render the static artifact at the same viewports (item 7, or `design-render.sh` under `mcp` — item 4) and screenshot the matching section. Compare side-by-side; note every visible difference (alignment, color saturation, spacing, rendering). If the reference uses external resources (web fonts, CDNs) that won't load offline, note rendering caveats — the audit of values is unaffected.
+13. `mcp__playwright__browser_close` — after the comparison, and also when §6 stops early (the dev server is gone, a navigation fails) after a browser was opened. It closes only the browser this session's MCP server started; a "no open browser" answer is fine. Never close a browser by process name. A script closes its own browser.
+14. **The `LIVE:` line** — one machine-readable line under `VERDICT:` (§9), in one of three forms:
+    - `LIVE: <driver> — <n>/<n> captures (<section>: <tags>; …) — screenshots opened <n> — console <n> errors — provenance <worktree|not verified>`
+    - `LIVE: partial — missing <section>[/<locale>]/<tag>, … — <reason>`
+    - `LIVE: static only — <reason>`
 
-If the dev server is **not** running: skip live screenshots (note it), do not start a long-running server without authorization, and proceed with the static audit. If the reference references external resources (web fonts, CDNs) that won't load offline, note rendering caveats — the audit of values is unaffected.
+    The first navigation of a section failing (connection refused, timeout, status ≥ 400, mount predicate false) → that section's captures are missing — `dev server unreachable at <url>: <error>`.
 
 ---
 
@@ -217,9 +228,9 @@ Use a **stable per-element ID scheme** (e.g. group elements as `A`, `B`, `C` …
 
 ## 8. Output format by volume
 
-Count total findings:
+Count total findings. APPROVE is reserved for `VERDICT: passed` (§9): a `not-verified` report keeps the count-based layout below but never reads APPROVE — with 0 findings it reads ⚠️ NOT VERIFIED with the `LIVE:` reason.
 
-- **0** → APPROVE. Single-paragraph report inline.
+- **0** → APPROVE (only with `VERDICT: passed`). Single-paragraph report inline.
 - **1–10** → WARN. Inline table in chat. Brief per-finding fix.
 - **11–25** → BLOCK. Full table inline. End with: "Recommend saving this to `.agents/plans/active/<section>-design-fixes.md` for the implementer."
 - **26+** → BLOCK. Do **not** dump all findings into chat. Instead:
@@ -227,13 +238,23 @@ Count total findings:
   2. In chat: total count, breakdown by category, top 5 most impactful defects, and the file path.
   3. Recommend `/execute` against the new plan once the user approves.
 
+  The 26+ plan file applies to a **manual** run only. A spawned designer returns every finding in its `GAPS:` / `BLOCKERS:` / `UNVERIFIED:` lists at any volume and writes nothing outside `ARTIFACTS_DIR` — its caller owns the fix loop.
+
+On a manual run the fixes plan file and its `/execute` recommendation are built from `GAPS` only — `UNVERIFIED:` observations stay in the report with their URLs; no `GAPS` → no fix plan and no `/execute` recommendation.
+
 The threshold exists because dumping 50+ findings into chat buries the conclusion and burns context. The plan file is the artifact the implementer (and `/execute`) actually consumes.
 
 ---
 
 ## 9. Output template
 
-> **`VERDICT:` line — the machine-readable token inline callers and `@orchestrator-designer` parse.** `passed` = no findings; `failed` = any finding; `not-verified` = UI in scope but parity could not be checked (reference tool not connected or errored / empty payload, no resolvable node or artifact, app unreachable). Emit `not-verified` with the reason instead of inventing values or falling back to a weaker source — it is **not checked, never a pass**.
+> **`VERDICT:` line — the machine-readable token inline callers and `@orchestrator-designer` parse.**
+> - `passed` — the full required capture set (§6) was taken and every screenshot opened, provenance is `worktree`, and there are zero findings.
+> - `failed` — at least one finding **and** the live comparison was complete with provenance `worktree` (static and live findings alike).
+> - `not-verified` — UI in scope but parity could not be checked: the reference tool not connected or errored / empty payload, no resolvable node or artifact, or the live comparison is `static only`, `partial` or `provenance not verified` — **whatever the findings**; the findings are still listed in full. Emit it with the reason instead of inventing values or falling back to a weaker source — it is **not checked, never a pass**.
+> - `skipped` — no UI surface in scope.
+>
+> The `LIVE:` line (§6 item 14) follows `VERDICT:` on the next line.
 
 ```markdown
 ## Design Quality Check: <section> vs <reference>
@@ -241,10 +262,12 @@ The threshold exists because dumping 50+ findings into chat buries the conclusio
 ### Scope
 - Live files audited: [list]
 - Reference design: [Figma MCP node URL/ID — or — static path + line range]
-- Viewports tested: desktop [✅ / ⏭️ skipped — reason], mobile [✅ / ⏭️]
+- Viewports tested: [the captured tags, e.g. pointer/w1440, touch/w375 — from the captures, not the config / ⏭️ static only — reason]
 - Locales tested: [list / ⏭️]
+- Section/locale index: [s1 = <section>, l1 = <locale>, …]
 
-VERDICT: passed | failed | not-verified
+VERDICT: passed | failed | not-verified | skipped
+LIVE: <driver> — <n>/<n> captures (…) — screenshots opened <n> — console <n> errors — provenance <worktree|not verified> | partial — … | static only — <reason>
 
 ### Summary
 Total findings: N
@@ -275,11 +298,14 @@ Top 5 most impactful:
 1. [ID] — [one-line summary]
 2. ...
 
+### Unverified (server of unverified provenance)
+[`UNVERIFIED:` observations with their source URL, or N/A.]
+
 ### Authorized deviations
 [Anything the user explicitly accepted, or N/A.]
 
 ### Verdict
-[✅ APPROVE / ⚠️ WARN / ❌ BLOCK]
+[✅ APPROVE (passed only) / ⚠️ WARN / ❌ BLOCK / ⚠️ NOT VERIFIED — <LIVE reason>]
 
 ### Next steps
 - [If APPROVE: ready for next section / commit / deploy]
@@ -291,6 +317,7 @@ Top 5 most impactful:
 ## CRITICAL rules
 
 - **Never modify code.** This is a read-only audit.
+- **A live comparison that did not fully run is never `passed`** — static only, partial or provenance not verified is `not-verified`.
 - **Never collapse findings.** Two visually-similar deltas are still two deltas. The user decides what to act on.
 - **Never assume a difference is acceptable** because it "looks close enough." Pixel-perfect means exact values match.
 - **Never skip a category** because the section "doesn't seem to use it." Verify, don't assume.

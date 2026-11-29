@@ -578,7 +578,7 @@ Do [Steps 7–8 (`/plan-feature` → `/execute`)](#steps-78-plan-and-code-plan-f
 
 💬 **What happens:** Claude compares the finished screen with your reference and **lists every deviation** (visual, layout, accessibility, behavior). It **fixes nothing** — it only reports. You decide what to fix.
 
-✅ **How you know it's OK:** you get a deviation report. No differences (or only "authorized" ones) = parity achieved.
+✅ **How you know it's OK:** you get a deviation report. No differences (or only "authorized" ones) = parity achieved. Without a running app (or a browser driver) the gate reports `not-verified` — that is not parity: start the dev server and run it again.
 
 ⏭️ **Next:** if there are deviations → fix them (`/execute` or `/check-implementation`) and run the gate again. When clean → Step 10.
 
