@@ -719,7 +719,7 @@ n0="$(ls "$ENV_POOL_DIR" | wc -l)"
 res_fg r21a "$M21" "$M21"; T21a=$TOKEN; S21a=$SLOT
 res_fg r21b "$M21" "$M21/sub/deeper"; T21b=$TOKEN
 check "$L" '[ -n "$T21a" ] && [ -n "$T21b" ] && [ "$S21a" != "$SLOT" ]'
-check "$L" '[ "$(ls "$ENV_POOL_DIR" | wc -l)" = $((n0 + 1)) ]'
+check "$L" '[ "$(ls "$ENV_POOL_DIR" | wc -l)" -eq $((n0 + 1)) ]'
 res_fg r21c "$M21" "$WORK" --no-wait
 check "$L" '[ "$RC" = 4 ]'
 ep rel21a "$M21" "$M21" release "$T21a"; ep rel21b "$M21" "$M21" release "$T21b"

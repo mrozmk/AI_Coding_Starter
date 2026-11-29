@@ -481,7 +481,7 @@ test('extract backlog output matches the plan measurement in each mode', () => {
   let row = rows(def, 'EXTRACT').find((r) => r[2] === 'backlog');
   assert.ok(field(row, 'cmd=').includes('--summary'));
   let ex = allPages(['extract', 'backlog', '--summary', '--root', d]);
-  assert.ok(ex.out.includes('Epic map'));
+  assert.ok(ex.out.includes('Epic map ('));
   assert.equal(Number(row[1]), Buffer.byteLength(ex.out));
   assert.equal(field(row, 'pages='), String(ex.pages));
   const full = plan(d, ['--mode', 'full']);
@@ -489,7 +489,7 @@ test('extract backlog output matches the plan measurement in each mode', () => {
   row = rows(full, 'EXTRACT').find((r) => r[2] === 'backlog');
   assert.ok(!field(row, 'cmd=').includes('--summary'));
   ex = allPages(['extract', 'backlog', '--root', d]);
-  assert.ok(!ex.out.includes('Epic map'));
+  assert.ok(!ex.out.includes('Epic map ('));
   assert.equal(Number(row[1]), Buffer.byteLength(ex.out));
 });
 
@@ -543,7 +543,7 @@ test('under-cap backlog dropped by the budget still gets its Epic map', () => {
   const row = rows(out, 'EXTRACT').find((r) => r[2] === 'backlog');
   assert.ok(field(row, 'cmd=').includes('--summary'));
   const ex = allPages(['extract', 'backlog', '--summary', '--root', d]);
-  assert.ok(ex.out.includes('Epic map'));
+  assert.ok(ex.out.includes('Epic map ('));
   assert.equal(Number(row[1]), Buffer.byteLength(ex.out));
 });
 
