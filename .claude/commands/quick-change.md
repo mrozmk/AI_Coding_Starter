@@ -178,7 +178,7 @@ Tests per the plan's test line and `CLAUDE.md` → Validation test policy. **In 
 
 ## Phase 3.5 — Correctness (`/code-review`, low effort)
 
-Run `/code-review` at **`low` effort** over the files this run touched (Phase 0's snapshot). **Solo:** apply what it confirms — the skill's `--fix` behaviour (`/check-implementation` instead runs read-only finders and applies their reports itself; this lane keeps the one inline pass). **Delegated:** run it **without** `--fix` on `git -C <worker-clone> diff <base SHA>` and relay the confirmed findings to the worker for Phase 5 (this replaces the `correctness-reviewer` agent on hosts that do not have it).
+Run `/code-review` at **`low` effort** over the files this run touched (Phase 0's snapshot). **Solo:** apply what it confirms — the skill's `--fix` behaviour (`/check-implementation` instead runs read-only finders and applies their reports itself; this lane keeps the one inline pass). **Delegated:** run it **without** `--fix` on `git -C <worker-clone> diff <base SHA>` and relay the confirmed findings to the worker for Phase 5 (this replaces the `correctness-reviewer` agent on hosts that do not have it). The review covers the tests too: every test case this run added or changed is judged by the rule in [`/gates:verify-implementation` §4 → New and changed tests](gates/verify-implementation.md), and a case that fails it is a confirmed correctness finding (solo: fixed; delegated: relayed to the worker). Its input names the new untracked files of this run beside the diff — their paths in the right tree (delegated: in the clone) — because `git diff <base SHA>` does not show them; the fallback below carries the same rule.
 
 ### When `/code-review` returns no opinion — one fallback, then STOP
 
