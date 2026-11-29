@@ -378,7 +378,10 @@ ledger, `Warnings:` and the PR. A `deferred` row ends `manual check:
 <the plan's what-and-where, or its Proof: none reason>`; on a plan without `Proof:` lines,
 `manual check: no procedure in the plan — <the gate's evidence>`. A `deferred` row from a
 `Proof: scenario` line ends `manual check: regression scenario <ID> — /regression-tests author, then run`
-(only with `.claude/regression.json`, regression.md §16.6). Every ledger line starts with
+(only with `.claude/regression.json`, regression.md §16.6). An `unconfirmed` row from a
+`Proof: manual — … — reason:` line ends `manual check: <what-and-where> — reason: <reason>`
+([executable-proof.md](executable-proof.md)) and is a `Warnings:` item like every `unconfirmed`
+row. Every ledger line starts with
 `- `, so none reads as a keyed line. An escalated attempt copies the final gate pass's rows
 verbatim with their effect; when that pass stopped before §6 it copies the final
 `not evaluated — …` status instead, never an earlier pass's rows.
@@ -443,8 +446,10 @@ github goes only through `.claude/lib/team-pr.sh` (needs `gh`, `teams.github.rep
   which the wrapup writes only through `team-standards.sh add` for an accepted standards item;
 - start the app other than through a reserved slot — runtime smoke reserves one through
   `.claude/lib/env-pool/env-pool.sh` ([local-env-pool.md](local-env-pool.md)); without a contract it
-  reports `SKIPPED` with the reason. A test runner's own app (#375's E2E proof) is outside the pool
-  unless the project declares heavy slots (none in v1);
+  reports `SKIPPED` with the reason. An app the project's test runner starts inside a test — on a
+  free port, stopped by the runner, external dependencies replaced by fixtures
+  ([executable-proof.md](executable-proof.md) §3) — is not a session starting the app: it is
+  allowed, and outside the pool unless the project declares heavy slots (none in v1);
 - merge a PR (`/pr-merge` or `team-integrate.sh` is the supervisor's) or run the trunk writers `team-merge-check.sh`, `team-integrate.sh`, `team-integrate-lock.sh` or `team-automerge-check.sh` — `guard-team-verdict.sh` refuses them in a role session, whatever `workflow.team_merge` says;
 - record an overlap review or write `.agents/team/overlap/` (`team-overlap.sh record`, its
   `--save-list`; `guard-team-verdict.sh`, `guard-team-memory.sh` and the stage hook refuse it —

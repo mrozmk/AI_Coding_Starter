@@ -283,7 +283,7 @@ The `- [ ]` body line is a **parse anchor** for `/gates:verify-implementation` �
 - **Sensitive paths (payment / auth / webhook / license / locale-redirect) MUST have unit tests** — this is enforced by the Step 5.1d grilling gate, not optional here.
 - Coverage target: 70%+ (adjust if the project states its own standard in `CLAUDE.md`).
 
-**Per criterion (every project size):** every active criterion of `## ACCEPTANCE CRITERIA` names its proof (the `Proof:` lines there). Pick the kind by what settles the criterion: a **unit** test for a logic criterion; an **integration** test for a flow across modules or scripts; `manual` at task level for anything a user sees or clicks — without regression, end-to-end checks belong to the Operator's QA; with `.claude/regression.json` present a tagged criterion is proven by `Proof: scenario — <ID>` instead (regression.md §16.2), its spec written later against the deployed build by `/regression-tests author`, so the plan writes no spec and starts no app; `static` for structure and text. `none — <why>` is allowed only where the test policy above makes the test optional; Step 5.1f grills the choice.
+**Per criterion (every project size):** every active criterion of `## ACCEPTANCE CRITERIA` names its proof (the `Proof:` lines there). Pick the kind by what settles the criterion: a **unit** test for a logic criterion; an **integration** test for a flow across modules or scripts; an **entry-point** test for every behaviour criterion — CLI the real command, API a call to the endpoint, UI an E2E test of the main flow plus one edge run by the project's E2E runner, which starts the app itself; a bug fix a repro test ordered before the fix ([executable-proof.md](../../.agents/reference/executable-proof.md)); `manual — … — reason:` only when no executable proof exists; with `.claude/regression.json` present a tagged criterion carries `Proof: scenario — <ID>` beside its entry-point test (regression.md §16.2), its spec written later against the deployed build by `/regression-tests author`, so the plan writes no spec and starts no app; `static` for structure and text. `none — <why>` is read in older plans only and is no executable proof for a behaviour criterion; Step 5.1f grills the choice. The size tiers above decide extra coverage only — the per-criterion entry-point proof is required at every project size.
 
 ### Core Functions to Test (if applicable)
 
@@ -297,11 +297,11 @@ Execute every applicable command to ensure zero regressions and feature correctn
 
 ### Level 1: Automated
 
-<Project-specific lint / format / type-check commands, then the test commands. Skip the test line if tests were deemed unnecessary above. Keep it present and executable even when it is one line — `/execute` runs it.>
+<Project-specific lint / format / type-check commands, then the test commands. Skip the test line if tests were deemed unnecessary above. Keep it present and executable even when it is one line — `/execute` runs it. Name the invocation that runs every entry-point proof case with the project's fixtures (the E2E runner's command when the normal test command excludes that suite).>
 
 ### Level 2: Manual Validation
 
-<Feature-specific manual testing steps — API calls, UI testing, etc. Always required regardless of project size>
+<Feature-specific manual testing steps — API calls, UI testing, etc. Steps only for criteria with a `manual` proof; otherwise write `none — every criterion has an executable proof`>
 
 ---
 
@@ -313,8 +313,8 @@ Execute every applicable command to ensure zero regressions and feature correctn
 
 - `Proof: static — <path>[ :: <literal>]` — the criterion is a structural fact provable without running anything (what a module exports, a type at a boundary, a text or config value).
 - `Proof: test — <test file> :: <test name literal>` — the criterion asserts an outcome that appears only when something runs (a returned value, a written record, an exit code, a refusal).
-- `Proof: manual — <what a human observes, and where>` — the criterion can only be observed in a running app, a browser, a device or an external system this run cannot reach.
-- `Proof: none — <why>` — the criterion is behavioural, could be tested, and the plan deliberately adds no test.
+- `Proof: manual — <what a human observes, and where> — reason: <why no executable proof exists>` — the criterion can only be observed in a running app, a browser, a device or an external system this run cannot reach, and no executable proof exists (executable-proof.md §6).
+- `Proof: none — <why>` — the criterion is behavioural, could be tested, and the plan deliberately adds no test; read in older plans only — on a behaviour criterion it is no executable proof (Step 5.1f item 7).
 - `Proof: scenario — <ID>` — valid only when `.claude/regression.json` exists (regression.md §16.2): a tagged criterion, proven by the catalog scenario that cites its token; each catalog file holding a declared id gets one `UPDATE <catalog file>` task (EXPECT `contains — <file> :: ### <ID> — `, VALIDATE `catalog.mjs --delta <base> --plan <plan>`).
 
 Criteria without an id get plan-local labels `AC-1 … AC-n` in document order, written in the id position (`- **AC-1** — <text>`), skipping numbers already used — the same rule `/qa-verify` Phase 0 uses. The `Technical checks` sub-list takes neither labels nor `Proof:` lines. A criterion marked `(withdrawn)` keeps its id and text but takes no `Proof:` line and is not counted. A `test` proof is backed by an ordinary task in `## STEP-BY-STEP TASKS` whose `EXPECT` is `contains — <test file> :: <test name literal>`, unless that named test case already exists in the repo (an existing file without the case still needs the task). Order that task before the task(s) that implement the behaviour it proves, so `/execute` can see the test fail first. An existing case gets no task of its own, but a task that implements the behaviour names it (`<test file> :: <test name literal>` in its `IMPLEMENT` or `GOTCHA`), so `/execute` runs it first. A test's expected value comes from a source independent of the code it tests — a literal, a worked example, the spec. A test travels with the task it proves: its task sits right before that task, never in a block of all tests first or all tests last. Example:
@@ -517,8 +517,11 @@ The other gates decide tests per component and per path; nothing asks "which tes
 4. it uses `none` on a path where the `CLAUDE.md → Validation` test policy says a test MUST exist;
 5. the plan changes behaviour an existing test covers and names no task that updates or removes that test — unless that test is an unchanged case a `Proof: test` line names, which already asserts the new behaviour.
 6. with `.claude/regression.json` present, `node .claude/lib/regression/catalog.mjs --delta <base> --plan <plan> --planning` exits non-zero (a `Proof: scenario` id neither in the catalog nor added by a catalog task, a proof not bound to its criterion, a tagged criterion of the source spec missing — regression.md §16.2).
+7. it is behavioural and has no executable proof through the user's entry point — only `static`, a `manual` without ` — reason: ` or with a reason that is not one of executable-proof.md §6, `none`, a tagged criterion without an entry-point `Proof: test` when .claude/regression.json exists (a scenario alone, or a scenario beside a justified `manual` — FIX: add the test), a `test` below the entry point when an entry-point test is possible, or no Level 1 invocation that runs its case;
+8. it is a UI behaviour criterion whose E2E proof does not cover the main flow plus one edge;
+9. it fixes a bug and its proof is not a repro test ordered before the fix (executable-proof.md §5).
 
-Finding text: _"Criterion <id> <has no proof | is behavioural but proven only by `static` | names test <file :: case> that no task writes and the repo lacks | uses `none` on MUST path <path> | changes behaviour covered by <test file> with no task updating it>; the criterion will be accepted on a code reading, or the run will stop on a missing test. FIX: <add the `Proof:` line | add a `test` proof and its task | name the existing case | replace `none` with a test | add the task that updates or removes the test>."_ It is 🟠, not 🟡: Step 5.4's frugal scope would drop a 🟡 — the gap 5.1d closed for sensitive paths.
+Finding text: _"Criterion <id> <has no proof | is behavioural but proven only by `static` | names test <file :: case> that no task writes and the repo lacks | uses `none` on MUST path <path> | changes behaviour covered by <test file> with no task updating it | has no executable proof through the entry point | lacks the main flow plus one edge | is a bug fix without a repro test ordered before the fix>; the criterion will be accepted on a code reading, or the run will stop on a missing test. FIX: <add the `Proof:` line | add a `test` proof and its task | name the existing case | replace `none` with a test | add the task that updates or removes the test | add an entry-point test and its task, or `manual — … — reason:` | add the edge case | add the repro test task before the fix>."_ It is 🟠, not 🟡: Step 5.4's frugal scope would drop a 🟡 — the gap 5.1d closed for sensitive paths.
 
 > These four gates target a recurring root cause: it is not that the planning model is too weak — backend plans from the same model pass clean. It is that grilling did not press UI plans for a structural contract, did not force latent product decisions, let sensitive-path test gaps fall through to a skippable severity, and never asked what proves each acceptance criterion. These gates close those gaps without needing a stronger model.
 
@@ -742,7 +745,7 @@ The prompt must open codex up to find **new** classes of problem (not a checklis
 > - **Scope & correctness of the goal** — is the plan solving the right problem? Building something the spec didn't ask for, or missing something it implied?
 > - **Collisions** — does this duplicate, conflict with, or break an existing module / pattern / contract in the repo?
 > - **Executability holes** — missing / contradictory steps, references to files / functions that don't exist, wrong assumptions about the codebase.
-> - **Acceptance proofs** — a criterion whose declared `Proof:` does not settle it: a behavioural criterion proven only by `static`, a named test that would not exercise the criterion, `manual` or `none` where a test is cheap and the test policy expects one.
+> - **Acceptance proofs** — a criterion whose declared `Proof:` does not settle it: a behavioural criterion proven only by `static`, a named test that would not exercise the criterion, `manual` or `none` where a test is cheap and the test policy expects one, a behaviour criterion whose test does not go through the user's entry point, a bug fix without a repro test first.
 > - **Risk** — untested sensitive paths (payment / auth / webhook / license / locale), data / security / concurrency hazards.
 > - **Anything else that makes you stop and say "wait, are we sure about this?"**
 >
@@ -884,7 +887,7 @@ If codex surfaced a **recurring** planning mistake (a class of gap our `/plan-fe
 - [ ] Tasks ordered by dependency (can execute top-to-bottom)
 - [ ] Each task is atomic and independently testable
 - [ ] Pattern references include specific `file:line` numbers
-- [ ] Every active acceptance criterion carries a `Proof:` line in the four-kind grammar (plus scenario when .claude/regression.json exists), and every `test` proof is backed by a task or an existing test case (Step 5.1f)
+- [ ] Every active acceptance criterion carries a `Proof:` line in the four-kind grammar (plus scenario when .claude/regression.json exists), and every `test` proof is backed by a task or an existing test case (Step 5.1f); every behaviour criterion has an executable proof through the entry point (executable-proof.md)
 
 ### Pattern Consistency ✓
 
