@@ -39,7 +39,7 @@ function html(body, status = 200, headers = {}) {
 }
 function redirect(status, location) {
   return (req, res) => {
-    res.writeHead(status, { location: typeof location === 'function' ? location() : location });
+    res.writeHead(status, { location });
     res.end();
   };
 }
@@ -50,17 +50,20 @@ function text(body, status = 200, type = 'text/plain') {
   };
 }
 
-// routes: path → handler; "/seo-geo-probe-*" matches the probe's random 404 path.
+// routes: path → handler, or (base, port) => that table when a route names the server's own
+// address; "/seo-geo-probe-*" matches the probe's random 404 path.
 async function startServer(routes = {}) {
   const log = [];
+  let table = {};
   const server = http.createServer((req, res) => {
     log.push({ method: req.method, url: req.url, headers: req.headers });
     const p = new URL(req.url, 'http://x').pathname;
-    const h = routes[p] ?? (p.startsWith('/seo-geo-probe-') ? routes['/seo-geo-probe-*'] : undefined);
+    const h = table[p] ?? (p.startsWith('/seo-geo-probe-') ? table['/seo-geo-probe-*'] : undefined);
     (h ?? html(NOT_FOUND, 404))(req, res);
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
+  table = typeof routes === 'function' ? routes(base, server.address().port) : routes;
   const close = () =>
     new Promise((r) => {
       server.closeAllConnections?.();
@@ -156,10 +159,9 @@ test('redirectChain stops on a loop', async (t) => {
 });
 
 test('off-host redirect is recorded and never requested', async (t) => {
-  let target = '';
-  const s = await startServer({ '/away': (req, res) => redirect(302, target)(req, res) });
+  const s = await startServer((base, port) => ({ '/away': redirect(302, `http://localhost:${port}/x`) }));
   t.after(s.close);
-  target = `http://localhost:${s.port}/x`;
+  const target = `http://localhost:${s.port}/x`;
   const from = attempts.length;
   const r = await probe.request(s.base + '/away', { hosts: probe.allowedHosts(s.base + '/') });
   assert.equal(r.offHost, target);
@@ -168,14 +170,12 @@ test('off-host redirect is recorded and never requested', async (t) => {
 });
 
 test('off-host sitemap is recorded and never requested', async (t) => {
-  let port = 0;
-  const s = await startServer({
+  const s = await startServer((base, port) => ({
     '/': html(page('<p>Strona główna</p>')),
-    '/robots.txt': (req, res) =>
-      text(`User-agent: *\nAllow: /\nSitemap: http://localhost:${port}/sm.xml\nSitemap: http://127.0.0.1:${port}/sm-moved.xml\n`)(req, res),
-    '/sm-moved.xml': (req, res) => redirect(301, `http://localhost:${port}/sm2.xml`)(req, res),
-  });
-  port = s.port;
+    '/robots.txt': text(`User-agent: *\nAllow: /\nSitemap: http://localhost:${port}/sm.xml\nSitemap: http://127.0.0.1:${port}/sm-moved.xml\n`),
+    '/sm-moved.xml': redirect(301, `http://localhost:${port}/sm2.xml`),
+  }));
+  const port = s.port;
   t.after(s.close);
   const from = attempts.length;
   const r = await probe.run(s.base + '/', {});
@@ -186,17 +186,14 @@ test('off-host sitemap is recorded and never requested', async (t) => {
     assert.equal('valid' in e || 'urlCount' in e || 'hasLastmod' in e, false);
   }
   noLocalhost(from);
-  // Read-only: the same full run sent nothing but GET/HEAD.
-  assert.ok(s.log.length > 0);
 });
 
 test('off-host canonical and llms.txt links are never requested', async (t) => {
-  let port = 0;
-  const s = await startServer({
-    '/': (req, res) => html(page('<p>x</p>', `<link rel="canonical" href="http://localhost:${port}/c">`))(req, res),
-    '/llms.txt': (req, res) => text(`# Site\n\n- [Link](http://localhost:${port}/l)\n`)(req, res),
-  });
-  port = s.port;
+  const s = await startServer((base, port) => ({
+    '/': html(page('<p>x</p>', `<link rel="canonical" href="http://localhost:${port}/c">`)),
+    '/llms.txt': text(`# Site\n\n- [Link](http://localhost:${port}/l)\n`),
+  }));
+  const port = s.port;
   t.after(s.close);
   const from = attempts.length;
   const r = await probe.run(s.base + '/', {});
@@ -206,17 +203,14 @@ test('off-host canonical and llms.txt links are never requested', async (t) => {
 });
 
 test('off-host sitemap loc is not offered as a candidate', async (t) => {
-  let port = 0;
-  const s = await startServer({
+  const s = await startServer((base, port) => ({
     '/': html(page('<p>x</p>')),
-    '/sitemap.xml': (req, res) =>
-      text(
-        `<?xml version="1.0"?><urlset><url><loc>http://localhost:${port}/p</loc></url><url><loc>http://127.0.0.1:${port}/svc</loc></url></urlset>`,
-        200,
-        'application/xml',
-      )(req, res),
-  });
-  port = s.port;
+    '/sitemap.xml': text(
+      `<?xml version="1.0"?><urlset><url><loc>http://localhost:${port}/p</loc></url><url><loc>http://127.0.0.1:${port}/svc</loc></url></urlset>`,
+      200,
+      'application/xml',
+    ),
+  }));
   t.after(s.close);
   const r = await probe.run(s.base + '/', {});
   const sm = r.sitemaps.find((e) => e.url === `${s.base}/sitemap.xml`);
@@ -253,18 +247,16 @@ test('soft404 records links back into the site', async (t) => {
 });
 
 test('hreflang return links are checked on same-host alternates only', async (t) => {
-  let base = '';
-  const s = await startServer({
-    '/': (req, res) =>
-      html(
-        page(
-          '<p>pl</p>',
-          `<link rel="alternate" hreflang="pl" href="${base}/"><link rel="alternate" hreflang="en" href="${base}/en/"><link rel="alternate" hreflang="de" href="https://example.de/">`,
-        ),
-      )(req, res),
-    '/en/': (req, res) => html(page('<p>en</p>', `<link rel="alternate" hreflang="pl" href="${base}/">`))(req, res),
-  });
-  base = s.base;
+  const s = await startServer((base) => ({
+    '/': html(
+      page(
+        '<p>pl</p>',
+        `<link rel="alternate" hreflang="pl" href="${base}/"><link rel="alternate" hreflang="en" href="${base}/en/"><link rel="alternate" hreflang="de" href="https://example.de/">`,
+      ),
+    ),
+    '/en/': html(page('<p>en</p>', `<link rel="alternate" hreflang="pl" href="${base}/">`)),
+  }));
+  const base = s.base;
   t.after(s.close);
   const from = attempts.length;
   const r = await probe.run(base + '/', {});
@@ -278,21 +270,19 @@ test('hreflang return links are checked on same-host alternates only', async (t)
 });
 
 test('hreflang alternate that cannot be read is unknown, not a missing return link', async (t) => {
-  let base = '';
   const ext = ['https://a.example/', 'https://b.example/', 'https://c.example/', 'https://d.example/'];
-  const s = await startServer({
-    '/': (req, res) =>
-      html(
-        page(
-          '<p>pl</p>',
-          ext.map((h, i) => `<link rel="alternate" hreflang="x${i}" href="${h}">`).join('') +
-            `<link rel="alternate" hreflang="fr" href="${base}/fr/"><link rel="alternate" hreflang="it" href="${base}/it/">`,
-        ),
-      )(req, res),
+  const s = await startServer((base) => ({
+    '/': html(
+      page(
+        '<p>pl</p>',
+        ext.map((h, i) => `<link rel="alternate" hreflang="x${i}" href="${h}">`).join('') +
+          `<link rel="alternate" hreflang="fr" href="${base}/fr/"><link rel="alternate" hreflang="it" href="${base}/it/">`,
+      ),
+    ),
     '/fr/': html('<html><body>forbidden</body></html>', 403),
     '/it/': html(page('<p>it</p>')),
-  });
-  base = s.base;
+  }));
+  const base = s.base;
   t.after(s.close);
   const r = await probe.run(base + '/', {});
   const fr = r.hreflangReturn.find((e) => e.href === `${base}/fr/`);
@@ -325,6 +315,43 @@ test('extractLinks reads the href attribute under the document base', () => {
   assert.deepEqual(b.links.map((l) => l.href), ['http://127.0.0.1:8080/pl/uslugi']);
 });
 
+test('extractLinks reads unquoted and entity-encoded hrefs', () => {
+  const base = 'http://127.0.0.1:8080/';
+  const { links } = probe.extractLinks(
+    page(
+      '<a href=/oferta/>Oferta</a><a href="/szukaj?a=1&#038;b=2">Szukaj</a><a href=\'/k?x=1&amp;y=2\'>Kontakt</a><a href=uslugi>Usługi</a>',
+      '<base href=/pl/>',
+    ),
+    base,
+    probe.allowedHosts(base),
+  );
+  assert.deepEqual(links.map((l) => l.href), [
+    'http://127.0.0.1:8080/oferta/',
+    'http://127.0.0.1:8080/szukaj?a=1&b=2',
+    'http://127.0.0.1:8080/k?x=1&y=2',
+    'http://127.0.0.1:8080/pl/uslugi',
+  ]);
+});
+
+test('unquoted hreflang alternates are read', async (t) => {
+  const s = await startServer({
+    '/pl/': html(page('<p>pl</p>', '<link rel=alternate hreflang=en href=/en/>')),
+  });
+  t.after(s.close);
+  const r = await probe.run(s.base + '/pl/', { page: true });
+  assert.deepEqual(r.page.hreflangLinks, [{ lang: 'en', href: `${s.base}/en/` }]);
+  assert.deepEqual(r.page.hreflang, ['en']);
+});
+
+test('the text side file decodes numeric character references', async (t) => {
+  const s = await startServer({ '/': html(page('<p>Oferta &#8211; cennik &#x201E;Pro&#8221;</p>')) });
+  t.after(s.close);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'seogeo-'));
+  await probe.run(s.base + '/', { page: true, out: path.join(dir, 'p.json') });
+  const txt = fs.readFileSync(path.join(dir, 'p.txt'), 'utf8');
+  assert.ok(txt.includes('Oferta – cennik „Pro”'), txt);
+});
+
 test('a different port on the same address is off-host', async (t) => {
   const other = await startServer({ '/': html(page('other')) });
   t.after(other.close);
@@ -344,13 +371,12 @@ test('a different port on the same address is off-host', async (t) => {
 });
 
 test('an unread response is unknown, not missing', async (t) => {
-  let port = 0;
-  const s = await startServer({
+  const s = await startServer((base, port) => ({
     '/': html(page('<p>x</p>')),
-    '/robots.txt': (req, res) => redirect(301, `http://localhost:${port}/robots.txt`)(req, res),
-    '/seo-geo-probe-*': (req, res) => redirect(302, `http://localhost:${port}/gone`)(req, res),
-  });
-  port = s.port;
+    '/robots.txt': redirect(301, `http://localhost:${port}/robots.txt`),
+    '/seo-geo-probe-*': redirect(302, `http://localhost:${port}/gone`),
+  }));
+  const port = s.port;
   t.after(s.close);
   const r = await probe.run(s.base + '/', {});
   assert.equal(r.robots.unread, true);
@@ -362,11 +388,9 @@ test('an unread response is unknown, not missing', async (t) => {
 
 test('a bare domain yields one input variant', async (t) => {
   assert.equal(probe.normalizeInput('example.com/oferta#kontakt'), 'https://example.com/oferta');
-  let base = '';
-  const s = await startServer({ '/': (req, res) => html(page('<p>x</p>', `<link rel="canonical" href="${base}/">`))(req, res) });
-  base = s.base;
+  const s = await startServer((base) => ({ '/': html(page('<p>x</p>', `<link rel="canonical" href="${base}/">`)) }));
   t.after(s.close);
-  const r = await probe.run(base, {});
+  const r = await probe.run(s.base, {});
   assert.equal(r.redirects.variants.length, 2);
   assert.deepEqual(r.redirects.variants.map((v) => new URL(v.start).protocol).sort(), ['http:', 'https:']);
   assert.equal(r.canonicalTarget.selfReferencing, true);
@@ -385,18 +409,13 @@ test('links in comments and scripts are ignored', () => {
 });
 
 test('a canonical alternate is still checked for its return link', async (t) => {
-  let base = '';
-  const s = await startServer({
-    '/pl/': (req, res) =>
-      html(
-        page(
-          '<p>pl</p>',
-          `<link rel="canonical" href="${base}/en/"><link rel="alternate" hreflang="en" href="${base}/en/">`,
-        ),
-      )(req, res),
+  const s = await startServer((base) => ({
+    '/pl/': html(
+      page('<p>pl</p>', `<link rel="canonical" href="${base}/en/"><link rel="alternate" hreflang="en" href="${base}/en/">`),
+    ),
     '/en/': html(page('<p>en</p>')),
-  });
-  base = s.base;
+  }));
+  const base = s.base;
   t.after(s.close);
   const r = await probe.run(base + '/pl/', { page: true });
   const en = r.hreflangReturn.find((e) => e.href === `${base}/en/`);
@@ -447,18 +466,16 @@ test('page mode requests no host-level endpoint', async (t) => {
 test('fetch-site.mjs --page CLI writes a page-mode file', async (t) => {
   const other = await startServer();
   t.after(other.close);
-  let base = '';
-  const s = await startServer({
-    '/svc': (req, res) =>
-      html(
-        page(
-          `<p>Usługa testowa.</p><a href="${other.base}/x">Inny</a>`,
-          `<link rel="alternate" hreflang="en" href="${base}/svc-en">`,
-        ),
-      )(req, res),
+  const s = await startServer((base) => ({
+    '/svc': html(
+      page(
+        `<p>Usługa testowa.</p><a href="${other.base}/x">Inny</a>`,
+        `<link rel="alternate" hreflang="en" href="${base}/svc-en">`,
+      ),
+    ),
     '/svc-en': redirect(302, `${other.base}/en`),
-  });
-  base = s.base;
+  }));
+  const base = s.base;
   t.after(s.close);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'seogeo-'));
   const out = path.join(dir, 'svc.json');
@@ -505,14 +522,12 @@ test('probe writes txt and html side files', async (t) => {
 });
 
 test('probe sends only GET and HEAD', async (t) => {
-  let base = '';
-  const s = await startServer({
-    '/': (req, res) => html(page('<p>x</p>', `<link rel="canonical" href="${base}/">`))(req, res),
-    '/llms.txt': (req, res) => text(`# Site\n\n- [Home](${base}/)\n`)(req, res),
-  });
-  base = s.base;
+  const s = await startServer((base) => ({
+    '/': html(page('<p>x</p>', `<link rel="canonical" href="${base}/">`)),
+    '/llms.txt': text(`# Site\n\n- [Home](${base}/)\n`),
+  }));
   t.after(s.close);
-  await probe.run(base + '/', {});
+  await probe.run(s.base + '/', {});
   assert.ok(s.log.length > 5);
   assert.ok(s.log.every((l) => l.method === 'GET' || l.method === 'HEAD'));
   assert.ok(s.log.some((l) => l.method === 'HEAD'));
@@ -531,6 +546,13 @@ test('checklist has the trust section and renumbered protocols', () => {
   assert.ok(cl.includes('## F. Trust (E-E-A-T)'));
   assert.ok(cl.includes('## I. Agent protocols'));
   assert.equal(cl.includes('## H. Agent protocols'), false);
+});
+
+test('checklist puts login, cart, account and search results in legal-or-generated', () => {
+  const cl = fs.readFileSync(path.join(SKILL, 'checklist.md'), 'utf8');
+  const legal = cl.split('\n').find((l) => l.startsWith('- `legal-or-generated`'));
+  for (const w of ['login', 'cart', 'account', 'search results', 'feeds']) assert.ok(legal.includes(w), w);
+  assert.equal(/search/.test(cl.split('\n').find((l) => l.startsWith('- `utility`'))), false);
 });
 
 test('report template ends with the closing block', () => {

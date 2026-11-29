@@ -13,8 +13,8 @@ Page classes (from the business frame; the command's Step 0 resolves them):
 
 - `strategic` — a page that sells or converts: service, product, pricing, booking, the home page of a local business
 - `content` — articles, guides, blog posts, case studies (also the default for an unmatched page)
-- `utility` — contact, about, category / listing, search
-- `legal-or-generated` — privacy policy, terms, cookie pages, CMS-generated archives (tag, author, date, attachment pages)
+- `utility` — contact, about, category / listing
+- `legal-or-generated` — privacy policy, terms, cookie pages, login, cart, account, search results, CMS-generated archives (tag, author, date, attachment pages) and CMS feeds
 
 Priority buckets used in the report:
 
@@ -35,7 +35,7 @@ Priority buckets used in the report:
 | Redirect type on normalisation | `hops[].status`, `hops[].changes` | — | 302/303/307 changing only `scheme`/`host` → warn (P3). A temporary hop that changes the path is `pass` (justified routing) only when the target is evidently request-dependent — a locale/country prefix that matches the site's hreflang codes or `lang` (`/pl/`, `/en-gb/`), or a login / session / cart path — or the project context confirms it; otherwise `unknown` ("302 na <target> — trwałe przeniesienie czy routing? rozstrzygają reguły przekierowań serwera/CDN"), never `pass` by shape alone (`302 /stara-oferta → /nowa-oferta` → `unknown`, listed in the closing block with the redirect rules as the deciding source) | 301/308 for scheme and host normalisation |
 | Redirect loop / too long | `redirects.variants[].loop`, `truncated` | — | either → fail | break the loop / shorten the chain |
 | Variant unreachable | `redirects.variants[].error`, `offHost` | — | `unknown` with the reason; a never-advertised `www` that does not resolve is fine — say so | — |
-| Two hosts serve 200 | `probe.redirects.finals` (more than one) | — | information — see the canonical row | redirect the duplicate host |
+| Two hosts serve 200 | `probe.redirects.variants[]` whose `final.status` is 200 (more than one distinct host among their `final.url`s; `finals` also lists non-200 ends) | — | information — see the canonical row | redirect the duplicate host |
 | robots.txt exists and parses | `probe.robots.status`, `probe.robots.missing` | 1.1 | 404 → warn (crawlers assume allow); 5xx → fail; `unread` (off-host redirect, error) → `unknown` | add `/robots.txt` |
 | Sitemap declared and valid | `probe.robots.sitemapsDeclared`, `probe.sitemaps[].valid`, `urlCount` | 1.3, 1.4 | missing → warn; invalid XML / 0 URLs → fail; an entry with `offHost` → `unknown` (name the host), never "invalid XML" or "no lastmod" | generate sitemap, reference it in robots.txt |
 | Sitemap freshness | `probe.sitemaps[].hasLastmod` | — | no `<lastmod>` → P3 note | emit `lastmod` |

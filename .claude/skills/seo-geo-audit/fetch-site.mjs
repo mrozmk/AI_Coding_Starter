@@ -36,9 +36,7 @@ const HREFLANG_FETCH = 3;
 
 export function normalizeInput(input) {
   const withScheme = /^https?:\/\//i.test(input) ? input : `https://${input}`;
-  const u = new URL(withScheme);
-  u.hash = "";
-  return u.href;
+  return stripHash(withScheme);
 }
 
 // An IP literal or localhost has no www twin.
@@ -60,7 +58,7 @@ export function allowedHosts(input) {
   return hosts;
 }
 
-export function isAllowed(url, hosts) {
+function isAllowed(url, hosts) {
   try {
     return hosts.has(new URL(url).host);
   } catch {
@@ -70,9 +68,7 @@ export function isAllowed(url, hosts) {
 
 export function hostVariants(url) {
   const u = new URL(url);
-  const names = isBareHost(u.hostname)
-    ? [u.hostname]
-    : [u.hostname.replace(/^www\./, ""), `www.${u.hostname.replace(/^www\./, "")}`];
+  const names = isBareHost(u.hostname) ? [u.hostname] : [u.hostname, twinHostname(u.hostname)];
   const out = [];
   for (const scheme of ["http:", "https:"]) {
     for (const name of names) {
@@ -158,7 +154,7 @@ function why(r) {
   return o;
 }
 
-export function chainFrom(url, res) {
+function chainFrom(url, res) {
   return {
     start: url,
     hops: res.hops ?? [],
@@ -220,7 +216,7 @@ const blank = (s) => " ".repeat(s.length);
 
 // Comments and script/style/noscript/template bodies blanked to spaces, so offsets stay valid
 // and markup quoted inside them is never read as a link or a form.
-export function activeMarkup(html) {
+function activeMarkup(html) {
   return (html ?? "")
     .replace(/<!--[\s\S]*?-->/g, blank)
     .replace(
@@ -235,10 +231,32 @@ const stripHash = (href) => {
   return u.href;
 };
 
+// Character references decoded once — &amp; last, so "&amp;lt;" stays "&lt;".
+// WordPress writes "&" in an href as "&#038;" and dashes in text as "&#8211;".
+function decodeEntities(s) {
+  const code = (m, n) => (n <= 0x10ffff ? String.fromCodePoint(n) : m);
+  return s
+    .replace(/&#x([0-9a-f]+);/gi, (m, h) => code(m, parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (m, d) => code(m, Number(d)))
+    .replace(/&nbsp;/g, " ")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+// One attribute of a tag, quoted or not (minified HTML drops the quotes), entities decoded.
+function attr(tag, name) {
+  const m = tag.match(new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i"));
+  return m ? decodeEntities(m[1] ?? m[2] ?? m[3]).trim() : undefined;
+}
+
 export function extractLinks(html, baseUrl, hosts) {
   const active = activeMarkup(html);
   let base = baseUrl;
-  const baseHref = active.match(/<base\b[^>]*\bhref\s*=\s*["']([^"']+)["']/i)?.[1];
+  const baseTag = active.match(/<base\b[^>]*>/i)?.[0];
+  const baseHref = baseTag && attr(baseTag, "href");
   if (baseHref) {
     try {
       base = new URL(baseHref, baseUrl).href;
@@ -250,7 +268,7 @@ export function extractLinks(html, baseUrl, hosts) {
   const pageUrl = stripHash(baseUrl);
   const byKey = new Map();
   for (const m of active.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
-    const raw = m[1].match(/(?:^|\s)href\s*=\s*["']([^"']+)["']/i)?.[1]?.trim();
+    const raw = attr(m[1], "href");
     if (!raw || /^(javascript|mailto|tel):/i.test(raw)) continue;
     let href;
     try {
@@ -260,8 +278,8 @@ export function extractLinks(html, baseUrl, hosts) {
     }
     if (raw.startsWith("#") && href === pageUrl) continue;
     if (!isAllowed(href, hosts)) continue;
-    let anchor = m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 100);
-    if (!anchor) anchor = (m[0].match(/\b(?:alt|aria-label)=["']([^"']*)["']/i)?.[1] ?? "").trim().slice(0, 100);
+    let anchor = decodeEntities(m[2].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim().slice(0, 100);
+    if (!anchor) anchor = (attr(m[0], "aria-label") || attr(m[0], "alt") || "").slice(0, 100);
     const inFooter = fStart >= 0 && fEnd >= 0 && m.index >= fStart && m.index < fEnd;
     const key = href + "\u0000" + anchor;
     const seen = byKey.get(key);
@@ -277,11 +295,11 @@ export function extractLinks(html, baseUrl, hosts) {
   };
 }
 
-export function hreflangLinks(html, baseUrl) {
+function hreflangLinks(html, baseUrl) {
   const out = [];
   for (const m of (html ?? "").slice(0, 200000).matchAll(/<link\b[^>]*>/gi)) {
-    const lang = m[0].match(/\bhreflang\s*=\s*["']([^"']+)["']/i)?.[1];
-    const href = m[0].match(/(?:\s)href\s*=\s*["']([^"']+)["']/i)?.[1];
+    const lang = attr(m[0], "hreflang");
+    const href = attr(m[0], "href");
     if (!lang || !href) continue;
     try {
       out.push({ lang, href: new URL(href, baseUrl).href });
@@ -290,19 +308,13 @@ export function hreflangLinks(html, baseUrl) {
   return out;
 }
 
-export function visibleText(html) {
-  return (html ?? "")
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(script|style|noscript)\b[\s\S]*?<\/\1\s*>/gi, " ")
-    .replace(/\s+/g, " ")
-    .replace(/<\/(p|h[1-6]|li|div|section|article|tr|footer|header)\s*>|<br\s*\/?>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&")
+function visibleText(html) {
+  return decodeEntities(
+    activeMarkup(html)
+      .replace(/\s+/g, " ")
+      .replace(/<\/(p|h[1-6]|li|div|section|article|tr|footer|header)\s*>|<br\s*\/?>/gi, "\n")
+      .replace(/<[^>]+>/g, " "),
+  )
     .split("\n")
     .map((l) => l.replace(/\s+/g, " ").trim())
     .filter(Boolean)
@@ -357,6 +369,7 @@ function analyzeHtml(html, finalUrl, hosts) {
     ),
   ).length;
   const extracted = extractLinks(html, finalUrl, hosts);
+  const alternates = hreflangLinks(html, finalUrl);
   const bodyText = html
     .replace(/<script[\s\S]*?<\/script>/gi, "")
     .replace(/<style[\s\S]*?<\/style>/gi, "")
@@ -374,8 +387,8 @@ function analyzeHtml(html, finalUrl, hosts) {
     viewport: metaContent("viewport"),
     ogTitle: metaContent("og:title"),
     ogImage: metaContent("og:image"),
-    hreflang: [...head.matchAll(/<link[^>]+hreflang=["']([^"']+)["'][^>]*>/gi)].map((m) => m[1]),
-    hreflangLinks: hreflangLinks(html, finalUrl),
+    hreflang: alternates.map((l) => l.lang),
+    hreflangLinks: alternates,
     headings,
     h1Count: headings.filter((h) => h.level === 1).length,
     images: { total: imgs.length, withAlt: imgsWithAlt },
@@ -459,10 +472,10 @@ function securityHeaders(h) {
 const isHtml = (r) => /html/i.test(r.headers?.["content-type"] ?? "");
 
 // Return links of same-host hreflang alternates; other hosts are listed, never fetched.
-async function hreflangReturn(info, finalUrl, lang, hosts, get) {
+async function hreflangReturn(info, page, hosts) {
   if (!info) return [];
-  const self = new URL(finalUrl).href;
-  const ourLang = info.hreflangLinks.find((l) => l.href === self)?.lang ?? lang;
+  const self = page.finalUrl;
+  const ourLang = info.hreflangLinks.find((l) => l.href === self)?.lang ?? info.lang;
   const seen = new Set();
   const out = [];
   let fetchable = 0;
@@ -479,7 +492,7 @@ async function hreflangReturn(info, finalUrl, lang, hosts, get) {
   return Promise.all(
     out.map(async (e) => {
       if (!e.pending) return e;
-      const r = await get(e.href);
+      const r = await request(e.href, { hosts });
       if (r.status !== 200 || !isHtml(r)) {
         return { href: e.href, status: r.status, ...why(r), returnLink: null };
       }
@@ -535,37 +548,34 @@ export async function run(input, { page: pageMode = false, out = null } = {}) {
   const hosts = allowedHosts(url);
   const origin = new URL(url).origin;
   const get = (u, extraHeaders = {}) => request(u, { headers: extraHeaders, hosts });
+  // The page evidence both modes share.
+  const pageEvidence = async (fields, page, info, variants) => ({
+    input: url,
+    fetchedAt: new Date().toISOString(),
+    ...fields,
+    page: pageObject(page, info),
+    redirects: { variants, finals: finalsOf(variants) },
+    canonicalTarget: await canonicalCheck(info, page, hosts),
+    hreflangReturn: await hreflangReturn(info, page, hosts),
+  });
 
-  let result;
   if (pageMode) {
     const page = await get(url);
     const info = page.ok ? analyzeHtml(page.text, page.finalUrl, hosts) : null;
-    const variants = [chainFrom(url, page)];
-    result = {
-      input: url,
-      fetchedAt: new Date().toISOString(),
-      mode: "page",
-      page: pageObject(page, info),
-      redirects: { variants, finals: finalsOf(variants) },
-      canonicalTarget: await canonicalCheck(info, page, hosts),
-      hreflangReturn: await hreflangReturn(info, page.finalUrl ?? url, info?.lang, hosts, get),
-    };
-    return finish(result, page, out);
+    return finish(await pageEvidence({ mode: "page" }, page, info, [chainFrom(url, page)]), page, out);
   }
 
-  const [page, robotsRes, llms, httpRedirect, otherVariants] = await Promise.all([
+  const [page, robotsRes, llms, otherVariants] = await Promise.all([
     get(url),
     get(`${origin}/robots.txt`),
     get(`${origin}/llms.txt`),
-    get(url.replace(/^https:/, "http:")).then((r) => ({
-      status: r.status,
-      finalUrl: r.finalUrl,
-      ...why(r),
-    })),
     Promise.all(hostVariants(url).filter((v) => v !== url).map((v) => redirectChain(v, hosts))),
   ]);
   const info = page.ok ? analyzeHtml(page.text, page.finalUrl, hosts) : null;
   const variants = [chainFrom(url, page), ...otherVariants];
+  // The http variant of the input host is one of the chains just walked.
+  const httpChain = variants.find((v) => v.start === url.replace(/^https:/, "http:"));
+  const httpToHttps = { status: httpChain.final?.status ?? 0, finalUrl: httpChain.final?.url, ...why(httpChain) };
 
   const robots = robotsRes.ok ? parseRobots(robotsRes.text) : null;
   const sitemapUrls = robots?.sitemaps?.length
@@ -573,7 +583,6 @@ export async function run(input, { page: pageMode = false, out = null } = {}) {
     : [`${origin}/sitemap.xml`, `${origin}/sitemap_index.xml`];
   const sitemaps = [];
   const describeSitemap = (s, r) => {
-    if (r.offHost) return { url: s, offHost: r.offHost };
     if (!r.status) return { url: s, status: 0, ...why(r) };
     const locs = [...(r.text ?? "").matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((m) => m[1]);
     const onHost = locs.filter((l) => isAllowed(l, hosts));
@@ -655,8 +664,6 @@ export async function run(input, { page: pageMode = false, out = null } = {}) {
     };
   } else soft404 = { path: soft404Path, status: s404.status, isSoft404: false, linksUnknown: true };
 
-  const canonicalTarget = await canonicalCheck(info, page, hosts);
-
   // llms.txt hygiene: robots must not disallow it; sampled links must resolve.
   const llmsLinks = llms.ok
     ? [...llms.text.matchAll(/\((https?:\/\/[^)\s]+)\)|^(https?:\/\/\S+)$/gim)]
@@ -730,13 +737,9 @@ export async function run(input, { page: pageMode = false, out = null } = {}) {
   } else if (!llms.status) llmsOut = { status: 0, ...why(llms), unread: true, disallowedInRobots: llmsDisallowed };
   else llmsOut = { status: llms.status, missing: true, disallowedInRobots: llmsDisallowed };
 
-  result = {
-    input: url,
-    fetchedAt: new Date().toISOString(),
-    mode: "full",
-    page: pageObject(page, info),
-    redirects: { variants, finals: finalsOf(variants) },
-    httpToHttps: httpRedirect,
+  const result = {
+    ...(await pageEvidence({ mode: "full" }, page, info, variants)),
+    httpToHttps,
     robots: robotsOut,
     sitemaps,
     llmsTxt: llmsOut,
@@ -749,8 +752,6 @@ export async function run(input, { page: pageMode = false, out = null } = {}) {
     },
     uaDifferential,
     soft404,
-    canonicalTarget,
-    hreflangReturn: await hreflangReturn(info, page.finalUrl ?? url, info?.lang, hosts, get),
     markdownForAgents,
     wellKnown,
   };
