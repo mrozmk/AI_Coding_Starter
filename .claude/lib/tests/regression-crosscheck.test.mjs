@@ -553,7 +553,8 @@ test('crosscheck: a plain sub-bullet stays in the criterion text for every reade
   commit(root);
   const cur = currentFingerprint(root, 'E1-1.AC1').fp;
   const want = `E1-1.AC1 [${cur}]`;
-  assert.equal(want, tok('E1-1.AC1', `${A1} - and the badge shows the new count`));
+  // Fixed vector, independent of fingerprint(): sha256 of the normalised joined text (tag stripped), first six hex.
+  assert.equal(want, 'E1-1.AC1 [92b1a3]');
   write(root, PLAN, plan({ criteria: [`- **E1-1.AC1** — ${A1}\n  - and the badge shows the new count\n  - Proof: scenario — CART-001`] }));
   has(cli(root, '--delta', 'none', '--spec', SPEC), `uncovered ${want}`);
   has(cli(root, '--delta', 'none', '--plan', PLAN), `uncovered ${want}`);

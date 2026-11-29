@@ -19,6 +19,7 @@ CMD=.claude/commands/qa-verify.md
 REG=.agents/reference/qa-evidence-families.md
 FAILS=()
 N=0
+SKIPS=0
 check() {  # check <rc> <what>
   N=$((N + 1))
   [ "$1" -eq 0 ] || FAILS+=("$2")
@@ -633,7 +634,7 @@ for re in '^const HARD_LIMIT_MS = 120000;$' '^const ROOT = ' '^const OUT = ' '^c
 done
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "skip: node absent — skeleton stub runs not executed"; check 0 "skeleton stub runs skipped"
+  echo "skip: node absent — skeleton stub runs not executed"; SKIPS=$((SKIPS + 1))
 else
   node --check "$WORK/skel.mjs" 2>/dev/null; check $? "skeleton: node --check fails"
   S="$WORK/stub"; mkdir -p "$S/node_modules/playwright"
@@ -737,4 +738,4 @@ has .claude/starter-sync-playbook.md 'pr-host-api.md'; check $? "sync playbook: 
 
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done
 [ "${#FAILS[@]}" -eq 0 ] || exit 1
-echo "qa-verify-contract-test: OK ($N checks)"
+echo "qa-verify-contract-test: OK ($N checks) ($SKIPS skipped)"

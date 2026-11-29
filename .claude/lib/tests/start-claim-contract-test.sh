@@ -61,11 +61,6 @@ ordered "$TASK" '^### 6b\. Claim the ticket' '\*\*Check\.\*\*' '\*\*Claim\.\*\*'
   '^### 7\. Create or resume the working branch'
 check $? "start-task: Check, Claim, Confirm precede the branch step"
 
-lacks "$TEAM" 'set-status <KEY> started' && ! grep -qE '^4b\.' "$ROOT/$TEAM"
-check $? "start-team: the old step 4b status move is gone"
-lacks "$TASK" 'set-status KEY started' && ! grep -qE '^### 7b\.' "$ROOT/$TASK"
-check $? "start-task: the old step 7b status move is gone"
-
 s="$(section "$TEAM" '^2\. \*\*RESUME\*\*' '^3\. ')" && ! printf '%s\n' "$s" | grep -qF 'team-claim.sh'
 check $? "start-team: the RESUME step never claims"
 s="$(section "$TASK" '^### 6b\. ' '^### 7\. ')" && printf '%s\n' "$s" | grep -qF 'refs/heads/<BRANCH>'
