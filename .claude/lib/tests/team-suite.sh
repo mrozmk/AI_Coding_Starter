@@ -469,7 +469,7 @@ self_test_list() {
 # four STANDALONE names). Every wait is a bounded poll (10 s); a timeout writes <n>.timeout.
 self_test_jobs() {
   local t="$1" H="$1/hs" J4="team-setup-smoke team-profile-smoke team-tracker-smoke team-tracker-sync-smoke"
-  local rc v n f order bp
+  local rc v n f order bp pty
   jf() {  # jf <n> <body lines…> — fake n: records started + its HOME/TMPDIR, then the body
     local n="$1"; shift
     { printf '%s\n' "H='$H'" "touch \"\$H/$n.started\"" "printf '%s\n%s\n' \"\$HOME\" \"\$TMPDIR\" > \"\$H/$n.env\"" \
