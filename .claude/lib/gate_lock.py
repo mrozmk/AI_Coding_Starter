@@ -100,10 +100,6 @@ class Gate:
             if d.startswith(f'tmp-{self.owner}-'):
                 shutil.rmtree(os.path.join(self.root, d), ignore_errors=True)
 
-    def live_tickets(self):
-        """Sorted live ticket names; dead ones are removed."""
-        return live_tickets(self.queue)
-
     def sweep(self):
         for d in os.listdir(self.root):
             pid = d.split('-')[1] if d.startswith('tmp-') and d.count('-') >= 2 else ''
@@ -159,7 +155,7 @@ def step(g):
     """One locked decision → None (acquired), 'retry', or (holder, position, extra) to wait on."""
     if not alive(g.owner, g.me[0]):
         raise LockError(f'caller pid {g.owner} is gone — nothing published')
-    tickets = g.live_tickets()
+    tickets = live_tickets(g.queue)
     if g.ticket not in tickets:
         raise LockError(f'own queue ticket {g.ticket} vanished')
     holder = g.holder()

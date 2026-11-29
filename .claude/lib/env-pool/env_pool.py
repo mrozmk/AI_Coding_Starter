@@ -19,7 +19,6 @@ ENV_POOL_TEST_HOLD_SECS.
 """
 import argparse
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
@@ -39,7 +38,7 @@ sys.dont_write_bytecode = True  # local import below; python3 -I without -B woul
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'lockq'))
 from lockq import (  # noqa: E402
     Cancelled, alive, control, hold_while, ignore_signals, live_tickets, pid_exists, proc, read_kv,
-    ticket_name, trap_signals, utc_now, write_kv)
+    shared, ticket_name, trap_signals, utc_now, write_kv)
 
 HOST = socket.gethostname()
 MAX_SLOTS = 9
@@ -59,11 +58,13 @@ class Refuse(Exception):
 
 
 class Fail(Exception):
-    pass
+    """Not reserved; `rc` is the exit code (5: a start failed)."""
+    rc = 5
 
 
 class HolderGone(Fail):
-    """The holder died while its environment started (exit 4, not a failed start)."""
+    """The holder is gone (exit 4, not a failed start)."""
+    rc = 4
 
 
 class Fenced(Exception):
@@ -400,22 +401,6 @@ class Pool:
         write_json(pj, {'main': self.main, 'bound_at': utc_now()})
 
 
-@contextlib.contextmanager
-def shared(root):
-    """A shared flock on an existing control.lock; nothing is created."""
-    try:
-        fd = os.open(os.path.join(root, 'control.lock'), os.O_RDONLY)
-    except OSError:
-        fd = None
-    try:
-        if fd is not None:
-            fcntl.flock(fd, fcntl.LOCK_SH)
-        yield
-    finally:
-        if fd is not None:
-            os.close(fd)
-
-
 # ---- processes -----------------------------------------------------------------------------------
 def me():
     p = proc(os.getpid())
@@ -737,7 +722,7 @@ def status(pool, args):
 
 
 def held(pool, args):
-    if not args.rest or not pool.exists():
+    if not pool.exists():
         return 1
     with shared(pool.root):
         recs = pool.records()
@@ -750,8 +735,6 @@ def held(pool, args):
 
 
 def release(pool, args):
-    if not args.rest:
-        raise Refuse('release needs a token')
     token = args.rest[0]
     found = None
     if pool.exists():
@@ -819,14 +802,14 @@ def drop_ticket(pool, st):
 
 def step(pool, st, holder, helper):
     """One locked decision → ('claimed', n, token, cfg) | ('takeover', n, token, why, rec) |
-    ('wait', busy, N, pos) | ('exit', rc, message, stream) with rc 4 or 5. Skip and Refuse from the
-    admission propagate: reserve()'s finally drops the ticket, main() prints exit 3 or 6."""
+    ('wait', busy, N, pos). HolderGone, Fail, Skip and Refuse propagate: reserve()'s finally drops
+    the ticket, main() prints exit 4, 5, 3 or 6."""
     if not alive(holder['pid'], holder['start']):
-        return 'exit', 4, f"env-pool: holder gone (pid {holder['pid']}) — nothing started", sys.stderr
+        raise HolderGone(f"holder gone (pid {holder['pid']}) — nothing started")
     cfg = admission(pool.main)
     tickets = live_tickets(pool.queue)
     if st['ticket'] not in tickets:
-        return 'exit', 5, f"env-pool: own queue ticket {st['ticket']} vanished", sys.stderr
+        raise Fail(f"own queue ticket {st['ticket']} vanished")
     n_slots = cfg['slots']
     recs = {i: pool.read(i) for i in range(1, n_slots + 1)}
     busy = sum(1 for r in recs.values() if r is not None)
@@ -915,7 +898,7 @@ def start_slot(pool, n, token, cfg, holder, what, t0):
     except (Fail, Refuse, Cancelled, OSError) as e:
         ignore_signals()
         rc = 130 if isinstance(e, Cancelled) else 6 if isinstance(e, Refuse) else \
-            4 if isinstance(e, HolderGone) else 5
+            e.rc if isinstance(e, Fail) else 5
         if own_stopping(pool, n, token):
             ok, reason = stop_slot(pool, n, token, 'start failed' if rc != 130 else 'cancelled')
             if not ok:
@@ -930,13 +913,13 @@ def reserve(pool, args):
     cfg = admission(pool.main)
     holder = holder_identity(args)
     if holder is None:
-        print('env-pool: holder gone — nothing started', file=sys.stderr)
-        return 4
+        raise HolderGone('holder gone — nothing started')
     helper = me()
     what = re.sub(r'\s+', '-', args.what or '').strip('-')[:60] or '-'
     pool.ensure()
     trap_signals()
     st = {'ticket': None, 'what': what}
+    res = None
     t0 = time.monotonic()
     poll = env_float('ENV_POOL_POLL', 1.0)
     notice = env_float('ENV_POOL_NOTICE', 60)
@@ -951,15 +934,15 @@ def reserve(pool, args):
         while True:
             with control(pool.root):
                 res = step(pool, st, holder, helper)
-            if res[0] == 'claimed':
-                return start_slot(pool, res[1], res[2], res[3], holder, what, t0)
-            if res[0] == 'takeover':
-                take_over(pool, res[1], res[2], res[3], res[4])
+                if res[0] != 'wait':
+                    pause('locked')
+            act, res = res, None  # `res` stays set only when the lock's release raised Cancelled
+            if act[0] == 'claimed':
+                return start_slot(pool, act[1], act[2], act[3], holder, what, t0)
+            if act[0] == 'takeover':
+                take_over(pool, act[1], act[2], act[3], act[4])
                 continue
-            if res[0] == 'exit':
-                print(res[2], file=res[3])
-                return res[1]
-            _, busy, n_slots, pos = res
+            _, busy, n_slots, pos = act
             waited = time.monotonic() - t0
             if args.no_wait or waited >= args.wait:
                 with control(pool.root):
@@ -976,6 +959,14 @@ def reserve(pool, args):
             time.sleep(poll)
     except Cancelled:
         ignore_signals()
+        # A signal held back by control() is raised as the lock is released, after the locked step
+        # acted: give back a claim no watchdog guards yet, and finish a takeover already marked.
+        if res and res[0] == 'claimed':
+            with control(pool.root):
+                if pool.own(res[1], res[2]) is not None:
+                    pool.free(res[1])
+        elif res and res[0] == 'takeover':
+            take_over(pool, res[1], res[2], res[3], res[4])
         return 130
     finally:
         if st['ticket']:
@@ -1114,6 +1105,9 @@ def main(argv):
             return 2
         print(key_of(origin_id(args.rest[0])))
         return 0
+    if args.verb in ('release', 'held') and len(args.rest) != 1:
+        print(__doc__, file=sys.stderr)
+        return 2
     if not args.main or not os.path.isdir(args.main):
         print('env-pool: --main <main checkout> is required', file=sys.stderr)
         return 2
@@ -1127,6 +1121,9 @@ def main(argv):
     except Refuse as e:
         print(f'env-pool: {e}', file=sys.stderr)
         return 6
+    except Fail as e:
+        print(f'env-pool: {e}', file=sys.stderr)
+        return e.rc
     except Cancelled:
         return 130
     except OSError as e:

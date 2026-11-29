@@ -444,6 +444,24 @@ kill -9 "$(cat "$WORK/p10e.reached")"; rm -f "$WORK/p10e"
 wait_for "slot 1 freed by the watchdog (e)" slot_free 1 "$R"
 wait_for "abandoned message" inbox_has "$M" "abandoned starting"
 CHECKS=$((CHECKS + 1))
+# (f) a signal held back by the lock while claiming: raised as the lock is released, the claim
+# (no watchdog yet) is given back and nothing starts
+s_before="$(starts "$M")"; holder; H10F=$H; touch "$WORK/p10f"
+bg r10f "$M" "$C1" ENV_POOL_TEST_PAUSE="locked:$WORK/p10f" -- reserve --holder-pid "$H10F" --what r10f
+wait_for "claim paused under the lock" test -s "$WORK/p10f.reached"
+kill -TERM "$(cat "$WORK/p10f.reached")"; rm -f "$WORK/p10f"
+wait_for "r10f exited" rc_set r10f
+check "$L (f)" 'rc_is r10f 130 && slot_free 1 "$R" && slot_free 2 "$R" && [ "$(starts "$M")" = "$s_before" ]'
+# (g) the same signal while taking over a dead holder's slot: the takeover is finished, not left
+dead_pid; st_before="$(stops "$M")"
+plant "$R" 1 "{\"state\":\"held\",\"token\":\"stale\",\"holder\":{\"pid\":$DEAD,\"start\":\"x\",\"pgid\":\"$DEAD\"},\"host\":\"$HOST\",\"clone\":\"$C1\",\"what\":\"old\",\"since\":\"2026-01-01T00:00:00Z\",\"deadline\":9999999999,\"url\":\"http://127.0.0.1:$(( $(cat "$M/stub-base-port") + 1 ))\",\"ready_ok\":1,\"helper\":null,\"cmd\":null,\"stop_sha\":\"\",\"main\":\"$M\",\"reason\":\"\",\"watchdog\":null}"
+holder; H10G=$H; touch "$WORK/p10g"
+bg r10g "$M" "$C1" ENV_POOL_TEST_PAUSE="locked:$WORK/p10g" -- reserve --holder-pid "$H10G" --what r10g
+wait_for "takeover paused under the lock" test -s "$WORK/p10g.reached"
+check "$L (g)" 'state_is 1 stopping "$R"'
+kill -TERM "$(cat "$WORK/p10g.reached")"; rm -f "$WORK/p10g"
+wait_for "r10g exited" rc_set r10g
+check "$L (g)" 'rc_is r10g 130 && slot_free 1 "$R" && [ "$(stops "$M")" -gt "$st_before" ]'
 
 # ---- 11. SKIPPED ---------------------------------------------------------------------------------
 L="no contract, pool 0 or needs_secret is SKIPPED and nothing starts"
@@ -707,6 +725,8 @@ ep rel22 "$M22" "$M22" release "$T22"
 set_qa "$M22" '.env_pool.ready_path = "/"'
 res_fg r22c "$M22" "$M22"; check "$L (refused)" '[ "$RC" = 6 ]'
 ep u22 "$M22" "$M22" no-such-verb; check "$L (usage)" '[ "$RC" = 2 ]'
+ep u22r "$M22" "$M22" release; check "$L (release without a token is usage)" '[ "$RC" = 2 ]'
+ep u22h "$M22" "$M22" held; check "$L (held without a token is usage)" '[ "$RC" = 2 ]'
 
 # ---- 23. listener left by stop ---------------------------------------------------------------------
 L="a stop that leaves a listener accepting keeps the slot blocked"

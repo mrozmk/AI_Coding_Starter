@@ -1,6 +1,7 @@
 """Queue and lock primitives shared by gate_lock.py and env-pool; core.
 
-control(root) — the <root>/control.lock flock with signals masked; trap_signals/ignore_signals —
+control(root) — the <root>/control.lock flock with signals masked; shared(root) — its shared
+read lock, creating nothing; trap_signals/ignore_signals —
 the callers' two signal phases; hold_while — the test-pause hold; proc/pid_exists/alive —
 pid liveness by start time; read_kv/write_kv — key=value files; ticket_name/live_tickets —
 the FIFO queue of <queue>/<ns>-<pid> ticket files.
@@ -66,6 +67,22 @@ def control(root):
         if fd is not None:
             os.close(fd)
         signal.pthread_sigmask(signal.SIG_SETMASK, old)
+
+
+@contextlib.contextmanager
+def shared(root):
+    """A shared flock on an existing control.lock (the readers of control()); nothing is created."""
+    try:
+        fd = os.open(os.path.join(root, 'control.lock'), os.O_RDONLY)
+    except OSError:
+        fd = None
+    try:
+        if fd is not None:
+            fcntl.flock(fd, fcntl.LOCK_SH)
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def proc(pid):
