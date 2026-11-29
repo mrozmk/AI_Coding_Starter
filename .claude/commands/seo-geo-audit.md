@@ -11,7 +11,7 @@ Audit a live site the way Audit AI's engine does, plus the classic on-page SEO c
 Materials (full paths — this file lives in `commands/`):
 
 - `.claude/skills/seo-geo-audit/checklist.md` — the check table, verdict rules, priorities
-- `.claude/skills/seo-geo-audit/fetch-site.mjs` — deterministic GET probe (robots, sitemap, llms.txt + its links, headers, HTML signals, snippet eligibility, bot-UA differential, soft-404, canonical target, markdown negotiation)
+- `.claude/skills/seo-geo-audit/fetch-site.mjs` — deterministic GET/HEAD probe (robots, sitemap, llms.txt + its links, headers, HTML signals, snippet eligibility, bot-UA differential, soft-404, canonical target, markdown negotiation, redirect round, internal links, hreflang return links, 404 back-links, side files; `--page` for extra pages)
 - `.claude/skills/seo-geo-audit/auditai-mcp.mjs` — scored engine report via the public Audit AI MCP server
 - `checklist.md` ends with an appendix mapping engine checkpoint ids to their meaning
 
@@ -30,16 +30,30 @@ Materials (full paths — this file lives in `commands/`):
 - `SCRATCH=<session scratchpad dir>/seo-geo-audit/<domain>` — probe JSON goes there, never into the repo.
 - Read `.claude/skills/seo-geo-audit/checklist.md` now; it drives Step 4.
 - Site context (optional): if `.agents/product-marketing.md` or `.claude/product-marketing.md` exists, read it. Otherwise infer the site type (local business, e-commerce, SaaS, blog, corporate) from the probe and say which you assumed.
+- **Business frame** (`Rama biznesowa`) — goal, strategic pages, market, CMS. Sources in order: the context file above; the URLs passed (they are selected for inspection — each one's class is decided from what the page is); else inferred after the primary probe from `title`, the nav `links`, `schemaTypes`, `lang` / hreflang / TLD and `cmsHints` (plus `security.poweredBy`) — stated in the report as `(wywnioskowana)`. **Never a question for a bare URL.**
+- **Page classes** (`strategic`, `content`, `utility`, `legal-or-generated` — defined in `checklist.md`): the context file wins; else path, title and schema type decide (`/oferta`, `/uslugi`, `Product`, `Service` → `strategic`; `/blog`, `Article` → `content`; `/kontakt`, `/o-nas`, listings → `utility`; `/polityka-prywatnosci`, `/regulamin`, tag / author / date archives → `legal-or-generated`); unmatched → `content`.
 
 ### 1. Probe the pages (deterministic)
 
 ```bash
 node .claude/skills/seo-geo-audit/fetch-site.mjs <primary-url> "$SCRATCH/home.json"
+node .claude/skills/seo-geo-audit/fetch-site.mjs <extra-url> "$SCRATCH/<slug>.json" --page
 ```
 
-Then pick **up to 3 extra pages** when the user gave none: one service/product page, one article/blog page if the site has one, and the contact page — take candidates from `sitemaps[].sampleUrls` and the nav links in the HTML. Probe each into `"$SCRATCH/<slug>.json"`. More pages only when the user asks; this is a technical on-site audit, not a crawl.
+The primary page runs the full probe; every extra page runs `--page` (page evidence only — host evidence such as robots, sitemap, llms.txt, bot access, soft-404 and well-known comes from `home.json` only). Then pick **up to 3 extra pages** when the user gave none: the strategic page (service/product), one article/blog page if the site has one, and the contact page — take candidates from `page.links` and `sitemaps[].sampleUrls`, only URLs on the primary's agreed host (its host and its www/apex twin; the probe already drops off-host `<loc>` values, check a user-passed or link-derived candidate the same way and list a rejected one as "poza uzgodnionym hostem — nie pobrano"). Probe the strategic page by the href its category page links with. More pages only when the user asks; this is a technical on-site audit, not a crawl.
 
-Read each JSON with the Read tool. The probe is GET-only and does not run JavaScript — a `jsonLdBlocks: 0` or `emptyAppShell: true` here is a **hypothesis**, confirmed in Step 3.
+Read each JSON with the Read tool. Each run with an output path also writes `<slug>.txt` (visible text) and `<slug>.html` (raw HTML) next to it — the trust round and the offer check read those, never `bodyTextSample` alone. The probe uses GET/HEAD, stays on the agreed host (input host and its www/apex twin); off-host targets are recorded as `offHost`, never requested. It does not run JavaScript — a `jsonLdBlocks: 0` or `emptyAppShell: true` here is a **hypothesis**, confirmed in Step 3.
+
+### 1b. Path to the offer
+
+One strategic page S and a category page C among the fetched pages (a listing page when one was fetched, else the primary). Walk, from evidence already fetched — no new request:
+
+1. Is there a link in C's `page.links` to S (or to a URL S's redirect chain resolves to)?
+2. Is its anchor descriptive?
+3. Where does it lead — S's `redirects` chain, `page.status`, canonical / `canonicalTarget`?
+4. Are the offer and the next action in the raw HTML — S's `.txt`, `page.cta` (forms, `tel:`, `mailto:`)? Render only on a raw/render gap (Step 3).
+
+One evidence line per observation: `źródło <C url> · anchor "<text>" · cel <href> · <observation>`. A negative only after searching every fetched page's `links` and, when `linksTruncated`, its `.html` (ignoring comments and scripts): "nie znaleziono w próbie (sprawdzone: …)" — never "orphan"; this is a sample, not a crawl.
 
 ### 2. Engine report (scored second opinion) — in the background
 
@@ -66,16 +80,19 @@ Local engine: `AUDITAI_BASE=http://localhost:3000` when a dev server with worker
 
 This step needs the Playwright MCP server (`mcp__playwright__*` tools). It is **optional**: when `--no-browser` is given or the tools are not available in this project, write "render check skipped" in the report, treat Step 1 results as unconfirmed, and continue. Otherwise:
 
-- `mcp__playwright__browser_navigate` to the primary URL, wait for network idle.
-- `mcp__playwright__browser_evaluate` once, returning in one object: `document.querySelectorAll('script[type="application/ld+json"]').length`, `document.body.innerText.length`, `document.querySelectorAll('h1').length`, `document.documentElement.scrollWidth > window.innerWidth` after `browser_resize` to 390×844 (mobile horizontal scroll), and `navigator.modelContext !== undefined`.
-- Compare with the probe: rendered JSON-LD > raw JSON-LD → schema is JS-injected (still counts, note that non-rendering crawlers miss it); rendered text ≫ raw text → SSR finding confirmed.
+Render **one page per template** — each probed page that stands for a distinct template (no new probe, no new page). Render only pages whose probe read an allowed final URL (`page.status` > 0, no `offHost`):
+
+- `mcp__playwright__browser_navigate` to that page's **final URL** (`page.finalUrl`), wait for network idle.
+- `mcp__playwright__browser_evaluate` once per page, returning in one object: `location.href`; per JSON-LD block `{valid: <JSON.parse ok on the full textContent>, chars, text: <first 20000 chars>, truncated: <chars > 20000>}` (validity is judged before cutting; a truncated block the fix would extend is read whole with one more evaluate of that block); `document.body.innerText.length`; `document.querySelectorAll('h1').length`; rendered `forms` / `a[href^="tel:"]` / `a[href^="mailto:"]` counts and up to 20 visible labels of `button, a[role=button], input[type=submit]` (the next action); on the strategic page, when raw and rendered text differ, the rendered `main` (or `body`) innerText cut to 3000 chars for the offer; `document.documentElement.scrollWidth > window.innerWidth` after `browser_resize` to 390×844 (mobile horizontal scroll, primary only); and `navigator.modelContext !== undefined`.
+- When `location.href`'s host is not on the agreed host, discard that render: its verdicts are `unknown` ("render opuścił uzgodniony host").
+- Compare each page with **its own** probe JSON: rendered JSON-LD > raw JSON-LD → schema is JS-injected (still counts, note that non-rendering crawlers miss it); rendered text ≫ raw text → SSR finding confirmed for that template. Without a render, verdicts that need it stay `unknown`.
 - Console errors via `mcp__playwright__browser_console_messages` (errors only) — report only if they affect content rendering.
 
 Close the browser with `mcp__playwright__browser_close` when done — also when this step aborts after the browser was opened. Do not browse beyond the probed pages.
 
 ### 4. Evaluate against the checklist
 
-Walk `checklist.md` sections A → H for the primary page, then the extra pages only where the row says "subpage". For every row produce `pass` / `warn` / `fail` / `unknown` with the evidence value. Rules that override everything else:
+Walk `checklist.md` sections A → I. **Host rows** (robots, sitemap, llms.txt, bot access / WAF, soft-404 and the 404 back-links, well-known, the four-variant redirect round, markdown) run once, from `home.json`. **Page rows** (status, meta robots / snippet eligibility, canonical, hreflang, headings, title, description, schema, security headers, links, the page's own redirect chain, trust) run on **every** probed page where the row applies — so a P1 on a selling page and a template fault on two pages are found. For every row produce `pass` / `warn` / `fail` / `unknown` with the evidence value. Rules that override everything else:
 
 - **Retrieval vs training bots.** Only OAI-SearchBot, Claude-SearchBot, Claude-User, PerplexityBot (and Googlebot/Bingbot for classic search) decide visibility. A blocked GPTBot/ClaudeBot/CCBot/Meta-ExternalAgent is the owner's policy — report it as information, **never** recommend allowing a training crawler, never count it against the site. Google-Extended is a Gemini-training opt-out, not an AI Overviews switch.
 - **`unknown` is a valid verdict.** If a WAF returned 403 to the probe or a page could not be fetched, say so instead of guessing.
@@ -84,8 +101,12 @@ Walk `checklist.md` sections A → H for the primary page, then the extra pages 
 - **No numbers you did not measure.** TTFB, counts, lengths and header values from the probe are fine; "+40% visibility" style claims are not.
 - **Protocols go last.** WebMCP, MCP server card, A2A, agents.json, OpenAPI, NLWeb, DNS-AID, commerce protocols live only in the final "Do rozważenia później" block — never in blockers, never in quick wins, even when the engine marks them `fail`.
 - **Landmarks, alt and `lang` (checklist section D)** are three SEO-side hints, not an accessibility audit — run `/wcag-audit <url>` for WCAG 2.2 AA.
+- **Finding shape.** Every finding names a real example URL (`Przykład`), its evidence (`Dowód`) and its scope (`Zasięg`): `strona | szablon | serwis` plus "N z M sprawdzonych stron", M = the pages on which that check ran. `serwis` only for robots.txt, sitemap, llms.txt and well-known files; headers and redirects are per URL → `strona` / `szablon`. Group one template's faults into one finding before writing. Never extrapolate from the sample to the whole site.
+- **Deliberate `noindex`.** `noindex` / `none` on a `legal-or-generated` page is intentional: no finding, in both the meta robots and the snippet-eligibility rows and for engine checkpoint 1.7 — the engine score is quoted unchanged.
+- **Trust (checklist section F)** is decided from the side files (`.txt` / `.html`) and `links`, never from `bodyTextSample` alone; owner-only facts go to "Do uzupełnienia przez właściciela".
+- **Wording.** Probability, not promises: "zwiększa szansę", "utrudnia" — never a ranking position or a guaranteed citation.
 
-Then assign priorities (P1 blokery → P4 do rozważenia) per the checklist and rank inside each bucket by impact, then by fix cost.
+Then assign priorities (P1 blokery → P4 do rozważenia) per the checklist. Inside each bucket rank by page class (`strategic` → `utility` → `content` → `legal-or-generated`), then by impact, then by fix cost — the class orders findings, it never moves one to another bucket.
 
 ### 5. Write the report
 
@@ -105,22 +126,41 @@ Path: **`.agents/handoffs/seo-geo-audit-YYYY-MM-DD-<domain>.md`** — the same l
 | On-page SEO | … | … |
 | Dane strukturalne | … | … |
 | Nagłówki bezpieczeństwa | … | … |
+| Zaufanie (E-E-A-T) | … | … |
 
 **Silnik Audit AI:** <grade> (<score>/100), typ strony <siteType>, <N> checkpointów: <fails> fail / <warns> warn — <reportUrl>
 (or: raport silnika niedostępny — <reason>)
 
+## Rama biznesowa
+- **Źródło:** plik kontekstu | podane URL-e | wywnioskowana
+- **Cel i strony strategiczne:** <url — klasa, one line each>
+- **Rynek:** <język / kraj / TLD>
+- **CMS:** <generator / wskazówki albo "nie rozpoznano">
+
 ## P1 — Blokery
 ### <finding title>
 - **Problem:** …
+- **Przykład:** <url>
 - **Dowód:** `<probe field>` = `<value>` / nagłówek / DOM
+- **Zasięg:** strona | szablon | serwis — N z M sprawdzonych stron
 - **Wpływ:** SEO | GEO | oba — one sentence
 - **Fix:** concrete change (snippet when it is a one-liner: robots.txt group, meta tag, JSON-LD skeleton)
+- **Weryfikacja po wdrożeniu:** <how to check the fix — P1 and the top 3–5 only>
 
 ## P2 — Duży wpływ
 (same shape)
 
 ## P3 — Quick wins
 (same shape, shorter)
+
+## Ścieżka do oferty
+<one evidence line per observation: źródło <url> · anchor "<text>" · cel <href> · <observation>; or "nie znaleziono w próbie (sprawdzone: …)">
+
+## Zaufanie (E-E-A-T)
+<the section F rows: verdict, example URL, evidence>
+
+### Do uzupełnienia przez właściciela
+<owner-only facts the audit could not read: credentials, the real author, a reviewer — or "brak">
 
 ## Retrieval Score / AI Vision (z silnika, jeśli dostępne)
 <quote the engine's findings; do not re-derive>
@@ -132,30 +172,33 @@ Path: **`.agents/handoffs/seo-geo-audit-YYYY-MM-DD-<domain>.md`** — the same l
 <the list from checklist.md, verbatim>
 
 ## Dane
-- Probe: <SCRATCH paths>
+- Probe: <SCRATCH paths: home.json + <slug>.json, with their .txt / .html side files>
 - Engine JSON: <path or "brak">
-- Render check: wykonany / pominięty
+- Render check: wykonany (<pages>) / pominięty
+
+## Co rozstrzygnie otwarte punkty
+<one line per `unknown`: <punkt> → <plik/raport z tabeli "What decides an unknown" w checklist.md>>
 ```
 
-Every finding must have a **Dowód** line. A section with nothing in it says "brak" — do not pad.
+Every finding must have a **Przykład**, a **Dowód** and a **Zasięg** line. A section with nothing in it says "brak" — do not pad. A JSON-LD fix gives one block per page type in the sample, with only facts visible on that page; owner-only fields are `"DO UZUPEŁNIENIA"`, a valid existing block is kept and extended, and no `AggregateRating` / `Review` is added without reviews visible on the page.
 
 ### 6. Chat summary and next step
 
 In the chat, print only:
 
 1. The `Obszar | Status` table and the engine grade line.
-2. Top 3–5 concrete problems (one line each, with the fix in a few words).
+2. Top 3–5 concrete problems (one line each, with the fix and how to verify it in a few words).
 3. The report path.
 4. **Rekomendacja dalszych kroków**, pick one:
    - P1/P2 findings need design decisions (SSR migration, CMS change, schema model for many page types) → `/brainstorm <topic>` with the report path as input.
    - Only template-level fixes → propose a task list (one line per task, grouped P1→P3) the user can paste into their tracker.
    - Site is clean except P4 → say so; protocols as an optional follow-up.
 
-No procedural narration. Ask nothing unless a URL is missing or the engine and probe disagree in a way that changes the verdict.
+No procedural narration. Ask nothing unless a URL is missing. An engine/probe disagreement is resolved by Step 2's rules (fresh vs cached vs blocked) or reported as `unknown` with the evidence that would decide it — never a question.
 
 ## Rules
 
-- **Read-only on the target.** GET requests and one browser render. Never submit forms, never POST to the audited site.
+- **Read-only on the target.** GET/HEAD requests on the agreed host and one browser render per template. Never submit forms, never POST to the audited site.
 - **Nothing is written to the repo** except the report in `.agents/handoffs/` and nothing in `/tmp`.
 - **Audit AI rules beat generic SEO lore** where they conflict (bots, llms.txt, schema partial credit, training policy). Checklist rows cite the engine checkpoint so the mapping is auditable.
 - **Engine failure ≠ site failure.** Report it as unavailable and continue.

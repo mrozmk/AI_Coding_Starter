@@ -4,6 +4,17 @@ Reference for `/seo-geo-audit`. Every row names the evidence field in the
 `fetch-site.mjs` JSON (`probe.*`), the matching Audit AI checkpoint where one
 exists (id → meaning in the appendix at the end of this file), and the fix direction.
 Verdicts: `pass` / `warn` / `fail` / `unknown` (could not verify — never guess).
+Every verdict also notes **"N of M checked pages"** (M = the pages on which that row ran) and its
+scope — `strona` (one URL), `szablon` (the same fault on pages of one template) or `serwis` (only
+robots.txt, sitemap, llms.txt, well-known files). A probe entry carrying `unread`, `offHost` or
+`error` was not read: it is `unknown`, never "missing".
+
+Page classes (from the business frame; the command's Step 0 resolves them):
+
+- `strategic` — a page that sells or converts: service, product, pricing, booking, the home page of a local business
+- `content` — articles, guides, blog posts, case studies (also the default for an unmatched page)
+- `utility` — contact, about, category / listing, search
+- `legal-or-generated` — privacy policy, terms, cookie pages, CMS-generated archives (tag, author, date, attachment pages)
 
 Priority buckets used in the report:
 
@@ -19,16 +30,23 @@ Priority buckets used in the report:
 | Check | Evidence | Audit AI | Verdict rule | Fix |
 | --- | --- | --- | --- | --- |
 | Page returns 200 over HTTPS | `probe.page.status`, `probe.page.finalUrl` | 5.1 | non-200 or http final URL → fail (P1) | fix server / redirect |
-| HTTP → HTTPS redirect | `probe.httpToHttps.finalUrl` starts with `https://` | 5.1 | no redirect → warn | 301 at edge/server |
-| robots.txt exists and parses | `probe.robots.status`, `probe.robots.missing` | 1.1 | 404 → warn (crawlers assume allow); 5xx → fail | add `/robots.txt` |
-| Sitemap declared and valid | `probe.robots.sitemapsDeclared`, `probe.sitemaps[].valid`, `urlCount` | 1.3, 1.4 | missing → warn; invalid XML / 0 URLs → fail | generate sitemap, reference it in robots.txt |
+| HTTP → HTTPS redirect | `probe.redirects.variants[]` (the `http://` entries' `final.url`); fallback `probe.httpToHttps.finalUrl` | 5.1 | an `http://` variant whose final URL is not `https://` → warn | 301 at edge/server |
+| Redirect chain length | `probe.redirects.variants[].hops` | — | a single 301/308 → pass; a later **permanent** hop (the earlier hop could go straight there) → warn (P3, "zbędny drugi hop"); a later temporary path hop (locale / geo / session) → no fault; intent not decidable → `unknown`, decided by the server / CDN redirect rules | redirect straight to the final URL |
+| Redirect type on normalisation | `hops[].status`, `hops[].changes` | — | 302/303/307 changing only `scheme`/`host` → warn (P3). A temporary hop that changes the path is `pass` (justified routing) only when the target is evidently request-dependent — a locale/country prefix that matches the site's hreflang codes or `lang` (`/pl/`, `/en-gb/`), or a login / session / cart path — or the project context confirms it; otherwise `unknown` ("302 na <target> — trwałe przeniesienie czy routing? rozstrzygają reguły przekierowań serwera/CDN"), never `pass` by shape alone (`302 /stara-oferta → /nowa-oferta` → `unknown`, listed in the closing block with the redirect rules as the deciding source) | 301/308 for scheme and host normalisation |
+| Redirect loop / too long | `redirects.variants[].loop`, `truncated` | — | either → fail | break the loop / shorten the chain |
+| Variant unreachable | `redirects.variants[].error`, `offHost` | — | `unknown` with the reason; a never-advertised `www` that does not resolve is fine — say so | — |
+| Two hosts serve 200 | `probe.redirects.finals` (more than one) | — | information — see the canonical row | redirect the duplicate host |
+| robots.txt exists and parses | `probe.robots.status`, `probe.robots.missing` | 1.1 | 404 → warn (crawlers assume allow); 5xx → fail; `unread` (off-host redirect, error) → `unknown` | add `/robots.txt` |
+| Sitemap declared and valid | `probe.robots.sitemapsDeclared`, `probe.sitemaps[].valid`, `urlCount` | 1.3, 1.4 | missing → warn; invalid XML / 0 URLs → fail; an entry with `offHost` → `unknown` (name the host), never "invalid XML" or "no lastmod" | generate sitemap, reference it in robots.txt |
 | Sitemap freshness | `probe.sitemaps[].hasLastmod` | — | no `<lastmod>` → P3 note | emit `lastmod` |
-| meta robots / X-Robots-Tag | `probe.page.metaRobots`, `probe.page.security.xRobotsTag` | 1.7 | `noindex` or `nosnippet`/`max-snippet:0` on a public page → fail (P1) | remove directive |
+| meta robots / X-Robots-Tag | `probe.page.metaRobots`, `probe.page.security.xRobotsTag` | 1.7 | `noindex` or `nosnippet`/`max-snippet:0` on a public page → fail (P1); `noindex`/`none` on a `legal-or-generated` page → pass (intentional), no finding; `nosnippet` keeps its rule | remove directive |
 | Canonical present and self-referencing | `probe.page.canonical` vs `finalUrl` | — | missing → warn; points elsewhere → investigate (duplicate / wrong canonical) | add `<link rel="canonical">` |
 | Canonical target reachable | `probe.canonicalTarget.status` / `location` | — | 3xx or 404 → fail (P2): a canonical that redirects or dies is a contradictory signal | point canonical at the final 200 URL |
-| Snippet eligibility (Google AI features need indexable **and** snippet-eligible pages) | `probe.page.snippetEligibility.{noindex,nosnippet,dataNosnippetElements}` | 1.7 (superset) | `noindex`/`none` → fail (P1); `nosnippet` or `max-snippet:0` → fail (P1 for GEO); many `data-nosnippet` on main content → warn | remove directives |
-| Soft-404 | `probe.soft404.isSoft404` | — | random path answers 200 → warn (P2): crawlers and agents get "pages" that do not exist | return 404/410 for unknown routes |
+| Snippet eligibility (Google AI features need indexable **and** snippet-eligible pages) | `probe.page.snippetEligibility.{noindex,nosnippet,dataNosnippetElements}` | 1.7 (superset) | `noindex`/`none` → fail (P1); `noindex`/`none` on a `legal-or-generated` page → pass (intentional), no finding; `nosnippet` or `max-snippet:0` → fail (P1 for GEO); many `data-nosnippet` on main content → warn | remove directives |
+| Soft-404 | `probe.soft404.isSoft404` | — | random path answers 200 → warn (P2): crawlers and agents get "pages" that do not exist; `unread` → `unknown` | return 404/410 for unknown routes |
+| 404 page leads back | `probe.soft404.internalLinks`, `linksHome` | — | 0 links → P3 note; `linksUnknown` (403/5xx answer) or `unread` → `unknown` | link the home page and the main sections from the 404 template |
 | hreflang consistency (multi-locale only) | `probe.page.hreflang`, `probe.sitemaps[].hasXhtmlLink` | — | self-reference + `x-default` missing → warn | add self-referencing hreflang + `x-default` on every locale |
+| hreflang return links (multi-locale only) | `probe.hreflangReturn[]` | — | `returnLink: false` → warn (P2 on multi-locale sites); `returnLink: null` (not read: non-200, error, off-host) or `notFetched` → `unknown` with the reason | each alternate lists the page back |
 | TTFB (headers received; `downloadMs` is the full fetch) | `probe.page.ttfbMs` | — | > 800 ms → warn, > 1500 ms → fail (P2); single sample — say so | cache / CDN |
 
 ## B. AI bot access (GEO — the Audit AI rule set)
@@ -49,7 +67,7 @@ Bot roles follow the Audit AI `AI_BOT_REGISTRY` (source of truth: Audit AI). Onl
 
 | Check | Evidence | Audit AI | Verdict rule | Fix |
 | --- | --- | --- | --- | --- |
-| llms.txt exists | `probe.llmsTxt.status` | 1.5 | 404 → warn (P3) | add `/llms.txt` — mark as **unconfirmed ranking signal**, cheap hygiene |
+| llms.txt exists | `probe.llmsTxt.status` | 1.5 | 404 → warn (P3); `unread` → `unknown` | add `/llms.txt` — mark as **unconfirmed ranking signal**, cheap hygiene |
 | llms.txt has content (≥ 100 chars, links to key pages) | `probe.llmsTxt.chars`, `head` | 1.6 | thin → warn | describe business, link services/pricing/contact |
 | llms.txt reachable by bots and its links resolve | `probe.llmsTxt.disallowedInRobots`, `sampledLinks[].status` | — | disallowed in robots → fail (the file exists but bots may not read it); any sampled link ≥ 400 → warn (dead links undermine the file) | fix robots / update links |
 | Markdown for agents (`Accept: text/markdown` negotiation, `<link rel="alternate" type="text/markdown">`, `.md` mirror) | `probe.markdownForAgents` | — | absent → **informational only**, report in P4 ("nie serwuje markdown dla agentów"); served but `varyAcceptMissing: true` → warn (cache may hand markdown to browsers) | Cloudflare "Markdown for Agents" or static `.md` mirror; add `Vary: Accept` |
@@ -67,7 +85,7 @@ Bot roles follow the Audit AI `AI_BOT_REGISTRY` (source of truth: Audit AI). Onl
 | Alt coverage ≥ 90% | `probe.page.images` | 3.5 | < 90% → warn; < 50% → fail | add alt |
 | `<html lang>` | `probe.page.lang` | 3.6 | missing or wrong language → warn | set lang |
 | Link text quality | `probe.page.weakAnchors` / `internalLinks` | 3.7 | > 10% weak anchors → warn | descriptive anchors |
-| Answer capsules — direct Q&A blocks the model can lift | manual read of `bodyTextSample` + headings phrased as questions; `probe.page.faqMarkup` | 3.8 | no question-shaped headings and no FAQ → warn (P2) | add FAQ section with 40–60-word direct answers |
+| Answer capsules — direct Q&A blocks the model can lift | manual read of the page's `.txt` side file + headings phrased as questions; `probe.page.faqMarkup` | 3.8 | no question-shaped headings and no FAQ → warn (P2) | add FAQ section with 40–60-word direct answers |
 | Mixed content | `probe.page.mixedContent` | — | true → warn | https assets |
 | Viewport meta (mobile) | `probe.page.viewport` | — | missing → warn | add viewport |
 
@@ -75,19 +93,41 @@ Bot roles follow the Audit AI `AI_BOT_REGISTRY` (source of truth: Audit AI). Onl
 
 | Check | Evidence | Verdict rule | Fix |
 | --- | --- | --- | --- |
-| Title 30–60 chars, unique, keyword early | `probe.page.title` | missing → fail; > 60 or < 30 → warn | rewrite |
+| Title descriptive and distinct (length is a display hint) | `probe.page.title` | missing → fail; > 60 or < 30 → warn | rewrite |
 | Meta description 50–160 chars | `probe.page.metaDescription` (Audit AI 3.9) | missing → warn; outside range → P3 | rewrite |
 | H1 matches the page intent / title | `headings[0]` vs `title` | mismatch → P3 note | align |
 | Open Graph title/image | `probe.page.ogTitle`, `ogImage` | missing → P3 | add OG tags |
 | URL structure | `finalUrl` and `sitemaps[].sampleUrls` | parameters / uppercase / no words → P3 | — |
-| Internal linking | `probe.page.internalLinks` | < 5 on homepage → warn | link key pages |
+| Internal linking | `probe.page.internalLinks`, `probe.page.links`; the command's path-to-the-offer round (Step 1b) | < 5 on homepage → warn | link key pages |
 | Thin page | `bodyTextChars` | < 1500 chars on a service/home page → warn (P2) | expand content |
-| E-E-A-T surface | manual: author/owner named, contact + address, privacy policy link, credentials | missing on a business/medical site → warn (P2) | add about/author/contact blocks |
 | Freshness | `sitemaps[].hasLastmod`, visible dates, `dateModified` in schema | none → P3 | show updated date |
 
-## F. Structured data (SEO + GEO shared)
+## F. Trust (E-E-A-T)
+
+Decided only from the fetched pages' `.txt` / `.html` side files and `probe.page.links` — never from
+`bodyTextSample` alone. Facts only the owner can supply (credentials, the real author, a reviewer)
+are asked for in the report, never invented; never assert that a photo is AI-generated. Every row
+records the link's presence and the target's read separately: a target that is linked but not in
+the sample (the 1 + 3 pages stay) is `unknown` and its URL goes to the closing block — `warn` only
+after its content was read. Priority: P2 on `strategic` or YMYL pages, P3 elsewhere.
+
+| Check | Evidence | Verdict rule | Fix |
+| --- | --- | --- | --- |
+| About page names a person or company | `links` → the about page's `.txt` when fetched | read and no name → warn | name the owner / company, add who stands behind the site |
+| Contact, legal (regulamin / terms) and privacy linked from the footer | `links[].inFooter`; no `<footer>` → read the `.txt` tail and say so | missing → warn | footer links to contact, terms and privacy |
+| Articles carry a named author and a visible date (`content` pages only) | the article's `.txt`, schema `author` / `datePublished` | missing → warn | byline + published / updated date |
+| Numbers that disagree between read pages | the `.txt` of the fetched pages | → `wskazanie`: both quotes + URLs, never fail | align the numbers |
+| Comparison pages carry a "how we compared" box (comparisons only) | the comparison page's `.txt` | missing → warn | add the method box |
+| Health / money / law pages name a reviewer (YMYL only) | the page's `.txt` | missing → warn | name the reviewer — owner-only fact, `DO UZUPEŁNIENIA` |
+
+## G. Structured data (SEO + GEO shared)
 
 JSON-LD counts in full; microdata counts half (Audit AI rule). Raw HTML may miss JS-injected schema — confirm with Playwright `document.querySelectorAll('script[type="application/ld+json"]')` before reporting "no schema".
+
+The fix gives **one JSON-LD block per page type** in the sample, with only facts visible on that
+page (side files, rendered JSON-LD from Step 3); owner-only fields are `"DO UZUPEŁNIENIA"`; a valid
+existing block is kept and extended (its fields and `@id` stay); no `AggregateRating` / `Review`
+without reviews visible on the page.
 
 | Check | Evidence | Audit AI | Verdict rule | Fix |
 | --- | --- | --- | --- | --- |
@@ -100,7 +140,7 @@ JSON-LD counts in full; microdata counts half (Audit AI rule). Raw HTML may miss
 | AggregateRating / Review | `schemaTypes` | 2.7 | missing where reviews are shown → P3 | JSON-LD |
 | Invalid JSON-LD block | `probe.page.jsonLdErrors[]`, `jsonLdValid` vs `jsonLdBlocks` | — | any error → fail | fix JSON |
 
-## G. Security headers (Audit AI category 5)
+## H. Security headers (Audit AI category 5)
 
 | Header | Evidence | Audit AI | Verdict |
 | --- | --- | --- | --- |
@@ -110,7 +150,7 @@ JSON-LD counts in full; microdata counts half (Audit AI rule). Raw HTML may miss
 | X-Frame-Options / frame-ancestors | `security.xFrameOptions` | 5.5 | missing → P3 |
 | Referrer-Policy | `security.referrerPolicy` | 5.6 | missing → P3 |
 
-## H. Agent protocols — report only in "Do rozważenia później" (P4)
+## I. Agent protocols — report only in "Do rozważenia później" (P4)
 
 Never in the top findings, never in quick wins. One short block at the end: what exists, what could be added, in this order of maturity.
 
@@ -133,6 +173,21 @@ Never in the top findings, never in quick wins. One short block at the end: what
 - Core Web Vitals field data (only TTFB and HTML weight are measured)
 - Whether any AI engine currently cites the site (no prompt tracking)
 - Content quality beyond the structural signals above (handled by Audit AI Retrieval Score when the engine report is available — quote it, do not re-derive it)
+
+## What decides an unknown
+
+The report's closing block maps every `unknown` to the source that would decide it:
+
+| Unknown | Deciding source |
+| --- | --- |
+| Index state of a URL | Search Console Pages report / URL Inspection export |
+| Orphans, click depth, inbound links | a full crawl export (pages + links) |
+| Core Web Vitals field data | PageSpeed Insights / CrUX for that URL |
+| Bot block truth (WAF, UA differential) | CDN / WAF bot-management logs, server access logs |
+| Redirect intent (permanent move or routing) | the server / CDN redirect rules |
+| AI citations | prompt tracking |
+| Owner-only trust facts (credentials, real author, reviewer) | the owner |
+| Render-dependent verdicts with no browser | a rerun with Playwright |
 
 ---
 
@@ -190,4 +245,4 @@ in Audit AI; this list only makes the `Audit AI` column readable without it.
 | 6.x | Commerce protocols (x402, MPP, UCP, ACP, AP2) — e-commerce, experimental | optional |
 
 Category 4 and 6 checkpoints are reported **only** in the P4 block regardless of
-their engine level — see section H.
+their engine level — see section I.

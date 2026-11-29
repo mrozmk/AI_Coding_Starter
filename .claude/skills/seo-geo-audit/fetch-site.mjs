@@ -1,13 +1,19 @@
 #!/usr/bin/env node
 // Deterministic on-site probe for /seo-geo-audit.
-// Usage: node .claude/skills/seo-geo-audit/fetch-site.mjs <url> [out.json]
-// Pulls robots.txt, sitemap, llms.txt, headers, the HTML and the
-// SEO/GEO signals the checklist needs. GET-only, no JS rendering —
-// JS-injected JSON-LD is NOT visible here (use Playwright for that).
+// Usage: node .claude/skills/seo-geo-audit/fetch-site.mjs <url> [out.json] [--page]
+// Pulls robots.txt, sitemap, llms.txt, headers, the HTML, the redirect round
+// (http/https × www/apex, hop by hop) and the SEO/GEO signals the checklist needs.
+// GET/HEAD probe, no JS rendering — JS-injected JSON-LD is NOT visible here
+// (use Playwright for that). Requests stay on the agreed host (the input host
+// and its www/apex twin); an off-host target is recorded as `offHost`, never requested.
+// `--page` collects page evidence only (no robots/sitemap/llms/bot probes) —
+// host evidence is collected once per audit, by the primary page's full run.
+// With out.json it also writes <out>.txt (visible text) and <out>.html (raw HTML).
 // Bot roles (retrieval / training / opt-out) follow the Audit AI
 // AI_BOT_REGISTRY (source of truth: Audit AI) — keep in sync.
 
-import { writeFileSync } from "node:fs";
+import { writeFileSync, realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 
 const RETRIEVAL_BOTS = [
   "OAI-SearchBot",
@@ -22,34 +28,147 @@ const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
   "(KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 const TIMEOUT_MS = 15000;
+const MAX_HOPS = 5;
+const LINK_CAP = 150;
+const FOOTER_LINK_CAP = 50;
+const TEXT_CAP = 100000;
+const HREFLANG_FETCH = 3;
 
-async function get(url, extraHeaders = {}) {
+export function normalizeInput(input) {
+  const withScheme = /^https?:\/\//i.test(input) ? input : `https://${input}`;
+  const u = new URL(withScheme);
+  u.hash = "";
+  return u.href;
+}
+
+// An IP literal or localhost has no www twin.
+const isBareHost = (hostname) =>
+  hostname === "localhost" || /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || hostname.startsWith("[");
+
+function twinHostname(hostname) {
+  return hostname.startsWith("www.") ? hostname.slice(4) : `www.${hostname}`;
+}
+
+// URL.host keeps an explicit port: another port on the same machine is another service.
+export function allowedHosts(input) {
+  const u = new URL(input);
+  const hosts = new Set([u.host]);
+  if (!isBareHost(u.hostname)) {
+    const twin = twinHostname(u.hostname);
+    hosts.add(u.port ? `${twin}:${u.port}` : twin);
+  }
+  return hosts;
+}
+
+export function isAllowed(url, hosts) {
+  try {
+    return hosts.has(new URL(url).host);
+  } catch {
+    return false;
+  }
+}
+
+export function hostVariants(url) {
+  const u = new URL(url);
+  const names = isBareHost(u.hostname)
+    ? [u.hostname]
+    : [u.hostname.replace(/^www\./, ""), `www.${u.hostname.replace(/^www\./, "")}`];
+  const out = [];
+  for (const scheme of ["http:", "https:"]) {
+    for (const name of names) {
+      const v = new URL(u.href);
+      v.protocol = scheme;
+      v.hostname = name;
+      out.push(v.href);
+    }
+  }
+  return out;
+}
+
+export function hopChanges(from, to) {
+  const a = new URL(from);
+  const b = new URL(to);
+  const changes = [];
+  if (a.protocol !== b.protocol) changes.push("scheme");
+  if (a.hostname !== b.hostname || a.port !== b.port) changes.push("host");
+  if (a.pathname !== b.pathname || a.search !== b.search) changes.push("path");
+  return changes;
+}
+
+// The one hop loop of the probe: every redirect is followed by hand so each hop is
+// recorded and checked against the agreed host before it is requested.
+export async function request(
+  url,
+  { method = "GET", headers = {}, hosts, follow = true, headersOnly = false } = {},
+) {
+  const hops = [];
+  const visited = new Set();
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   const started = Date.now();
+  let current = url;
   try {
-    const res = await fetch(url, {
-      headers: { "user-agent": UA, accept: "*/*", ...extraHeaders },
-      redirect: "follow",
-      signal: ctrl.signal,
-    });
-    // Headers are in once fetch resolves — measure TTFB before reading the body.
-    const ttfbMs = Date.now() - started;
-    const text = await res.text();
-    return {
-      ok: res.ok,
-      status: res.status,
-      finalUrl: res.url,
-      ttfbMs,
-      downloadMs: Date.now() - started,
-      headers: Object.fromEntries(res.headers.entries()),
-      text,
-    };
+    for (;;) {
+      if (!isAllowed(current, hosts)) return { ok: false, status: 0, offHost: current, hops };
+      visited.add(current);
+      const res = await fetch(current, {
+        method,
+        headers: { "user-agent": UA, accept: "*/*", ...headers },
+        redirect: "manual",
+        signal: ctrl.signal,
+      });
+      const location = res.headers.get("location");
+      if (follow && res.status >= 300 && res.status < 400 && location) {
+        // An unread body keeps the socket open.
+        await res.body?.cancel();
+        const next = new URL(location, current).href;
+        hops.push({ url: current, status: res.status, location: next, changes: hopChanges(current, next) });
+        if (visited.has(next)) return { ok: false, status: 0, loop: true, hops };
+        if (hops.length > MAX_HOPS) return { ok: false, status: 0, truncated: true, hops };
+        current = next;
+        continue;
+      }
+      // Headers are in once fetch resolves — measure TTFB before reading the body.
+      const ttfbMs = Date.now() - started;
+      let text = "";
+      if (method === "HEAD" || headersOnly) await res.body?.cancel();
+      else text = await res.text();
+      return {
+        ok: res.ok,
+        status: res.status,
+        finalUrl: current,
+        ttfbMs,
+        downloadMs: Date.now() - started,
+        headers: Object.fromEntries(res.headers.entries()),
+        text,
+        hops,
+      };
+    }
   } catch (e) {
-    return { ok: false, status: 0, error: String(e?.cause?.code ?? e.message) };
+    return { ok: false, status: 0, error: String(e?.cause?.code ?? e.message), hops };
   } finally {
     clearTimeout(t);
   }
+}
+
+// Why a response was not read — kept on every projection so "unread" never reads as "missing".
+function why(r) {
+  const o = {};
+  for (const k of ["offHost", "error", "loop", "truncated"]) if (r[k] !== undefined) o[k] = r[k];
+  return o;
+}
+
+export function chainFrom(url, res) {
+  return {
+    start: url,
+    hops: res.hops ?? [],
+    final: res.status ? { url: res.finalUrl, status: res.status } : null,
+    ...why(res),
+  };
+}
+
+export async function redirectChain(url, hosts) {
+  return chainFrom(url, await request(url, { hosts, headersOnly: true }));
 }
 
 function parseRobots(text) {
@@ -97,8 +216,103 @@ function pick(re, html, flags = "i") {
   return m ? m[1].trim() : null;
 }
 
-function analyzeHtml(html, finalUrl) {
+const blank = (s) => " ".repeat(s.length);
+
+// Comments and script/style/noscript/template bodies blanked to spaces, so offsets stay valid
+// and markup quoted inside them is never read as a link or a form.
+export function activeMarkup(html) {
+  return (html ?? "")
+    .replace(/<!--[\s\S]*?-->/g, blank)
+    .replace(
+      /(<(script|style|noscript|template)\b[^>]*>)([\s\S]*?)(<\/\2\s*>)/gi,
+      (m, open, tag, body, close) => open + blank(body) + close,
+    );
+}
+
+const stripHash = (href) => {
+  const u = new URL(href);
+  u.hash = "";
+  return u.href;
+};
+
+export function extractLinks(html, baseUrl, hosts) {
+  const active = activeMarkup(html);
+  let base = baseUrl;
+  const baseHref = active.match(/<base\b[^>]*\bhref\s*=\s*["']([^"']+)["']/i)?.[1];
+  if (baseHref) {
+    try {
+      base = new URL(baseHref, baseUrl).href;
+    } catch {}
+  }
+  const footers = [...active.matchAll(/<footer\b/gi)];
+  const fStart = footers.length ? footers.at(-1).index : -1;
+  const fEnd = fStart >= 0 ? active.toLowerCase().indexOf("</footer>", fStart) : -1;
+  const pageUrl = stripHash(baseUrl);
+  const byKey = new Map();
+  for (const m of active.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+    const raw = m[1].match(/(?:^|\s)href\s*=\s*["']([^"']+)["']/i)?.[1]?.trim();
+    if (!raw || /^(javascript|mailto|tel):/i.test(raw)) continue;
+    let href;
+    try {
+      href = stripHash(new URL(raw, base).href);
+    } catch {
+      continue;
+    }
+    if (raw.startsWith("#") && href === pageUrl) continue;
+    if (!isAllowed(href, hosts)) continue;
+    let anchor = m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 100);
+    if (!anchor) anchor = (m[0].match(/\b(?:alt|aria-label)=["']([^"']*)["']/i)?.[1] ?? "").trim().slice(0, 100);
+    const inFooter = fStart >= 0 && fEnd >= 0 && m.index >= fStart && m.index < fEnd;
+    const key = href + "\u0000" + anchor;
+    const seen = byKey.get(key);
+    if (seen) seen.inFooter ||= inFooter;
+    else byKey.set(key, { href, anchor, inFooter });
+  }
+  const all = [...byKey.values()];
+  const footer = all.filter((l) => l.inFooter);
+  const other = all.filter((l) => !l.inFooter);
+  return {
+    links: [...footer.slice(0, FOOTER_LINK_CAP), ...other.slice(0, LINK_CAP)],
+    truncated: footer.length > FOOTER_LINK_CAP || other.length > LINK_CAP,
+  };
+}
+
+export function hreflangLinks(html, baseUrl) {
+  const out = [];
+  for (const m of (html ?? "").slice(0, 200000).matchAll(/<link\b[^>]*>/gi)) {
+    const lang = m[0].match(/\bhreflang\s*=\s*["']([^"']+)["']/i)?.[1];
+    const href = m[0].match(/(?:\s)href\s*=\s*["']([^"']+)["']/i)?.[1];
+    if (!lang || !href) continue;
+    try {
+      out.push({ lang, href: new URL(href, baseUrl).href });
+    } catch {}
+  }
+  return out;
+}
+
+export function visibleText(html) {
+  return (html ?? "")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript)\b[\s\S]*?<\/\1\s*>/gi, " ")
+    .replace(/\s+/g, " ")
+    .replace(/<\/(p|h[1-6]|li|div|section|article|tr|footer|header)\s*>|<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&")
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .join("\n")
+    .slice(0, TEXT_CAP);
+}
+
+function analyzeHtml(html, finalUrl, hosts) {
   const head = html.slice(0, 200000);
+  const active = activeMarkup(html);
   const metaContent = (name) =>
     pick(`<meta[^>]+(?:name|property)=["']${name}["'][^>]+content=["']([^"']*)["']`, head) ??
     pick(`<meta[^>]+content=["']([^"']*)["'][^>]+(?:name|property)=["']${name}["']`, head);
@@ -142,6 +356,7 @@ function analyzeHtml(html, finalUrl) {
       m[2].replace(/<[^>]+>/g, "").trim(),
     ),
   ).length;
+  const extracted = extractLinks(html, finalUrl, hosts);
   const bodyText = html
     .replace(/<script[\s\S]*?<\/script>/gi, "")
     .replace(/<style[\s\S]*?<\/style>/gi, "")
@@ -160,6 +375,7 @@ function analyzeHtml(html, finalUrl) {
     ogTitle: metaContent("og:title"),
     ogImage: metaContent("og:image"),
     hreflang: [...head.matchAll(/<link[^>]+hreflang=["']([^"']+)["'][^>]*>/gi)].map((m) => m[1]),
+    hreflangLinks: hreflangLinks(html, finalUrl),
     headings,
     h1Count: headings.filter((h) => h.level === 1).length,
     images: { total: imgs.length, withAlt: imgsWithAlt },
@@ -180,6 +396,14 @@ function analyzeHtml(html, finalUrl) {
     webmcpImperative: /navigator\.modelContext/i.test(html),
     internalLinks: internal.length,
     weakAnchors,
+    links: extracted.links,
+    linksTruncated: extracted.truncated,
+    cta: {
+      forms: (active.match(/<form\b/gi) ?? []).length,
+      telLinks: (active.match(/href=["']tel:/gi) ?? []).length,
+      mailtoLinks: (active.match(/href=["']mailto:/gi) ?? []).length,
+    },
+    cmsHints: { generator: metaContent("generator"), wpContent: /\/wp-content\//i.test(html) },
     bodyTextChars: bodyText.length,
     bodyTextSample: bodyText.slice(0, 600),
     emptyAppShell: noscriptMarkers && bodyText.length < 500,
@@ -227,49 +451,146 @@ function securityHeaders(h) {
     linkHeader: h["link"] ?? null,
     cacheControl: h["cache-control"] ?? null,
     server: h["server"] ?? null,
+    poweredBy: h["x-powered-by"] ?? null,
     cfRay: h["cf-ray"] ? "cloudflare" : null,
   };
 }
 
-async function main() {
-  const input = process.argv[2];
-  if (!input) {
-    console.error("usage: fetch-site.mjs <url> [out.json]");
-    process.exit(2);
-  }
-  const url = /^https?:\/\//i.test(input) ? input : `https://${input}`;
-  const origin = new URL(url).origin;
+const isHtml = (r) => /html/i.test(r.headers?.["content-type"] ?? "");
 
-  const [page, robotsRes, llms, httpRedirect] = await Promise.all([
+// Return links of same-host hreflang alternates; other hosts are listed, never fetched.
+async function hreflangReturn(info, finalUrl, lang, hosts, get) {
+  if (!info) return [];
+  const self = new URL(finalUrl).href;
+  const ourLang = info.hreflangLinks.find((l) => l.href === self)?.lang ?? lang;
+  const seen = new Set();
+  const out = [];
+  let fetchable = 0;
+  for (const { href } of info.hreflangLinks) {
+    if (href === self || seen.has(href)) continue;
+    seen.add(href);
+    if (!isAllowed(href, hosts)) out.push({ href, notFetched: "other host" });
+    else if (fetchable >= HREFLANG_FETCH) out.push({ href, notFetched: "limit" });
+    else {
+      fetchable++;
+      out.push({ href, pending: true });
+    }
+  }
+  return Promise.all(
+    out.map(async (e) => {
+      if (!e.pending) return e;
+      const r = await get(e.href);
+      if (r.status !== 200 || !isHtml(r)) {
+        return { href: e.href, status: r.status, ...why(r), returnLink: null };
+      }
+      const theirs = hreflangLinks(r.text, r.finalUrl);
+      return {
+        href: e.href,
+        status: r.status,
+        returnLink: theirs.some((l) => l.href === self),
+        ourLangHref: theirs.find((l) => l.lang === ourLang)?.href ?? null,
+      };
+    }),
+  );
+}
+
+async function canonicalCheck(info, page, hosts) {
+  if (!info?.canonical) return null;
+  let abs;
+  try {
+    abs = new URL(info.canonical, page.finalUrl).href;
+  } catch {
+    return { href: info.canonical, invalid: true };
+  }
+  const r = await request(abs, { method: "HEAD", hosts, follow: false });
+  return {
+    href: abs,
+    selfReferencing: abs === page.finalUrl,
+    status: r.status,
+    location: r.headers?.location ?? null,
+    ...why(r),
+  };
+}
+
+function pageObject(page, info) {
+  if (!page.ok) {
+    return page.status ? { status: page.status, error: "non-2xx" } : { status: 0, ...why(page) };
+  }
+  return {
+    status: page.status,
+    finalUrl: page.finalUrl,
+    ttfbMs: page.ttfbMs,
+    htmlBytes: page.text.length,
+    contentType: page.headers["content-type"] ?? null,
+    security: securityHeaders(page.headers),
+    snippetEligibility: snippetEligibility(page.text, page.headers),
+    ...info,
+  };
+}
+
+const finalsOf = (variants) => [...new Set(variants.filter((v) => v.final).map((v) => v.final.url))];
+
+export async function run(input, { page: pageMode = false, out = null } = {}) {
+  const url = normalizeInput(input);
+  const hosts = allowedHosts(url);
+  const origin = new URL(url).origin;
+  const get = (u, extraHeaders = {}) => request(u, { headers: extraHeaders, hosts });
+
+  let result;
+  if (pageMode) {
+    const page = await get(url);
+    const info = page.ok ? analyzeHtml(page.text, page.finalUrl, hosts) : null;
+    const variants = [chainFrom(url, page)];
+    result = {
+      input: url,
+      fetchedAt: new Date().toISOString(),
+      mode: "page",
+      page: pageObject(page, info),
+      redirects: { variants, finals: finalsOf(variants) },
+      canonicalTarget: await canonicalCheck(info, page, hosts),
+      hreflangReturn: await hreflangReturn(info, page.finalUrl ?? url, info?.lang, hosts, get),
+    };
+    return finish(result, page, out);
+  }
+
+  const [page, robotsRes, llms, httpRedirect, otherVariants] = await Promise.all([
     get(url),
     get(`${origin}/robots.txt`),
     get(`${origin}/llms.txt`),
-    get(url.replace(/^https:/, "http:"), {}).then((r) => ({
+    get(url.replace(/^https:/, "http:")).then((r) => ({
       status: r.status,
       finalUrl: r.finalUrl,
+      ...why(r),
     })),
+    Promise.all(hostVariants(url).filter((v) => v !== url).map((v) => redirectChain(v, hosts))),
   ]);
+  const info = page.ok ? analyzeHtml(page.text, page.finalUrl, hosts) : null;
+  const variants = [chainFrom(url, page), ...otherVariants];
 
   const robots = robotsRes.ok ? parseRobots(robotsRes.text) : null;
   const sitemapUrls = robots?.sitemaps?.length
     ? robots.sitemaps
     : [`${origin}/sitemap.xml`, `${origin}/sitemap_index.xml`];
   const sitemaps = [];
-  const describeSitemap = (s, r) => ({
-    url: s,
-    status: r.status,
-    isIndex: /<sitemapindex\b/i.test(r.text ?? ""),
-    valid: r.ok && /<(urlset|sitemapindex)\b/i.test(r.text ?? ""),
-    urlCount: (r.text?.match(/<loc>/gi) ?? []).length,
-    hasLastmod: /<lastmod>/i.test(r.text ?? ""),
-    hasXhtmlLink: /xhtml:link/i.test(r.text ?? ""),
-    sampleUrls: [...(r.text ?? "").matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)]
-      .slice(0, 8)
-      .map((m) => m[1]),
-  });
+  const describeSitemap = (s, r) => {
+    if (r.offHost) return { url: s, offHost: r.offHost };
+    if (!r.status) return { url: s, status: 0, ...why(r) };
+    const locs = [...(r.text ?? "").matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((m) => m[1]);
+    const onHost = locs.filter((l) => isAllowed(l, hosts));
+    return {
+      url: s,
+      status: r.status,
+      isIndex: /<sitemapindex\b/i.test(r.text ?? ""),
+      valid: r.ok && /<(urlset|sitemapindex)\b/i.test(r.text ?? ""),
+      urlCount: (r.text?.match(/<loc>/gi) ?? []).length,
+      hasLastmod: /<lastmod>/i.test(r.text ?? ""),
+      hasXhtmlLink: /xhtml:link/i.test(r.text ?? ""),
+      sampleUrls: onHost.slice(0, 8),
+      sampleOffHost: locs.length - onHost.length,
+    };
+  };
   for (const s of sitemapUrls.slice(0, 3)) {
-    const r = await get(s);
-    const entry = describeSitemap(s, r);
+    const entry = describeSitemap(s, await get(s));
     sitemaps.push(entry);
     // Follow a sitemap index one level down so urlCount reflects real pages.
     if (entry.isIndex) {
@@ -303,6 +624,7 @@ async function main() {
       const chars = textLen(r.text);
       return [name, {
         status: r.status,
+        ...why(r),
         blocked: looksChallenged(r),
         title: pick(`<title[^>]*>([^<]*)</title>`, r.text ?? ""),
         textChars: chars,
@@ -315,23 +637,25 @@ async function main() {
   const botProbe = uaResults.find(([n]) => n === "OAI-SearchBot")[1];
   const engineProbe = uaResults.find(([n]) => n === "AuditAI")[1];
 
-  // Soft-404: a random path must not answer 200.
-  const soft404 = await get(`${origin}/seo-geo-probe-${Math.random().toString(36).slice(2, 10)}`);
+  // Soft-404: a random path must not answer 200. Links are counted only on a real 404/410 page —
+  // a 403/5xx is a WAF or outage page that says nothing about the site's 404 template.
+  const s404 = await get(`${origin}/seo-geo-probe-${Math.random().toString(36).slice(2, 10)}`);
+  const soft404Path = "/seo-geo-probe-<random>";
+  let soft404;
+  if (!s404.status) soft404 = { path: soft404Path, status: 0, ...why(s404), unread: true };
+  else if (s404.status === 200) soft404 = { path: soft404Path, status: 200, isSoft404: true };
+  else if (s404.status === 404 || s404.status === 410) {
+    const back = extractLinks(s404.text, s404.finalUrl, hosts).links;
+    soft404 = {
+      path: soft404Path,
+      status: s404.status,
+      isSoft404: false,
+      internalLinks: back.length,
+      linksHome: back.some((l) => new URL(l.href).pathname === "/"),
+    };
+  } else soft404 = { path: soft404Path, status: s404.status, isSoft404: false, linksUnknown: true };
 
-  // Canonical target reachability (no redirect, no 404) — only when canonical differs from final URL.
-  const canonicalHref = page.ok ? analyzeHtml(page.text, page.finalUrl).canonical : null;
-  let canonicalTarget = null;
-  if (canonicalHref) {
-    try {
-      const abs = new URL(canonicalHref, page.finalUrl).href;
-      const r = await fetch(abs, { method: "HEAD", redirect: "manual", headers: { "user-agent": UA } })
-        .then((res) => ({ status: res.status, location: res.headers.get("location") }))
-        .catch((e) => ({ status: 0, error: e.message }));
-      canonicalTarget = { href: abs, selfReferencing: abs === page.finalUrl, ...r };
-    } catch {
-      canonicalTarget = { href: canonicalHref, invalid: true };
-    }
-  }
+  const canonicalTarget = await canonicalCheck(info, page, hosts);
 
   // llms.txt hygiene: robots must not disallow it; sampled links must resolve.
   const llmsLinks = llms.ok
@@ -340,9 +664,8 @@ async function main() {
     : [];
   const llmsLinkStatus = await Promise.all(
     llmsLinks.map(async (l) => {
-      const r = await fetch(l, { method: "HEAD", redirect: "follow", headers: { "user-agent": UA } })
-        .then((res) => res.status).catch(() => 0);
-      return { url: l, status: r };
+      const r = await request(l, { method: "HEAD", hosts });
+      return { url: l, status: r.status, ...why(r) };
     }),
   );
   const llmsDisallowed = robots
@@ -358,6 +681,7 @@ async function main() {
   const markdownForAgents = {
     negotiation: {
       status: mdNeg.status,
+      ...why(mdNeg),
       contentType: mdNeg.headers?.["content-type"] ?? null,
       servesMarkdown: /text\/markdown/i.test(mdNeg.headers?.["content-type"] ?? ""),
       vary: mdNeg.headers?.["vary"] ?? null,
@@ -365,76 +689,103 @@ async function main() {
         !/\baccept\b/i.test(mdNeg.headers?.["vary"] ?? ""),
     },
     alternateLink: page.ok && /<link[^>]+type=["']text\/markdown["']/i.test(page.text),
-    mirror: { path: mdPath, status: mdMirror.status, isMarkdown: /text\/markdown|text\/plain/i.test(mdMirror.headers?.["content-type"] ?? "") },
+    mirror: {
+      path: mdPath,
+      status: mdMirror.status,
+      ...why(mdMirror),
+      isMarkdown: /text\/markdown|text\/plain/i.test(mdMirror.headers?.["content-type"] ?? ""),
+    },
   };
 
   const wellKnown = {};
   for (const p of ["/.well-known/ai-catalog.json", "/.well-known/agent-card.json", "/openapi.json", "/agents.json", "/pricing.md"]) {
     const r = await get(`${origin}${p}`);
-    wellKnown[p] = r.status;
+    wellKnown[p] = r.status ? r.status : { status: 0, ...why(r) };
   }
 
-  const result = {
+  let robotsOut;
+  if (robots) {
+    robotsOut = {
+      status: robotsRes.status,
+      sitemapsDeclared: robots.sitemaps,
+      contentSignal: robots.contentSignal,
+      retrieval: Object.fromEntries(RETRIEVAL_BOTS.map((b) => [b, botVerdict(robots, b)])),
+      training: Object.fromEntries(TRAINING_BOTS.map((b) => [b, botVerdict(robots, b)])),
+      optOut: Object.fromEntries(OPT_OUT_TOKENS.map((b) => [b, botVerdict(robots, b)])),
+      search: Object.fromEntries(SEARCH_BOTS.map((b) => [b, botVerdict(robots, b)])),
+      raw: robotsRes.text.slice(0, 3000),
+    };
+  } else if (!robotsRes.status) robotsOut = { status: 0, ...why(robotsRes), unread: true };
+  else robotsOut = { status: robotsRes.status, missing: true };
+
+  let llmsOut;
+  if (llms.ok) {
+    llmsOut = {
+      status: llms.status,
+      chars: llms.text.length,
+      head: llms.text.slice(0, 500),
+      disallowedInRobots: llmsDisallowed,
+      sampledLinks: llmsLinkStatus,
+    };
+  } else if (!llms.status) llmsOut = { status: 0, ...why(llms), unread: true, disallowedInRobots: llmsDisallowed };
+  else llmsOut = { status: llms.status, missing: true, disallowedInRobots: llmsDisallowed };
+
+  result = {
     input: url,
     fetchedAt: new Date().toISOString(),
-    page: page.ok
-      ? {
-          status: page.status,
-          finalUrl: page.finalUrl,
-          ttfbMs: page.ttfbMs,
-          htmlBytes: page.text.length,
-          contentType: page.headers["content-type"] ?? null,
-          security: securityHeaders(page.headers),
-          snippetEligibility: snippetEligibility(page.text, page.headers),
-          ...analyzeHtml(page.text, page.finalUrl),
-        }
-      : { status: page.status, error: page.error ?? "non-2xx" },
+    mode: "full",
+    page: pageObject(page, info),
+    redirects: { variants, finals: finalsOf(variants) },
     httpToHttps: httpRedirect,
-    robots: robots
-      ? {
-          status: robotsRes.status,
-          sitemapsDeclared: robots.sitemaps,
-          contentSignal: robots.contentSignal,
-          retrieval: Object.fromEntries(RETRIEVAL_BOTS.map((b) => [b, botVerdict(robots, b)])),
-          training: Object.fromEntries(TRAINING_BOTS.map((b) => [b, botVerdict(robots, b)])),
-          optOut: Object.fromEntries(OPT_OUT_TOKENS.map((b) => [b, botVerdict(robots, b)])),
-          search: Object.fromEntries(SEARCH_BOTS.map((b) => [b, botVerdict(robots, b)])),
-          raw: robotsRes.text.slice(0, 3000),
-        }
-      : { status: robotsRes.status, missing: true },
+    robots: robotsOut,
     sitemaps,
-    llmsTxt: llms.ok
-      ? {
-          status: llms.status,
-          chars: llms.text.length,
-          head: llms.text.slice(0, 500),
-          disallowedInRobots: llmsDisallowed,
-          sampledLinks: llmsLinkStatus,
-        }
-      : { status: llms.status, missing: true, disallowedInRobots: llmsDisallowed },
-    wafProbeAsRetrievalBot: { status: botProbe.status, blocked: looksChallenged(botProbe) },
+    llmsTxt: llmsOut,
+    wafProbeAsRetrievalBot: { status: botProbe.status, ...why(botProbe), blocked: looksChallenged(botProbe) },
     wafProbeAsAuditAiBot: {
       status: engineProbe.status,
+      ...why(engineProbe),
       blocked: looksChallenged(engineProbe),
       textChars: textLen(engineProbe.text),
     },
     uaDifferential,
-    soft404: { path: "/seo-geo-probe-<random>", status: soft404.status, isSoft404: soft404.status === 200 },
+    soft404,
     canonicalTarget,
+    hreflangReturn: await hreflangReturn(info, page.finalUrl ?? url, info?.lang, hosts, get),
     markdownForAgents,
     wellKnown,
   };
-
-  const json = JSON.stringify(result, null, 2);
-  if (process.argv[3]) {
-    writeFileSync(process.argv[3], json);
-    console.log(`written ${process.argv[3]} (${json.length} bytes)`);
-  } else {
-    console.log(json);
-  }
+  return finish(result, page, out);
 }
 
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+function finish(result, page, out) {
+  if (out) {
+    writeFileSync(out, JSON.stringify(result, null, 2));
+    if (page.ok) {
+      const base = out.replace(/\.json$/i, "");
+      writeFileSync(`${base}.html`, page.text);
+      writeFileSync(`${base}.txt`, visibleText(page.text));
+    }
+  }
+  return result;
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const pageMode = args.includes("--page");
+  const [input, out] = args.filter((a) => !a.startsWith("--"));
+  if (!input) {
+    console.error("usage: fetch-site.mjs <url> [out.json] [--page]");
+    process.exit(2);
+  }
+  const result = await run(input, { page: pageMode, out: out ?? null });
+  const json = JSON.stringify(result, null, 2);
+  if (out) console.log(`written ${out} (${json.length} bytes)`);
+  else console.log(json);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });
+}
