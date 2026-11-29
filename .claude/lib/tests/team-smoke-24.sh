@@ -5,7 +5,8 @@
 # sleep as the pass condition. Scenarios (the owner's flow lanes):
 #   alfa  — brainstorm, clean: plan gate, coder, qa, acceptance, wrapup → ready, accepted
 #   beta  — quick: plan gate, an operator-tier coder ask through the real stage hook → decision, one
-#           notification, the Operator's reply in the lead window, the lead's relay, the hook's answer
+#           notification, the Operator's reply in the lead window, the lead's relay, the hook's answer;
+#           ends at QA (no wrapup) → ready
 #   gamma — brainstorm: plan revise + collision, two reworks, the third refused, abandon → closed
 #   trk   — brainstorm with workflow.tracker_comments on (github-shaped reads; the fixture's tracker
 #           stays jira, whose wrapup needs no tracker target): the planner's ledger + snapshot,
@@ -191,6 +192,7 @@ echo "team-smoke-24: alfa (brainstorm, clean) OK"
 # ==== beta: quick, an operator-tier ask (the real stage hook) → decision → the lead relays the reply ===
 case_mark "beta: quick, an operator-tier ask (the r"
 fresh alfa-20261116-110000 quick
+grep -qF -- 'In mode `quick` no wrapup follows you' "$CLONE/.claude/team/prompts/qa.md" || fail "beta: the clone's qa.md still hands a quick run to a wrapup"
 start_runner
 launched planner 1; on_stage planner
 plan; play --verdict done --artifacts ".agents/plans/active/$PLAN"; expect 0 "planner-1-1.json" "beta planner done"
@@ -247,11 +249,10 @@ coder_round1
 launched qa 1; on_stage qa; qa_done "$RD"
 wait_for "beta acceptance gate" "rung 'gate acceptance: .agents/team/runs/$RUN_ID/qa-1-1.json'"
 brief "$RD"; V acceptance accept --for qa-1-1.json --message ok; expect 0 "" "beta accept"
-launched wrapup 1; on_stage wrapup
-printf 'target_rev: %s\n' "$BASE" > "$RD/wrapup-1.md"
-play --verdict done --pr 8371 --artifacts ".agents/team/runs/$RUN_ID/wrapup-1.md"; expect 0 "" "beta wrapup"
 runner_rc 0 "beta"
-[ "$(events)" = "accepted " ] || fail "beta: events '$(events)'"
+has "ready: bash .claude/lib/team-merge-check.sh alfa" "$WORK/runner.out" || fail "beta: not ready"
+[ "$(launches wrapup)" = 0 ] || fail "beta: a quick run launched a wrapup"
+[ "$(events)" = "accepted decision " ] || fail "beta: events '$(events)'"
 [ "$(notified)" = 1 ] && [ "$(nev .event)" = human_decision ] || fail "beta: events $(nev .)"
 echo "team-smoke-24: beta (quick, human decision) OK"
 
@@ -300,7 +301,7 @@ ls "$OB/state" 2>/dev/null | grep -q "_alfa_${RUN_ID}_d-1[.]resolved$" || fail "
 V decision close --for qa-1-1.json --decision d-1 --message "Operator: close it"; expect 0 "" "gamma decision close"
 runner_rc 8 "gamma"
 has "closed: abandon — PR 8371 to abandon before team-next" "$WORK/runner.out" || fail "gamma: closed line"
-[ "$(events)" = "closed collision " ] || fail "gamma: events '$(events)'"
+[ "$(events)" = "closed collision decision " ] || fail "gamma: events '$(events)'"
 [ "$(notified)" = 1 ] && [ "$(nev .event)" = abandon_decision ] || fail "gamma: events $(nev .)"
 grep -q "^### .* alfa AB-2400 $RUN_ID — closed$" "$MAIN/.agents/team/teamlead-log.md" \
   && grep -qF -- "- d-1 Two reworks spent — abandon AB-2400? — tuning: TeamLead — " "$MAIN/.agents/team/teamlead-log.md" \

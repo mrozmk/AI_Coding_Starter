@@ -67,20 +67,27 @@ N=$((N + 8))
 # in its own section, before the first reference — by the skip rule, so an existing project keeps
 # today's behaviour: no extra tracker read, no STOP.
 OPT='**Opt-in:** `workflow.tracker_comments`'
+# The claim-history check of /start-task 6b cites the contract's §3 for the status meanings; it is
+# mandatory, so that one citation is not an opt-in step (every other reference in 6b still is).
 for f in start-task brainstorm quick-change execute check-implementation pr-merge; do
   awk -v opt="$OPT" -v f="$f" '
     /^```/ { fence = !fence }
-    !fence && /^#/ { seen = 0 }
+    !fence && /^#/ { seen = 0; claim = (f == "start-task" && $0 ~ /^### 6b\. Claim the ticket/) }
     { o = index($0, opt); r = 0
       for (i = 1; i <= 3; i++) {
         pat = (i == 1) ? ".agents/reference/tracker-comments.md" : (i == 2) ? "team-tracker.sh show KEY" : "tracker-snapshot.mjs compare"
         p = index($0, pat); if (p && (!r || p < r)) r = p
       }
+      if (r && claim && !ex && index($0, ".agents/reference/tracker-comments.md` §3")) { ex = 1; r = 0 }
       if (r) { refs++; if (!seen && !(o && o < r)) { print f ".md:" NR ": tracker step before its opt-in skip rule"; bad = 1 } }
       if (o) seen = 1 }
     END { if (!refs) { print f ".md: no tracker step"; bad = 1 } exit bad }' "$C/$f.md" || fail "opt-in order in $f.md"
   N=$((N + 1))
 done
+# The claim (start-task 6b) is unconditional: its section carries no opt-in skip rule.
+awk -v opt="$OPT" '/^### 6b\. Claim the ticket/ { s = 1; next } s && /^#/ { s = 0 } s && index($0, opt) { bad = 1 } END { exit bad }' \
+  "$C/start-task.md" || fail "start-task.md: the claim (6b) carries an opt-in skip rule"
+N=$((N + 1))
 # Team runs (team-lead.md §11): every role prompt carries its stage behind the same opt-in; the
 # entry stages write the ledger, the later ones block with the list; the gates refuse with exit 10.
 P="$ST/.claude/team/prompts"
