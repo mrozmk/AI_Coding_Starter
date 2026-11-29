@@ -192,7 +192,7 @@ echo "team-smoke-24: alfa (brainstorm, clean) OK"
 # ==== beta: quick, an operator-tier ask (the real stage hook) → decision → the lead relays the reply ===
 case_mark "beta: quick, an operator-tier ask (the r"
 fresh alfa-20261116-110000 quick
-grep -qF -- 'In mode `quick` no wrapup follows you' "$CLONE/.claude/team/prompts/qa.md" || fail "beta: the clone's qa.md still hands a quick run to a wrapup"
+(. "$SRC/.claude/lib/team-modes.sh"; team_quick_qa_ok "$CLONE") || fail "beta: the clone's qa.md still hands a quick run to a wrapup"
 start_runner
 launched planner 1; on_stage planner
 plan; play --verdict done --artifacts ".agents/plans/active/$PLAN"; expect 0 "planner-1-1.json" "beta planner done"
