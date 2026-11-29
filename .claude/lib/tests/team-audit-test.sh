@@ -3,6 +3,7 @@
 # closed TeamLead run J, completed rework round K.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/team-smoke-lib.sh"
+. "$SRC/.claude/lib/portable-lib.sh"
 export SMOKE_REAL_AUDIT=1   # the one suite that asserts the runner-exit audit keeps the real script
 smoke_init
 AUD="$SRC/.claude/lib/team_audit.py"
@@ -12,7 +13,7 @@ jq -n '{typical_minutes: {planner: 60, coder: 180, qa: 120, wrapup: 45, cli: 180
   retro: {enabled: true, on_flag: true, sample_every_clean: 5, model: "sonnet",
     effort: "medium", max_minutes: 1}}' > "$CFG"
 
-at() { date -u -r $(( $(date +%s) + $1 )) +%Y-%m-%dT%H:%M:%SZ; }
+at() { epoch_fmt -u "$(( $(date +%s) + $1 ))" +%Y-%m-%dT%H:%M:%SZ; }
 # A quick plan in a git repo, so the auditor can `git show <output_rev>:<plan>`.
 PLANREPO="$WORK/planrepo"
 git init --quiet "$PLANREPO"

@@ -8,6 +8,7 @@
 # team-smoke: serial
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/team-smoke-lib.sh"
+. "$SRC/.claude/lib/portable-lib.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/team-smoke-sessions-lib.sh"
 smoke_init
 smoke_team AB-1140 chore/AB-1140-sessions
@@ -196,7 +197,7 @@ cp "$WORK/prof.keep" "$MAIN/.claude/project-profile.json"
 [ ! -e "$WD/profiles/TeamLead.settings.json" ] || fail "(2) a refused materialize wrote a TeamLead profile"
 run "$MAIN" $SS materialize Supervisor; expect 0 "profile Supervisor:" "(2) materialize Supervisor"
 PF="$WD/profiles/Supervisor.settings.json"
-[ "$(stat -f %Lp "$PF")" = 600 ] && [ "$(stat -f %Lp "$WD/profiles")" = 700 ] \
+[ "$(file_mode "$PF")" = 600 ] && [ "$(file_mode "$WD/profiles")" = 700 ] \
   || fail "(2) materialised profile not 600 in a 700 dir"
 jq -e --arg c "Read(//$(dirname "$MP" | sed 's|^/||')/main-*/**)" \
   '(.permissions.allow | index($c)) and (tostring | contains("{{CLONES}}") | not)

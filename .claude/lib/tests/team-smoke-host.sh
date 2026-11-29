@@ -6,6 +6,7 @@
 # Serial: the readiness and graceful-kill cases sleep.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/team-smoke-lib.sh"
+. "$SRC/.claude/lib/portable-lib.sh"
 smoke_init
 
 # The driver runs from a copy, so the messaging-socket sender can be a stub.
@@ -403,7 +404,7 @@ echo "team-smoke-host: (23) send while blocked OK"
 SR="$SRC/.claude/hooks/session-registry.sh"; IC="$SRC/.claude/hooks/inbox-count.sh"
 grep -q transcript "$SR" "$IC" && grep -n transcript "$SR" "$IC" | grep -v '^[^:]*:[0-9]*:#' | grep -q . \
   && fail "(24) a registry hook touches the transcript"
-mode() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+mode() { file_mode "$1"; }
 B2="$WORK/bin2"; mkdir -p "$B2"   # the hooks call tmux/hc directly: per-case fakes
 cat > "$B2/tmux" <<'STUB'
 #!/usr/bin/env bash
@@ -642,18 +643,18 @@ echo "team-smoke-host: (31) roles.lock OK"
 
 # ---- (32) records reach jq without a pipe: a large existing record under pipefail ---------------------------
 # The CLI runs with pipefail: a `cat record | jq -n` writer killed by SIGPIPE used to drop the write.
-big="$(head -c 300000 /dev/zero | tr '\0' x)"
-jq -n --arg p "$big" '{address: "gamma-coder", pad: $p}' > "$REG/gamma-coder.json"
+head -c 300000 /dev/zero | tr '\0' x > "$WORK/big"
+jq -n --rawfile p "$WORK/big" '{address: "gamma-coder", pad: $p}' > "$REG/gamma-coder.json"
 clr; run "$MAIN" $SH start gamma-coder --kind team --cwd "$CL" --cli claude --session-id s7 -- claude
 expect 0 "gamma-coder" "(32) start over a large record"
 ! has "could not be written" "$WORK/out" || fail "(32) the record write failed"
 jq -e '.address == "gamma-coder" and .session_id == "s7" and (has("pad") | not)' "$REG/gamma-coder.json" >/dev/null \
   || fail "(32) the fresh record did not replace the large one"
-jq --arg p "$big" '.pad = $p' "$REG/Supervisor.json" > "$WORK/r.json" && cat "$WORK/r.json" > "$REG/Supervisor.json"
+jq --rawfile p "$WORK/big" '.pad = $p' "$REG/Supervisor.json" > "$WORK/r.json" && cat "$WORK/r.json" > "$REG/Supervisor.json"
 hr "$SR" "$MAIN" sess-0032-zzzz $NOV HARNESS_ADDRESS=Supervisor HARNESS_REGISTRY="$REG"
 jq -e '.session_id == "sess-0032-zzzz" and (.pad | length) == 300000' "$REG/Supervisor.json" >/dev/null \
   || fail "(32) session-registry lost a large record"
-jq --arg p "$big" '.teams.sessions = {"Supervisor": {"_pad": $p}}' "$WORK/prof.bak" > "$RR/.claude/project-profile.json"
+jq --rawfile p "$WORK/big" '.teams.sessions = {"Supervisor": {"_pad": $p}}' "$WORK/prof.bak" > "$RR/.claude/project-profile.json"
 run "$RR" env ROLES_ROOT="$RR" bash -c "set -o pipefail; . '$RL'; roles_list"
 expect 0 "Supervisor" "(32) roles_list over a large profile under pipefail"
 echo "team-smoke-host: (32) records without a pipe OK"
@@ -701,8 +702,9 @@ echo "team-smoke-host: (33) follow-up chains OK"
 
 # ---- (34) consent: terminal only, key typed back, consumed once --------------------------------------------
 lin consent 10 --text "go ahead" </dev/null; expect 7 "stdin is not a TTY" "(34) no terminal, no consent"
+pty_run() { if [ "$(uname)" = Darwin ]; then script -q /dev/null "$@"; else script -qec "$(printf '%q ' "$@")" /dev/null; fi; }
 tty_consent() {  # tty_consent <typed key> <ticket> — a real pty through script(1)
-  set +e; (sleep 1; printf '%s\n' "$1"; sleep 1) | (cd "$LM" && script -q /dev/null $LN consent "$2" --text "go ahead, Operator") \
+  set +e; (sleep 1; printf '%s\n' "$1"; sleep 1) | (cd "$LM" && pty_run $LN consent "$2" --text "go ahead, Operator") \
     | tr -d '\r' > "$WORK/out" 2>&1; set -e
 }
 tty_consent 11 10; has "is not 10 — no consent written" "$WORK/out" || fail "(34) a wrong key wrote a consent"
@@ -844,7 +846,7 @@ done
 line "tmux new-session -d -s pa-alfa-coder -c $CL -e HARNESS_ADDRESS=alfa-coder -e HARNESS_MAIN=$(cd "$WORK/proj-pa" && pwd) -e HARNESS_REGISTRY=$(cd "$WORK/proj-pa" && pwd)/.agents/team/registry -e HARNESS_BACKEND=tmux true" "(42) project A's name"
 has "new-session -d -s pb-alfa-coder " "$STUB_LOG" || fail "(42) project B's name"
 # The same prefix: B finds the name alive with no record of its own and refuses, naming both paths.
-sed -i '' 's/"pb"/"pa"/' "$WORK/proj-pb/.claude/project-profile.json"
+sed -i.bak 's/"pb"/"pa"/' "$WORK/proj-pb/.claude/project-profile.json" && rm -f "$WORK/proj-pb/.claude/project-profile.json.bak"
 clr; STUB_TMUX_ALIVE=0 STUB_SESSION_PATH="$WORK/proj-pa" run "$WORK/proj-pb" env HARNESS_MAIN="$WORK/proj-pb" \
   $SH start alfa-qa --kind team --cwd "$CL" --cli script -- true
 expect 1 "pa-alfa-qa belongs to another checkout ($WORK/proj-pa); this one is $CL — set a different teams.session_prefix" "(42) same prefix refused"

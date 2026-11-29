@@ -5,6 +5,7 @@ umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
+. "$REPO_ROOT/.claude/lib/portable-lib.sh"
 WRAPPER="$REPO_ROOT/.claude/lib/rm-in-scratchpad.sh"
 TEMP_BASE="$(cd /tmp && pwd -P)"
 REPO_SLUG="${REPO_ROOT//[^A-Za-z0-9]/-}"
@@ -33,7 +34,7 @@ fail() {
 
 new_session() {
   local sid
-  sid="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+  sid="$(new_uuid)"
   SESSION_DIR="$SESSION_PARENT/$sid"
   mkdir "$SESSION_DIR"
   FIXTURES+=("$SESSION_DIR")
@@ -92,7 +93,7 @@ refused "malformed context" "missing or invalid Claude session context" \
 refused "custom temp with default root present" "custom Claude temporary directory" \
   env CLAUDE_CODE_SESSION_ID="$SESSION_ID" \
   CLAUDE_CODE_TMPDIR="$WORK/custom" bash "$WRAPPER" "$ROOT/keep"
-MISSING_ID="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+MISSING_ID="$(new_uuid)"
 refused "missing scratchpad" "session scratchpad unavailable" \
   env CLAUDE_CODE_SESSION_ID="$MISSING_ID" CLAUDE_CODE_TMPDIR= \
   bash "$WRAPPER" "$SESSION_PARENT/$MISSING_ID/scratchpad/keep"

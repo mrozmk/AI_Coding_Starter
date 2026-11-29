@@ -2,6 +2,7 @@
 # Team lifecycle, recovery and team-snapshot checks with an independent fixture.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/team-smoke-lib.sh"
+. "$SRC/.claude/lib/portable-lib.sh"
 smoke_init
 
 # ---- (3) team-new ----------------------------------------------------------------------------------
@@ -20,7 +21,7 @@ CLONE="$WORK/main-alfa"
 [ "$(git -C "$CLONE" rev-parse --abbrev-ref HEAD)" = feature/AB-790-x ] || fail "clone branch"
 jq -e '.base_sha and .line == "develop" and .ticket == "AB-790"' "$CLONE/.agents/team/team.json" >/dev/null \
   || fail "team.json fields"
-[ -f "$CLONE/.env" ] && [ ! -L "$CLONE/.env" ] && [ "$(stat -f %Lp "$CLONE/.env")" = 600 ] || fail ".env copy"
+[ -f "$CLONE/.env" ] && [ ! -L "$CLONE/.env" ] && [ "$(file_mode "$CLONE/.env")" = 600 ] || fail ".env copy"
 run "$MAIN" $NEW alfa AB-790 feature/AB-790-x origin/develop brainstorm
 expect 1 "already exists" "team-new existing dir"
 run "$MAIN" $NEW beta AB-790 feature/AB-790-x origin/develop brainstorm
@@ -177,7 +178,7 @@ Tests: passed=3 failed=0 skipped=0 baseline=0
 Warnings: none
 Rethink signals: none
 EOF
-  [ -z "${1:-}" ] || sed -i '' -e "$1" "$QR"
+  [ -z "${1:-}" ] || { sed -i.bak -e "$1" "$QR" && rm -f "$QR.bak"; }
 }
 R=$(record --verdict done --pr 8371 --evidence ".agents/team/runs/$RUN_ID/qa-report-1.md")
 pr_json false "$C1"
@@ -479,7 +480,7 @@ expect 0 "was AB-790" "next after the PR completed"
 jq -e '.ticket == "AB-792" and .branch == "feature/AB-792-next"' "$TD/team.json" >/dev/null || fail "team.json not rewritten"
 [ ! -e "$TD/runs" ] && [ ! -e "$TD/run" ] && [ ! -e "$TD/roles.override.json" ] || fail "previous run state not archived"
 ls -d "$TD"/archive/AB-790-*/runs "$TD"/archive/AB-790-*/roles.override.json >/dev/null 2>&1 || fail "archive lacks the previous runs or roles override"
-[ "$(stat -f %Lp "$CLONE/.env")" = 600 ] || fail "next did not re-seed .env"
+[ "$(file_mode "$CLONE/.env")" = 600 ] || fail "next did not re-seed .env"
 commit_file wip.txt wip
 run "$MAIN" $NEXT alfa AB-793 feature/AB-793-other origin/develop brainstorm
 expect 1 "has commits on feature/AB-792-next but no PR" "next over unfinished work without a PR"
@@ -517,7 +518,7 @@ printf '%s\n' '{"type":"user","timestamp":"2026-10-03T10:00:00.123Z"}' \
 echo '{"agentType":"structure-reviewer","description":"smoke"}' > "$CL/sess-1/subagents/agent-a1.meta.json"
 # a2 waits on a long tool call: silent for 10 min, yet still running.
 echo '{"type":"assistant","message":{"model":"m","content":[{"type":"tool_use"}]}}' > "$CL/sess-1/subagents/agent-a2.jsonl"
-touch -t "$(date -v-10M +%Y%m%d%H%M.%S)" "$CL/sess-1/subagents/agent-a2.jsonl"
+touch -t "$(epoch_fmt "$(( $(date +%s) - 600 ))" +%Y%m%d%H%M.%S)" "$CL/sess-1/subagents/agent-a2.jsonl"
 export TEAM_DASH_PROJECT_DIR="$CL" TEAM_DASH_SESSION=sess-1
 RUN_ID=alfa-20261003-000000; echo "$RUN_ID" > "$TD/run"; mkdir -p "$TD/runs/$RUN_ID"
 session coder 1 "$BASE"

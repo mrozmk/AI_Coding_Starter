@@ -5,6 +5,7 @@
 # Bash 3.2 compatible (macOS /bin/bash) — run it with /bin/bash, like the harness does.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/team-smoke-lib.sh"
+. "$SRC/.claude/lib/portable-lib.sh"
 smoke_init
 
 TRK="bash .claude/lib/team-tracker.sh"
@@ -857,7 +858,7 @@ jq -e '.title == "Fix the thing" and .state == "OPEN" and .labels == ["bug", "ha
     and (.body | test("line two")) and .comments[30].body == "comment 30"
     and .comments[0].author == "rev" and .comments[0].id == "900"
     and .comments[0].updated == "2026-11-03T09:00:00.123Z"' "$WORK/show.json" >/dev/null || fail "show output shape"
-[ "$(stat -f %Lp "$WORK/show.json" 2>/dev/null || stat -c %a "$WORK/show.json")" = 600 ] \
+[ "$(file_mode "$WORK/show.json")" = 600 ] \
   || fail "show must write its output owner-only (0600)"
 run "$MAIN" $TRK show 9 --out "$WORK/show9.json"
 expect 0 "key=9" "show answers for a closed issue too"
@@ -1035,7 +1036,7 @@ jq -e '[.items[] | select(.key == "9")][0] | .state == "CLOSED" and .parent == 2
   "$WORK/pool.json" >/dev/null || fail "pool: a closed issue in the status, with its links"
 jq -e '[.items[] | select(.key == "7")][0] | .blocking == ["9"] and .parent == null' \
   "$WORK/pool.json" >/dev/null || fail "pool: #7 lost its blocking link"
-[ "$(stat -f %Lp "$WORK/pool.json" 2>/dev/null || stat -c %a "$WORK/pool.json")" = 600 ] \
+[ "$(file_mode "$WORK/pool.json")" = 600 ] \
   || fail "pool must write its output owner-only (0600)"
 grep -qx 'graphql fname=Status' "$GH_LOG" || fail "pool must query the status field by its name"
 [ "$(grep -c '^graphql fname=' "$GH_LOG" | tr -d ' ')" = 3 ] || fail "pool must read all three pages"

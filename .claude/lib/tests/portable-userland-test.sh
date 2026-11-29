@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Portable test for .claude/lib/portable-lib.sh (macOS bash 3.2 and GNU/Linux): every branch of
 # file_mode, file_mtime, new_uuid and epoch_fmt (host, GNU/BSD/Python stubs, total failure), the
-# project preflight hook agreeing with file_mode, and a scan of the runtime scripts under .claude/
-# for a bare BSD `stat -f` or a `uuidgen` invocation (plus the scan's own self-test).
+# project preflight hook agreeing with file_mode, a scan of the runtime scripts under .claude/
+# for a bare BSD `stat -f` or a `uuidgen` invocation, and a scan of the test files under
+# .claude/lib/tests/ for `date -v`, a bare `stat -f`, `sed -i ''` or a `uuidgen` invocation (plus
+# the scans' own self-tests).
 set -euo pipefail
 
 ST=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -154,19 +156,30 @@ sb "$d" "epoch_fmt -u 5 +%s"
 [ "$RC" = 0 ] && [ "$OUT" = "GNU:-u -d @5 +%s" ] || fail "GNU date branch: rc=$RC out=$OUT"
 ok "epoch_fmt GNU branch"
 
-# ---- 3. runtime scan -----------------------------------------------------------------------------
+# ---- 3. runtime and test-file scan ---------------------------------------------------------------
 # A runtime script must call portable-lib.sh (or a GNU-first inline form), never BSD-first `stat -f`
-# (GNU prints file-system lines to stdout) nor `uuidgen` (absent on stock WSL).
-scan() {  # scan git|fs <root> → `path:line: <rule>` per hit
-  local how="$1" root="$2" rel
+# (GNU prints file-system lines to stdout) nor `uuidgen` (absent on stock WSL). A test file also must
+# not use BSD `date -v` nor `sed -i ''` (GNU sed reads the '' as the script).
+scan() {  # scan git|fs <root> runtime|tests → `path:line: <rule>` per hit
+  local how="$1" root="$2" scope="$3" rel tests=0
+  [ "$scope" = tests ] && tests=1
   if [ "$how" = git ]; then git -C "$root" ls-files .claude; else (cd "$root" && find .claude -type f | sed 's|^\./||'); fi |
   while IFS= read -r rel; do
-    case "$rel" in
-      .claude/lib/tests/*|.claude/lib/costs/tests/*|.claude/team/herdr-mod/*|.claude/lib/portable-lib.sh) continue ;;
-    esac
+    if [ "$tests" = 1 ]; then
+      case "$rel" in
+        .claude/lib/tests/fixtures/*|.claude/lib/tests/portable-userland-test.sh) continue ;;
+        .claude/lib/tests/*) ;;
+        *) continue ;;
+      esac
+    else
+      case "$rel" in
+        .claude/lib/tests/*|.claude/lib/costs/tests/*|.claude/team/herdr-mod/*|.claude/lib/portable-lib.sh) continue ;;
+      esac
+    fi
     [ -f "$root/$rel" ] || continue
     grep -Iq . "$root/$rel" || continue
-    awk -v p="$rel" '
+    awk -v p="$rel" -v tests="$tests" -v q="'" '
+      BEGIN { sedre = "sed[[:space:]]+-i[[:space:]]+(" q q "|\"\")" }
       /^[[:space:]]*#/ { next }
       {
         if (match($0, /stat[[:space:]]+(-L[[:space:]]+)?-f/)) {
@@ -174,13 +187,21 @@ scan() {  # scan git|fs <root> → `path:line: <rule>` per hit
         }
         if ($0 ~ /(^|[;&|({!]|\$\(|(^|[^A-Za-z0-9_])(then|do|else|if|elif|while|until)[[:space:]])[[:space:]]*(command[[:space:]]+)?uuidgen([[:space:];|)>]|$)/)
           print p ":" NR ": uuidgen"
+        if (tests == 1) {
+          if ($0 ~ /(^|[^A-Za-z0-9_-])date([[:space:]][^|;&]*)?[[:space:]]-v[-+]/) print p ":" NR ": date-v"
+          if ($0 ~ sedre) print p ":" NR ": sed-i-empty"
+        }
       }' "$root/$rel"
   done
 }
-hits="$(scan git "$ST")"
+hits="$(scan git "$ST" runtime)"
 [ -z "$hits" ] || fail "runtime scripts still use a bare stat -f or uuidgen:
 $hits"
 ok "runtime scripts have no bare stat -f or uuidgen"
+hits="$(scan git "$ST" tests)"
+[ -z "$hits" ] || fail "test files still use a BSD-only form:
+$hits"
+ok "test files have no date -v, bare stat -f, sed -i '' or uuidgen"
 
 # ---- 4. scan self-test ---------------------------------------------------------------------------
 mkdir -p "$WORK/fx/.claude/lib/tests" "$WORK/fx/.claude/team/herdr-mod"
@@ -197,7 +218,7 @@ echo "a lead session id without uuidgen"
 EOF
 echo 'stat -f %m "$f"' > "$WORK/fx/.claude/lib/tests/t.sh"
 echo 'stat -f %m "$f"' > "$WORK/fx/.claude/team/herdr-mod/m.js"
-hits="$(scan fs "$WORK/fx")"
+hits="$(scan fs "$WORK/fx" runtime)"
 expect=".claude/lib/x.sh:1: stat-f
 .claude/lib/x.sh:2: stat-f
 .claude/lib/x.sh:3: uuidgen
@@ -206,5 +227,47 @@ expect=".claude/lib/x.sh:1: stat-f
 [ "$hits" = "$expect" ] || fail "scan self-test hits:
 $hits"
 ok "scan self-test catches every forbidden form"
+
+cat > "$WORK/fx/.claude/lib/tests/t2.sh" <<'EOF'
+touch -t "$(date -v-10M +%Y%m%d%H%M.%S)" "$f"
+ts="$(date -u -v+1S +%s)"
+ago() { date -v-"$1"S +%s; }
+x="$(date -u -r "$e" -v+1S +%s)"
+y="$(date -u -r "$((T0 + 5))" -v+1S +%s)"
+z="$(date -u -r "$(( $(date +%s) + 1 ))" -v+1S +%s)"
+stat -f %Lp "$f"
+m=$(stat -f %Lp "$f" 2>/dev/null || stat -c %a "$f")
+sed -i '' -e s/a/b/ "$f"
+id="$(uuidgen | tr A-Z a-z)"
+epoch_fmt -u 5 +%s
+file_mode "$f"
+stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f"
+sed -i.bak -e s/a/b/ "$f"
+date -u +%s
+date -u +%s | grep -v-x
+date -u +%Y-v-%m
+  # date -v-1M in a comment
+echo "an update -v-1 flag"
+EOF
+mkdir -p "$WORK/fx/.claude/lib/tests/fixtures"
+echo 'date -v-1M' > "$WORK/fx/.claude/lib/tests/fixtures/f.sh"
+hits="$(scan fs "$WORK/fx" tests | LC_ALL=C sort)"
+expect="$(LC_ALL=C sort <<'EOF'
+.claude/lib/tests/t.sh:1: stat-f
+.claude/lib/tests/t2.sh:1: date-v
+.claude/lib/tests/t2.sh:2: date-v
+.claude/lib/tests/t2.sh:3: date-v
+.claude/lib/tests/t2.sh:4: date-v
+.claude/lib/tests/t2.sh:5: date-v
+.claude/lib/tests/t2.sh:6: date-v
+.claude/lib/tests/t2.sh:7: stat-f
+.claude/lib/tests/t2.sh:8: stat-f
+.claude/lib/tests/t2.sh:9: sed-i-empty
+.claude/lib/tests/t2.sh:10: uuidgen
+EOF
+)"
+[ "$hits" = "$expect" ] || fail "test scan self-test hits:
+$hits"
+ok "test scan self-test catches every forbidden form and allows the portable ones"
 
 echo "portable-userland-test: OK ($N checks)"

@@ -10,6 +10,7 @@
 # ~/.agent-comms, the recipient in no output or outbox file.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/team-smoke-lib.sh"
+. "$SRC/.claude/lib/portable-lib.sh"
 smoke_init
 T0="$WORK/t0"; touch "$T0"
 N="bash $SRC/.claude/lib/notify.sh"; OR="bash $SRC/.claude/lib/operator-record.sh"
@@ -41,7 +42,7 @@ dec() {  # dec <decision> [summary] — a human_decision of team alfa, run r1
 }
 st() { cut -d' ' -f1-2 "$OB/state/$1.$2"; }
 conf() { mkdir -p "$HOME/.agent-comms"; printf '%s\n' "$1" > "$CONF"; chmod 600 "$CONF"; }
-perm() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+perm() { file_mode "$1"; }
 
 # ---- (a) the vocabulary is closed --------------------------------------------------------------------
 nt released --project acme --summary x --answer Supervisor; expect 2 "unknown event 'released'" "(a) unknown event"
@@ -253,7 +254,7 @@ jq -e '.title == "[acme] release" and (.body | startswith("Approve the release? 
   and .action.args.terminal == "vps/t7"' "$HN/acme_release_rel-1.json" >/dev/null || fail "(k) a Supervisor entry (no team words, a remote handle)"
 nt --check; expect 0 "herdr on — mod not seen (no layout" "(k) no heartbeat"
 touch "$OB/herdr/.mod-alive"; nt --check; expect 0 "herdr on — mod seen " "(k) a fresh heartbeat"
-touch -t "$(date -v-10M +%Y%m%d%H%M.%S)" "$OB/herdr/.mod-alive"; nt --check; expect 0 "herdr on — mod not seen for " "(k) an old heartbeat"
+touch -t "$(epoch_fmt "$(( $(date +%s) - 600 ))" +%Y%m%d%H%M.%S)" "$OB/herdr/.mod-alive"; nt --check; expect 0 "herdr on — mod not seen for " "(k) an old heartbeat"
 conf '{"version": 1}'; hdec h-6 acme-alfa-lead
 [ "$(st acme_alfa_r2_h-6 herdr)" = "off switch-off" ] && [ ! -e "$HN/acme_alfa_r2_h-6.json" ] || fail "(k) herdr off spooled"
 echo "team-smoke-notify: (k) spool writer OK"
@@ -309,7 +310,7 @@ snap() { (cd "$APPH" && find . -path ./mods/harness-notify -prune -o -type f -pr
 snap > "$WORK/apph.before"
 INST="bash $SRC/.claude/team/herdr-mod/install.sh"
 IH="$WORK/ihome"; mkdir -p "$IH"   # a HOME with no spool yet: the mod's first start
-mode() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+mode() { file_mode "$1"; }
 HOME="$IH" HERDR_APP_HOME="$APPH" run "$WORK" $INST --dry-run; expect 0 "would install $APPH/mods/harness-notify" "(k) dry run"
 grep -qF "would create $IH/.agent-comms/outbox/herdr/new and" "$WORK/out" || fail "(k) the dry run does not name the spool"
 [ ! -e "$APPH/mods/harness-notify" ] && [ ! -e "$IH/.agent-comms" ] || fail "(k) the dry run wrote"
@@ -537,9 +538,11 @@ echo "team-smoke-notify: (m) one path to the Operator OK"
 ! grep -rlF "RCPTOKEN" "$OB" "$MAIN/.agents/team" "$WORK/out" "$WORK"/f1 "$WORK"/f2 "$OSL" "$WORK"/osa.texts \
     "$WORK"/lctl.log "$HOME/Library" 2>/dev/null | grep -q . \
   || fail "the recipient appears outside the switch file"
-REAL="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)"
-[ -z "$REAL" ] || [ "$HOME" != "$REAL" ] || fail "the part ran with the real HOME"
-d="${REAL:-/nonexistent}/.agent-comms"
+REAL="$(if [ "$(uname)" = Darwin ]; then dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}'; else getent passwd "$(id -un)" | cut -d: -f6; fi)"
+[ -n "$REAL" ] || fail "nothing outside the fixture: cannot read the account's real home"
+[ -d "$REAL" ] || fail "nothing outside the fixture: the account home $REAL is not a directory"
+[ "$HOME" != "$REAL" ] || fail "the part ran with the real HOME"
+d="$REAL/.agent-comms"
 [ ! -d "$d" ] || [ -z "$(find "$d" -type f -newer "$T0" -exec grep -lF -e "$WORK" -e acme_alfa_r1 -e RCPTOKEN {} + 2>/dev/null)" ] \
   || fail "a fixture file appeared under the real ~/.agent-comms"
 echo "team-smoke-notify: nothing outside the fixture OK"

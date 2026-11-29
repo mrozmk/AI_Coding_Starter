@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run modes (brainstorm · quick · cli), the self-closing window and old-clone compatibility.
 set -euo pipefail
-. "$(dirname "${BASH_SOURCE[0]}")/team-smoke-lib.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/team-smoke-lib.sh"; . "$SRC/.claude/lib/portable-lib.sh"
 smoke_init
 smoke_team AB-793 feature/AB-793-modes
 BR="$(jq -r .branch "$TD/team.json")"
@@ -273,7 +273,7 @@ case_mark "(29) dashboard folding and the waiting f"
 CL3="$WORK/claude3"; SUBS="$CL3/s9/subagents"; mkdir -p "$SUBS"
 echo '{"type":"assistant","message":{"model":"m"}}' > "$CL3/s9.jsonl"
 export TEAM_DASH_PROJECT_DIR="$CL3" TEAM_DASH_SESSION=s9
-ago() { date -v-"$1"S +%Y%m%d%H%M.%S; }
+ago() { epoch_fmt "$(( $(date +%s) - $1 ))" +%Y%m%d%H%M.%S; }
 for n in $(seq 1 12); do
   echo '{"type":"assistant","message":{"model":"m","content":[]}}' > "$SUBS/agent-live-$n.jsonl"
 done
@@ -346,15 +346,15 @@ mkdir -p "$CP3"; session coder 1 "$BASE"
 jq -cn --arg p "You are the coder of team alfa. run \`$RUN_ID\`, attempt \`1\`" \
   '{type: "user", timestamp: "2026-10-03T00:00:00Z", message: {content: $p}}' > "$CP3/c1.jsonl"
 T0=$(( $(date +%s) - 100 ))
-touch -t "$(date -r "$T0" +%Y%m%d%H%M.%S)" "$CP3/c1.jsonl"
-echo "$(date -u -r "$T0" +%Y-%m-%dT%H:%M:%SZ) idle_prompt Claude is waiting" > "$RD/attention"
+touch -t "$(epoch_fmt "$T0" +%Y%m%d%H%M.%S)" "$CP3/c1.jsonl"
+echo "$(epoch_fmt -u "$T0" +%Y-%m-%dT%H:%M:%SZ) idle_prompt Claude is waiting" > "$RD/attention"
 STUB_TMUX_ALIVE=0 STUB_PANE= snap "question in the same second" 'coder.status == "attention"
   and (.attention[] | select(.kind == "attention") | .tmux == "alfa-coder" and .role == "coder"
     and .text == "waiting for an answer")'
-touch -t "$(date -r "$((T0 + 5))" +%Y%m%d%H%M.%S)" "$CP3/c1.jsonl"
+touch -t "$(epoch_fmt "$((T0 + 5))" +%Y%m%d%H%M.%S)" "$CP3/c1.jsonl"
 STUB_TMUX_ALIVE=0 STUB_PANE= snap "answered question" 'coder.status == "running" and .attention == []'
 mkrec coder "$BASE" blocked
-echo "$(date -u -r "$((T0 + 5))" +%Y-%m-%dT%H:%M:%SZ) idle_prompt Claude is waiting" > "$RD/attention"
+echo "$(epoch_fmt -u "$((T0 + 5))" +%Y-%m-%dT%H:%M:%SZ) idle_prompt Claude is waiting" > "$RD/attention"
 STUB_TMUX_ALIVE=0 STUB_PANE= snap "idle on a blocked record" 'coder.status == "blocked"
   and (.attention | map(.kind) == ["blocked"])'
 rm -f "$RD/coder-1-1.json"
@@ -380,15 +380,15 @@ has "repos pr show" "$STUB_LOG" && fail "a fresh abandoned cache entry still cal
 unset TEAM_DASH_CACHE; rm -f "$RD/wrapup-1-1.json"*
 
 # An approved permission prompt during a long tool run leaves no open question.
-session coder 1 "$BASE"; touch -t "$(date -r "$T0" +%Y%m%d%H%M.%S)" "$CP3/c1.jsonl"
-echo "$(date -u -r "$T0" +%Y-%m-%dT%H:%M:%SZ) permission_prompt Claude needs your permission" \
+session coder 1 "$BASE"; touch -t "$(epoch_fmt "$T0" +%Y%m%d%H%M.%S)" "$CP3/c1.jsonl"
+echo "$(epoch_fmt -u "$T0" +%Y-%m-%dT%H:%M:%SZ) permission_prompt Claude needs your permission" \
   > "$RD/attention"
 STUB_TMUX_ALIVE=0 STUB_PANE= snap "permission_prompt skipped" 'coder.status == "running"
   and .attention == []'
 
 # Role-card commands no longer follow the pane (the screen sender is retired): a run without a
 # per-run TeamLead offers the stage's window and /start-team, whatever the pane shows.
-echo "$(date -u -r "$T0" +%Y-%m-%dT%H:%M:%SZ) idle_prompt Claude is waiting" > "$RD/attention"
+echo "$(epoch_fmt -u "$T0" +%Y-%m-%dT%H:%M:%SZ) idle_prompt Claude is waiting" > "$RD/attention"
 ACT='coder.actions == ["bash .claude/lib/session-host.sh hint alfa-coder", "/start-team alfa"]'
 STUB_TMUX_ALIVE=0 STUB_PANE= snap "a question offers the window, no sender" "coder.status == \"attention\" and $ACT"
 printf 'Bash command\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n' > "$WORK/pane-prompt"
@@ -409,7 +409,7 @@ rm -f "$RD"/qa-1-1.json* "$RD"/wrapup-1-1.json*
 pr2() {  # pr2 <dir> — pr_state for two finished teams in one snapshot-like subshell → $WORK/out
   ( W="$1"; mkdir -p "$W"; : > "$W/errors"; NOW="$(date -u +%s)"
     err() { printf '%s\n' "$*" >> "$W/errors"; }
-    age() { echo $(( NOW - $(stat -f %m "$1") )); }
+    age() { echo $(( NOW - $(file_mtime "$1") )); }
     . "$CLONE/.claude/lib/team-lib.sh"; . "$CLONE/.claude/lib/team-pr-state.sh"
     cd "$CLONE"; export TEAM_DASH_PR_SECS=1
     pr_state "$CLONE" alfa 8371; pr_state "$CLONE" beta 8372 ) > "$WORK/out" 2>&1

@@ -7,6 +7,7 @@
 # lead's notes and the shared log (team-lead.md §10).
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/team-smoke-lib.sh"
+. "$SRC/.claude/lib/portable-lib.sh"
 smoke_init
 
 smoke_team AB-1600 feature/AB-1600-x
@@ -124,7 +125,7 @@ echo "team-smoke-23: (a) acceptance gate OK"
 # ---- (b) accept needs the blind check first, then a complete brief -------------------------------
 case_mark "(b) accept needs the blind check first"
 V acceptance accept --for qa-1-1.json --message ok; expect 8 "blind-check.md missing" "(b) no blind check"
-brief; touch -t "$(date -v-10S +%Y%m%d%H%M.%S)" "$RD/acceptance-brief.md"   # strictly older (-ot)
+brief; touch -t "$(epoch_fmt "$(( $(date +%s) - 10 ))" +%Y%m%d%H%M.%S)" "$RD/acceptance-brief.md"   # strictly older (-ot)
 echo "- export button → src/export.txt" > "$RD/blind-check.md"
 V acceptance accept --for qa-1-1.json --message ok; expect 8 "older than blind-check.md" "(b) brief before the blind check"
 brief; sed -i.bak '/^## Fit risks$/d' "$RD/acceptance-brief.md"
@@ -186,7 +187,7 @@ greset alfa-lead alfa-qa; run "$MAIN" $TR alfa; expect 6 "" "(f) runner waits on
 [ ! -e "$RD/closed.json" ] || fail "(f) abandon-recommended closed the run by itself"
 [ "$(nab)" = 1 ] || fail "(f) not exactly one abandon_decision event"
 LTX="$(transcript sid-lead)"; mkdir -p "$(dirname "$LTX")"
-jq -cn --arg ts "$(date -u -v+1S +%Y-%m-%dT%H:%M:%SZ)" \
+jq -cn --arg ts "$(epoch_fmt -u "$(( $(date +%s) + 1 ))" +%Y-%m-%dT%H:%M:%SZ)" \
   '{type: "user", uuid: "u-op", timestamp: $ts, message: {role: "user", content: "d-1 close it"}}' >> "$LTX"
 ldec answer alfa d-1 --text "close it" --outcome close; expect 0 "answered: d-1 (close)" "(f) Operator answer"
 V decision close --for qa-1-1.json --decision d-1 --message "Operator: close it"; expect 0 "" "(f) decision close"
@@ -244,7 +245,7 @@ case_mark "(j) decision close is not limited to the"
 setup_run alfa-20261115-140000; rm -f "$RD"/coder-* "$RD"/qa-* "$RD"/planner-1-1.json.accepted
 session planner 1 "$BASE"; echo planner-1-1.json > "$TD/acked"
 ldec open alfa --source planner-1-1.json --question "Close AB-1600 at the plan gate?"; expect 0 "[d-1]" "(j) open"
-jq -cn --arg ts "$(date -u -v+1S +%Y-%m-%dT%H:%M:%SZ)" \
+jq -cn --arg ts "$(epoch_fmt -u "$(( $(date +%s) + 1 ))" +%Y-%m-%dT%H:%M:%SZ)" \
   '{type: "user", uuid: "u-op-j", timestamp: $ts, message: {role: "user", content: "d-1 close"}}' >> "$LTX"
 ldec answer alfa d-1 --text "close" --outcome close; expect 0 "answered: d-1 (close)" "(j) answer"
 V decision close --for planner-1-1.json --decision d-1 --message "Operator: close"; expect 0 "" "(j) decision close"
@@ -401,7 +402,7 @@ printf 'teamlead-acceptance-1.json\nteamlead-acceptance-2.json\n' >> "$TD/verdic
 # count kept: (n) expects no line — the abandon_decision event it reads afterwards needs the polls
 greset alfa-lead alfa-qa; export CANCEL_AT=12; run "$MAIN" $TR alfa; expect 6 "" "(n) runner notifies"
 [ "$(nab)" = 1 ] || fail "(n) not exactly one abandon_decision event"
-jq -cn --arg ts "$(date -u -v+1S +%Y-%m-%dT%H:%M:%SZ)" \
+jq -cn --arg ts "$(epoch_fmt -u "$(( $(date +%s) + 1 ))" +%Y-%m-%dT%H:%M:%SZ)" \
   '{type: "user", uuid: "u-op-n", timestamp: $ts, message: {role: "user", content: "d-1 continue, one more"}}' >> "$LTX"
 ldec answer alfa d-1 --text "continue, one more" --outcome continue; expect 0 "answered: d-1 (continue)" "(n) Operator continue"
 V acceptance rework --for qa-1-1.json --ref .agents/team/runs/$RUN_ID/rework-2.md --message x; expect 9 "rework budget" "(n) an answered, unspent grant adds nothing"
@@ -500,7 +501,7 @@ echo "team-smoke-23: (u) notes created at launch OK"
 # ---- (v) every Operator case is in the notes with the tuning question; a late answer too -----------
 case_mark "(v) every Operator case is in the notes"
 setup_run alfa-20261115-220000; NOTES="$RD/teamlead-notes.md"; echo qa-1-1.json > "$TD/acked"
-said() { jq -cn --arg t "$1" --arg u "$2" --arg ts "$(date -u -v+1S +%Y-%m-%dT%H:%M:%SZ)" \
+said() { jq -cn --arg t "$1" --arg u "$2" --arg ts "$(epoch_fmt -u "$(( $(date +%s) + 1 ))" +%Y-%m-%dT%H:%M:%SZ)" \
   '{type: "user", uuid: $u, timestamp: $ts, message: {role: "user", content: $t}}' >> "$LTX"; }
 section() { awk -v h="$1" '$0 == h { f = 1; next } /^## / { f = 0 } f' "$NOTES"; }
 ldec open alfa --source qa-1-1.json --question "Ship without the CSV import?"; expect 0 "[d-1]" "(v) open"
