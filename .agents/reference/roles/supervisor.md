@@ -290,10 +290,11 @@ Operator. A failed start stays in the denominator with its row and reason, on bo
   line `- b<m> · split from b<n> · start card <b<n>'s HH:MM> · finish card none` holds it
   alone, with a copy of its member line as it stood before the split, effect and check cells
   included (its start card was this batch's; it gets its own finish card); this batch's finish
-  card goes out with its row `czeka na <owner> — wydzielone, dalej osobno`. A member that waits on the Operator counts as
-  ended: its row is `czeka na Ciebie — <what>`, and the decision itself comes as its own
-  decision card. Before the finish card goes out, check each such wait against its decision:
-  one already answered reopens the member — drop its `waits:` end, and the batch stays open.
+  card goes out with its row `czeka na <owner> — wydzielone, dalej osobno`. A member that
+  waits on the Operator counts as ended: its row is `czeka na Ciebie — <what>`, and the
+  decision itself comes as its own decision card. Before the finish card goes out, check each
+  such wait against its decision: one already answered reopens the member — drop its `waits:`
+  end, and the batch stays open.
 - **Other views.** `/tasks-status` stays the on-demand read; the cards are sections of this
   contract, not a command.
 
