@@ -29,9 +29,9 @@ case_mark "(30) mode lead state"
 [ "$(jq -r .mode "$TD/team.json")" = lead ] || fail "(30) team-new without a mode did not write mode lead"
 grep -qF "mode:     lead" <<<"$NEWOUT" || fail "(30) team-new did not print mode lead"
 run "$MAIN" $TR alfa status; expect 0 "mode: lead (TeamLead choosing)" "(30) status"
-run "$MAIN" bash -c '. "$1" && team_mode_roles lead' _ "$SRC/.claude/lib/team-modes.sh"
+run "$MAIN" bash -euo pipefail -c '. "$1" && team_mode_roles lead' _ "$SRC/.claude/lib/team-modes.sh"
 expect 0 "" "(30) team_mode_roles lead"
-[ -z "$(cat "$WORK/out")" ] || fail "(30) team_mode_roles lead printed output"
+[ -z "$(cat "$WORK/out")" ] || fail "(30) team_mode_roles lead printed output"  # not `! -s`: lead prints one empty line
 old_base() {  # old_base <branch> <prompt file> [marker] — origin/<branch> off develop without the file (or the marker)
   smoke_gh_wc "$1"
   git -C "$SGW" checkout --quiet -B "$1" origin/develop

@@ -76,7 +76,7 @@ mkdir "$TD/send-coder.lock"; echo "$DEAD" > "$TD/send-coder.lock/pid"
 echo "q=q-66 attempt=1 pid=$DEAD" > "$TD/send-coder.lock/owner"
 touch -t 202601010000 "$TD/send-coder.lock"
 for c in 1 2; do
-  run "$MAIN" bash -c '. "$1"; team_send_lock "$2" coder 0 "contender $3"' _ "$SRC/.claude/lib/team-send-lock.sh" "$TD" "$c"
+  run "$MAIN" bash -euo pipefail -c '. "$1"; team_send_lock "$2" coder 0 "contender $3"' _ "$SRC/.claude/lib/team-send-lock.sh" "$TD" "$c"
   expect 1 "q=q-66 attempt=1 pid=$DEAD" "(86b) contender $c"
 done
 [ -d "$TD/send-coder.lock" ] || fail "(86b) a contender removed the stale lock"
