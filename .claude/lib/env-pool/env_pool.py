@@ -246,7 +246,8 @@ def answers(url):
         port = p.port or (443 if p.scheme == 'https' else 80)
         with socket.create_connection((p.hostname, port), timeout=1):
             return True
-    except socket.timeout:  # loopback: no listener refuses at once; a full accept queue times out
+    # loopback: no listener refuses at once; a full accept queue times out (Linux) or resets (macOS)
+    except (socket.timeout, ConnectionResetError):
         return True
     except (OSError, ValueError):
         return False
