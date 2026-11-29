@@ -233,7 +233,7 @@ Provide summary. First line: `Executor: <claude | codex · effort medium · <ela
 
 ### Tests Added
 - Test files created
-- `red before green: <test> — yes | n/a — <why>` — one line per test a `Proof: test` line names (§2)
+- `red before green: <test> — yes | n/a — <why>` — one line per test a `Proof: test` line names (§2; a bug fix: `yes — <failure>`)
 - Test cases implemented
 - Test results
 

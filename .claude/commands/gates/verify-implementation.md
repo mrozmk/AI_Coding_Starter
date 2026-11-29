@@ -71,7 +71,7 @@ Missing: [list if any — per task: which EXPECT or VALIDATE failed, and the pat
 
 If any mandatory task fails, STOP and report as **BLOCK**.
 
-The report then also carries `Acceptance criteria: not evaluated — gate stopped at §2 task <n>` — followed by `— the failed task backs the proof of <id>` for each active criterion whose `Proof: test — <test file> :: <test name literal>` that task backs: its `EXPECT` is `contains — <test file> :: <test name literal>`, or its `IMPLEMENT` / `GOTCHA` names that `<test file> :: <test name literal>` pair (an existing case the plan runs first) — and claims no ledger row (§6 never ran); §4's Existing tests did not run either. When a plan-contract error (above) ends the gate at §2, the line reads `Acceptance criteria: not evaluated — gate stopped at §2 plan contract`.
+The report then also carries `Acceptance criteria: not evaluated — gate stopped at §2 task <n>` — followed by `— the failed task backs the proof of <id>` for each active criterion whose `Proof: test — <test file> :: <test name literal>` that task backs: its `EXPECT` is `contains — <test file> :: <test name literal>`, or its `IMPLEMENT` / `GOTCHA` names that `<test file> :: <test name literal>` pair (an existing case the plan runs first) — and claims no ledger row (§6 never ran); §4's Existing tests did not run either, nor did its New and changed tests. When a plan-contract error (above) ends the gate at §2, the line reads `Acceptance criteria: not evaluated — gate stopped at §2 plan contract`.
 
 ## 3. Quality Gates
 
@@ -90,7 +90,7 @@ If `CLAUDE.md` has no `Validation` section, or the section still contains placeh
 
 If any command fails, STOP (fail fast) and report which gate failed.
 
-The report then also carries `Acceptance criteria: not evaluated — gate stopped at §3 <command>` and claims no ledger row; §4's Existing tests did not run either.
+The report then also carries `Acceptance criteria: not evaluated — gate stopped at §3 <command>` and claims no ledger row; §4's Existing tests did not run either, nor did its New and changed tests.
 
 **Red before you touched anything?** Prove it before blaming the change: `git stash push -u` → re-run the failing gate → `git stash pop`. Still red → pre-existing, report it as such (stale gitignored build output is the recurring cause — never "fix" it with `git clean -f*`). Green after stash → the change did break it.
 
