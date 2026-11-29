@@ -350,7 +350,8 @@ round's blind check or brief.
    for this delivery, after checking the plan and the order do not require the proof now —
    never a queue or a ticket alone; a missing proof, a `deferred` row with no
    procedure and no reason in the plan or an `unconfirmed — no proof declared` row, is never
-   settled; nor is a skipped test the report does not name); or **escalate** (an Operator
+   settled; nor is a skipped test the report does not name or that checks ordered behaviour);
+   or **escalate** (an Operator
    decision, **Human decisions**, `--source <qa record>` with `--question "open item <id>:
    question — <why>"` or
    `--question "open item <id>: manual action for you — <what, where, when> — <why>"`;
