@@ -224,6 +224,8 @@ def ready(target):
     try:
         with OPENER.open(target, timeout=2) as r:
             return 200 <= r.status < 300
+    except Cancelled:  # a trapped signal (an Exception) is the caller's cancel, not "not ready"
+        raise
     except Exception:  # noqa: BLE001 — any failure is "not ready yet"
         return False
 
@@ -235,6 +237,8 @@ def answers(url):
             return True
     except urllib.error.HTTPError:
         return True
+    except Cancelled:
+        raise
     except Exception:  # noqa: BLE001 — no HTTP answer; a wedged listener still accepts
         pass
     try:
@@ -936,13 +940,15 @@ def reserve(pool, args):
                 res = step(pool, st, holder, helper)
                 if res[0] != 'wait':
                     pause('locked')
-            act, res = res, None  # `res` stays set only when the lock's release raised Cancelled
-            if act[0] == 'claimed':
+            # `res` stays set while the locked step's action is unfinished: Cancelled completes it.
+            if res[0] == 'claimed':
+                act, res = res, None  # start_slot handles its own cancellation
                 return start_slot(pool, act[1], act[2], act[3], holder, what, t0)
-            if act[0] == 'takeover':
-                take_over(pool, act[1], act[2], act[3], act[4])
+            if res[0] == 'takeover':
+                take_over(pool, res[1], res[2], res[3], res[4])
+                res = None
                 continue
-            _, busy, n_slots, pos = act
+            _, busy, n_slots, pos = res
             waited = time.monotonic() - t0
             if args.no_wait or waited >= args.wait:
                 with control(pool.root):
@@ -960,13 +966,17 @@ def reserve(pool, args):
     except Cancelled:
         ignore_signals()
         # A signal held back by control() is raised as the lock is released, after the locked step
-        # acted: give back a claim no watchdog guards yet, and finish a takeover already marked.
+        # acted, or arrives while a takeover stops the slot: give back a claim no watchdog guards
+        # yet, and finish a takeover still marked `stopping` under our token.
         if res and res[0] == 'claimed':
             with control(pool.root):
                 if pool.own(res[1], res[2]) is not None:
                     pool.free(res[1])
         elif res and res[0] == 'takeover':
-            take_over(pool, res[1], res[2], res[3], res[4])
+            with control(pool.root):
+                rec = pool.own(res[1], res[2])
+            if rec is not None and rec.get('state') == 'stopping':
+                take_over(pool, res[1], res[2], res[3], res[4])
         return 130
     finally:
         if st['ticket']:

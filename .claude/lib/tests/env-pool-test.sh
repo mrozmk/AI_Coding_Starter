@@ -462,6 +462,15 @@ check "$L (g)" 'state_is 1 stopping "$R"'
 kill -TERM "$(cat "$WORK/p10g.reached")"; rm -f "$WORK/p10g"
 wait_for "r10g exited" rc_set r10g
 check "$L (g)" 'rc_is r10g 130 && slot_free 1 "$R" && [ "$(stops "$M")" -gt "$st_before" ]'
+# (h) the signal while the takeover's stop runs (outside the lock): the takeover is still finished
+dead_pid; st_before="$(stops "$M")"
+plant "$R" 1 "{\"state\":\"held\",\"token\":\"stale\",\"holder\":{\"pid\":$DEAD,\"start\":\"x\",\"pgid\":\"$DEAD\"},\"host\":\"$HOST\",\"clone\":\"$C1\",\"what\":\"old\",\"since\":\"2026-01-01T00:00:00Z\",\"deadline\":9999999999,\"url\":\"http://127.0.0.1:$(( $(cat "$M/stub-base-port") + 1 ))\",\"ready_ok\":1,\"helper\":null,\"cmd\":null,\"stop_sha\":\"\",\"main\":\"$M\",\"reason\":\"\",\"watchdog\":null}"
+holder; H10H=$H; touch "$WORK/p10h"
+bg r10h "$M" "$C1" ENV_POOL_TEST_PAUSE="stopping:$WORK/p10h" -- reserve --holder-pid "$H10H" --what r10h
+wait_for "takeover stop paused" test -s "$WORK/p10h.reached"
+kill -TERM "$(cat "$WORK/p10h.reached")"; rm -f "$WORK/p10h"
+wait_for "r10h exited" rc_set r10h
+check "$L (h)" 'rc_is r10h 130 && slot_free 1 "$R" && [ "$(stops "$M")" -gt "$st_before" ]'
 
 # ---- 11. SKIPPED ---------------------------------------------------------------------------------
 L="no contract, pool 0 or needs_secret is SKIPPED and nothing starts"
@@ -739,6 +748,28 @@ check "$L" '[ -s "$M/run/slot-$S23.wedge" ] && [ "$RC" = 5 ] && state_is "$S23" 
 kill -9 "$(cat "$M/run/slot-$S23.wedge")" 2>/dev/null; rm -f "$M/wedge-stop-$S23"
 ep sw23 "$M" "$M" sweep
 check "$L" '[ "$RC" = 0 ] && slot_free "$S23" "$R"'
+
+# ---- 24. cancel during the readiness probe --------------------------------------------------------
+L="a cancel during the readiness probe stops the slot and exits 130"
+M24="$WORK/m24"; mk_main "$M24" https://github.com/acme/m24.git 1
+set_qa "$M24" '.env_pool.ready_timeout_s = 20'
+WP=$(( $(cat "$M24/stub-base-port") + 5 ))
+# The ready URL: a listener that accepts and never answers, so the probe waits inside the request.
+python3 -I -c 'import socket,sys
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(8); keep = []
+while True:
+    keep.append(s.accept()[0]); open(sys.argv[2], "a").write("accepted\n")' "$WP" "$WORK/acc24" </dev/null >/dev/null 2>&1 &
+PIDS+=("$!")
+echo "http://127.0.0.1:$WP" > "$M24/url-override"
+holder; H24=$H
+bg r24 "$M24" "$M24" -- reserve --holder-pid "$H24" --what r24
+wait_for "probe connected" test -s "$WORK/acc24"
+E24="$(ps -axo pid=,command= | awk '/env_pool\.py reserve/ && /--what r24/ {print $1; exit}')"
+check "$L (engine found)" '[ -n "$E24" ]'
+kill -TERM "$E24"
+wait_for "r24 exited" rc_set r24
+check "$L" 'rc_is r24 130 && slot_free 1 "$(rootof https://github.com/acme/m24.git)" && [ "$(stops "$M24")" -ge 1 ]'
 
 echo "env-pool-test: OK ($CHECKS checks)"
 exit 0
