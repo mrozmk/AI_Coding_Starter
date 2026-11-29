@@ -159,6 +159,7 @@ const LABEL_KEY = Object.fromEntries(Object.entries(DETAIL_LABELS).map(([k, v]) 
 const META_LINE = /^> (Withdrawn · )?Size \S+ \(/;
 export const EPIC_DIR = '.agents/backlog';
 export const PRE_DETAIL_MESSAGE = 'acceptance criteria still in .agents/backlog.md — run: node .claude/lib/backlog-migrate.mjs --write';
+export const LEGACY_MESSAGE = 'legacy WP backlog — regenerate with /setup:create-backlog to use Task checks';
 // A PRD NFR row whose Requirement cell starts with this is a declared non-applicable characteristic.
 const NFR_NOT_APPLICABLE = /^N\/A\b/;
 const ARCHITECTURE_DRAFT = /^\*\*Status:\*\*\s*draft\b/im;
@@ -524,6 +525,9 @@ export function reviewState(md, epicFiles = []) {
 
 /** The one refusal message of the review gate. */
 export const reviewGateMessage = (state, command) => `backlog review: ${state} — run /check-backlog before ${command}, or rerun the same command with --unchecked appended to proceed and record the skip`;
+
+/** The one report line of a recorded skip (`skip` = `skipReview`'s `{ date, who }`). */
+export const reviewSkipMessage = (state, { date, who }, command) => `backlog review: ${state} — skipped on record: unchecked: ${date} by ${who} via ${command}`;
 
 /**
  * `md` with ` · unchecked: <date> by <who> via <command>` as the last field of its header
@@ -1527,7 +1531,6 @@ export function impactOf(ids, backlog, prdMd) {
 
 const BOOL_FLAGS = new Set(['write', 'json', 'system-only', 'chains', 'next-ids', 'fingerprint', 'help', 'unchecked']);
 const VALUE_FLAGS = new Set(['root', 'prd', 'impact', 'candidate', 'review-gate']);
-const GATE_EXCLUSIVE = ['candidate', 'system-only', 'fingerprint', 'write', 'json', 'next-ids', 'chains', 'impact', 'prd'];
 
 /** `{ _: positionals, <flag>: true | value }`, or `null` on an unknown flag / value flag without a value. */
 function parseArgs(argv) {
@@ -1601,7 +1604,7 @@ export function checkAgainstRoot(root, parsed, inventory = loadInventory(root, p
 /** `--review-gate <command> [--unchecked]`: 0 = fresh or skip recorded · 1 = refused (never writes then). */
 function reviewGate(root, backlogPath, md, epicFiles, command, unchecked) {
   const parsed = parseBacklog(md, { epicFiles });
-  if (parsed.legacy) { console.log('backlog-check: legacy WP backlog — regenerate with /setup:create-backlog to use Task checks'); return 1; }
+  if (parsed.legacy) { console.log(`backlog-check: ${LEGACY_MESSAGE}`); return 1; }
   if (parsed.preScope) { console.log(`backlog-check: ${PRE_SCOPE_MESSAGE}`); return 1; }
   if (parsed.preDetail) { console.log(`backlog-check: ${PRE_DETAIL_MESSAGE}`); return 1; }
   const review = reviewState(md, epicFiles);
@@ -1613,7 +1616,7 @@ function reviewGate(root, backlogPath, md, epicFiles, command, unchecked) {
   if (!unchecked) { console.log(reviewGateMessage(review.state, command)); return 1; }
   const r = skipReview(root, backlogPath, command);
   if (!r.ok) { console.log(`backlog review: ${review.state} — ${r.message}`); return 1; }
-  console.log(`backlog review: ${review.state} — skipped on record: unchecked: ${r.date} by ${r.who} via ${command}`);
+  console.log(reviewSkipMessage(review.state, r, command));
   return 0;
 }
 
@@ -1623,7 +1626,7 @@ export function main(argv = process.argv.slice(2)) {
   const gate = args['review-gate'];
   if (args.unchecked && gate === undefined) { console.error(`backlog-check: --unchecked needs --review-gate\n${USAGE}`); return 2; }
   if (gate !== undefined) {
-    if (GATE_EXCLUSIVE.some((k) => args[k] !== undefined)) { console.error('backlog-check: --review-gate takes only --root and --unchecked'); return 2; }
+    if (Object.keys(args).some((k) => !['_', 'root', 'review-gate', 'unchecked'].includes(k))) { console.error('backlog-check: --review-gate takes only --root and --unchecked'); return 2; }
     if (!REVIEW_CONSUMERS.includes(gate)) { console.error(`backlog-check: --review-gate: unknown command ${JSON.stringify(gate)} (one of ${REVIEW_CONSUMERS.join(', ')})\n${USAGE}`); return 2; }
   }
   const root = path.resolve(args.root ?? process.cwd());
@@ -1649,7 +1652,7 @@ export function main(argv = process.argv.slice(2)) {
   const parsed = parseBacklog(md, { epicFiles });
   if (parsed.legacy && candidate) { console.error('backlog-check: --candidate: legacy WP backlog — a candidate must be a new-format backlog'); return 1; }
   if (parsed.legacy) {
-    const msg = 'legacy WP backlog — regenerate with /setup:create-backlog to use Task checks';
+    const msg = LEGACY_MESSAGE;
     if (json) console.log(JSON.stringify({ errors: [], warnings: [msg], legacy: true })); else console.log(`backlog-check: ${msg}`);
     return 0;
   }

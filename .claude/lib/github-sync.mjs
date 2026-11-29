@@ -31,7 +31,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   PRE_DETAIL_MESSAGE, PRE_SCOPE_MESSAGE, cleanId, loadInventory, parseBacklog, parseTables, readBacklogFiles, resolveTask,
-  reviewFingerprint, reviewGateMessage, reviewState, skipReview,
+  reviewFingerprint, reviewGateMessage, reviewSkipMessage, reviewState, skipReview,
 } from './backlog-check.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -220,7 +220,7 @@ function run(a) {
     ({ md, epicFiles } = readBacklogFiles(file));
     if (reviewFingerprint(md, epicFiles) !== review.current) throw new Stop(1, 'the backlog changed during the run — rerun /github-sync --preview');
     ({ epics, tasks } = loadRows(a.root, md, epicFiles));
-    say(`backlog review: ${review.state} — skipped on record: unchecked: ${r.date} by ${r.who} via /github-sync`);
+    say(reviewSkipMessage(review.state, r, '/github-sync'));
   } else if (review.state !== 'fresh') {
     say(`backlog review: ${review.state} — --unchecked: the skip is recorded at the first apply`);
   }
