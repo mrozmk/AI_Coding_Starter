@@ -414,7 +414,7 @@ close_run() {
   bash "$root/.claude/lib/team-inbox.sh" --main "$root" close-run "$TEAM" "$RUN" >/dev/null 2>&1 || true  # its inbox → done/
   bash "$root/.claude/lib/notify.sh" resolve --team "$TEAM" --run "$RUN" --all >/dev/null 2>&1 || true  # every Operator item of the run is moot
   [ -z "$ROLE" ] || end_session "$ROLE"
-  rm -f "$TD/session.json"
+  rm -f "$TD/session.json"; pool_sweep --all  # after the stage ended: its slot, then an idle pool's
   echo "closed: $1 — $next"
   exit 8
 }

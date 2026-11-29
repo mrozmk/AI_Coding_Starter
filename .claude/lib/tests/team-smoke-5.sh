@@ -115,6 +115,16 @@ setpane "$FIX/idle.txt"; holdlock q-56
 stop; expect 0 "stop while sender lock held" "stop with an older clone"
 ! has "send-keys" "$STUB_LOG" || fail "older clone: stop typed under a held lock"
 droplock; git -C "$CLONE" checkout -- .claude/lib/team-send-lock.sh
+
+# ---- (90c) the stage-end pool sweep is detached: a slow one never holds the runner's stop -------
+pool_stub "$MAIN" 30
+setpane "$FIX/idle.txt"; stop; expect 0 "stopped" "runner stop returns with a slow pool sweep"
+pool_called " sweep cwd=" || fail "runner stop returns with a slow pool sweep: no sweep call"
+grep -q '^--main [^ ]* sweep cwd=' "$WORK/pool.calls" || fail "runner stop returns with a slow pool sweep: argv"
+kill -0 "$(head -1 "$WORK/pool.pids")" 2>/dev/null \
+  || fail "runner stop returns with a slow pool sweep: the sweep was waited for"
+pool_unstub "$MAIN"
+echo "team-smoke-5: runner stop returns with a slow pool sweep OK"
 cp "$WORK/bin/tmux-base" "$WORK/bin/tmux"
 echo "team-smoke-5: (90) runner OK"
 

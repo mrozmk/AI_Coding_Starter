@@ -114,6 +114,17 @@ for r in Fable Astra; do line "$r: already running" "$WORK/out" "(1) second up";
 [ "$(starts)" = 0 ] || fail "(1) the second up started something"
 echo "team-smoke-roles: (1) up, argv, profiles, idempotent OK"
 
+# ---- (1p) up sweeps the environment pool synchronously, before taking the roles lock ------------
+pool_stub "$MAIN" 0; export POOL_PROBE="[ -d '$REG/roles.lock' ] && echo roles_lock=1 || echo roles_lock=0"
+clr; run "$MAIN" $RS up; expect 0 "Supervisor: already running" "roles up sweeps before the roles lock"
+grep -q '^--main [^ ]* sweep cwd=[^ ]* roles_lock=0$' "$WORK/pool.calls" \
+  || { cp "$WORK/pool.calls" "$WORK/out"; fail "roles up sweeps before the roles lock: argv or order"; }
+printf '#!/usr/bin/env bash\nexit 5\n' > "$MAIN/.claude/lib/env-pool/env-pool.sh"
+clr; run "$MAIN" $RS up; expect 0 "warn: environments not swept" "roles up sweeps before the roles lock (failed sweep)"
+has "Supervisor: already running" "$WORK/out" || fail "roles up sweeps before the roles lock: up stopped on a failed sweep"
+pool_unstub "$MAIN"
+echo "team-smoke-roles: roles up sweeps before the roles lock OK"
+
 # ---- (2) a killed role and a dead `; read` pane are started again; only them ----------------------
 rm -f "$D/smk-fable"; echo bash > "$D/smk-supervisor"
 clr; run "$MAIN" $RS; expect 0 "Fable: started" "(2) up"

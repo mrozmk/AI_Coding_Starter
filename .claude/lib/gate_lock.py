@@ -13,17 +13,20 @@ Env: TEAM_GATE_LOCK_DIR, _LOG, _WAIT (s), _NOTICE (s), _POLL (s), _WORKLOAD (reg
 _TEST_PAUSE (smoke hook only).
 """
 import contextlib
-import datetime
 import errno
-import fcntl
 import os
 import re
 import secrets
 import shutil
-import signal
 import subprocess
 import sys
 import time
+
+sys.dont_write_bytecode = True  # local import below; python3 -I without -B would leave __pycache__/
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lockq'))
+from lockq import (  # noqa: E402
+    Cancelled, LockError, alive, control, hold_while, ignore_signals, live_tickets, pid_exists, proc,
+    read_kv, ticket_name, trap_signals, utc_now, write_kv)
 
 # A surviving member of the holder's process group still running a gate keeps the lock (no
 # reclaim). The engine knows its own scripts and the team suite (a batch-gate run's workload); a
@@ -31,81 +34,7 @@ import time
 WORKLOAD = re.compile(r'test-gate\.sh|team-merge-check\.sh|team-suite\.sh'
                       + ('|' + os.environ['TEAM_GATE_LOCK_WORKLOAD']
                          if os.environ.get('TEAM_GATE_LOCK_WORKLOAD') else ''))
-SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 HOLDER_KEYS = ('pid', 'pid_start', 'pgid', 'clone', 'what', 'since', 'token')
-
-
-class Cancelled(Exception):
-    pass
-
-
-class LockError(Exception):
-    pass
-
-
-def on_signal(signum, frame):
-    raise Cancelled()
-
-
-def utc_now():
-    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-
-
-@contextlib.contextmanager
-def control(root):
-    # Signals stay pending until the mutex is released: no half-done reclaim, no flock re-entry.
-    old = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
-    fd = None
-    try:
-        fd = os.open(os.path.join(root, 'control.lock'), os.O_RDWR | os.O_CREAT, 0o644)
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
-    finally:
-        if fd is not None:
-            os.close(fd)
-        signal.pthread_sigmask(signal.SIG_SETMASK, old)
-
-
-def proc(pid):
-    """(lstart, pgid) of a live pid, or None."""
-    r = subprocess.run(['ps', '-o', 'pgid=,lstart=', '-p', str(pid)],
-                       capture_output=True, text=True, check=False)
-    parts = r.stdout.strip().split(None, 1)
-    if r.returncode != 0 or len(parts) != 2:
-        return None
-    return parts[1].strip(), parts[0]
-
-
-def pid_exists(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        pass
-    return True
-
-
-def alive(pid, lstart):
-    p = proc(pid) if pid_exists(pid) else None
-    return p is not None and p[0] == lstart
-
-
-def read_kv(path):
-    """key=value file → dict; None when absent; a partial file yields a partial dict."""
-    try:
-        with open(path, encoding='utf-8', errors='replace') as f:
-            lines = f.read().splitlines()
-    except FileNotFoundError:
-        return None
-    except OSError:
-        return {}
-    return dict(line.split('=', 1) for line in lines if '=' in line)
-
-
-def write_kv(path, data):
-    with open(path, 'w', encoding='utf-8') as f:
-        f.writelines(f'{k}={v}\n' for k, v in data.items())
 
 
 def complete(holder):
@@ -157,7 +86,7 @@ class Gate:
         return read_kv(os.path.join(self.lock, 'holder'))
 
     def new_ticket(self):
-        name = f'{time.time_ns():020d}-{self.owner}'
+        name = ticket_name(self.owner)
         write_kv(os.path.join(self.queue, name),
                  {'pid_start': self.me[0], 'clone': self.clone, 'what': self.what})
         self.ticket = name
@@ -170,19 +99,6 @@ class Gate:
         for d in os.listdir(self.root):
             if d.startswith(f'tmp-{self.owner}-'):
                 shutil.rmtree(os.path.join(self.root, d), ignore_errors=True)
-
-    def live_tickets(self):
-        """Sorted live ticket names; dead ones are removed."""
-        live = []
-        for name in sorted(os.listdir(self.queue)):
-            pid = name.rpartition('-')[2]
-            data = read_kv(os.path.join(self.queue, name)) or {}
-            if pid.isdigit() and alive(int(pid), data.get('pid_start')):
-                live.append(name)
-            else:
-                with contextlib.suppress(FileNotFoundError):
-                    os.remove(os.path.join(self.queue, name))
-        return live
 
     def sweep(self):
         for d in os.listdir(self.root):
@@ -231,19 +147,15 @@ class Gate:
 
 def test_pause():
     path = os.environ.get('TEAM_GATE_LOCK_TEST_PAUSE')
-    if not path or not os.path.exists(path):
-        return
-    open(path + '.reached', 'w').close()
-    deadline = time.monotonic() + 30
-    while os.path.exists(path) and time.monotonic() < deadline:
-        time.sleep(0.05)
+    if path and os.path.exists(path):
+        hold_while(path)
 
 
 def step(g):
     """One locked decision → None (acquired), 'retry', or (holder, position, extra) to wait on."""
     if not alive(g.owner, g.me[0]):
         raise LockError(f'caller pid {g.owner} is gone — nothing published')
-    tickets = g.live_tickets()
+    tickets = live_tickets(g.queue)
     if g.ticket not in tickets:
         raise LockError(f'own queue ticket {g.ticket} vanished')
     holder = g.holder()
@@ -308,13 +220,11 @@ def run_acquire(owner, clone, what):
     except OSError as e:
         print(f'gate lock: cannot prepare the lock root: {e}', file=sys.stderr)
         return 5
-    for s in SIGNALS:
-        signal.signal(s, on_signal)
+    trap_signals()
     try:
         return acquire(g)
     except (Cancelled, LockError, OSError) as e:
-        for s in SIGNALS:
-            signal.signal(s, signal.SIG_IGN)
+        ignore_signals()
         if g.published:
             return 0
         with control(g.root):

@@ -46,6 +46,7 @@ mkdir -p "$TPL/.claude/lib/costs" "$TPL/.claude/hooks/lib"
 cp "$ST/.claude/lib/team-profile.sh" "$ST/.claude/lib/team-tracker.sh" "$TPL/.claude/lib/"
 cp "$ST/.claude/lib/costs/runtime-mark.sh" "$TPL/.claude/lib/costs/"
 cp "$ST/.claude/hooks/lib/guard_destructive_sql.py" "$TPL/.claude/hooks/lib/"
+mkdir -p "$TPL/.claude/lib/lockq" && cp "$ST/.claude/lib/lockq/lockq.py" "$TPL/.claude/lib/lockq/"
 # Plain cp -R (no -p): every copy gets fresh mtimes, as a fresh build did.
 mktarget() {  # mktarget <name> → $WORK/<name>, a copy of one fresh one-commit repo
   cp -R "$TPL" "$WORK/$1"
@@ -511,6 +512,14 @@ setup "$T"
 [ "$RC" = 2 ] && has "core file .claude/hooks/lib/guard_destructive_sql.py is missing" \
   || fail "20: a missing classifier is not refused: $RC"
 [ "$(treehash "$T")" = "$before" ] || fail "20: a refused install (classifier) wrote to the target"
+# … and the queue primitives gate_lock.py imports (#379): a partial install would break its gates
+T=$(mktarget core-lockq)
+rm -f "$T/.claude/lib/lockq/lockq.py"
+before=$(treehash "$T")
+setup "$T"
+[ "$RC" = 2 ] && has "core file .claude/lib/lockq/lockq.py is missing" \
+  || fail "20: a missing lockq is not refused: $RC"
+[ "$(treehash "$T")" = "$before" ] || fail "20: a refused install (lockq) wrote to the target"
 T=$(mktarget core-current)
 setup "$T" --check
 [ "$RC" != 2 ] || fail "20: current core files are refused: $(cat "$WORK/out")"

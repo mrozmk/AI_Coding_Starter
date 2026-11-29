@@ -20,6 +20,8 @@ Without a lead nobody answers questions and the tool is disabled.
      and wait.
    - The `guard-memory.sh` hook may block your first code edit in a domain: delegate the
      distillation subagent it asks for, touch the marker it prints, and continue.
+   - The runtime check may reserve an environment (`local-env-pool.md` → Reserving for a check);
+     when none is free you are asked once whether to wait — ask it, never reserve yourself.
 3. If it changed files: `/commit`, then `/push`.
 4. Confirm `git status --porcelain` is empty, then re-run on the clean tree, keeping the counts:
    `{{BUILD_CHECK}}`, then {{TEST_GATE}}{{GATES_NOTE}}. Start the test gate once with Bash
