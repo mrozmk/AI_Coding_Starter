@@ -299,8 +299,8 @@ Print the one row that matches `backlog × tracker`, name the next command, and 
 
 | Backlog | Tracker | New Tasks | Changes to existing issues |
 |---|---|---|---|
-| yes | jira | `/update-backlog <spec>` → `/jira draft` → `/jira send` | `/update-backlog <spec>` records them (protected Tasks → delta Task, `Jira refresh` marker); the Jira side through `/jira resync` / `send --ops-only` |
-| yes | github | `/update-backlog <spec>` → `/github-sync` | `/update-backlog <spec>`; `/github-sync` is create-only — edits to an existing issue are listed for the BA |
+| yes | jira | `/update-backlog <spec>` → its `Next step:` review → `/jira draft` → `/jira send` | `/update-backlog <spec>` records them (protected Tasks → delta Task, `Jira refresh` marker); the Jira side through `/jira resync` / `send --ops-only` |
+| yes | github | `/update-backlog <spec>` → its `Next step:` review → `/github-sync` | `/update-backlog <spec>`; `/github-sync` is create-only — edits to an existing issue are listed for the BA |
 | yes | none | `/update-backlog <spec>` | same |
 | no | jira | `/jira create` per Task (or `/jira bulk`) — **not** `/jira draft`, which reads backlog rows and needs the namespace | `/jira update` / `/jira comment` per key |
 | no | github | `/create-task <draft>` per Task | listed for the BA (no edit command) |

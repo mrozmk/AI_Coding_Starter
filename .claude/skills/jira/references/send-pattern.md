@@ -9,7 +9,7 @@ without duplicates.
 
 `/jira sync [E<n>]` = `draft` (silent for already-drafted rows) + `send`, one confirm per Epic group.
 
-Invocation: `/jira send E<n> | --all [--ops-only]`.
+Invocation: `/jira send E<n> | --all [--ops-only] [--unchecked]`.
 
 ---
 
@@ -57,6 +57,13 @@ op) — an update with only `fields` wipes them.
 
 `node .claude/lib/backlog-check.mjs` — errors stop.
 
+Then the review gate — once per run, before the first folder, for a standalone `/jira send` only (a
+`/jira sync` gated already in its Input): `node .claude/lib/backlog-check.mjs --review-gate "/jira send"`
+(add `--unchecked` when the argument has it). `--ops-only` runs the same gate: its ops publish
+backlog content too (`ac_repair` rewrites criteria, `links` publishes `Depends on` / `Relates`).
+Exit 1 → print its output verbatim and stop. With `--unchecked` the skip field is recorded now, the
+one backlog write before the confirm.
+
 ### 3. Recover
 
 sync Step 0 (labels `<namespace>:<row id>`; adopt 1 hit, stop on >1; the estimate setting resolved
@@ -66,7 +73,7 @@ for every file with a `jira_key`, re-verify each `pending` op against Jira and m
 keep it `pending`.
 
 **Recovery results are staged in memory**, shown in the Step 6 confirm, and written (backlog cells,
-frontmatter) only after `y` — `n` leaves every file unchanged; the next run recovers the same facts
+frontmatter) only after `y` — `n` leaves every file unchanged (the staged recovery changes only — the review gate's skip field stays); the next run recovers the same facts
 again.
 
 | Op | Verified when |
@@ -93,7 +100,7 @@ sync Step 4 for Epic and Task; estimates per the Step 2 resolver (`jira.estimate
 
 Per Epic group (≤20 rows; larger groups in tens): the field table (Type · Summary · Parent · Labels
 · Estimate), the file list (path, size, AC count, `[internal]` spans stripped), and the **exact
-outgoing text** of every section that will leave. `n` → nothing created, no file changed. `edit` →
+outgoing text** of every section that will leave. `n` → nothing created, no file changed (a skip field the review gate recorded stays). `edit` →
 apply, re-print, re-ask.
 
 ### 7. Create the Epic (create-epic branch only)
@@ -167,7 +174,7 @@ printed, `0` included.
 
 ## `--ops-only`
 
-Steps 1–3, the **capture and sanitising half of Step 4** (open-question bullets re-captured from
+Steps 1–3 (Step 2's review gate included), the **capture and sanitising half of Step 4** (open-question bullets re-captured from
 the draft, `[internal]` spans stripped from anything that will be sent), and Steps 10–13: nothing is
 created; each pending op is previewed (an open-questions comment shows its reconstructed text) before
 it runs; the files are moved when their ops finish.
@@ -178,13 +185,13 @@ it runs; the files are moved when their ops finish.
 - Creation is sequential, idempotent and create-only; post-create operations are separate, recorded
   in `ops` before execution and marked `done` only after verification.
 - Send never edits an issue's summary or description outside those recorded operations.
-- Send writes only `Jira` cells in the backlog — never `Status`, never AC, never structure.
+- Send writes only `Jira` cells in the backlog (and the review gate's skip field under `--unchecked`) — never `Status`, never AC, never structure.
 - Never batch create; never `curl`; never inline image previews.
 - A whole folder never moves while any file has a pending op.
 
 ## Edge cases
 
-- **`n` at confirm** → nothing in Jira, no file changed.
+- **`n` at confirm** → nothing in Jira, no file changed (a skip field the review gate recorded stays).
 - **Killed after a Task create, before write-back** → Step 3 adopts it by label.
 - **Killed after the comment, before `done`** → Step 3 finds the marker comment; nothing posted twice.
 - **Epic created, Tasks aborted at a later confirm** → `_epic.md` has a `jira_key`; the next run

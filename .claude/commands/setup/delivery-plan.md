@@ -1,6 +1,6 @@
 ---
 description: Detail every Epic file (Goal, scope and acceptance criteria per Task), then plan parallel sessions from .agents/backlog.md — the order per person and session, the CORE phase (Tech Lead alone or + 1) and working days / weeks / sprints at two velocities; no calendar, no money
-argument-hint: "[plan]"
+argument-hint: "[plan] [--unchecked]"
 ---
 
 # Delivery Plan: Order per Person and Session
@@ -19,13 +19,14 @@ working days, weeks and sprints at a pessimistic and an optimal velocity.
 `.claude/lib/delivery-plan.mjs` computes it; `@delivery-analyst` writes its `## Analysis` region.
 
 The Tech Lead runs it, after `/setup:create-backlog` and `/check-backlog`. An empty argument runs
-steps 0–5; `plan` runs 0, 1, 3, 4, 5 (no detailing).
+steps 0–5; `plan` runs 0, 1, 3, 4, 5 (no detailing). `--unchecked` (with either) proceeds past a
+missing or stale review and records the skip (step 0.3).
 
 <HARD-GATE>
 This command writes the Epic files' Goal / In scope / Out of scope lines and criteria (through its
 agents; the main session only when an agent cannot be spawned or its checker errors persist), the
 `**Detail:**` header value and the `**Last check:**` line of `.agents/backlog.md` (step 2,
-*Close*), the generated story map and `>` meta lines through `backlog-check.mjs --write`,
+*Close*), the skip field step 0.3 writes under --unchecked (in every mode, `plan` included), the generated story map and `>` meta lines through `backlog-check.mjs --write`,
 `.agents/backlog/delivery-plan.md` and the `delivery` block of `.claude/project-profile.json` —
 never the Task table, the Epic map, a heading or a Summary line, never code. A finding about the
 backlog's structure goes through `/update-backlog`.
@@ -37,19 +38,23 @@ backlog's structure goes through `/update-backlog`.
 
 1. `/prime` ran and `.agents/backlog.md` exists — otherwise say which and stop.
 2. `node .claude/lib/backlog-check.mjs` exits 0. Errors → print them verbatim and stop — **except**
-   when `.claude/regression.json` exists, the argument is not `plan`, and every `error:` line of the
+   when `.claude/regression.json` exists, the run is not plan-only (the argument has no `plan`), and every `error:` line of the
    output reads `error: regression tag: …` (the CLI prefixes each error with `error: `): then
    continue; step 2's tag pass repairs them and 2.3 must end clean before step 3. A pre-Scope
    backlog (`Wave` / `Slice` columns, no `Scope`) and a backlog with its criteria still in
    `backlog.md` are among those errors: print the checker's message, which names
    `node .claude/lib/backlog-migrate.mjs --write`, and stop. Warnings → keep them for the report.
-3. The backlog's `**Last check:**` line is fresh and whole. Fresh = its `backlog sha256` equals
-   `node .claude/lib/backlog-check.mjs --fingerprint` (the hash of `backlog.md` and every Epic
-   file, the check `/prime-ba` runs); whole = its scope is `all`. Its mode may be `structure` or
-   `detail`: either is enough for step 2, and the plan needs nothing more. Otherwise name the
-   state — **none** (no line, or `—`), **stale** (a different hash; a migrated backlog always is)
-   or **partial** (scope `E<n>` or `since D-k`) — and offer `/check-backlog` first. The operator
-   may continue; the plan file then carries the review state (step 3).
+3. **Review gate.** `node .claude/lib/backlog-check.mjs --review-gate /setup:delivery-plan` (add
+   `--unchecked` when the argument has it). Exit 1 → print its output verbatim and stop: the
+   review is **none** (no line, or `—`) or **stale** (a different review fingerprint —
+   `backlog.md` without its tracking cells and every Epic file, the check `/prime-ba` runs; a
+   migrated backlog always is), or the backlog's format is refused. Exit 0 → continue; with
+   `--unchecked` on a none or stale review the helper has written
+   ` · unchecked: <date> by <who> via /setup:delivery-plan` onto the `**Last check:**` line, and
+   the state stays none / stale for step 3. A fresh line with scope `E<n>` or `since D-k` (printed
+   as `fresh (partial: …)`) is state **partial**: say so in one line and continue — no question.
+   Its mode may be `structure` or `detail`: either is enough for step 2, and the plan needs
+   nothing more.
 
 ## 1. Team mode
 
@@ -97,7 +102,7 @@ the session scratchpad, never `/tmp`, never the repo.
 
 ## 2. Detail the Epics
 
-Skipped with the argument `plan`. `$SCRATCH` = the session scratchpad, as in step 1.
+Skipped in plan-only mode (the argument has `plan`, with or without `--unchecked`). `$SCRATCH` = the session scratchpad, as in step 1.
 
 ### 2.1 What to detail
 
@@ -391,8 +396,8 @@ Shape cap: this skeleton — unless a warning needs its Task ids, which are neve
 ## Notes
 
 - Re-run after every structural backlog change (`/update-backlog`, a resize, a Scope move). The
-  plan file is generated and never hand-edited; its header carries the backlog fingerprint
-  (`backlog.md` and the Epic files), so a plan older than the backlog is visible.
+  plan file is generated and never hand-edited; its header carries the backlog's full fingerprint
+  (`backlog.md` with its `Status` cells, and the Epic files — not the review fingerprint), so a plan older than the backlog is visible.
 - The script is the only scheduler of the workflow; the backlog itself holds no lanes, waves or
   durations.
 - To compare team variants without touching the profile, run the script with flags and no

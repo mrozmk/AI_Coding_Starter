@@ -5,12 +5,14 @@
 // criterion lives, and the derived story map + Epic-file meta lines it writes back (`--write`).
 // Scheduling lives in `delivery-plan.mjs`, not here. Also warns on a Task delivered by a done plan
 // whose Status / Ref was never written back. `--candidate <dir>` validates `<dir>/PRD.md` +
-// `<dir>/backlog.md` + `<dir>/backlog/E*.md`; `--fingerprint` prints the hash of the backlog set.
+// `<dir>/backlog.md` + `<dir>/backlog/E*.md`; `--fingerprint` prints the review hash of the backlog
+// set; `--review-gate <command>` refuses a backlog whose review is missing or stale.
 // Node builtins only — ships to every downstream (umbrella D4).
 //
-//   node .claude/lib/backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--candidate <dir>] [--fingerprint]
+//   node .claude/lib/backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--candidate <dir>] [--fingerprint] [--review-gate <command> [--unchecked]]
 //   exit 0 = no errors · 1 = errors · 2 = usage / missing backlog or system.yaml
 
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -157,6 +159,7 @@ const LABEL_KEY = Object.fromEntries(Object.entries(DETAIL_LABELS).map(([k, v]) 
 const META_LINE = /^> (Withdrawn · )?Size \S+ \(/;
 export const EPIC_DIR = '.agents/backlog';
 export const PRE_DETAIL_MESSAGE = 'acceptance criteria still in .agents/backlog.md — run: node .claude/lib/backlog-migrate.mjs --write';
+export const LEGACY_MESSAGE = 'legacy WP backlog — regenerate with /setup:create-backlog to use Task checks';
 // A PRD NFR row whose Requirement cell starts with this is a declared non-applicable characteristic.
 const NFR_NOT_APPLICABLE = /^N\/A\b/;
 const ARCHITECTURE_DRAFT = /^\*\*Status:\*\*\s*draft\b/im;
@@ -446,7 +449,8 @@ export function readBacklogFiles(backlogPath, epicDir = path.join(path.dirname(b
 /**
  * sha256 (12 hex) of the backlog set: `backlog.md` without its `**Last check:**` line, then every
  * Epic file in id order behind a `--- <name> ---` separator. With no Epic files it equals the old
- * backlog-only hash. The one fingerprint /check-backlog records and the delivery plan cites.
+ * backlog-only hash. The plan header's status-sensitive hash (the delivery plan cites it); the
+ * review /check-backlog records and the review gate checks is `reviewFingerprint`.
  */
 export function backlogFingerprint(md, epicFiles = []) {
   const lines = (md ?? '').split('\n');
@@ -455,6 +459,123 @@ export function backlogFingerprint(md, epicFiles = []) {
   let text = kept.length ? `${kept.join('\n')}\n` : '';
   for (const f of [...epicFiles].sort((a, b) => byIdAsc(a.name, b.name))) text += `\n--- ${f.name} ---\n${f.text}`;
   return crypto.createHash('sha256').update(text).digest('hex').slice(0, 12);
+}
+
+/** Index of the header review line: the first unfenced `**Last check:**` line before the first `## ` heading, else -1. */
+function reviewLineIndex(lines) {
+  const fenced = fenceMask(lines);
+  for (let i = 0; i < lines.length; i += 1) {
+    if (fenced[i]) continue;
+    if (lines[i].startsWith('## ')) return -1;
+    if (lines[i].startsWith('**Last check:**')) return i;
+  }
+  return -1;
+}
+
+/**
+ * sha256 (12 hex) of what a review judges: `backlog.md` without its header `**Last check:**` line
+ * and with the pipeline-written tracking cells blanked (the Task table's Status / Jira / Ref, the
+ * Epic map's Jira), plus the Epic files as in `backlogFingerprint`. So /plan-feature, /execute and
+ * the syncs never invalidate a review. The value /check-backlog records and the review gate checks.
+ */
+export function reviewFingerprint(md, epicFiles = []) {
+  const lines = (md ?? '').split('\n');
+  if (lines[lines.length - 1] === '') lines.pop();
+  const drop = reviewLineIndex(lines);
+  const kept = lines.filter((_, i) => i !== drop);
+  const tables = parseTables(kept.join('\n'));
+  const blank = (table, cols) => {
+    const idx = table ? cols.map((c) => table.header.indexOf(c)).filter((k) => k !== -1) : [];
+    for (const row of idx.length ? table.rows : []) {
+      const i = row._line - 1;
+      const cells = splitCells(kept[i]);
+      for (const k of idx) if (k < cells.length) cells[k] = '';
+      kept[i] = `| ${cells.join(' | ')} |${kept[i].endsWith('\r') ? '\r' : ''}`;
+    }
+  };
+  blank(findTaskTable(tables), ['Status', 'Jira', 'Ref']);
+  blank(findTable(tables, 'Epic', 'Title', 'Pts'), ['Jira']);
+  let text = kept.length ? `${kept.join('\n')}\n` : '';
+  for (const f of [...epicFiles].sort((a, b) => byIdAsc(a.name, b.name))) text += `\n--- ${f.name} ---\n${f.text}`;
+  return crypto.createHash('sha256').update(text).digest('hex').slice(0, 12);
+}
+
+const UNCHECKED_TAIL = / · unchecked: .*$/;
+const REVIEW_HASH = /(?:^|· )backlog sha256: ([0-9a-f]{12})(?= ·|$)/;
+const REVIEW_SCOPE = /(?:^|· )scope: ([^·]+?)(?= ·|$)/;
+/** The commands that refuse an unreviewed backlog — the only `--review-gate` values. */
+export const REVIEW_CONSUMERS = ['/setup:delivery-plan', '/jira sync', '/jira send', '/github-sync'];
+
+/**
+ * The review state of the backlog set: `{ state, line, scope, recorded, current }`. `state` is
+ * `none` (no header line, or no 12-hex `backlog sha256:` field), `fresh` (the recorded hash equals
+ * `reviewFingerprint`) or `stale`. An ` · unchecked: …` tail is audit text, never read as a field.
+ */
+export function reviewState(md, epicFiles = []) {
+  const lines = (md ?? '').split('\n');
+  const at = reviewLineIndex(lines);
+  const line = at === -1 ? null : lines[at].replace(/\r$/, '');
+  const fields = (line ?? '').replace(UNCHECKED_TAIL, '');
+  const recorded = REVIEW_HASH.exec(fields)?.[1] ?? null;
+  const scope = REVIEW_SCOPE.exec(fields)?.[1].trim() ?? null;
+  const current = reviewFingerprint(md, epicFiles);
+  const state = line === null || recorded === null ? 'none' : recorded === current ? 'fresh' : 'stale';
+  return { state, line, scope, recorded, current };
+}
+
+/** The one refusal message of the review gate. */
+export const reviewGateMessage = (state, command) => `backlog review: ${state} — run /check-backlog before ${command}, or rerun the same command with --unchecked appended to proceed and record the skip`;
+
+/** The one report line of a recorded skip (`skip` = `skipReview`'s `{ date, who }`). */
+export const reviewSkipMessage = (state, { date, who }, command) => `backlog review: ${state} — skipped on record: unchecked: ${date} by ${who} via ${command}`;
+
+/**
+ * `md` with ` · unchecked: <date> by <who> via <command>` as the last field of its header
+ * `**Last check:**` line (an older skip field replaced); with no such line, `**Last check:** —` plus
+ * the field is inserted under the first `**Date:**` line (else under line 1). Keeps the EOL. Pure.
+ */
+export function recordUnchecked(md, { date, who, command }) {
+  const lines = md.split('\n');
+  const field = ` · unchecked: ${date} by ${who} via ${command}`;
+  const at = reviewLineIndex(lines);
+  if (at !== -1) {
+    const cr = lines[at].endsWith('\r') ? '\r' : '';
+    lines[at] = `${lines[at].replace(/\r$/, '').replace(UNCHECKED_TAIL, '')}${field}${cr}`;
+  } else {
+    const dateAt = lines.findIndex((l) => l.startsWith('**Date:**'));
+    lines.splice(dateAt === -1 ? 1 : dateAt + 1, 0, `**Last check:** —${field}${md.includes('\r\n') ? '\r' : ''}`);
+  }
+  return lines.join('\n');
+}
+
+/** Who skipped the review: `git config user.name` under `root`, else `$USER`, else `unknown`; one line. */
+export function reviewSkipper(root) {
+  let who = '';
+  try {
+    who = execFileSync('git', ['-C', root, 'config', 'user.name'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch { /* no git or no name → $USER */ }
+  if (!who) who = (process.env.USER ?? '').trim() || 'unknown';
+  return who.replace(/\s*[\r\n]+\s*/g, ' ');
+}
+
+/**
+ * The one writer of the skip field. Refuses (`{ ok: false, message }`, nothing written) while an
+ * /update-backlog is pending under `root`; otherwise re-reads `backlogPath` right before the write,
+ * so a tracking cell written since the caller read it survives, and returns `{ ok: true, date, who }`.
+ */
+export function skipReview(root, backlogPath, command) {
+  if (!REVIEW_CONSUMERS.includes(command)) throw new Error(`skipReview: unknown command ${JSON.stringify(command)}`);
+  const pending = path.join(root, '.agents', '.pending-update');
+  if (fs.existsSync(pending)) {
+    const message = fs.existsSync(path.join(pending, 'manifest.json'))
+      ? 'an interrupted /update-backlog is pending — rerun /update-backlog first'
+      : 'an /update-backlog candidate build is in progress or was interrupted before its manifest — let it finish, or remove .agents/.pending-update/ once no /update-backlog is running';
+    return { ok: false, message };
+  }
+  const who = reviewSkipper(root);
+  const date = new Date().toISOString().slice(0, 10);
+  writeAtomic(backlogPath, recordUnchecked(fs.readFileSync(backlogPath, 'utf8'), { date, who, command }));
+  return { ok: true, date, who };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1408,8 +1529,8 @@ export function impactOf(ids, backlog, prdMd) {
 // CLI
 // ---------------------------------------------------------------------------------------------
 
-const BOOL_FLAGS = new Set(['write', 'json', 'system-only', 'chains', 'next-ids', 'fingerprint', 'help']);
-const VALUE_FLAGS = new Set(['root', 'prd', 'impact', 'candidate']);
+const BOOL_FLAGS = new Set(['write', 'json', 'system-only', 'chains', 'next-ids', 'fingerprint', 'help', 'unchecked']);
+const VALUE_FLAGS = new Set(['root', 'prd', 'impact', 'candidate', 'review-gate']);
 
 /** `{ _: positionals, <flag>: true | value }`, or `null` on an unknown flag / value flag without a value. */
 function parseArgs(argv) {
@@ -1426,7 +1547,7 @@ function parseArgs(argv) {
   return args;
 }
 
-const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--chains] [--next-ids] [--impact <ids>] [--candidate <dir>] [--fingerprint]
+const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--chains] [--next-ids] [--impact <ids>] [--candidate <dir>] [--fingerprint] [--review-gate <command> [--unchecked]]
   --root         project root (default: cwd); reads .agents/backlog.md, .agents/backlog/E*.md, docs/PRD.md, docs/discovery.md, docs/architecture.md, docs/map/system.yaml, .claude/regression.json (existence) and .claude/project-profile.json (app_surface)
   --prd          PRD path override (default: the backlog header's **Source PRD:**, else docs/PRD.md)
   --write        regenerate the storymap marker region in .agents/backlog.md and the \`>\` meta line under every Task heading of the Epic files (only when there are no errors)
@@ -1436,7 +1557,8 @@ const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] 
   --next-ids     print { next, taskNext, tasks: { <id>: { current, source, nextAc, summary, missing } } } as JSON — next free ids + the AC resolver; optional Task ids as positionals filter tasks (read-only)
   --impact       print the impact of changing the comma-separated ids (R-/G-/NFR-/AD-/Task/X-) as JSON (read-only)
   --candidate    validate <dir>/PRD.md + <dir>/backlog.md + <dir>/backlog/E*.md instead of the repo's (also checks the storymap region and renders it in memory); with --write, renders inside <dir> only
-  --fingerprint  print the sha256 (12 hex) of .agents/backlog.md (minus its **Last check:** line) + the Epic files, then exit 0 — any backlog generation; refused with --candidate
+  --fingerprint  print the review sha256 (12 hex) of .agents/backlog.md (minus its **Last check:** line, the Task table's Status/Jira/Ref and the Epic map's Jira cells) + the Epic files, then exit 0 — any backlog generation; refused with --candidate
+  --review-gate <command> [--unchecked]  refuse (exit 1) a backlog whose **Last check:** is missing or stale, naming /check-backlog; fresh → exit 0; --unchecked proceeds and records " · unchecked: <date> by <who> via <command>" on that line; legacy / pre-Scope / pre-detail → their message, exit 1, never writes; <command> is one of ${REVIEW_CONSUMERS.join(', ')}; takes only --root and --unchecked
 a pre-Scope backlog (Wave / Slice columns) or one with criteria still in .agents/backlog.md exits 1 in every mode until it is migrated (backlog-migrate.mjs)
 exit 0 = no errors · 1 = errors · 2 = usage / missing input`;
 
@@ -1479,9 +1601,34 @@ export function checkAgainstRoot(root, parsed, inventory = loadInventory(root, p
   return { ...res, errors: [...errors, ...res.errors, ...criteria, ...tags.errors], warnings: [...res.warnings, ...tags.warnings], inventory };
 }
 
+/** `--review-gate <command> [--unchecked]`: 0 = fresh or skip recorded · 1 = refused (never writes then). */
+function reviewGate(root, backlogPath, md, epicFiles, command, unchecked) {
+  const parsed = parseBacklog(md, { epicFiles });
+  if (parsed.legacy) { console.log(`backlog-check: ${LEGACY_MESSAGE}`); return 1; }
+  if (parsed.preScope) { console.log(`backlog-check: ${PRE_SCOPE_MESSAGE}`); return 1; }
+  if (parsed.preDetail) { console.log(`backlog-check: ${PRE_DETAIL_MESSAGE}`); return 1; }
+  const review = reviewState(md, epicFiles);
+  if (review.state === 'fresh') {
+    const partial = review.scope && review.scope !== 'all' ? ` (partial: ${review.scope})` : '';
+    console.log(`backlog review: fresh${partial} — ${review.line}`);
+    return 0;
+  }
+  if (!unchecked) { console.log(reviewGateMessage(review.state, command)); return 1; }
+  const r = skipReview(root, backlogPath, command);
+  if (!r.ok) { console.log(`backlog review: ${review.state} — ${r.message}`); return 1; }
+  console.log(reviewSkipMessage(review.state, r, command));
+  return 0;
+}
+
 export function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   if (!args || args.help || (args._.length && !args['next-ids'])) { console.error(USAGE); return 2; }
+  const gate = args['review-gate'];
+  if (args.unchecked && gate === undefined) { console.error(`backlog-check: --unchecked needs --review-gate\n${USAGE}`); return 2; }
+  if (gate !== undefined) {
+    if (Object.keys(args).some((k) => !['_', 'root', 'review-gate', 'unchecked'].includes(k))) { console.error('backlog-check: --review-gate takes only --root and --unchecked'); return 2; }
+    if (!REVIEW_CONSUMERS.includes(gate)) { console.error(`backlog-check: --review-gate: unknown command ${JSON.stringify(gate)} (one of ${REVIEW_CONSUMERS.join(', ')})\n${USAGE}`); return 2; }
+  }
   const root = path.resolve(args.root ?? process.cwd());
   const json = args.json === true;
 
@@ -1500,11 +1647,12 @@ export function main(argv = process.argv.slice(2)) {
   const epicDir = candidate ? path.join(candidate, 'backlog') : path.join(root, EPIC_DIR);
   const { md, epicFiles } = readBacklogFiles(backlogPath, epicDir);
   if (md === null || md.trim() === '') { console.error(`backlog-check: ${candidate ? `${backlogPath}` : '.agents/backlog.md'} not found under ${root}\n${USAGE}`); return 2; }
-  if (args.fingerprint) { console.log(backlogFingerprint(md, epicFiles)); return 0; }
+  if (gate !== undefined) return reviewGate(root, backlogPath, md, epicFiles, gate, args.unchecked === true);
+  if (args.fingerprint) { console.log(reviewFingerprint(md, epicFiles)); return 0; }
   const parsed = parseBacklog(md, { epicFiles });
   if (parsed.legacy && candidate) { console.error('backlog-check: --candidate: legacy WP backlog — a candidate must be a new-format backlog'); return 1; }
   if (parsed.legacy) {
-    const msg = 'legacy WP backlog — regenerate with /setup:create-backlog to use Task checks';
+    const msg = LEGACY_MESSAGE;
     if (json) console.log(JSON.stringify({ errors: [], warnings: [msg], legacy: true })); else console.log(`backlog-check: ${msg}`);
     return 0;
   }

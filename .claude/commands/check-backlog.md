@@ -212,21 +212,35 @@ re-enter step 7. The step never changes the critic's verdict by itself: an accep
 
 `Mode: structure | detail`; per rule: kept / dropped; fixes applied (with the `D-n`); open findings; checker warnings verbatim;
 `Codex: <n> raised · <a> accepted · <d> dropped | not reviewed — <reason>`;
-`Upkeep:` one line per item step 5a reported or asked about (`added as <Task id> (D-n)` · `already planned as <Task id>` · `due, no live Task left — asked next run` · `declined` · `not added — <reason>` · `write pending recovery — rerun /update-backlog` · `decline not recorded — <message>`), or `Upkeep: not checked — <reason>`; nothing when nothing was due; the verdict
+`Upkeep:` one line per item step 5a reported or asked about (`added as <Task id> (D-n)` · `already planned as <Task id>` · `due, no live Task left — asked next run` · `declined` · `not added — <reason>` · `write pending recovery — rerun /update-backlog` · `decline not recorded — <message>`), or `Upkeep: not checked — <reason>`; nothing when nothing was due;
+`Last check: recorded` | `Last check: not recorded — critic not reviewed` | `Last check: not recorded — write pending recovery, rerun /update-backlog` (step 10); the verdict
 `ship | revise | rethink`.
 
 ## 10. Record
 
-Write the backlog header line — **its own line**, directly under the `**Date:** …` line (create it
-when absent; replace it when present; an older inline `· **Last check:** …` field is moved onto its
+**Not recorded when the critic did not review, or a write is pending recovery.** Write nothing here
+in two cases:
+
+- any critic call of this run failed — step 3 reported `Critic: not-reviewed`, or step 7's post-fix call failed (its changed and new Tasks went unreviewed);
+- a nested `/update-backlog` installed files but failed its verification (`write pending
+  recovery`, step 5a item 4). Its kept manifest compares exact file hashes, so a stamp would break
+  the recovery.
+
+In both cases the old line stays and the previous review state still governs. A line that is fresh
+for the unchanged backlog keeps passing, and a missing or stale one keeps the consumers refusing.
+The report says `Last check: not recorded — critic not reviewed`, or
+`Last check: not recorded — write pending recovery, rerun /update-backlog`. A run whose Codex was
+absent or failed (`Codex: not reviewed`) records as usual: Codex is optional.
+
+Otherwise write the backlog header line — **its own line**, directly under the `**Date:** …` line
+(create it when absent; the new line replaces the old one whole — an ` · unchecked: …` field a consumer's `--unchecked` wrote goes with it; an older inline `· **Last check:** …` field is moved onto its
 own line first):
 
 ```
 **Last check:** YYYY-MM-DD · mode: structure | detail · scope: all | E2 | since D-4 · verdict: ship | revise | rethink · backlog sha256: <12 hex>
 ```
 
-The hash is **canonical** — `backlog.md` without its own `**Last check:**` line plus every Epic
-file (never `delivery-plan.md`), computed after every write of this run, so writing the line does
+The hash is **canonical** — `backlog.md` without its own `**Last check:**` line and with its tracking cells blanked (the Task table's `Status`, `Jira`, `Ref` and the Epic map's `Jira` — the cells the pipeline writes), plus every Epic file (never `delivery-plan.md`), computed after every write of this run, so writing the line does
 not invalidate it:
 
 ```bash
@@ -242,6 +256,8 @@ detail check — `/setup:delivery-plan` details the Epics, and a `/check-backlog
 
 ## Notes
 
-- Not folded into `/setup:create-backlog` — the backlog changes for months after creation; run this
-  after each `/update-backlog` (`--since D-k`) and before each `/jira draft`.
+- Not folded into `/setup:create-backlog` — the backlog changes for months after creation; run it
+  after `/setup:create-backlog` and after each `/update-backlog` (the next step both name):
+  `/setup:delivery-plan`, `/jira sync` and `/github-sync` refuse a backlog whose `**Last check:**`
+  is missing or stale (`node .claude/lib/backlog-check.mjs --review-gate`).
 - The critic never writes; this command never writes outside the `/update-backlog` apply phases, the `**Last check:**` line and the step 5a upkeep decline.

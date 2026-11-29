@@ -89,6 +89,16 @@ EOF
 ## E0-2 — Auth skeleton
 $e02
 EOF
+  stamp
+}
+stamp() {  # stamp — a fresh **Last check:** line under **Date:**, as /check-backlog writes it
+  local fp
+  # Relative to the cwd, as the other cases call it: through the /var → /private/var symlink of a
+  # mktemp path the checker's entry guard does not match and it prints nothing.
+  fp="$(cd "$MAIN" && node .claude/lib/backlog-check.mjs --fingerprint)"
+  [ -n "$fp" ] || fail "stamp: no review fingerprint"
+  awk -v l="**Last check:** 2026-10-10 · mode: detail · scope: all · verdict: ship · backlog sha256: $fp" \
+    '{ print } /^\*\*Date:\*\*/ { print l }' "$B" > "$B.t" && mv "$B.t" "$B"
 }
 cell() {  # cell <row id> — that row's Jira cell (Epic: last column; Task: second to last)
   awk -F'|' -v id="$1" '{ k = $2; gsub(/ /, "", k) }
@@ -207,15 +217,22 @@ jq -e --arg t2 "${T2#\#}" '[.[] | select(.number == ($t2 | tonumber))][0].body
 [ "$(grep -c 'project: (added by create)' "$WORK/out" | tr -d ' ')" = 2 ] || fail "the created rows were added to the board again"
 cp "$B" "$WORK/backlog.synced"
 : > "$GH_LOG"
+# The first apply wrote `Jira` cells — a review stays fresh (the review fingerprint ignores them).
 run "$MAIN" $SYNC --epic E0 --apply --yes
 expect 0 "0 created · 0 recovered · 3 verified" "a second apply is a no-op"
 [ "$(writes)" = 0 ] || { sed 's/^/  | /' "$GH_LOG"; fail "a second apply wrote to GitHub"; }
 cmp -s "$B" "$WORK/backlog.synced" || fail "a second apply changed the backlog"
+echo "PASS: a second apply is a no-op"
 
 # A backlog edit after the sync is reported, never pushed — the criterion lives in the Epic file.
 sed -i.bak 's/then 401\./then 401 with a reason./' "$E0F" && rm -f "$E0F.bak"
 run "$MAIN" $SYNC --preview
+expect 1 "backlog review: stale — run /check-backlog before /github-sync" "an edit after the review is refused"
+echo "PASS: an edit after the review is refused"
+cp "$B" "$WORK/backlog.edited"
+run "$MAIN" $SYNC --preview --unchecked
 expect 0 "2 changed since sync" "an AC edit after the sync is reported"
+cmp -s "$B" "$WORK/backlog.edited" || fail "a preview --unchecked changed the backlog"
 has "E0-2 synced ${T2} [changed since sync]" "$WORK/out" || fail "the edited row is not named"
 # E0-1 is the recovered orphan, whose body was never this sync's; the Epic is untouched.
 grep -qx -- "- E0 synced ${E0N}" "$WORK/out" || fail "the unchanged Epic is flagged"
@@ -248,6 +265,52 @@ expect 1 "another tracker's" "a Jira key in the cell is refused"
 solo '.tracker = "jira"'; fx_reset; backlog
 run "$MAIN" $SYNC --preview
 expect 3 "needs tracker=github" "tracker=jira is refused"
+
+# ================================================================================================
+# (5b) the review gate: none refused, --unchecked previews nothing, records at apply, refuses again
+# ================================================================================================
+solo; fx_reset; backlog
+sed -i.bak '/^\*\*Last check:\*\*/d' "$B" && rm -f "$B.bak"; cp "$B" "$WORK/backlog.nr"
+run "$MAIN" $SYNC --preview
+expect 1 "backlog review: none — run /check-backlog before /github-sync" "a backlog with no review is refused"
+cmp -s "$B" "$WORK/backlog.nr" || fail "a refused preview changed the backlog"
+[ "$(writes)" = 0 ] || fail "a refused preview wrote to GitHub"
+echo "PASS: a backlog with no review is refused"
+run "$MAIN" $SYNC --preview --unchecked
+expect 0 "nothing written" "preview --unchecked writes nothing"
+cmp -s "$B" "$WORK/backlog.nr" || fail "a preview --unchecked changed the backlog"
+echo "PASS: preview --unchecked writes nothing"
+run "$MAIN" $SYNC --epic E0 --apply --yes --unchecked
+expect 0 "verified" "apply --unchecked records the skip field"
+grep -qE '^\*\*Last check:\*\* — · unchecked: [0-9]{4}-[0-9]{2}-[0-9]{2} by .+ via /github-sync$' "$B" || fail "the skip field is missing"
+[[ "$(cell E0-2)" =~ ^#[0-9]+$ ]] || fail "rows shifted by the inserted line"
+echo "PASS: apply --unchecked records the skip field"
+run "$MAIN" $SYNC --preview
+expect 1 "backlog review: none" "the next run without --unchecked refuses again"
+echo "PASS: the next run without --unchecked refuses again"
+
+# ================================================================================================
+# (5c) two Epic groups after one review: the first group's cells keep the review fresh
+# ================================================================================================
+solo; fx_reset; backlog
+awk '{ print }
+  /^\| E0 \| Foundation / { print "| E1 | Billing | invoices | one currency | 4 | E0 | — |" }
+  /^\*\*E0\*\* — / { print "**E1** — appetite: small · cut first: nothing" }
+  /^\| E0-2 \| / { print "| E1-1 | E1 | Invoice stub | tech | M | 4 | E0-2 | MUST | — | — | TODO | — | — |" }' \
+  "$B" > "$B.t" && mv "$B.t" "$B"
+printf '# E1 — Billing\n\n## E1-1 — Invoice stub\n### Acceptance criteria\n- **E1-1.AC1** — Given an order, when billed, then one invoice.\n' \
+  > "$MAIN/.agents/backlog/E1-billing.md"
+sed -i.bak '/^\*\*Last check:\*\*/d' "$B" && rm -f "$B.bak"; stamp
+run "$MAIN" node .claude/lib/backlog-check.mjs
+expect 0 "" "the two-Epic fixture passes the checker"
+run "$MAIN" $SYNC --epic E0 --apply --yes
+expect 0 "apply E0:" "the first group applies on a fresh review"
+run "$MAIN" $SYNC --epic E1 --apply --yes
+expect 0 "apply E1: 2 created" "the second group applies without --unchecked after the first wrote cells"
+[[ "$(cell E1)" =~ ^#[0-9]+$ && "$(cell E1-1)" =~ ^#[0-9]+$ ]] || fail "E1 cells not verified"
+jq -e --argjson t "$(cell E1-1 | tr -d '#')" '[.[].number] | index($t) != null' \
+  "$GH_DIR/subs-$(cell E1 | tr -d '#').json" >/dev/null || fail "E1-1 is not a sub-issue of E1"
+echo "PASS: the second group applies without --unchecked after the first wrote cells"
 
 # ================================================================================================
 # (6) Detail: structure — a Task with only its Summary line stops the sync before any create

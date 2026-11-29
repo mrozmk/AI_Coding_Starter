@@ -246,8 +246,15 @@ then rename it over the target.
 6. Remove `.agents/.pending-update/` — only after step 5 passed.
 7. Only after the writes returned, report: counts per intent kind, the `D-n`, pending Jira refreshes,
    drafted-but-unsent Tasks that changed ("draft stale — `/jira draft E<n>` refreshes it").
-   **Offer (never run):** `/check-backlog --since D-k` (when it exists), `/jira draft` when new rows
-   exist, and **`/maintain:refresh-brief` — always**.
+   **Offer (never run):** `/jira draft` when new rows exist, and **`/maintain:refresh-brief` —
+   always**. Then end the report with one line: `Next step: /check-backlog --since D-k`, where
+   `D-k` is the earliest `D-n` this run wrote or amended, when the run changed Tasks only. If it
+   added, edited or removed any row of `## Outside the dev backlog`, or no `D-n` it touched names a
+   Task, it ends with `Next step: /check-backlog` instead: `--since` selects only outside rows linked to its Tasks, so a changed outside row could miss both reviewers.
+   `/setup:delivery-plan`, `/jira sync` and `/github-sync` refuse a backlog changed since its last
+   review (its review fingerprint moved) until that review records a fresh `**Last check:**` line.
+   A run that left `backlog.md` and the Epic files byte-identical (a confirmation-only or editorial
+   `D-n`) keeps an existing fresh review. Leave the line out when this run is `/check-backlog`'s own apply (its step 6 or step 8) — the calling review records the line itself (its step 10).
 
 ---
 
