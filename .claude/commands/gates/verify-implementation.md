@@ -32,7 +32,7 @@ Use these flags in Steps 3-5 to skip irrelevant sections. Report the detected st
 
 ## 1. Resolve Plan Context
 
-0. **Base for the existing-test check.** Strip `--base <rev>` from `$ARGUMENTS` (→ `BASE`) before resolving the plan. `git cat-file -e "<rev>^{commit}"` fails → `BASE = none (base <rev> is not a commit)`. No `--base` → `BASE` = `git merge-base HEAD <ref>`, where `<ref>` is the first that resolves: `origin/<trunk>` with `<trunk>` = the `trunk=` value of `bash .claude/lib/branch-model.sh fields`; on an empty value or exit 3, the ref `git symbolic-ref --short refs/remotes/origin/HEAD` prints, used as is (it already reads `origin/<name>`); then `origin/main`; then `origin/master`. Unresolvable → `BASE = none (no base)`. Only §4's Existing tests reads `BASE`; `none` never stops the gate.
+0. **Base for the existing-test check.** Strip `--base <rev>` from `$ARGUMENTS` (→ `BASE`) before resolving the plan. `git cat-file -e "<rev>^{commit}"` fails → `BASE = none (base <rev> is not a commit)`. No `--base` → `BASE` = `git merge-base HEAD <ref>`, where `<ref>` is the first that resolves: `origin/<trunk>` with `<trunk>` = the `trunk=` value of `bash .claude/lib/branch-model.sh fields`; on an empty value or exit 3, the ref `git symbolic-ref --short refs/remotes/origin/HEAD` prints, used as is (it already reads `origin/<name>`); then `origin/main`; then `origin/master`. Unresolvable → `BASE = none (no base)`. Only §4's Existing tests and New and changed tests read `BASE`; `none` never stops the gate.
 1. If `$ARGUMENTS` looks like a plan name (e.g. `phase-3b-ui-hero-score`) → resolve the file under `.agents/plans/active/` or `.agents/plans/done/`.
 2. If no argument given → use the **most recently modified** plan file in `.agents/plans/active/`.
 3. If no plan found → **diff-only mode** (no spec to compare against). Do **not** STOP. Set `PLAN = none`, derive the scope from the working tree (`git status --porcelain` + `git diff`), skip the checklist/acceptance-criteria/spec axes (Steps 2 and the spec-dependent checks in Step 6), and run only the stack-detected quality gates and the semantic review over the changed files. Tell the user once: `No plan found — running in diff-only mode (checklist skipped; quality gates + semantic review over the working-tree diff).` This mode is what `/check-implementation` invokes when it has no plan; it must not abort here.
@@ -71,7 +71,7 @@ Missing: [list if any — per task: which EXPECT or VALIDATE failed, and the pat
 
 If any mandatory task fails, STOP and report as **BLOCK**.
 
-The report then also carries `Acceptance criteria: not evaluated — gate stopped at §2 task <n>` — followed by `— the failed task backs the proof of <id>` for each active criterion whose `Proof: test — <test file> :: <test name literal>` that task backs: its `EXPECT` is `contains — <test file> :: <test name literal>`, or its `IMPLEMENT` / `GOTCHA` names that `<test file> :: <test name literal>` pair (an existing case the plan runs first) — and claims no ledger row (§6 never ran); §4's Existing tests did not run either. When a plan-contract error (above) ends the gate at §2, the line reads `Acceptance criteria: not evaluated — gate stopped at §2 plan contract`.
+The report then also carries `Acceptance criteria: not evaluated — gate stopped at §2 task <n>` — followed by `— the failed task backs the proof of <id>` for each active criterion whose `Proof: test — <test file> :: <test name literal>` that task backs: its `EXPECT` is `contains — <test file> :: <test name literal>`, or its `IMPLEMENT` / `GOTCHA` names that `<test file> :: <test name literal>` pair (an existing case the plan runs first) — and claims no ledger row (§6 never ran); §4's Existing tests did not run either, nor did its New and changed tests. When a plan-contract error (above) ends the gate at §2, the line reads `Acceptance criteria: not evaluated — gate stopped at §2 plan contract`.
 
 ## 3. Quality Gates
 
@@ -90,7 +90,7 @@ If `CLAUDE.md` has no `Validation` section, or the section still contains placeh
 
 If any command fails, STOP (fail fast) and report which gate failed.
 
-The report then also carries `Acceptance criteria: not evaluated — gate stopped at §3 <command>` and claims no ledger row; §4's Existing tests did not run either.
+The report then also carries `Acceptance criteria: not evaluated — gate stopped at §3 <command>` and claims no ledger row; §4's Existing tests did not run either, nor did its New and changed tests.
 
 **Red before you touched anything?** Prove it before blaming the change: `git stash push -u` → re-run the failing gate → `git stash pop`. Still red → pre-existing, report it as such (stale gitignored build output is the recurring cause — never "fix" it with `git clean -f*`). Green after stash → the change did break it.
 
@@ -178,6 +178,24 @@ A test that existed at the base is a regression guard for a criterion an earlier
 - **Regression specs** — only when `.claude/regression.json` exists (regression.md §16.4): files under `runner.spec_dir` — the current config's and the one at `BASE` (`git show <BASE>:.claude/regression.json`), renames followed as in **Moved, not removed** — that exist at `BASE` are in scope; a removed or loosened assertion, or an added `skip` / `fixme` / `fail` marker, there is High in both modes, with no plan-task exemption.
 - **Row:** the file, the case, and the edit that weakened it or stopped it running; fix direction `restore the base case (back to its text at the base, and undo any skip, filter or selector change that stopped it running) and fix the code until it passes; if it cannot pass without changing behaviour the plan asked for, it is a decision, not a fix`.
 - `BASE = none` → `Existing tests: not evaluated — <why>`; never a pass claim.
+
+### HIGH — New and changed tests (language-agnostic)
+
+A green test proves something only if it would go red on a wrong product. Every test case the change adds or changes is judged here — named by a `Proof:` line or not, with a plan or in diff-only mode — from the read alone: no run, no edit of the tree.
+
+- **Scope:** the test cases added or changed in files that are tests by this project's own conventions (its test directories, `*test*` / `*spec*` names, and the helpers and stubs those cases call). With a plan, or with `--base`: compared with `BASE` (§1 item 0) — `git diff <BASE>` plus the untracked files of `git status --porcelain`, read from the working tree. Diff-only mode without `--base`, or `BASE = none`: the working-tree change set — `git diff HEAD` plus those untracked files (said once on the report line). An unchanged case a `Proof: test` line names is judged by the same rule in its §6 row.
+- **The rule:** for each case, name one concrete wrong result of the product at which a reachable assertion of that case fails, and say where the expected value comes from — a literal, a worked example, the spec or the plan, a fixed vector; never a value the code under test produces. For a case a `Proof: test` line names, the wrong result must violate that criterion, and the line names the assertion that catches it. One example is enough. A case for which this cannot be said is a finding.
+- **Findings — the kinds:**
+  - *tautological* — the expected value is produced the same way as the code: a helper shared by the test and the product, a result compared with itself;
+  - *assertion never reached* — an empty collection in the loop, a skip counted as a pass, a missing tool that turns the case into a pass;
+  - *success on any failure* — "non-zero exit" accepted where one specific refusal is meant, so a crashed helper passes too;
+  - *empty output as the only check* — no exit status asserted, so a call that failed silently passes;
+  - *the stub answers for the product* — reading back what the stub was told to answer; a stub that accepts what the real tool rejects (Stub-beside-real above covers a caller wired to a stub; this is the test's own stub);
+  - *a text check presented as a behaviour proof* — a fixed-string pin on a document or source text cited as proof of what runs.
+- **Passes:** a text check whose claim is the text itself (its wrong result: the required text is missing or changed) — it proves that text and nothing more; a test characterising behaviour that already holds (`red before green: <test> — n/a — <why>`), when its wrong result can be named; an assertion on a call where sending that call is the effect; an invariant the spec or the plan states between two runs of the product (idempotence: a second call leaves the first result unchanged), when the wrong result names the state the second call would change.
+- **Severity:** High (→ `BLOCK`) with a plan; with no plan (diff-only mode) Medium — reported, not blocking.
+- **Row:** the file, the case, the kind, and the fix direction — the independent expected value, the specific refusal or status to assert, the assertion that must be reached; for a text check cited as a behaviour proof, a test that runs the behaviour, or — only when the criterion is itself a text or structural fact — the proof re-declared as `static`.
+- **Report:** one line per judged case, `<file> :: <case> — fails if <wrong result>; expected from <source>`; a case that fails the rule gets its finding row instead.
 
 ### HIGH — Idiomatic Patterns *(JavaScript/TypeScript only — skip if `!IS_NODE`)*
 
@@ -271,9 +289,9 @@ One row per active criterion of the plan — id, verdict, effect, evidence. It r
 
 | Verdict | When | Effect |
 |---|---|---|
-| `met` | the declared proof holds: static evidence cited `file:line`; or the named test exists, **that named case ran and passed** in the §3 run (not skipped, not filtered out — a green file is not enough) and its assertions exercise the criterion | `—` |
+| `met` | the declared proof holds: static evidence cited `file:line`; or the named test exists, **that named case ran and passed** in the §3 run (not skipped, not filtered out — a green file is not enough) and its assertions exercise the criterion — a wrong result that violates the criterion fails a reachable assertion (§4 New and changed tests) | `—` |
 | `unmet` | the code contradicts or misses the criterion; a declared `static` literal is absent | `BLOCK` (High) |
-| `unconfirmed` (declared `test`) | the declared test is missing, failing, or does not assert the criterion | `BLOCK` (High) |
+| `unconfirmed` (declared `test`) | the declared test is missing, failing, or does not assert the criterion — or fails §4's New and changed tests rule for it (an empty proof: no wrong result of the criterion fails it) | `BLOCK` (High) |
 | `unconfirmed` (other) | a `static` proof on a criterion the gate judges behavioural; a test that exists but whose run cannot be shown | `WARN` (Medium) |
 | `deferred` | `Proof: manual`, `Proof: none — <why>`; a behavioural criterion without a test in a plan that has no `Proof:` lines at all; with `.claude/regression.json` present, `Proof: scenario — <ID>` (evidence `deferred — <ID>`, regression.md §16.4) | `—` — informational: listed, no warning, verdict unchanged |
 
@@ -311,6 +329,8 @@ Critical: [N] | High: [N] | Medium: [N]
 |----------|------|------|-------|-----|
 
 Existing tests: [<n> findings | none | not evaluated — <why>]
+New tests: [<n> judged · <k> findings | none in scope][ · scope: working tree]
+[one line per judged case — §4 New and changed tests → Report]
 Regression catalog: ok | <n> findings[ · delta: not evaluated — no base]   ← only when .claude/regression.json exists (regression.md §16.4)
 
 ### Acceptance Criteria
@@ -329,13 +349,13 @@ Acceptance criteria: total=<n> met=<n> unmet=<n> unconfirmed=<n> deferred=<n>
 Next steps: [ready for commit / fix listed issues / ask user]
 ```
 
-> **Diff-only mode (`PLAN = none`):** there is no plan, so report `Plan Compliance: N/A` and **drop every task clause below** — the verdict is decided by quality gates + semantic-review severity **only** — there is no ledger (`Acceptance criteria: n/a (no plan)`), and the Existing-tests finding is Medium (except a weakened spec under `runner.spec_dir` when `.claude/regression.json` exists — High, regression.md §16.4). Read each rule as if its task clause were absent (e.g. Approve = no Critical/High issues and all gates pass; Warn = only Medium issues; Block = any Critical/High issue, or any gate fails).
+> **Diff-only mode (`PLAN = none`):** there is no plan, so report `Plan Compliance: N/A` and **drop every task clause below** — the verdict is decided by quality gates + semantic-review severity **only** — there is no ledger (`Acceptance criteria: n/a (no plan)`), and the Existing-tests and New-tests findings are Medium (except a weakened spec under `runner.spec_dir` when `.claude/regression.json` exists — High, regression.md §16.4). Read each rule as if its task clause were absent (e.g. Approve = no Critical/High issues and all gates pass; Warn = only Medium issues; Block = any Critical/High issue, or any gate fails).
 
 The two axes are decided separately. **Task axis** (`## STEP-BY-STEP TASKS`, §2): any mandatory task failing → `Block`; all passing, or `n/a`, → no objection from this axis — there is no warn band here, because a task is either done or it is not. **Semantic axis** (the acceptance-criteria ledger + review issues): the warn band lives here — Medium issues and `WARN` ledger rows — where a finding is a matter of judgement. `deferred` rows are listed and change no verdict.
 
 **Approve**: No Critical/High issues, all gates pass, all mandatory tasks pass or `n/a`, and no `unmet` or `unconfirmed` ledger row *(task and ledger clauses N/A in diff-only)*.
 **Warn**: Only Medium issues and/or `unconfirmed` ledger rows with effect `WARN`, with the task axis clean *(task clause N/A in diff-only)*. **Report** the Medium issues in the verdict and stop there — this gate is read-only (see CRITICAL Rules). Recording them in `.agents/memory/errors.md` and any user decision belong to the caller (`/check-implementation`'s memory-reflection / escalation steps), not to the judge.
-**Block**: Any Critical issue, or **any High issue**, or any gate fails, or **any mandatory task fails**, or a plan-contract error, or any `unmet` ledger row, or any `unconfirmed` ledger row with effect `BLOCK`, or an Existing-tests High finding *(task and ledger clauses N/A in diff-only)*. (Any High blocks — this closes the 1–2 High gap so every gates-pass outcome maps to exactly one of `APPROVE`/`WARN`/`BLOCK`, which the caller requires; it also aligns with Approve's "no Critical/High". The earlier "≥3 High" threshold left 1–2 High with no verdict once the task clause is N/A.)
+**Block**: Any Critical issue, or **any High issue**, or any gate fails, or **any mandatory task fails**, or a plan-contract error, or any `unmet` ledger row, or any `unconfirmed` ledger row with effect `BLOCK`, or an Existing-tests High finding, or a New-tests High finding *(task and ledger clauses N/A in diff-only)*. (Any High blocks — this closes the 1–2 High gap so every gates-pass outcome maps to exactly one of `APPROVE`/`WARN`/`BLOCK`, which the caller requires; it also aligns with Approve's "no Critical/High". The earlier "≥3 High" threshold left 1–2 High with no verdict once the task clause is N/A.)
 
 ## CRITICAL Rules
 
