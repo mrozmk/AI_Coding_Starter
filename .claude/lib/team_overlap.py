@@ -1,6 +1,6 @@
 """Cross-run overlap of a team run with the line and this machine's other teams (core).
 
-Usage: python3 -I team_overlap.py check <inputs.json> [--save-list <dir>]
+Usage: python3 -I team_overlap.py check <inputs.json> [--save-list]
        python3 -I team_overlap.py record <inputs.json> --list <digest> --by <who> --note <text>
                                   [--order <id,…>]
 The inputs JSON is written by team-overlap.sh (the CLI); every revision in it is a pinned sha.
@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True
 
@@ -35,12 +36,13 @@ class GitFail(Exception):
     pass
 
 
-def git(repo, *args, alt=None, ok=(0,)):
+def git(repo, *args, alt=None, ok=(0,), env_add=None):
     """→ (rc, stdout). A read that cannot run clone-configured code, honour replace refs or grafts,
     or read a commit-graph (team-lib.sh: a split graph plus alternates fails to parse commits)."""
     env = dict(_ENV)
     if alt:
         env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = alt
+    env.update(env_add or {})
     r = subprocess.run(["git", "--no-replace-objects", "-c", "core.fsmonitor=false",
                         "-c", "core.hooksPath=/dev/null", "-c", "core.commitGraph=false",
                         "-c", "core.attributesFile=/dev/null", "-c", "core.quotePath=false",
@@ -71,6 +73,21 @@ def merge_base(repo, a, b, alt=None):
 def blob(repo, tip, path, alt=None):
     rc, out = git(repo, "rev-parse", "--verify", "-q", "%s:%s" % (tip, path), alt=alt, ok=(0, 1, 128))
     return out.strip() if rc == 0 and out.strip() else "-"
+
+
+def hand_resolved(repo, a, b, m):
+    """→ the paths where the merge commit m differs from git's own merge of a and b (conflict
+    markers included, the attributes of a — the branch the landing merges into). The replay writes
+    its objects into a temporary store, so the repository's object database stays untouched."""
+    objs = git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects")[1].strip()
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {"GIT_OBJECT_DIRECTORY": tmp, "GIT_ALTERNATE_OBJECT_DIRECTORIES": objs}
+        out = git(repo, "--attr-source", a, "merge-tree", "--write-tree", a, b, ok=(0, 1), env_add=env)[1]
+        tree = out.split("\n", 1)[0].strip()
+        if not tree:
+            raise GitFail("merge-tree of %s and %s wrote no tree" % (a[:12], b[:12]))
+        names = git(repo, "diff-tree", "-r", "--no-renames", "--name-only", "-z", tree, m, env_add=env)[1]
+    return {p for p in names.split("\0") if p}
 
 
 # ---- diff parsing ---------------------------------------------------------------------------------
@@ -135,8 +152,7 @@ def delta(repo, a, b, alt=None):
     if len(chunks) != len(entries):
         chunks = []
         for e in entries:
-            paths = [p for p in (e["old"], e["new"]) if p]
-            body = git(repo, *DIFF, "-U0", a, b, "--", *paths, alt=alt)[1].split("\n")
+            body = git(repo, *DIFF, "-U0", a, b, "--", *sorted(entry_paths(e)), alt=alt)[1].split("\n")
             chunks.append([l for l in body if not l.startswith("diff --git ")])
     for e, ch in zip(entries, chunks):
         parse_chunk(ch, e)
@@ -174,6 +190,10 @@ Prod = collections.namedtuple("Prod", "kind name path line text")
 
 def path_of(e):
     return e["new"] or e["old"]
+
+
+def entry_paths(e):
+    return {p for p in (e["old"], e["new"]) if p}
 
 
 def is_profile(p):
@@ -284,8 +304,8 @@ def producers(repo, entries, alt):
         changed = changed_base_lines(e)
         base = base_text(repo, e, alt) if changed and p.endswith(".md") else []
         if base:
-            heads = [(i + 1, len(t) - len(t.lstrip("#")), HEAD_RE.match(t).group(1))
-                     for i, t in enumerate(base) if HEAD_RE.match(t) and p.endswith(".md")]
+            heads = [(i + 1, len(t) - len(t.lstrip("#")), m.group(1))
+                     for i, t in enumerate(base) for m in [HEAD_RE.match(t)] if m]
             for k, (start, lvl, text) in enumerate(heads):
                 end = len(base)
                 for s2, l2, _t in heads[k + 1:]:
@@ -332,7 +352,7 @@ def consumes(kind, name, text):
 def side_paths(entries):
     s = set()
     for e in entries:
-        s.update(p for p in (e["old"], e["new"]) if p)
+        s.update(entry_paths(e))
     return s
 
 
@@ -345,7 +365,7 @@ def drop_union(repo, target, entries):
     except GitFail:
         return entries
     union = {l.rsplit(": merge: ", 1)[0] for l in out.splitlines() if l.endswith(": merge: union")}
-    return [e for e in entries if not ({p for p in (e["old"], e["new"]) if p} & union)]
+    return [e for e in entries if not (entry_paths(e) & union)]
 
 
 def first_line(e):
@@ -374,53 +394,64 @@ class Side:
         # review clears a place only while neither side changed it again.
         self.at = {}
         for e in entries:
-            for p in (e["old"], e["new"]):
-                if p:
-                    self.at[p] = e.get("at") or tip
+            for p in entry_paths(e):
+                self.at[p] = e.get("at") or tip
 
     def blob(self, path):
         return blob(self.repo["path"], self.at.get(path, self.tip), path, self.alt)
 
 
-def places_between(repo, cand, other, base, cache):
+def side_ref(s, path, line, text=None):
+    d = {"id": s.id, "path": path, "blob": s.blob(path), "loc": loc(path, line)}
+    if text is not None:
+        d["line"] = text[:MAXLINE]
+    return d
+
+
+def file_places(cand, other):
     places = []
-
-    def side(s, path, line, text=None):
-        d = {"id": s.id, "path": path, "blob": s.blob(path), "loc": loc(path, line)}
-        if text is not None:
-            d["line"] = text[:MAXLINE]
-        return d
-
-    # file
     for ce in cand.entries:
-        cp = {p for p in (ce["old"], ce["new"]) if p}
+        cp = entry_paths(ce)
         for oe in other.entries:
-            op = {p for p in (oe["old"], oe["new"]) if p}
+            op = entry_paths(oe)
             hit = cp & op
             if not hit:
                 continue
             name = path_of(ce) if path_of(ce) in hit else sorted(hit)[0]
             tag = any(TEST.search(p) for p in cp | op)
             places.append({"kind": "file", "test": tag, "name": name,
-                           "sides": [side(cand, path_of(ce), first_line(ce)),
-                                     side(other, path_of(oe), first_line(oe))]})
-    # symbol
-    cs, os_ = symbols(cand.entries), symbols(other.entries)
-    index = {}
-    for s in os_:
-        index.setdefault((s.kind, s.scope, s.name), s)
-    done = set()
-    for s in cs:
-        k = (s.kind, s.scope, s.name)
-        if k in done or k not in index:
+                           "sides": [side_ref(cand, path_of(ce), first_line(ce)),
+                                     side_ref(other, path_of(oe), first_line(oe))]})
+    return places
+
+
+def symbols_by_path(side):
+    """→ {(kind, scope, name): {path: the first Sym in that file}} of the symbols a side added."""
+    idx = {}
+    for s in symbols(side.entries):
+        idx.setdefault((s.kind, s.scope, s.name), {}).setdefault(s.path, s)
+    return idx
+
+
+def symbol_places(repo, cand, other, base, cache):
+    """One place per symbol both sides added (absent at base) and per pair of files adding it, so a
+    later addition in another file is a new place."""
+    places = []
+    oidx = symbols_by_path(other)
+    for k, cfiles in symbols_by_path(cand).items():
+        if k not in oidx or base_has(repo["path"], base, *k, cache):
             continue
-        done.add(k)
-        if base_has(repo["path"], base, s.kind, s.scope, s.name, cache):
-            continue
-        o = index[k]
-        places.append({"kind": "symbol", "test": False, "name": s.name,
-                       "sides": [side(cand, s.path, s.line, s.text), side(other, o.path, o.line, o.text)]})
-    # contract, both directions
+        for s in cfiles.values():
+            for o in oidx[k].values():
+                places.append({"kind": "symbol", "test": False, "name": s.name,
+                               "sides": [side_ref(cand, s.path, s.line, s.text),
+                                         side_ref(other, o.path, o.line, o.text)]})
+    return places
+
+
+def contract_places(repo, cand, other):
+    """Both directions: a name one side produces that the other side's added lines read."""
+    places = []
     for prod, cons in ((cand, other), (other, cand)):
         seen = set()
         try:
@@ -437,8 +468,13 @@ def places_between(repo, cand, other, base, cache):
                         continue
                     seen.add((name, ppath, cp))
                     places.append({"kind": "contract", "test": False, "name": name,
-                                   "sides": [side(prod, ppath, pline, ptext), side(cons, cp, ln, t)]})
+                                   "sides": [side_ref(prod, ppath, pline, ptext), side_ref(cons, cp, ln, t)]})
     return places
+
+
+def places_between(repo, cand, other, base, cache):
+    return (file_places(cand, other) + symbol_places(repo, cand, other, base, cache)
+            + contract_places(repo, cand, other))
 
 
 def fingerprint(place):
@@ -454,6 +490,75 @@ def unresolved_fp(u):
                           .encode("utf-8")).hexdigest()
 
 
+def candidate_of(repo, notes):
+    """→ (entries, symbol base, tip, line parts, source line) of the repo's candidate; a git
+    failure raises GitFail."""
+    rn, path, tgt = repo["name"], repo["path"], repo["target"]
+    landed = repo.get("landed")
+    if not landed:
+        ctip = repo["candidate"]["tip"]
+        cbase = merge_base(path, ctip, tgt)
+        entries = delta(path, cbase, ctip)
+        lb = repo.get("run_base") or ""
+        if not lb or git(path, "cat-file", "-e", lb + "^{commit}", ok=(0, 1, 128))[0] != 0:
+            lb = cbase
+            notes.append("%s base fallback merge-base" % rn)
+        return entries, cbase, ctip, [(lb, tgt)], "%s cand %s base %s" % (rn, ctip[:12], cbase[:12])
+    tip = landed.get("tip") or ""
+    if not landed.get("base"):
+        raise GitFail("starter receipt has no base")
+    source = "%s cand landed %s base %s%s" % (
+        rn, tip[:12], landed["base"][:12], " M %s" % landed["M"][:12] if landed.get("M") else "")
+    if not landed.get("M"):
+        return delta(path, landed["base"], tip), landed["base"], tip, [(tip, tgt)], source
+    m = landed["M"]
+    if not tip:
+        raise GitFail("starter receipt has no tip")
+    m1 = rev(path, m + "^1")
+    # The symbol base stays the fork: M^1 already holds the line's own additions.
+    entries = delta(path, m1, m)
+    # Blobs at the landed tip, as the check before the landing read them — except a path the merge
+    # resolved by hand (M differs from git's own merge there): read at M, its review is due again.
+    resolved = hand_resolved(path, m1, tip, m)
+    for e in entries:
+        e["at"] = m if path_of(e) in resolved else tip
+    line_parts = [(landed["base"], m1)]
+    # An unpushed merge (exit-4/5 recovery) has the target behind M: M..target would replay the
+    # candidate in reverse as a line change.
+    if is_ancestor(path, m, tgt):
+        line_parts.append((m, tgt))
+    elif not is_ancestor(path, tgt, m):
+        line_parts.append((merge_base(path, m, tgt), tgt))
+    return entries, landed["base"], m, line_parts, source
+
+
+def peer_side(repo, p, half):
+    """→ the peer's Side in this repo, or None when its tip is already on the target; a git
+    failure raises GitFail."""
+    rn, path, tgt = repo["name"], repo["path"], repo["target"]
+    if half.get("error"):
+        raise GitFail(half["error"])
+    alt = os.path.join(half["gitdir"], "objects") if half.get("gitdir") else None
+    ptip = half["tip"]
+    if git(path, "cat-file", "-e", ptip + "^{commit}", alt=alt, ok=(0, 1, 128))[0] != 0:
+        raise GitFail("tip %s not readable" % ptip[:12])
+    if is_ancestor(path, ptip, tgt, alt=alt):
+        return None
+    pe = delta(path, merge_base(path, ptip, tgt, alt=alt), ptip, alt=alt)
+    sid = "peer:%s" % p["team"]
+    return Side(repo, "%s:%s" % (rn, sid), sid, ptip, drop_union(path, tgt, pe), alt)
+
+
+def dedupe(items):
+    """→ items with one entry per fingerprint, first wins."""
+    uniq, seen = [], set()
+    for x in items:
+        if x["fingerprint"] not in seen:
+            seen.add(x["fingerprint"])
+            uniq.append(x)
+    return uniq
+
+
 def compute(inp):
     """→ dict(places, unresolved, sources, sides, targets, applicable, notes)."""
     places, unresolved, sources, sides_meta, targets, notes = [], [], [], [], [], []
@@ -465,49 +570,13 @@ def compute(inp):
     for repo in inp["repos"]:
         rn, path, line, tgt = repo["name"], repo["path"], repo["line"], repo["target"]
         targets.append({"repo": rn, "line": line, "sha": tgt})
-        cand_d = repo.get("candidate")
-        landed = repo.get("landed")
-        if not cand_d and not landed:
+        if not repo.get("candidate") and not repo.get("landed"):
             if rn == "starter":
                 notes.append("starter: none")
             continue
         try:
-            if landed:
-                tip = landed.get("tip") or ""
-                if not landed.get("base"):
-                    raise GitFail("starter receipt has no base")
-                if landed.get("M"):
-                    m = landed["M"]
-                    if not tip:
-                        raise GitFail("starter receipt has no tip")
-                    m1 = rev(path, m + "^1")
-                    # The symbol base stays the fork: M^1 already holds the line's own additions.
-                    cand_entries, cbase, ctip = delta(path, m1, m), landed["base"], m
-                    # Blobs at the landed tip, as the check before the landing read them.
-                    for e in cand_entries:
-                        e["at"] = tip
-                    line_parts = [(landed["base"], m1)]
-                    # An unpushed merge (exit-4/5 recovery) has the target behind M: M..target
-                    # would replay the candidate in reverse as a line change.
-                    if is_ancestor(path, m, tgt):
-                        line_parts.append((m, tgt))
-                    elif not is_ancestor(path, tgt, m):
-                        line_parts.append((merge_base(path, m, tgt), tgt))
-                else:
-                    cand_entries, cbase, ctip = delta(path, landed["base"], tip), landed["base"], tip
-                    line_parts = [(tip, tgt)]
-                sources.append("%s cand landed %s base %s%s" % (
-                    rn, tip[:12], landed["base"][:12], " M %s" % landed["M"][:12] if landed.get("M") else ""))
-            else:
-                ctip = cand_d["tip"]
-                cbase = merge_base(path, ctip, tgt)
-                cand_entries = delta(path, cbase, ctip)
-                lb = repo.get("run_base") or ""
-                if not lb or git(path, "cat-file", "-e", lb + "^{commit}", ok=(0, 1, 128))[0] != 0:
-                    lb = cbase
-                    notes.append("%s base fallback merge-base" % rn)
-                line_parts = [(lb, tgt)]
-                sources.append("%s cand %s base %s" % (rn, ctip[:12], cbase[:12]))
+            cand_entries, cbase, ctip, line_parts, source = candidate_of(repo, notes)
+            sources.append(source)
         except GitFail as e:
             unresolved.append({"repo": rn, "side": "cand", "reason": "%s candidate: %s" % (rn, e)})
             continue
@@ -531,26 +600,18 @@ def compute(inp):
             half = p.get(rn)
             if not half:
                 continue
-            sid = "peer:%s" % p["team"]
             try:
-                if half.get("error"):
-                    raise GitFail(half["error"])
-                alt = os.path.join(half["gitdir"], "objects") if half.get("gitdir") else None
-                ptip = half["tip"]
-                if git(path, "cat-file", "-e", ptip + "^{commit}", alt=alt, ok=(0, 1, 128))[0] != 0:
-                    raise GitFail("tip %s not readable" % ptip[:12])
-                if is_ancestor(path, ptip, tgt, alt=alt):
-                    continue
-                pb = merge_base(path, ptip, tgt, alt=alt)
-                pe = delta(path, pb, ptip, alt=alt)
+                ps = peer_side(repo, p, half)
             except GitFail as e:
-                unresolved.append({"repo": rn, "side": sid,
+                unresolved.append({"repo": rn, "side": "peer:%s" % p["team"],
                                    "reason": "peer %s %s: %s" % (p["team"], rn, e)})
                 continue
+            if ps is None:
+                continue
             other_sides += 1
-            sources.append("%s peer %s %s@%s" % (rn, p["team"], half.get("ref", "?"), ptip[:12]))
-            sides_meta.append({"id": "%s:%s" % (rn, sid), "repo": rn, "sha": ptip})
-            others.append(Side(repo, "%s:%s" % (rn, sid), sid, ptip, drop_union(path, tgt, pe), alt))
+            sources.append("%s peer %s %s@%s" % (rn, p["team"], half.get("ref", "?"), ps.tip[:12]))
+            sides_meta.append({"id": ps.id, "repo": rn, "sha": ps.tip})
+            others.append(ps)
         cache = {}
         for o in others:
             if o.label == "line":
@@ -560,34 +621,34 @@ def compute(inp):
             except SideFail as e:
                 unresolved.append({"repo": rn, "side": e.side.label,
                                    "reason": "%s %s base text: %s" % (rn, e.side.id, e)})
-    uniq, seen = [], set()
+    # One place for a path the line changed before and after a landing; one unresolved entry for a
+    # candidate failure met against every other side.
     for pl in places:
         pl["fingerprint"] = fingerprint(pl)
-        if pl["fingerprint"] not in seen:  # a path the line changed before and after a landing
-            seen.add(pl["fingerprint"])
-            uniq.append(pl)
-    places = uniq
-    uniq, seen = [], set()
     for u in unresolved:
         u["fingerprint"] = unresolved_fp(u)
-        if u["fingerprint"] not in seen:  # one candidate failure met against every other side
-            seen.add(u["fingerprint"])
-            uniq.append(u)
-    unresolved = uniq
-    return {"places": places, "unresolved": unresolved, "sources": sources, "sides": sides_meta,
+    unresolved = dedupe(unresolved)
+    return {"places": dedupe(places), "unresolved": unresolved, "sources": sources, "sides": sides_meta,
             "targets": targets, "notes": notes,
             "applicable": other_sides > 0 or bool(unresolved)}
 
 
+def fingerprints(res):
+    return sorted([p["fingerprint"] for p in res["places"]] + [u["fingerprint"] for u in res["unresolved"]])
+
+
 def digest(res):
-    fps = sorted([p["fingerprint"] for p in res["places"]] + [u["fingerprint"] for u in res["unresolved"]])
-    return hashlib.sha256("\n".join(fps).encode("utf-8")).hexdigest()
+    return hashlib.sha256("\n".join(fingerprints(res)).encode("utf-8")).hexdigest()
 
 
 # ---- ledger ---------------------------------------------------------------------------------------
 
 def ledger_path(inp):
     return os.path.join(inp["ledger_dir"], "%s-%s.json" % (inp["team"], inp["run"]))
+
+
+def list_path(inp, dg):
+    return os.path.join(inp["ledger_dir"], "%s-%s.list-%s.json" % (inp["team"], inp["run"], dg))
 
 
 def read_ledger(inp):
@@ -642,9 +703,9 @@ def report(inp, res, reviewed):
     due_p = [p for p in res["places"] if p["fingerprint"] not in reviewed]
     due_u = [u for u in res["unresolved"] if u["fingerprint"] not in reviewed]
     for p in res["places"]:
-        print(place_line(p) + ("" if p in due_p else " [reviewed]"))
+        print(place_line(p) + (" [reviewed]" if p["fingerprint"] in reviewed else ""))
     for u in res["unresolved"]:
-        print("unresolved: %s%s" % (u["reason"], "" if u in due_u else " [reviewed]"))
+        print("unresolved: %s%s" % (u["reason"], " [reviewed]" if u["fingerprint"] in reviewed else ""))
     n = len(res["places"])
     if n or res["unresolved"]:
         print("list: " + digest(res))
@@ -663,19 +724,48 @@ def report(inp, res, reviewed):
     return 0
 
 
-def save_list(inp, res, d):
+def save_list(inp, res):
     if not (res["places"] or res["unresolved"]):
         return
     dg = digest(res)
-    write_atomic(os.path.join(d, "%s-%s.list-%s.json" % (inp["team"], inp["run"], dg)),
+    write_atomic(list_path(inp, dg),
                  {"digest": dg, "places": public_places(res), "unresolved": public_unresolved(res)})
 
 
 def cmd_check(inp, a):
     res = compute(inp)
     if a.save_list:
-        save_list(inp, res, a.save_list)
+        save_list(inp, res)
     return report(inp, res, reviewed_fps(inp))
+
+
+def describe(x):
+    if "kind" in x:
+        return "%s: %s — %s" % (x["kind"], x["name"], " · ".join(x["locations"]))
+    return "unresolved: %s" % x["reason"]
+
+
+def explain_mismatch(inp, res, wanted):
+    """Prints what changed between the saved list `wanted` and the current one — or, with no saved
+    list, every current entry not yet reviewed."""
+    cur = {x["fingerprint"]: x for x in public_places(res) + public_unresolved(res)}
+    try:
+        with open(list_path(inp, wanted), encoding="utf-8") as fh:
+            v = json.load(fh)
+        saved = {x["fingerprint"]: x for x in v.get("places", []) + v.get("unresolved", [])}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        print("no saved list for %s — read the current list:" % wanted)
+        rv = reviewed_fps(inp)
+        for fp, x in cur.items():
+            if fp not in rv:
+                print("  " + describe(x))
+        return
+    for fp, x in cur.items():
+        if fp not in saved:
+            print("new: " + describe(x))
+    for fp, x in saved.items():
+        if fp not in cur:
+            print("gone: " + describe(x))
 
 
 def cmd_record(inp, a):
@@ -689,30 +779,7 @@ def cmd_record(inp, a):
     d = digest(res)
     if a.list != d:
         print("refused: digest %s is not the current list %s" % (a.list, d))
-        cur = {x["fingerprint"]: x for x in public_places(res) + public_unresolved(res)}
-        saved_f = os.path.join(inp["ledger_dir"], "%s-%s.list-%s.json" % (inp["team"], inp["run"], a.list))
-        saved = None
-        try:
-            with open(saved_f, encoding="utf-8") as fh:
-                v = json.load(fh)
-            saved = {x["fingerprint"]: x for x in v.get("places", []) + v.get("unresolved", [])}
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            saved = None
-        desc = lambda x: ("%s: %s — %s" % (x["kind"], x["name"], " · ".join(x["locations"]))
-                          if "kind" in x else "unresolved: %s" % x["reason"])
-        if saved is None:
-            print("no saved list for %s — read the current list:" % a.list)
-            rv = reviewed_fps(inp)
-            for fp, x in cur.items():
-                if fp not in rv:
-                    print("  " + desc(x))
-        else:
-            for fp, x in cur.items():
-                if fp not in saved:
-                    print("new: " + desc(x))
-            for fp, x in saved.items():
-                if fp not in cur:
-                    print("gone: " + desc(x))
+        explain_mismatch(inp, res, a.list)
         return 3
     sides = res["sides"]
     order = [s.strip() for s in a.order.split(",") if s.strip()] if a.order else [s["id"] for s in sides]
@@ -721,8 +788,7 @@ def cmd_record(inp, a):
         "team": inp["team"], "ticket": inp["ticket"], "run": inp["run"], "sides": sides,
         "sources": res["sources"], "targets": res["targets"], "order": order,
         "places": public_places(res), "unresolved": public_unresolved(res), "digest": d,
-        "fingerprints": sorted([p["fingerprint"] for p in res["places"]]
-                               + [u["fingerprint"] for u in res["unresolved"]]),
+        "fingerprints": fingerprints(res),
         "by": a.by.strip(), "note": a.note.strip(),
         "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
     write_atomic(ledger_path(inp), led)
@@ -742,7 +808,7 @@ def main(argv):
     sub = ap.add_subparsers(dest="verb", required=True)
     c = sub.add_parser("check")
     c.add_argument("inputs")
-    c.add_argument("--save-list")
+    c.add_argument("--save-list", action="store_true")
     r = sub.add_parser("record")
     r.add_argument("inputs")
     r.add_argument("--list", required=True)

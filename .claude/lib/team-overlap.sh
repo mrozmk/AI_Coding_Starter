@@ -19,13 +19,13 @@
 #   refused) · 4 unresolved
 set -euo pipefail
 
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
 
 [ $# -ge 2 ] || usage
 VERB="$1"; TEAM="$2"; shift 2
 case "$VERB" in check|record) ;; *) usage ;; esac
-SRC=""; TGT=""; ST_OPT=""; WT_OPT=""; SSRC=""; SMERGE=""; STGT=""; SAVE=0; PASS=()
+SRC=""; TGT=""; ST_OPT=""; WT_OPT=""; SSRC=""; SMERGE=""; STGT=""; PASS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --source)         SRC="${2:-}"; shift 2 || usage ;;
@@ -35,7 +35,7 @@ while [ $# -gt 0 ]; do
     --starter-source) SSRC="${2:-}"; shift 2 || usage ;;
     --starter-merge)  SMERGE="${2:-}"; shift 2 || usage ;;
     --starter-target) STGT="${2:-}"; shift 2 || usage ;;
-    --save-list)      [ "$VERB" = check ] || usage; SAVE=1; shift ;;
+    --save-list)      [ "$VERB" = check ] || usage; PASS+=("$1"); shift ;;
     --list|--by|--note|--order)
       [ "$VERB" = record ] && [ $# -ge 2 ] || usage; PASS+=("$1" "$2"); shift 2 ;;
     *) usage ;;
@@ -111,8 +111,8 @@ if [ -n "$ST" ]; then
   WT_REG="$WT_REG"$'\n'
   [ -n "$STGT" ] || STGT="$(sha "$ST" refs/remotes/origin/main)" \
     || unresolved "cannot read origin/main in $ST"
-  WT="${WT_OPT:-$(dirname "$ST")/$(basename "$ST")-$TEAM-$TICKET}"
-  wt=""; wt="$(wt_tip "$WT" || true)"
+  WT="${WT_OPT:-$ST-$TEAM-$TICKET}"
+  wt="$(wt_tip "$WT" || true)"
   RECEIPT="$LEDGER/$TEAM-$RUN.starter.json"
   cand=null; landed=null; sbase=""
   if [ -n "$SMERGE" ]; then
@@ -171,7 +171,7 @@ while IFS= read -r d; do
   fi
   sth=null
   if [ -n "$ST" ]; then
-    w="$(wt_tip "$(dirname "$ST")/$(basename "$ST")-$t-$k" || true)"
+    w="$(wt_tip "$ST-$t-$k" || true)"
     [ -z "$w" ] || sth="$(jq -n --arg t "${w%% *}" --arg r "${w#* }" '{tip: $t, ref: $r}')"
   fi
   add_peer "$(jq -n --arg t "$t" --arg k "$k" --arg r "$pr" --argjson cl "$closed" \
@@ -197,13 +197,5 @@ jq -n --arg team "$TEAM" --arg ticket "$TICKET" --arg run "$RUN" --arg root "$ro
   '{team: $team, ticket: $ticket, run: $run, main_root: $root, ledger_dir: $led,
     repos: $repos, peers: $peers}' > "$IN"
 rc=0
-if [ "$VERB" = check ]; then
-  if [ "$SAVE" = 1 ]; then
-    python3 -I "$HERE/team_overlap.py" check "$IN" --save-list "$LEDGER" || rc=$?
-  else
-    python3 -I "$HERE/team_overlap.py" check "$IN" || rc=$?
-  fi
-else
-  python3 -I "$HERE/team_overlap.py" record "$IN" ${PASS[@]+"${PASS[@]}"} || rc=$?
-fi
+python3 -I "$HERE/team_overlap.py" "$VERB" "$IN" ${PASS[@]+"${PASS[@]}"} || rc=$?
 exit "$rc"

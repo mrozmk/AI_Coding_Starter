@@ -304,6 +304,36 @@ if ok "$L" 3 "review due" "file: m.txt — starter:cand: m.txt" "starter:line:ma
   fi
 fi
 
+# ---- a hand-resolved landing conflict is due again: the landing review read the tip, not M ---------
+L="hand resolution due again"
+fx ovres; proj; ghprof
+printf 'worktree\n' > "$W/f.txt"; git -C "$W" commit -qam wt || die "ovres wt"
+printf 'main\n' > "$ST/f.txt"; git -C "$ST" commit -qam main && git -C "$ST" push -q origin main || die "ovres main"
+land
+if ok "$L" 3 "review due" "file: f.txt — starter:cand: f.txt" "starter:line:main: f.txt"; then
+  cmd="$(printf '%s\n' "$OUT" | sed -n 's/^  bash \.claude\/lib\/team-overlap\.sh record //p' | sed 's/ --by <who>.*$//')"
+  rout="$(cd "$D/main" && eval "bash \"\$OVL\" record $cmd --by op --note \"read f.txt both\"" 2>&1)" \
+    || bad "$L" "record failed: $rout"
+  land
+  if ok "$L" 5 "overlap: reviewed" "CONFLICT"; then
+    printf 'resolved\n' > "$ST/f.txt"
+    git -C "$ST" add f.txt && git -C "$ST" commit -q --no-edit || die "ovres resolve"
+    # The exit-5 recipe's check on the resolved merge.
+    OUT="$(cd "$D/main" && bash "$OVL" check alfa --starter "$ST" --starter-merge "$(git -C "$ST" rev-parse HEAD)" \
+      --starter-target "$(git -C "$ST" rev-parse origin/main)" --source "$PS" \
+      --target "$(git -C "$CL" rev-parse origin/main)" 2>&1)"; RC=$?
+    ok "$L" 3 "review due — 1 places" "file: f.txt — starter:cand: f.txt" && pass "$L"
+  fi
+fi
+
+# ---- a check that stopped before the core prints no record command ------------------------------
+L="no list, no record command"
+fx ovnolist; proj; ghprof
+mkdir -p "$D/main-gamma/.agents/team" && printf 'not json\n' > "$D/main-gamma/.agents/team/team.json"
+land
+ok "$L" 3 "no list to review" "nothing merged" && ! printf '%s\n' "$OUT" | grep -qF -- '--list <digest>' \
+  && pass "$L" || bad "$L" "a record command without a list; out: $OUT"
+
 # ---- project tip not accepted -------------------------------------------------------------------
 L="project tip not accepted"
 fx ovnotacc; proj; ghprof

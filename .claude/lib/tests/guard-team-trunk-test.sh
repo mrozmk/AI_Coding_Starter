@@ -83,6 +83,13 @@ for f in role between; do
   expect 2 "$f" "$OV" 'bash .claude/lib/team-overlap.sh check alfa --save-list'
 done
 expect 2 role "$OV" 'bash team-overlap.sh --starter s record alfa --list d'
+# an inspection that names the record form passes; fed to a shell it does not (#394 qa)
+for f in role between; do
+  expect 0 "$f" "" "grep -n 'team-overlap.sh record' .agents/reference/team-pipeline.md"
+  expect 0 "$f" "" 'git commit -m "docs(team): explain team-overlap.sh record"'
+  expect 2 "$f" "$OV" "grep -h 'team-overlap.sh record alfa' notes.md | bash"
+  expect 2 "$f" "$OV" "grep -c x f; bash -c 'bash team-overlap.sh record alfa --list d'"
+done
 expect 0 role "" 'bash .claude/lib/team-overlap.sh check alfa'
 expect 0 role "" 'bash .claude/lib/team-overlap.sh check alfa --source a --target b'
 expect 0 main "" 'bash .claude/lib/team-overlap.sh record alfa --list d --by a --note n'

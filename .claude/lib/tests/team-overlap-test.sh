@@ -403,11 +403,30 @@ git -C "$ST" merge -q --no-ff -m "land alfa" "$tip" && git -C "$ST" push -q orig
 mkdir -p "$M/.agents/team/overlap"
 jq -n --arg t "$tip" --arg b "$sb" --arg m "$(git -C "$ST" rev-parse HEAD)" \
   '{team: "alfa", run: "alfa-run1", tip: $t, base: $b, M: $m}' > "$M/.agents/team/overlap/alfa-alfa-run1.starter.json"
+objs() { find "$ST/.git/objects" -type f | sort; }
+ob="$(objs)"
 chk; ok "landed merge over a moved line" 3 "symbol: do_x" "file: s.md" || true
+# The merge replay of a landed half writes into a temporary store, never the starter's objects.
+[ "$ob" = "$(objs)" ] && pass "landed check writes no object" \
+  || bad "landed check writes no object" "$(diff <(echo "$ob") <(objs))"
 put "$ST" s.md 's1 alfa\ns2 post\ns3 pre\n' && git -C "$ST" push -q origin main || die "c31 foreign"
 chk; ok "landed merge over a moved line" 3 "symbol: do_x" "review due — 2 places" \
   && [ "$(printf '%s\n' "$OUT" | grep -c '^file: s.md')" = 1 ] && pass "landed merge over a moved line" \
   || bad "landed merge over a moved line" "s.md count; out: $OUT"
+
+# 36 — a symbol both added, reviewed; the line then adds it in a second file: a new place, due again.
+fx c36; clone alfa 394
+line b.sh 'do_y() {\n  true\n}\n'
+put "$(cl alfa)" a.sh 'do_y() {\n  :\n}\n'
+fetch; chk
+if ok "symbol in a second file" 3 "symbol: do_y" "review due — 1 places"; then
+  rec --list "$(dig)" --by op --note "read do_y both"
+  ok "symbol in a second file" 0 "recorded" || true
+  line c.sh 'do_y() {\n  false\n}\n'
+  fetch; chk
+  ok "symbol in a second file" 3 "review due — 1 places" "project:line:main: c.sh:1" \
+    && pass "symbol in a second file"
+fi
 
 echo "team-overlap-test: $checks checks"
 [ "$fail" = 0 ] || { echo "team-overlap-test: FAIL"; exit 1; }

@@ -25,7 +25,7 @@
 # Never --force, never branch -D, never merge --abort. Bash 3.2 compatible (macOS /bin/bash).
 set -euo pipefail
 
-usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
 
 TEAM=""; ST_OPT=""; WT_OPT=""
@@ -197,46 +197,9 @@ if [ "$(git -C "$ST" rev-parse main)" != "$(git -C "$ST" rev-parse origin/main)"
   die 3 "push or reconcile the starter's main first — another landing is never published from here"
 fi
 
-# ---- 6b. the cross-run overlap check (github, #394): both repos, before any merge ----------------
-
-OM0=""
-team_profile_load "$root"
-if git -C "$ST" merge-base --is-ancestor "$TIP" main; then
-  :
-elif [ "${TEAM_PR_PROVIDER:-}" = github ]; then
-  # Pinned here; step 7 refuses a main that moved since, so the merge parent is the checked target.
-  OM0="$(git -C "$ST" rev-parse main)"
-  PB="$(jq -r '.branch // ""' "$TD/team.json")"; PL="$(jq -r '.line // ""' "$TD/team.json")"
-  git -C "$CLONE" fetch --quiet origin "refs/heads/$PB" "refs/heads/$PL" 2>/dev/null \
-    || die 3 "cannot fetch $PB / $PL in $CLONE — nothing merged"
-  pls="$(git -C "$CLONE" ls-remote origin "refs/heads/$PB" "refs/heads/$PL" 2>/dev/null)" \
-    || die 3 "cannot read origin's $PB / $PL from $CLONE — nothing merged"
-  PS="$(awk -v r="refs/heads/$PB" '$2 == r {print $1}' <<<"$pls")"
-  PT="$(awk -v r="refs/heads/$PL" '$2 == r {print $1}' <<<"$pls")"
-  [ -n "$PS" ] && [ -n "$PT" ] || die 3 "project branch $PB or line $PL absent on origin — nothing merged"
-  # The project source is the accepted work (the merge check's source-identity rule).
-  LAST="$(team_mode_last_role "$MODE" "$CLONE")"
-  arec="$(ls -1 "$TD/runs/$(team_ie_run_ref "$TD" "$RUN")/$LAST-"*.json.accepted 2>/dev/null | tail -n 1)" || arec=""
-  PW="$(jq -r '.output_rev // ""' "${arec%.accepted}" 2>/dev/null || true)"
-  [ -n "$PW" ] && [ "$PS" = "$PW" ] \
-    || die 3 "project branch tip $PS is not the accepted $LAST revision ${PW:-<none>} — nothing merged"
-  OPINS=(--starter "$ST" --worktree "$W" --starter-source "$TIP" --starter-target "$OM0" --source "$PS" --target "$PT")
-  orc=0
-  oout="$(cd "$root" && bash "$HERE/team-overlap.sh" check "$TEAM" "${OPINS[@]}" --save-list 2>&1)" || orc=$?
-  printf '%s\n' "$oout"
-  if [ "$orc" != 0 ]; then
-    res="$(grep -m1 '^overlap:' <<<"$oout" || true)"
-    dig="$(sed -n 's/^list: //p' <<<"$oout" || true)"
-    die 3 "${res:-overlap: unresolved — overlap check exit $orc} — refused, nothing merged; record a review:
-  bash .claude/lib/team-overlap.sh record $(printf '%q' "$TEAM")$(printf ' %q' "${OPINS[@]}") --list ${dig:-<digest>} --by <who> --note \"<what you read>\"
-  then rerun: $RERUN"
-  fi
-else
-  echo "overlap: not checked — provider ${TEAM_PR_PROVIDER:-none}"
-fi
-
 # ---- 7. the merge (or the one already there) ----------------------------------------------------
 
+team_profile_load "$root"
 FRESH=0
 if git -C "$ST" merge-base --is-ancestor "$TIP" main; then
   M="$(git -C "$ST" rev-list --merges --parents --reverse --ancestry-path "$TIP..main" \
@@ -251,7 +214,39 @@ else
   echo "$WB @ $TIP"
   git -C "$ST" log --oneline "main..$TIP" | sed 's/^/  /'
   OM="$(git -C "$ST" rev-parse origin/main)"
-  [ -z "$OM0" ] || [ "$OM" = "$OM0" ] || die 3 "starter main moved after the overlap check — nothing merged, rerun"
+  # 7a. The cross-run overlap check (github, #394): both repos, before the merge. It is pinned to OM,
+  # and the test below refuses a main that moved since, so the merge parent is the checked target.
+  if [ "${TEAM_PR_PROVIDER:-}" = github ]; then
+    PB="$(jq -r '.branch // ""' "$TD/team.json")"; PL="$(jq -r '.line // ""' "$TD/team.json")"
+    git -C "$CLONE" fetch --quiet origin "refs/heads/$PB" "refs/heads/$PL" 2>/dev/null \
+      || die 3 "cannot fetch $PB / $PL in $CLONE — nothing merged"
+    pls="$(git -C "$CLONE" ls-remote origin "refs/heads/$PB" "refs/heads/$PL" 2>/dev/null)" \
+      || die 3 "cannot read origin's $PB / $PL from $CLONE — nothing merged"
+    PS="$(awk -v r="refs/heads/$PB" '$2 == r {print $1}' <<<"$pls")"
+    PT="$(awk -v r="refs/heads/$PL" '$2 == r {print $1}' <<<"$pls")"
+    [ -n "$PS" ] && [ -n "$PT" ] || die 3 "project branch $PB or line $PL absent on origin — nothing merged"
+    # The project source is the accepted work (the merge check's source-identity rule).
+    LAST="$(team_mode_last_role "$MODE" "$CLONE")"
+    arec="$(ls -1 "$TD/runs/$(team_ie_run_ref "$TD" "$RUN")/$LAST-"*.json.accepted 2>/dev/null | tail -n 1)" || arec=""
+    PW="$(jq -r '.output_rev // ""' "${arec%.accepted}" 2>/dev/null || true)"
+    [ -n "$PW" ] && [ "$PS" = "$PW" ] \
+      || die 3 "project branch tip $PS is not the accepted $LAST revision ${PW:-<none>} — nothing merged"
+    OPINS=(--starter "$ST" --worktree "$W" --starter-source "$TIP" --starter-target "$OM" --source "$PS" --target "$PT")
+    orc=0
+    oout="$(cd "$root" && bash "$HERE/team-overlap.sh" check "$TEAM" "${OPINS[@]}" --save-list 2>&1)" || orc=$?
+    printf '%s\n' "$oout"
+    if [ "$orc" != 0 ]; then
+      res="$(grep -m1 '^overlap:' <<<"$oout" || true)"
+      dig="$(sed -n 's/^list: //p' <<<"$oout" || true)"
+      # No list: the check stopped before the core, so no review can clear it.
+      [ -n "$dig" ] || die 3 "${res:-overlap: unresolved — overlap check exit $orc} — refused, nothing merged; no list to review: fix the cause above, then rerun: $RERUN"
+      die 3 "${res:-overlap: unresolved — overlap check exit $orc} — refused, nothing merged; record a review:
+  bash .claude/lib/team-overlap.sh record $(printf '%q' "$TEAM")$(printf ' %q' "${OPINS[@]}") --list $dig --by <who> --note \"<what you read>\"
+  then rerun: $RERUN"
+    fi
+  else
+    echo "overlap: not checked — provider ${TEAM_PR_PROVIDER:-none}"
+  fi
   [ "$(git -C "$ST" branch --show-current)" = main ] && [ "$(git -C "$ST" rev-parse main)" = "$OM" ] \
     || die 3 "starter checkout $ST changed before the merge — nothing merged, rerun"
   mrc=0

@@ -179,8 +179,10 @@ if [ "$TEAM_PR_PROVIDER" = github ]; then
   if [ "$orc" != 0 ]; then
     res="$(grep -m1 '^overlap:' <<<"$oout" || true)"
     dig="$(sed -n 's/^list: //p' <<<"$oout" || true)"
+    # No list: the check stopped before the core, so no review can clear it.
+    [ -n "$dig" ] || ov_refuse "${res:-overlap: unresolved — overlap check exit $orc} — refused; no list to review: fix the cause above, then rerun the merge check"
     ov_refuse "${res:-overlap: unresolved — overlap check exit $orc} — refused; record a review:
-  bash .claude/lib/team-overlap.sh record $TEAM $ov_pins --list ${dig:-<digest>} --by <who> --note \"<what you read>\""
+  bash .claude/lib/team-overlap.sh record $TEAM $ov_pins --list $dig --by <who> --note \"<what you read>\""
   fi
 else
   echo "overlap: not checked — provider $TEAM_PR_PROVIDER"
