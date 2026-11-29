@@ -19,6 +19,7 @@ import { lintSpec } from '../regression/speclint.mjs';
 import { buildPlan, confirmationText, worstCaseBackendCalls, evidenceKey } from '../regression/policy.mjs';
 import { runnerOptions } from '../regression/guard.mjs';
 import { parseBuildSha, isTeamClone } from '../regression/run.mjs';
+import { stableEvidence } from '../regression/proof.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(HERE, '../../..');
@@ -478,7 +479,13 @@ test('record holds digests devices results and no model output', async () => {
   const rec = recordOf(root, r);
   for (const k of ['run_id', 'env', 'kind', 'base_url', 'mode', 'started_at', 'ended_at', 'head_sha', 'build_sha', 'build_sha_after', 'build_sha_source',
     'runner_exit', 'report_errors', 'digests', 'devices', 'command', 'versions', 'confirmed', 'cases', 'orphans', 'outside_selection',
-    'not_run_policy', 'no_device', 'guard', 'counts', 'verdict', 'reasons', 'exit']) assert.ok(k in rec, `record lacks ${k}`);
+    'not_run_policy', 'no_device', 'guard', 'counts', 'verdict', 'reasons', 'exit', 'evidence', 'schema']) assert.ok(k in rec, `record lacks ${k}`);
+  assert.equal(rec.schema, 2);
+  assert.equal(rec.evidence.runner_config_sha256, createHash('sha256').update(fs.readFileSync(path.join(root, 'e2e/playwright.config.ts'))).digest('hex'));
+  // cart.spec.ts holds several test( declarations: its lint fails, so no scenario gets a key — and the verdict stays.
+  assert.deepEqual(rec.evidence.scenarios, {});
+  assert.equal(rec.verdict, 'RED');
+  assert.equal(r.status, 1, r.out);
   assert.deepEqual(Object.keys(rec.digests).sort(), ['catalog', 'config', 'plan']);
   assert.deepEqual(rec.devices.sort(), ['desktop-chrome', 'mobile-safari']);
   assert.equal(rec.versions.runner, '1.64.0');
@@ -1368,4 +1375,97 @@ test('verify --heal: verifies the candidate of a claimed scenario and writes hea
   const rec = verifyOf(root, r);
   assert.equal(rec.heal_id, 'h1');
   assert.deepEqual(rec.scenarios.map((s) => [s.id, s.spec, s.qualified]), [['CART-008', heal.candidate, true]]);
+});
+
+// ---------------------------------------------------------------------------------------------
+// The record's proof evidence (regression.md §12 item 7, §16.4)
+
+const SPEC8 = 'e2e/regression/cart/cart-008.spec.ts';
+const SPEC9 = 'e2e/regression/cart/cart-009.spec.ts';
+/** Set the `Spec` of one authoring block (`Spec: —` in cart-append.md) in the temp root's cart.md. */
+function setSpec(root, id, spec, title) {
+  const file = path.join(root, CAT, 'cart.md');
+  const text = fs.readFileSync(file, 'utf8');
+  const start = text.indexOf(`### ${id} — `);
+  const end = text.indexOf('\n### ', start + 1);
+  const stop = end < 0 ? text.length : end;
+  fs.writeFileSync(file, text.slice(0, start) + text.slice(start, stop).replace('**Spec:** —', `**Spec:** ${spec} › ${id} — ${title}`) + text.slice(stop));
+}
+/** CART-008 and CART-009 with specs: the authoring root, both `Spec` fields set, a known build. */
+function provenRoot() {
+  const root = withAuthoringFiles(copyRoot());
+  setSpec(root, 'CART-008', SPEC8, 'See the cart summary');
+  setSpec(root, 'CART-009', SPEC9, 'Cart as a shopper');
+  knownBuild(root);
+  return root;
+}
+
+test('record binds the spec evidence of each run scenario', async () => {
+  const root = provenRoot();
+  useRunner(root, 'green attest-all 0', 'full');
+  const r = await cli(['run', 'full', '--root', root]);
+  const rec = recordOf(root, r);
+  // The fixed green report lacks CART-008: the verdict is not GREEN, the evidence is there anyway.
+  assert.notEqual(rec.verdict, 'GREEN');
+  const cfg = readConfig(root);
+  const files = lintSpec(root, cfg, SPEC8, 'CART-008').files;
+  assert.deepEqual(files, ['e2e/fixtures.ts', 'e2e/regression/cart/cart-008.spec.ts']);
+  const text = blockTexts(root, catalogFiles(root, catalogSettings(cfg))).get('CART-008').text;
+  assert.deepEqual(rec.evidence.scenarios['CART-008'], { spec: SPEC8, ...evidenceKey(root, SPEC8, files, text) });
+  assert.equal(rec.evidence.scenarios['CART-008'].spec_sha256, sha256(fs.readFileSync(path.join(root, SPEC8))));
+  // cart.spec.ts and pdp.spec.ts fail the lint (several test( declarations): no key for their scenarios.
+  assert.deepEqual(Object.keys(rec.evidence.scenarios).sort(), ['CART-008', 'CART-009']);
+});
+
+test('record withholds the key of a case without a guard or session attestation', async () => {
+  const runs = {};
+  for (const mode of ['attest-cases-only', 'attest-skip-CART-009', 'attest-all']) {
+    const root = provenRoot();
+    useRunner(root, `verify-pair ${mode} 0`, 'full');
+    const r = await cli(['run', 'full', '--root', root]);
+    runs[mode] = { rec: recordOf(root, r), status: r.status };
+  }
+  // No session for the account scenario; one of its cases never installed the guard; the control.
+  assert.ok(!('CART-009' in runs['attest-cases-only'].rec.evidence.scenarios));
+  assert.ok(!('CART-009' in runs['attest-skip-CART-009'].rec.evidence.scenarios));
+  assert.ok('CART-009' in runs['attest-all'].rec.evidence.scenarios);
+  for (const { rec } of Object.values(runs)) assert.ok('CART-008' in rec.evidence.scenarios, 'the anonymous sibling keeps its key');
+  // In a test environment the attestation gaps are warnings: verdict and exit match the control's.
+  for (const mode of ['attest-cases-only', 'attest-skip-CART-009']) {
+    assert.equal(runs[mode].rec.verdict, runs['attest-all'].rec.verdict, mode);
+    assert.equal(runs[mode].status, runs['attest-all'].status, mode);
+  }
+});
+
+test('record drops the key of a spec edited during the functional pass', async () => {
+  const helper = 'e2e/regression/cart/helpers/summary.ts';
+  const withHelper = () => {
+    const root = provenRoot();
+    fs.mkdirSync(path.join(root, path.dirname(helper)), { recursive: true });
+    fs.writeFileSync(path.join(root, helper), "export const SUMMARY_PATH = '/cart';\n");
+    const spec = fs.readFileSync(path.join(root, SPEC8), 'utf8')
+      .replace("from '../../fixtures';\n", "from '../../fixtures';\nimport { SUMMARY_PATH } from './helpers/summary';\n")
+      .replace("page.goto('/cart')", 'page.goto(SUMMARY_PATH)');
+    fs.writeFileSync(path.join(root, SPEC8), spec);
+    assert.deepEqual(lintSpec(root, readConfig(root), SPEC8, 'CART-008').files, ['e2e/fixtures.ts', SPEC8, helper]);
+    return root;
+  };
+  const plain = withHelper();
+  useRunner(plain, 'verify-pair attest-all 0', 'full');
+  const a = recordOf(plain, await cli(['run', 'full', '--root', plain]));
+  assert.deepEqual(Object.keys(a.evidence.scenarios).sort(), ['CART-008', 'CART-009']);
+  const edited = withHelper();
+  editConfig(edited, (cfg) => { cfg.runner.commands.full = `printf '//x\\n' >> ${helper} && "${process.execPath}" "${FAKE}" verify-pair attest-all 0`; });
+  const b = recordOf(edited, await cli(['run', 'full', '--root', edited]));
+  assert.deepEqual(Object.keys(b.evidence.scenarios), ['CART-009']);
+  assert.equal(b.evidence.scenarios['CART-009'].spec, SPEC9);
+});
+
+test('stableEvidence keeps only keys equal before and after the run', () => {
+  const k1 = { spec: 'a.spec.ts', spec_sha256: '1', inputs_sha256: '2', block_sha256: '3' };
+  const k2 = { spec: 'b.spec.ts', spec_sha256: '4', inputs_sha256: '5', block_sha256: '6' };
+  const before = { runner_config_sha256: 'a', scenarios: { X: k1, Y: k2, Z: k1 } };
+  const after = { runner_config_sha256: 'b', scenarios: { X: { ...k1 }, Y: { ...k2, inputs_sha256: '7' }, Z: { ...k1, spec: 'moved.spec.ts' } } };
+  assert.deepEqual(stableEvidence(before, after), { runner_config_sha256: null, scenarios: { X: k1 } });
+  assert.deepEqual(stableEvidence(before, before), before);
 });

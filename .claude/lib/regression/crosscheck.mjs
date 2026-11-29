@@ -1,6 +1,8 @@
 // Cross-checks of the regression catalog, the delivery half of the kit: `--backlog` (every scenario
 // against the backlog and the discovery flows; `--candidate <dir>` for /update-backlog) and
 // `--delta <rev|none>` (the catalog against its base, a spec's or a plan's tagged criteria).
+// `--delta … --plan` also prints one `proof <ID> green <run_id>` | `proof <ID> deferred` line per
+// Proof: scenario (regression.md §16.4; the run check is proof.mjs, passed in as `opts.proof`).
 // Loaded by catalog.mjs through a dynamic import, only for those two modes. Read-only: it never
 // writes under the root (the base side goes to a temp dir). Contract: .agents/reference/regression.md §16.
 
@@ -395,6 +397,8 @@ function planMode(res, root, settings, opts, block, live, diff, base) {
   const plannedBy = (c, id) => Boolean(c.token && planned.get(id)?.includes(c.token));
   coverage(res, planRel, crits, live, tagOf, (c) => scenarioProofs(c).some((p) => plannedBy(c, p.id)));
   const proofs = new Set();
+  // A proof id with any unbound use (no such scenario, a missing citation, a block only planned) is never green.
+  const unbound = new Set();
   for (const c of crits) {
     const label = c.id ?? c.token ?? `line ${c.line}`;
     const sp = scenarioProofs(c);
@@ -403,11 +407,25 @@ function planMode(res, root, settings, opts, block, live, diff, base) {
       proofs.add(id);
       const b = live.find((x) => x.id === id);
       if (!b) {
+        unbound.add(id);
         if (!plannedBy(c, id)) err(res, planRel, line, `Proof: scenario — ${id} under ${label}: no such scenario`);
-      } else if (!c.token || !cites(b, c.token)) err(res, planRel, line, `Proof: scenario — ${id} under ${label}: does not cite ${c.token ?? '(no token)'}`);
+      } else if (!c.token || !cites(b, c.token)) {
+        unbound.add(id);
+        err(res, planRel, line, `Proof: scenario — ${id} under ${label}: does not cite ${c.token ?? '(no token)'}`);
+      }
     }
   }
-  for (const id of proofs) res.lines.push(`proof ${id} deferred`);
+  // One proof context per invocation, created for the first fully bound id only (regression.md §16.4).
+  let ctx = null;
+  for (const id of proofs) {
+    const b = live.find((x) => x.id === id);
+    let run = null;
+    if (b && !unbound.has(id) && opts.proof && opts.config) {
+      ctx ??= opts.proof.proofContext(root, { cfg: opts.config, configPath: opts.configPath ?? CONFIG_PATH });
+      run = opts.proof.greenRun(ctx, id, b);
+    }
+    res.lines.push(run ? `proof ${id} green ${run}` : `proof ${id} deferred`);
+  }
   if (!diff) return;
   const decl = { added: new Set(), changed: new Map() };
   const lines = family.map((p) => parseScenarios(p.md)).filter(Boolean);
