@@ -84,7 +84,7 @@ condition of `runtime-smoke.md`:
 | `release <token>` | the holder's slot only: `stop`, then free; an old token → `not the holder — nothing released`, exit 0 |
 | `held <token>` | exit 0 iff that token holds its slot within the time limit |
 | `status [--json]` | read-only (no lock file, no pruning): `environments: <busy>/<N>`, a line per slot, the waiters |
-| `sweep [--all]` | take over dead, expired and abandoned slots of this host, retry blocked stops; `--all` also stops every slot of an idle pool |
+| `sweep [--all]` | take over dead, expired and abandoned slots of this host, retry blocked stops — a line per slot `1..N` (`slot <n>: free`, `kept`, `freed`, `blocked`), and one per leftover record; `--all` also stops every slot of an idle pool |
 
 Exit: 0 ok · 1 not held · 2 usage · 3 `SKIPPED — <reason>` (stdout) · 4 not reserved (busy, timeout,
 holder gone) · 5 a start or stop failed (a slot may be blocked) · 6 refused contract · 130

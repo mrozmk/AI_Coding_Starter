@@ -6,8 +6,9 @@ Usage: python3 -I env_pool.py <verb> --main <dir> --clone <dir> [options]   (run
   release <token>        stop the slot's environment and free it (only the current token's slot)
   held <token>           exit 0 iff that token still holds its slot within the time limit
   status [--json]        read-only: "environments: <busy>/<N>", one line per slot, the waiters
-  sweep [--all]          take over dead, expired and abandoned slots; --all also stops every slot
-                         of an idle pool (leftover processes after a crash or the last run)
+  sweep [--all]          take over dead, expired and abandoned slots, one line per slot 1..N (and
+                         per leftover record); --all also stops every slot of an idle pool
+                         (leftover processes after a crash or the last run)
   expire --slot <n> --token <t>   the slot's watchdog (spawned by reserve; never by hand)
   key <origin>           the pool key of an origin URL
 Exit: 0 ok · 1 not held · 2 usage · 3 SKIPPED (stdout "SKIPPED — <reason>") · 4 not reserved (busy,
@@ -999,7 +1000,11 @@ def sweep(pool, args):
         return 0
     helper = me()
     blocked = False
-    for n in pool.numbers():
+    try:
+        n_slots = admission(pool.main)['slots']
+    except (Skip, Refuse):
+        n_slots = 0  # no contract: only the records left behind
+    for n in sorted(set(range(1, n_slots + 1)) | set(pool.numbers())):
         with control(pool.root):
             rec = pool.read(n)
             act = None

@@ -531,9 +531,13 @@ dead_pid
 plant "$R" 2 "{\"state\":\"held\",\"token\":\"stale\",\"holder\":{\"pid\":$DEAD,\"start\":\"x\",\"pgid\":\"$DEAD\"},\"host\":\"$HOST\",\"clone\":\"$C1\",\"what\":\"old\",\"since\":\"2026-01-01T00:00:00Z\",\"deadline\":9999999999,\"url\":\"http://127.0.0.1:$(( $(cat "$M/stub-base-port") + 2 ))\",\"ready_ok\":1,\"helper\":null,\"cmd\":null,\"stop_sha\":\"\",\"main\":\"$M\",\"reason\":\"\",\"watchdog\":null}"
 ep sw14 "$M" "$M" sweep
 check "$L" '[ "$RC" = 0 ] && slot_free 2 "$R" && all_dead $P14'
+check "$L (a line per slot)" 'has "slot 1: kept" "$WORK/sw14.out" && has "slot 2: freed" "$WORK/sw14.out"'
 res_fg r14b "$M" "$C2"
 check "$L" '[ "$RC" = 0 ] && [ "$SLOT" = 2 ] && [ "$(get "$URL")" = "slot-2 c2" ]'
 ep rel14a "$M" "$C1" release "$T14a"; ep rel14b "$M" "$C2" release "$TOKEN"
+# With a contract, sweep prints every slot 1..N — a free slot as `slot <n>: free`, not nothing.
+ep sw14c "$M" "$M" sweep
+check "$L (free slots listed)" '[ "$RC" = 0 ] && [ "$(grep -c "^slot " "$WORK/sw14c.out")" = 2 ] && has "slot 1: free" "$WORK/sw14c.out" && has "slot 2: free" "$WORK/sw14c.out"'
 
 # ---- 15. sweep --all -----------------------------------------------------------------------------
 L="sweep --all on an idle pool leaves no slot process alive"
