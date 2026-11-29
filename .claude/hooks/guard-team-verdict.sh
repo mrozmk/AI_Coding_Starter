@@ -19,7 +19,8 @@
 # So are the Operator's mandate (team-mandate.sh grant|pause, .agents/team/mandate.json), the
 # Supervisor's delegated answer (decision answer --delegated, decision handback) and its ledger
 # (.agents/team/delegated/). An answer relayed with `team-answer.sh --authority delegated` stays
-# the lead's.
+# the lead's. So are an overlap review (team-overlap.sh / team_overlap.py record or --save-list)
+# and the overlap ledger (.agents/team/overlap/) — `team-overlap.sh check` passes.
 #
 # Problem rule 2 solves: team-verdict.sh proves its caller with the role env and teamlead.json, and any
 # stage session can prefix TEAM_SESSION_ROLE=TeamLead to its own command — the planner could
@@ -37,6 +38,7 @@ PAYLOAD=$(cat)
 case "$PAYLOAD" in
   *team-verdict.sh*|*team-answer.sh*|*team-lead.sh*|*asks*|*decisions*|*relays*|*delegated*|*mandate*) ;;
   *team-merge-check.sh*|*team-integrate*|*team-automerge-check.sh*|*team-starter-land.sh*) ;;
+  *team-overlap*|*team_overlap*|*overlap/*) ;;
   *) exit 0 ;;
 esac
 refuse() { echo "$*" >&2; [ -f "$(dirname "$0")/../lib/touches.sh" ] && bash "$(dirname "$0")/../lib/touches.sh" block --source guard-team-verdict --what "$*" >/dev/null 2>&1; exit 2; }
@@ -84,6 +86,13 @@ MANDATE='team-mandate\.sh["'"'"']?[[:space:]]+["'"'"']?(grant|pause)|team-lead\.
 MANDATES='(^|[^[:alnum:]_.-])(\./)?(\.agents/team/|[^[:space:]]*/\.agents/team/)(delegated(/|[[:space:]]|$)|mandate\.json)'
 if [[ "$CMD" =~ $MANDATE ]] || [[ "$CMD" =~ $MANDATES ]]; then
   refuse "the Operator's mandate, the Supervisor's delegated answer and the delegation ledger (.agents/team/mandate.json, .agents/team/delegated/) belong to the main checkout — never from a team clone (refused)"
+fi
+# The overlap review record (#394): the writers (record, the --save-list snapshot) and the ledger
+# that lets a merge through are the Supervisor's; `team-overlap.sh check` stays allowed.
+OVREC='(team-overlap\.sh|team_overlap\.py)["'"'"']?([[:space:]]+[^[:space:]|;&]+)*[[:space:]]+["'"'"']?(record|--save-list)["'"'"']?([[:space:]]|$)'
+OVLED='(^|[^[:alnum:]_.-])(\./)?(\.agents/team/|[^[:space:]]*/\.agents/team/)overlap(/|[[:space:]]|$)'
+if [[ "$CMD" =~ $OVREC ]] || [[ "$CMD" =~ $OVLED ]]; then
+  refuse "an overlap review record and the overlap ledger (.agents/team/overlap/) are the Supervisor's, from the main checkout — never from a team clone (refused)"
 fi
 ASKCMD=""
 [[ "$CMD" =~ $ASKS ]] && ! [[ "$CMD" =~ $WAITF ]] && ASKCMD=1

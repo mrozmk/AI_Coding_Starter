@@ -73,6 +73,20 @@ passes 'grep -n lock .claude/lib/team-integrate.sh | head -5'
 expect 0 between "" 'bash .claude/lib/team-integrate.sh beta'
 expect 0 main "" 'bash .claude/lib/team-integrate.sh beta'
 
+# --- the overlap review record and its ledger (#394): every clone session, the lead included
+OV="are the Supervisor's, from the main checkout"
+for f in role between; do
+  expect 2 "$f" "$OV" 'bash /x/.claude/lib/team-overlap.sh record alfa --list d --by a --note n'
+  expect 2 "$f" "$OV" 'bash .claude/lib/team-overlap.sh record alfa --source a --target b --list d --by a --note n'
+  expect 2 "$f" "$OV" 'python3 -I .claude/lib/team_overlap.py record in.json --list d'
+  expect 2 "$f" "$OV" 'cat > /m/.agents/team/overlap/alfa-r.json'
+  expect 2 "$f" "$OV" 'bash .claude/lib/team-overlap.sh check alfa --save-list'
+done
+expect 2 role "$OV" 'bash team-overlap.sh --starter s record alfa --list d'
+expect 0 role "" 'bash .claude/lib/team-overlap.sh check alfa'
+expect 0 role "" 'bash .claude/lib/team-overlap.sh check alfa --source a --target b'
+expect 0 main "" 'bash .claude/lib/team-overlap.sh record alfa --list d --by a --note n'
+
 # --- the verdict rule is intact
 expect 2 role "not it (refused)" 'TEAM_SESSION_ROLE=TeamLead bash .claude/lib/team-verdict.sh plan approve'
 

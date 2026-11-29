@@ -65,8 +65,8 @@ if [ "$EV" = PreToolUse ]; then
         permissionDecisionReason: "the Operator'"'"'s mandate and the delegation ledger are written by team-mandate.sh and the Supervisor'"'"'s delegated answer only"}}'
       exit 0 ;;
     esac
-    case "$P" in */.agents/team/clearance|*/.agents/team/clearance/*|*/.agents/team/clearance.json*)  # #323
-      out_pre_deny "the clearance ledger is written by team-clearance.sh only"; exit 0 ;; esac
+    case "$P" in */.agents/team/clearance|*/.agents/team/clearance/*|*/.agents/team/clearance.json*) out_pre_deny "the clearance ledger is written by team-clearance.sh only"; exit 0 ;;  # #323
+      */.agents/team/overlap|*/.agents/team/overlap/*) out_pre_deny "the overlap review ledger is written by team-overlap.sh record and team-starter-land.sh only"; exit 0 ;; esac  # #394
     # #322 (Operator decision d-2): settings and role profiles of a live guard layer (all but a
     # fixture tree inside a repository) are never edited by a stage; the hooks only in its own clone
     # or its run's starter worktree. One decider with the egress guard's row 7 (target_class, #382):

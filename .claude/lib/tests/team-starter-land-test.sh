@@ -75,6 +75,46 @@ batch_block() {  # the main checkout's profile gets a batch gate over the fixtur
     || die "batch block"
 }
 has_branch() { git -C "$ST" rev-parse -q --verify "refs/heads/$1" >/dev/null; }
+RCPT() { echo "$D/main/.agents/team/overlap/alfa-$RUN.starter.json"; }
+# proj → the clone becomes a git clone of a tiny bare project origin $PO on feat/254-x (one commit
+# past main); the run's final (wrapup) record accepts that tip. Sets PO PS.
+proj() {
+  PO="$D/project.git"
+  git init -q --bare -b main "$PO" || die "project origin"
+  mkdir -p "$D/pseed" && printf 'p\n' > "$D/pseed/p.txt"
+  git -C "$D/pseed" init -q -b main . && git -C "$D/pseed" add -A && git -C "$D/pseed" commit -qm p \
+    && git -C "$D/pseed" push -q "$PO" main || die "project seed"
+  git -C "$D/pseed" switch -q -c feat/254-x && printf 'q\n' > "$D/pseed/q.txt" \
+    && git -C "$D/pseed" add -A && git -C "$D/pseed" commit -qm q && git -C "$D/pseed" push -q "$PO" feat/254-x \
+    || die "project branch"
+  git -C "$CL" init -q -b main . && git -C "$CL" remote add origin "$PO" && git -C "$CL" fetch -q origin \
+    && printf '.agents/team/\n' >> "$CL/.git/info/exclude" \
+    && git -C "$CL" checkout -q -B feat/254-x origin/feat/254-x || die "project clone"
+  PS="$(git -C "$CL" rev-parse HEAD)"
+  jq --arg s "$PS" '.output_rev = $s' "$CL/.agents/team/runs/$RUN/wrapup-1-1.json" > "$D/w.json" \
+    && mv "$D/w.json" "$CL/.agents/team/runs/$RUN/wrapup-1-1.json" || die "output_rev"
+}
+ghprof() {
+  jq '.teams.pr_provider = "github" | .teams.github = {repo: "acme/widgets"}' \
+    "$D/main/.claude/project-profile.json" > "$D/p.json" && mv "$D/p.json" "$D/main/.claude/project-profile.json" \
+    || die "github profile"
+}
+# peer_beta → a second team: a project clone at main (no project delta), an anchor, and a starter
+# worktree AI_Coding_Starter-beta-255 that also adds s.txt.
+peer_beta() {
+  local B="$D/main-beta" WB2="$D/AI_Coding_Starter-beta-255"
+  git clone -q "$PO" "$B" && git -C "$B" switch -q -c feat/255-y --no-track || die "beta clone"
+  mkdir -p "$B/.agents/team" "$D/main/.agents/team/anchors" && printf '.agents/team/\n' >> "$B/.git/info/exclude"
+  jq -n '{team: "beta", ticket: "255", branch: "feat/255-y", line: "main", mode: "brainstorm"}' \
+    > "$B/.agents/team/team.json"
+  echo beta-run1 > "$B/.agents/team/run"
+  jq -n --arg c "$(cd "$B" && pwd -P)" \
+    '{team: "beta", ticket: "255", branch: "feat/255-y", line: "main", clone: $c}' \
+    > "$D/main/.agents/team/anchors/beta.json"
+  git -C "$ST" worktree add --quiet "$WB2" -b feat/y --no-track main && printf 'b\n' > "$WB2/s.txt" \
+    && git -C "$WB2" add s.txt && git -C "$WB2" commit -qm b || die "beta worktree"
+}
+OVL="$SRC/.claude/lib/team-overlap.sh"
 
 # ---- clean land ---------------------------------------------------------------------------------
 L="clean land: merged, pushed, worktree and branch removed"
@@ -86,6 +126,11 @@ if ok "$L" 0 "removed: worktree" "deleted: branch feat/x" "batch due (starter):"
   [ ! -e "$D/suite-ran" ] || bad "$L" "the batch due line ran the suite"
   [ ! -d "$W" ] || bad "$L" "the worktree is still there"
   ! has_branch feat/x || bad "$L" "the branch is still there"
+  ok "$L" 0 "overlap: not checked — provider none" || true
+  L="receipt after landing"
+  [ "$(jq -r .tip "$(RCPT)" 2>/dev/null)" = "$TIPX" ] && [ "$(jq -r .M "$(RCPT)")" = "$M" ] \
+    && [ "$(jq -r .base "$(RCPT)")" = "$(git -C "$D/seed" rev-parse HEAD)" ] \
+    || bad "$L" "receipt: $(cat "$(RCPT)" 2>&1)"
 fi
 
 # ---- dirty worktree -----------------------------------------------------------------------------
@@ -204,6 +249,78 @@ git -C "$ST" switch -q -c other && printf 'o\n' > "$ST/o.txt" && git -C "$ST" ad
 batch_block; land
 if ok "$L" 0 "already merged" "M=$MM" "removed: worktree" "deleted: branch feat/x" "batch due (starter):"; then
   [ "$(omain)" != "$MM" ] || bad "$L" "fixture: the later merge is missing"
+  L="receipt on already merged"
+  [ "$(jq -r .tip "$(RCPT)" 2>/dev/null)" = "$TIPX" ] && [ "$(jq -r .M "$(RCPT)")" = "$MM" ] \
+    || bad "$L" "receipt: $(cat "$(RCPT)" 2>&1)"
+fi
+
+# ---- overlap refusal before merge (github): beta's starter worktree also adds s.txt -------------
+L="overlap refusal before merge"
+fx ovref; proj; ghprof; peer_beta
+OM0="$(omain)"; land
+if ok "$L" 3 "review due" "refused, nothing merged" "file: s.txt" "starter:peer:beta"; then
+  [ "$(omain)" = "$OM0" ] && [ "$(git -C "$ST" rev-parse main)" = "$OM0" ] || bad "$L" "main moved"
+  [ -d "$W" ] && has_branch feat/x || bad "$L" "worktree or branch removed"
+  [ ! -e "$(RCPT)" ] || bad "$L" "a receipt without a landing"
+fi
+
+# ---- --worktree with the check: the printed record clears it, the rerun lands -------------------
+L="--worktree with the check"
+fx ovwt; proj; ghprof; peer_beta
+git -C "$ST" worktree move "$W" "$D/wt custom" || die "move"; W="$D/wt custom"
+land --worktree "$W"
+if ok "$L" 3 "review due" "refused, nothing merged" "--worktree"; then
+  cmd="$(printf '%s\n' "$OUT" | sed -n 's/^  bash \.claude\/lib\/team-overlap\.sh record //p' | sed 's/ --by <who>.*$//')"
+  [ -n "$cmd" ] || bad "$L" "no record command; out: $OUT"
+  rout="$(cd "$D/main" && eval "bash \"\$OVL\" record $cmd --by op --note \"read s.txt both\"" 2>&1)" \
+    || bad "$L" "record failed: $rout"
+  land --worktree "$W"
+  ok "$L" 0 "overlap: reviewed" "landed: feat/x into main" || true
+fi
+
+# ---- project tip not accepted -------------------------------------------------------------------
+L="project tip not accepted"
+fx ovnotacc; proj; ghprof
+printf 'r\n' > "$D/pseed/r.txt" && git -C "$D/pseed" add -A && git -C "$D/pseed" commit -qm r \
+  && git -C "$D/pseed" push -q "$PO" feat/254-x || die "push past"
+OM0="$(omain)"; land
+if ok "$L" 3 "is not the accepted wrapup revision" "nothing merged"; then
+  [ "$(omain)" = "$OM0" ] && [ "$(git -C "$ST" rev-parse main)" = "$OM0" ] || bad "$L" "main moved"
+fi
+
+# ---- fast-forward landing receipt: base is the fork point, not the first commit -----------------
+L="fast-forward landing receipt"
+fx ovff; proj
+printf 'a\n' > "$W/a.txt" && git -C "$W" add a.txt && git -C "$W" commit -qm A \
+  && printf 'b\n' > "$W/b.txt" && git -C "$W" add b.txt && git -C "$W" commit -qm B || die "ff commits"
+TIPX="$(git -C "$W" rev-parse HEAD)"
+git -C "$ST" merge -q --ff-only feat/x && git -C "$ST" push -q origin main || die "ff"
+land
+if ok "$L" 0 "already in main"; then
+  [ "$(jq -r .base "$(RCPT)" 2>/dev/null)" = "$(git -C "$D/seed" rev-parse HEAD)" ] && [ "$(jq -r .M "$(RCPT)")" = "" ] \
+    && [ "$(jq -r .tip "$(RCPT)")" = "$TIPX" ] || bad "$L" "receipt: $(cat "$(RCPT)" 2>&1)"
+  printf 'foreign\n' > "$ST/a.txt" && git -C "$ST" commit -qam foreign && git -C "$ST" push -q origin main \
+    || die "ff foreign"
+  OUT="$(cd "$D/main" && bash "$OVL" check alfa 2>&1)"; RC=$?
+  ok "$L" 3 "file: a.txt — starter:cand: a.txt" "starter:line:main: a.txt" || true
+fi
+
+# ---- exit-5 recovery check: the resolution alone reads a field main changed since the fork ------
+L="exit-5 recovery check"
+fx ovx5; proj
+printf 'worktree\n' > "$W/f.txt"; git -C "$W" commit -qam wt || die "x5 wt"
+printf 'main\n' > "$ST/f.txt"; printf '{"merge_sha": "x"}\n' > "$ST/rec.json"
+git -C "$ST" add -A && git -C "$ST" commit -qm main && git -C "$ST" push -q origin main || die "x5 main"
+land
+if ok "$L" 5 "team-overlap.sh check alfa" "--starter-merge"; then
+  printf 'resolved\n' > "$ST/f.txt"; printf 'jq .merge_sha rec.json\n' > "$ST/use.sh"
+  git -C "$ST" add -A && git -C "$ST" commit -q --no-edit || die "x5 resolve"
+  MX="$(git -C "$ST" rev-parse HEAD)"
+  OUT="$(cd "$D/main" && bash "$OVL" check alfa --starter "$ST" --starter-merge "$MX" \
+    --starter-target "$(git -C "$ST" rev-parse origin/main)" --source "$PS" \
+    --target "$(git -C "$CL" rev-parse origin/main)" 2>&1)"; RC=$?
+  ok "$L" 3 "review due" "contract: merge_sha" && ! printf '%s\n' "$OUT" | grep -qF 'starter:line:main: use.sh' \
+    || bad "$L" "self-place on the line side; out: $OUT"
 fi
 
 # ---- static -------------------------------------------------------------------------------------

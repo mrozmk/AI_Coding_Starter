@@ -551,6 +551,10 @@ path; say each finding in the Operator's terms.
 `team-lead.sh decision handback <team> d-<n> --why "<line>"`,
 `batch-gate.sh due [--merged <gate>=<sha>] | run <gate> [--expect-head <sha>] | hold|lift --text "<words>"`.
 
+`team-overlap.sh check <team>` (read-only; the merge check and the starter land run it),
+`team-overlap.sh record <team> --list <digest> --by <you> --note "<what you read>"` (after you read
+the listed places; the refusal prints it with its pins).
+
 ## Not restored
 
 After a crash or reboot `/roles` restores the standing roles, lists the interrupted team runs and

@@ -10,7 +10,8 @@
 # are not documented to inherit the session environment, so the file is the signal.
 # Blocks (exit 2) Edit/Write under .agents/memory/ and of exactly docs/coding-standards.md (never
 # docs/**; the wrapup writes it through team-standards.sh) in team mode; contract:
-# .agents/reference/team-mode.md. MUST be registered synchronously. Fails open.
+# .agents/reference/team-mode.md. Also blocks, for every role, a write into the Supervisor's overlap
+# review ledger <main>/.agents/team/overlap/ (#394). MUST be registered synchronously. Fails open.
 
 command -v jq >/dev/null 2>&1 || exit 0
 
@@ -21,6 +22,19 @@ SESSION="$ROOT/.agents/team/session.json"
 PAYLOAD=$(cat)
 FILE=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.file_path // ""' 2>/dev/null)
 [ -z "$FILE" ] && exit 0
+
+# The Supervisor's overlap review ledger (#394), for every role: checked on the raw and on the
+# resolved path, case-folded (the macOS volume is case-insensitive), so `..`, symlinks and a
+# relative path collapse onto the same directory.
+ov_hit() { case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+  */.agents/team/overlap|*/.agents/team/overlap/*|.agents/team/overlap|.agents/team/overlap/*) return 0 ;; esac
+  return 1; }
+OVF="$FILE"; case "$OVF" in /*) ;; *) OVF="$ROOT/$OVF" ;; esac
+OVR="$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$OVF" 2>/dev/null || true)"
+if ov_hit "$FILE" || ov_hit "$OVF" || { [ -n "$OVR" ] && ov_hit "$OVR"; }; then
+  echo "team mode: the overlap review ledger is the Supervisor's — team-overlap.sh record and team-starter-land.sh only (refused)" >&2
+  exit 2
+fi
 
 case "$FILE" in
   */.agents/memory/*|.agents/memory/*) WHAT=memory ;;
