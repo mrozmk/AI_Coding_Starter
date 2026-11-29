@@ -28,7 +28,10 @@ const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
   "(KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 const TIMEOUT_MS = 15000;
-const MAX_HOPS = 5;
+export const MAX_HOPS = 5;
+// The head window analyzeHtml reads; a page whose </head> lies past it has an incomplete head.
+export const HEAD_CHARS = 200000;
+export const LOC_RE = /<loc>\s*([^<\s]+)\s*<\/loc>/gi;
 const LINK_CAP = 150;
 const FOOTER_LINK_CAP = 50;
 const TEXT_CAP = 100000;
@@ -58,7 +61,7 @@ export function allowedHosts(input) {
   return hosts;
 }
 
-function isAllowed(url, hosts) {
+export function isAllowed(url, hosts) {
   try {
     return hosts.has(new URL(url).host);
   } catch {
@@ -128,9 +131,9 @@ export async function request(
       // Headers are in once fetch resolves — measure TTFB before reading the body.
       const ttfbMs = Date.now() - started;
       let text = "";
-      let truncated = false;
+      let bodyTruncated = false;
       if (method === "HEAD" || headersOnly) await res.body?.cancel();
-      else if (maxBytes > 0) ({ text, truncated } = await readCapped(res, maxBytes));
+      else if (maxBytes > 0) ({ text, bodyTruncated } = await readCapped(res, maxBytes));
       else text = await res.text();
       return {
         ok: res.ok,
@@ -140,7 +143,7 @@ export async function request(
         downloadMs: Date.now() - started,
         headers: Object.fromEntries(res.headers.entries()),
         text,
-        ...(truncated ? { truncated: true } : {}),
+        ...(bodyTruncated ? { bodyTruncated: true } : {}),
         hops,
       };
     }
@@ -154,19 +157,19 @@ export async function request(
 
 // Reads at most maxBytes of the body and cancels the rest.
 async function readCapped(res, maxBytes) {
-  if (!res.body) return { text: "", truncated: false };
+  if (!res.body) return { text: "", bodyTruncated: false };
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let text = "";
   let read = 0;
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) return { text: text + decoder.decode(), truncated: false };
+    if (done) return { text: text + decoder.decode(), bodyTruncated: false };
     const room = maxBytes - read;
     if (value.byteLength >= room) {
       text += decoder.decode(value.subarray(0, room));
       await reader.cancel();
-      return { text, truncated: true };
+      return { text, bodyTruncated: true };
     }
     read += value.byteLength;
     text += decoder.decode(value, { stream: true });
@@ -323,7 +326,7 @@ export function extractLinks(html, baseUrl, hosts) {
 
 function hreflangLinks(html, baseUrl) {
   const out = [];
-  for (const m of (html ?? "").slice(0, 200000).matchAll(/<link\b[^>]*>/gi)) {
+  for (const m of (html ?? "").slice(0, HEAD_CHARS).matchAll(/<link\b[^>]*>/gi)) {
     const lang = attr(m[0], "hreflang");
     const href = attr(m[0], "href");
     if (!lang || !href) continue;
@@ -349,7 +352,7 @@ function visibleText(html) {
 }
 
 export function analyzeHtml(html, finalUrl, hosts) {
-  const head = html.slice(0, 200000);
+  const head = html.slice(0, HEAD_CHARS);
   const active = activeMarkup(html);
   const metaContent = (name) =>
     pick(`<meta[^>]+(?:name|property)=["']${name}["'][^>]+content=["']([^"']*)["']`, head) ??
@@ -455,7 +458,7 @@ export function analyzeHtml(html, finalUrl, hosts) {
 // Directives may sit in meta robots, meta googlebot, or X-Robots-Tag
 // (optionally bot-prefixed: "googlebot: noindex").
 function snippetEligibility(html, headers) {
-  const head = html.slice(0, 200000);
+  const head = html.slice(0, HEAD_CHARS);
   const metas = [...head.matchAll(
     /<meta[^>]+name=["'](robots|googlebot|bingbot)["'][^>]+content=["']([^"']*)["']/gi,
   )].map((m) => `${m[1]}: ${m[2]}`);
@@ -610,7 +613,7 @@ export async function run(input, { page: pageMode = false, out = null } = {}) {
   const sitemaps = [];
   const describeSitemap = (s, r) => {
     if (!r.status) return { url: s, status: 0, ...why(r) };
-    const locs = [...(r.text ?? "").matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((m) => m[1]);
+    const locs = [...(r.text ?? "").matchAll(LOC_RE)].map((m) => m[1]);
     const onHost = locs.filter((l) => isAllowed(l, hosts));
     return {
       url: s,

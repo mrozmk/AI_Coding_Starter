@@ -89,7 +89,7 @@ node .claude/skills/seo-geo-audit/owner-data.mjs --out "$SCRATCH/owner-data.json
   [--sitemap-urls "$SCRATCH/sitemap-urls.txt"] [--pages <csv>] [--links <csv>] [--gsc <folder>]… [--psi <json>]… [--url-list <txt>]
 ```
 
-Read only `owner-data.json`, never the raw files. Each `inputs[]` entry carries the file's scope, date (`dateSource: mtime` → write `(data pliku)`), rows read / kept, duplicates folded and rows of another host; an `unread` or `refused` input is reported with its reason and the expected columns. Rules: the owner's files stay local — no copy into the repo, never sent to the engine or the PageSpeed API; the Search Console export is passed unzipped. In an enrich, `--pages` / `--links` not given this time are passed from the kept kind's last file recorded under `Pliki właściciela:` when it still exists with the same `odcisk` (fingerprint); `--start` comes from `Adres końcowy:`.
+Read only `owner-data.json`, never the raw files. Each `inputs[]` entry carries the file's scope, date (`dateSource: mtime` → write `(data pliku)`), rows read / kept, duplicates folded and rows of another host; an `unread` or `refused` input is reported with its reason and the expected columns. Rules: the owner's files stay local — no copy into the repo, never sent to the engine or the PageSpeed API; the Search Console export is passed unzipped. In an enrich, `--pages` / `--links` / `--url-list` / `--gsc` not given this time are passed from the kept kind's last file (every recorded `gsc` path) under `Pliki właściciela:` when it still exists with the same `odcisk` (fingerprint), and `--sitemap-urls` from the `Próba mapy:` list on the same condition; `--start` comes from `Adres końcowy:`.
 
 ### 2. Engine report (scored second opinion) — in the background
 
@@ -174,7 +174,7 @@ Path: **`.agents/handoffs/seo-geo-audit-YYYY-MM-DD-<domain>.md`** — the same l
 - Every file-derived finding and section J row carries `Źródło: plik <kind> <file> (<date>)`, `<kind>` ∈ `strony | linki | gsc | psi | lista-url | mapa`; a row built from several kinds lists them all (`rows.<name>.source`).
 - Replace by kind: every finding and row of each kind given this time is replaced; those of kinds not given are kept. `psi` is merged per measured URL: a new result replaces only the earlier result for the same URL or the same template's representative; results for other templates stay.
 - Findings from the probe, the sample and the engine are never touched.
-- Rows that need two kinds (links + pages) are recomputed whenever either kind is given, from the new file and the kept kind's last file under `Pliki właściciela:` when it still exists with the same fingerprint; otherwise they stay as they were, with their old `Źródło:` line. An orphan row whose source includes `mapa` keeps its old value and date when the recorded sitemap list is gone or changed.
+- Rows that need several kinds (links + pages; the orphan row also every independent list in its `Źródło:` — `lista-url`, `gsc`, `mapa`) are recomputed whenever one of their kinds is given, from the new file and each kept kind's last file under `Pliki właściciela:` (the sitemap list under `Próba mapy:`) when it still exists with the same fingerprint; when any of them is gone or changed they stay as they were, with their old value, date and `Źródło:` line.
 - Replaying the same file changes nothing but the `Wzbogacono:` line; a corrected crawl removes the finding it no longer supports.
 - Recompute the `## Werdykt` table and the closing block from the merged result (a decided `unknown` names the file that decided it) and add `- Wzbogacono: <date> — <files>` under `## Dane`.
 
@@ -261,7 +261,7 @@ Structure — keep headings exactly, fill with facts:
 <one line per `unknown`: <punkt> → <plik/raport z tabeli "What decides an unknown" w checklist.md>>
 ```
 
-The report is a local, git-excluded file, so the full paths under `Pliki właściciela:` and `Próba mapy:` are allowed there — they are what lets a later enrich find a kept kind's file; a missing file or a changed fingerprint means a two-kind row keeps its old value and source. Every finding must have a **Przykład**, a **Dowód** and a **Zasięg** line. A section with nothing in it says "brak" — do not pad. A JSON-LD fix gives one block per page type in the sample, with only facts visible on that page; owner-only fields are `"DO UZUPEŁNIENIA"`, a valid existing block is kept and extended, and no `AggregateRating` / `Review` is added without reviews visible on the page.
+The report is a local, git-excluded file, so the full paths under `Pliki właściciela:` and `Próba mapy:` are allowed there — they are what lets a later enrich find a kept kind's file; a missing file or a changed fingerprint means a row built from several kinds keeps its old value and source. Every finding must have a **Przykład**, a **Dowód** and a **Zasięg** line. A section with nothing in it says "brak" — do not pad. A JSON-LD fix gives one block per page type in the sample, with only facts visible on that page; owner-only fields are `"DO UZUPEŁNIENIA"`, a valid existing block is kept and extended, and no `AggregateRating` / `Review` is added without reviews visible on the page.
 
 ### 6. Chat summary and next step
 

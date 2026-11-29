@@ -9,7 +9,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { request, allowedHosts, analyzeHtml, decodeEntities } from "./fetch-site.mjs";
+import {
+  request,
+  allowedHosts,
+  analyzeHtml,
+  decodeEntities,
+  isAllowed,
+  MAX_HOPS,
+  HEAD_CHARS,
+  LOC_RE,
+} from "./fetch-site.mjs";
 
 const SAMPLE_PAGES = 25;
 const SAMPLE_REQUESTS = 40;
@@ -20,10 +29,7 @@ const SAMPLE_CHILD_MAPS = 5;
 const SAMPLE_MAP_BYTES = 10485760;
 const SAMPLE_PAGE_BYTES = 262144;
 const SAMPLE_LOCS = 50000;
-const MAX_HOPS = 5;
-const HEAD_CHARS = 200000;
 
-const LOC = /<loc>\s*([^<\s]+)\s*<\/loc>/gi;
 const NOINDEX = /\b(noindex|none)\b/i;
 
 function groups(records, field) {
@@ -61,13 +67,7 @@ export async function sample(home, { caps = {}, out = null } = {}) {
   // A --page run's home.json carries no host evidence (no `sitemaps` key).
   if (!home?.input || !("sitemaps" in home)) return { unknown: "home.json bez danych hosta" };
   const hosts = allowedHosts(home.input);
-  const onHost = (u) => {
-    try {
-      return hosts.has(new URL(u).host);
-    } catch {
-      return false;
-    }
-  };
+  const onHost = (u) => isAllowed(u, hosts);
   const started = Date.now();
   const deadline = started + c.timeMs;
   const budget = { requests: 0, mapRequests: 0 };
@@ -101,7 +101,11 @@ export async function sample(home, { caps = {}, out = null } = {}) {
       if (r.stop || r.offHost) return r;
       const location = r.headers?.location;
       if (r.status >= 300 && r.status < 400 && location) {
-        current = new URL(location, current).href;
+        try {
+          current = new URL(location, current).href;
+        } catch {
+          return { status: r.status, error: "invalid Location" };
+        }
         continue;
       }
       return r;
@@ -126,16 +130,22 @@ export async function sample(home, { caps = {}, out = null } = {}) {
       if (r.stop !== "mapRequests") capHit = r.stop;
       break;
     }
-    if (r.offHost) continue;
+    // A map that could not be read leaves M incomplete.
+    if (r.offHost) {
+      mLowerBound = true;
+      continue;
+    }
     if (r.status !== 200) {
       mapErrors.push({ url: m, status: r.status, ...(r.error ? { error: r.error } : {}) });
+      mLowerBound = true;
       continue;
     }
     mapsRead++;
-    if (r.truncated) mLowerBound = true;
-    const values = [...(r.text ?? "").matchAll(LOC)].map((x) => decodeEntities(x[1]));
+    if (r.bodyTruncated) mLowerBound = true;
+    const values = [...(r.text ?? "").matchAll(LOC_RE)].map((x) => decodeEntities(x[1]));
     if (/<sitemapindex\b/i.test(r.text ?? "")) {
-      const children = values.filter((v) => (onHost(v) ? true : (offHost++, false)));
+      const children = values.filter(onHost);
+      offHost += values.length - children.length;
       mapsTotal += children.length;
       const take = children.slice(0, Math.max(0, childBudget));
       childBudget -= take.length;
@@ -190,9 +200,14 @@ export async function sample(home, { caps = {}, out = null } = {}) {
       const rec = { url, status: r.status };
       if (r.status >= 300 && r.status < 400) {
         const loc = r.headers?.location;
-        rec.location = loc ? new URL(loc, url).href : null;
+        try {
+          rec.location = loc ? new URL(loc, url).href : null;
+        } catch {
+          rec.location = null;
+          rec.locationInvalid = loc;
+        }
       } else if (r.status === 200 && /html/i.test(r.headers?.["content-type"] ?? "")) {
-        const html = r.text.slice(0, c.pageBytes);
+        const html = r.text;
         const info = analyzeHtml(html, r.finalUrl ?? url, hosts);
         const headComplete = /<\/head>/i.test(html.slice(0, HEAD_CHARS));
         const headerNoindex = NOINDEX.test(r.headers?.["x-robots-tag"] ?? "");
@@ -214,15 +229,19 @@ export async function sample(home, { caps = {}, out = null } = {}) {
 
   const got = pages.filter((p) => !p.unread);
   const html200 = got.filter((p) => p.status === 200 && "headComplete" in p);
-  const indexable = html200.filter((p) => p.headComplete && p.noindex === false);
-  const canonicalElsewhere = html200.filter((p) => {
+  const elsewhere = (p) => {
     if (!p.canonical) return false;
     try {
-      return new URL(p.canonical, p.url).href !== p.url;
+      // The raw <loc> is compared in its URL form: "https://example.com" is "https://example.com/".
+      const self = new URL(p.url).href;
+      return new URL(p.canonical, self).href !== self;
     } catch {
       return false;
     }
-  });
+  };
+  const canonicalElsewhere = html200.filter(elsewhere);
+  // A page canonicalised to another URL is not indexed itself: no duplicate of its canonical.
+  const indexable = html200.filter((p) => p.headComplete && p.noindex === false && !elsewhere(p));
   return {
     N: pages.length,
     M,

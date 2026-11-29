@@ -36,19 +36,14 @@ const NEUTRAL = {
   title: ["title"],
   description: ["description", "meta description"],
   metaRobots: ["meta_robots", "meta robots"],
-  redirect: ["redirect_url", "redirect url", "redirect uri"],
   contentType: ["content type", "content_type"],
   depth: ["depth"],
   source: ["source", "from"],
   target: ["target", "to"],
-  anchor: ["anchor", "anchor text"],
   type: ["type"],
-  lastCrawled: ["last crawled"],
   reason: ["reason"],
   pages: ["pages"],
   date: ["date"],
-  indexed: ["indexed"],
-  notIndexed: ["not indexed"],
   key: ["property"],
   value: ["value"],
 };
@@ -57,7 +52,6 @@ const SCREAMING_FROG = {
   url: ["address"],
   status: ["status code"],
   indexable: ["indexability"],
-  indexabilityStatus: ["indexability status"],
   canonical: ["canonical link element 1"],
   title: ["title 1"],
   description: ["meta description 1"],
@@ -72,12 +66,9 @@ const POLISH = {
   contentType: ["typ treści"],
   source: ["źródło"],
   type: ["typ"],
-  lastCrawled: ["ostatnie skanowanie"],
   reason: ["powód"],
   pages: ["strony"],
   date: ["data"],
-  indexed: ["zaindeksowane"],
-  notIndexed: ["niezaindeksowane"],
   key: ["właściwość"],
   value: ["wartość"],
 };
@@ -309,7 +300,6 @@ export function readPages(file, ctx) {
       description: cell(t, r, "description") ?? "",
       metaRobots: cell(t, r, "metaRobots") ?? "",
       contentType: cell(t, r, "contentType") ?? "",
-      redirect: cell(t, r, "redirect") ?? "",
       depth: cell(t, r, "depth") ?? "",
     };
     if (hasIndexableCol) {
@@ -379,7 +369,7 @@ export function readLinks(file, ctx) {
     }
     seen.add(key);
     const status = hasStatus ? Number.parseInt(cell(t, r, "status"), 10) : NaN;
-    links.push({ source, target, anchor: cell(t, r, "anchor") ?? "", status: Number.isNaN(status) ? null : status });
+    links.push({ source, target, status: Number.isNaN(status) ? null : status });
   }
   const sources = new Set(links.map((x) => x.source));
   return {
@@ -438,21 +428,12 @@ function csvFiles(dir) {
   return out;
 }
 
-const reasonKey = (r) => (r ?? "").trim().toLowerCase();
-
-function gscExpectedAlternate(reason) {
-  const k = reasonKey(reason);
-  if (EXPECTED_ALTERNATE.includes(k)) return true;
-  if (KNOWN_ISSUE.includes(k)) return false;
-  return null;
-}
-
-function gscState(reason) {
-  const k = reasonKey(reason);
-  if (!k) return "unknown";
-  if (GSC_INDEXED.includes(k)) return "indexed";
-  if (EXPECTED_ALTERNATE.includes(k) || KNOWN_ISSUE.includes(k)) return "not-indexed";
-  return "unknown";
+function classifyReason(reason) {
+  const k = (reason ?? "").trim().toLowerCase();
+  if (GSC_INDEXED.includes(k)) return { state: "indexed", expectedAlternate: null };
+  if (EXPECTED_ALTERNATE.includes(k)) return { state: "not-indexed", expectedAlternate: true };
+  if (KNOWN_ISSUE.includes(k)) return { state: "not-indexed", expectedAlternate: false };
+  return { state: "unknown", expectedAlternate: null };
 }
 
 // Classified by headers, never by file name: the export's file names are undocumented.
@@ -530,7 +511,7 @@ export function readGsc(paths, ctx) {
         if (!url) bump(skipped, "unparseable");
         else if (!onHost(url, hosts)) offHost++;
         else if (examples.has(url)) duplicatesFolded++;
-        else examples.set(url, { url, state: gscState(reason), reason, expectedAlternate: gscExpectedAlternate(reason), file: rel });
+        else examples.set(url, { url, ...classifyReason(reason), reason, file: rel });
       }
     } else if (type === "aggregates") {
       for (const r of t.records) {
@@ -579,8 +560,10 @@ function opportunities(audits) {
     const id = a.id ?? key;
     const d = a.details ?? {};
     const savings = {};
+    const urls = resourceUrls(d);
     let isOpportunity = false;
-    if (d.type === "opportunity") {
+    // A passed audit (score 1) can still carry savings: Lighthouse lists it under "Passed audits".
+    if (d.type === "opportunity" && !(typeof a.score === "number" && a.score >= 1)) {
       if (d.overallSavingsMs > 0) savings.ms = d.overallSavingsMs;
       if (d.overallSavingsBytes > 0) savings.bytes = d.overallSavingsBytes;
       isOpportunity = Object.keys(savings).length > 0;
@@ -591,10 +574,9 @@ function opportunities(audits) {
         if (d.overallSavingsBytes > 0) savings.bytes = d.overallSavingsBytes;
       }
       if (!Object.keys(savings).length && a.numericUnit === "byte" && a.numericValue > 0) savings.bytes = a.numericValue;
-      isOpportunity = Object.keys(savings).length > 0 || resourceUrls(d).length > 0;
+      isOpportunity = Object.keys(savings).length > 0 || urls.length > 0;
     }
     if (!isOpportunity) continue;
-    const urls = resourceUrls(d);
     out.push({ id, title: a.title ?? id, savings, resources: urls.slice(0, PSI_RESOURCES), resourcesTotal: urls.length });
   }
   const time = (o) => Math.max(0, ...["LCP", "FCP", "INP", "TBT", "ms"].map((k) => o.savings[k] ?? 0));
@@ -714,233 +696,267 @@ function groupsBy(records, field) {
   return { verdict: groups.length ? "warn" : "pass", groups: groups.slice(0, LIST_GROUPS), totalGroups: groups.length };
 }
 
-export function derive(data, ctx) {
-  const start = normalizeUrl(normalizeInput(ctx.start ?? ctx.host));
-  const strategic = normalizeList(ctx.strategic);
-  const probeIndexable = new Set(normalizeList(ctx.indexable));
+// The shared frame every row reads: the usable inputs and the pages file's population.
+function frame(data, ctx) {
   const pages = ok(data.pages) ? data.pages : null;
-  const links = ok(data.links) ? data.links : null;
-  const gsc = ok(data.gsc) ? data.gsc : null;
-  const psi = data.psi?.results?.length ? data.psi : null;
-  const urlList = ok(data.urlList) ? data.urlList : null;
-  const sitemap = ok(data.sitemap) ? data.sitemap : null;
-  const rows = {};
-
   // The pages file's population: HTML 200 (every 200 row when the file has no content-type column).
   const population = pages
     ? pages.records.filter((r) => r.status === 200 && (!pages.meta.hasContentType || /text\/html/i.test(r.contentType)))
     : [];
   const hasIndexability = Boolean(pages?.meta.hasIndexability);
-  const indexablePop = hasIndexability ? population.filter((r) => r.indexable === true) : population;
-  const pageByUrl = new Map((pages?.records ?? []).map((r) => [r.url, r]));
+  return {
+    start: normalizeUrl(normalizeInput(ctx.start ?? ctx.host)),
+    strategic: normalizeList(ctx.strategic),
+    probeIndexable: new Set(normalizeList(ctx.indexable)),
+    pages,
+    links: ok(data.links) ? data.links : null,
+    gsc: ok(data.gsc) ? data.gsc : null,
+    psi: data.psi?.results?.length ? data.psi : null,
+    urlList: ok(data.urlList) ? data.urlList : null,
+    sitemap: ok(data.sitemap) ? data.sitemap : null,
+    population,
+    hasIndexability,
+    // Only positively indexable pages: without indexability columns there is no population to compare with.
+    indexablePop: hasIndexability ? population.filter((r) => r.indexable === true) : [],
+    pageByUrl: new Map((pages?.records ?? []).map((r) => [r.url, r])),
+  };
+}
 
-  if (!pages) rows.indexableShare = unknown({ missing: ["pages"] });
-  else if (!hasIndexability) rows.indexableShare = unknown({ reason: "brak kolumn indeksowalności", source: ["strony"] });
-  else if (!population.length) rows.indexableShare = unknown({ reason: "brak stron HTML 200", source: ["strony"] });
-  else {
-    const n = indexablePop.length;
-    rows.indexableShare = {
-      verdict: "pass",
-      indexable: n,
-      total: population.length,
-      share: Math.round((n / population.length) * 1000) / 10,
-      scope: pages.input.scope,
-      source: ["strony"],
-    };
+function indexableShareRow({ pages, hasIndexability, population, indexablePop }) {
+  if (!pages) return unknown({ missing: ["pages"] });
+  if (!hasIndexability) return unknown({ reason: "brak kolumn indeksowalności", source: ["strony"] });
+  if (!population.length) return unknown({ reason: "brak stron HTML 200", source: ["strony"] });
+  const n = indexablePop.length;
+  return {
+    verdict: "pass",
+    indexable: n,
+    total: population.length,
+    share: Math.round((n / population.length) * 1000) / 10,
+    scope: pages.input.scope,
+    source: ["strony"],
+  };
+}
+
+function duplicatesRow({ pages, hasIndexability, indexablePop }, fieldName) {
+  if (!pages) return unknown({ missing: ["pages"] });
+  if (!hasIndexability) return unknown({ reason: "brak kolumn indeksowalności", source: ["strony"] });
+  return {
+    ...groupsBy(indexablePop, fieldName),
+    scope: pages.input.scope,
+    source: ["strony"],
+  };
+}
+
+function linkGraph(links) {
+  const out = new Map();
+  const inbound = new Map();
+  for (const { source, target } of links) {
+    if (source === target) continue;
+    if (!out.has(source)) out.set(source, []);
+    out.get(source).push(target);
+    if (!inbound.has(target)) inbound.set(target, new Set());
+    inbound.get(target).add(source);
   }
-  for (const [row, fieldName] of [["duplicateTitles", "title"], ["duplicateDescriptions", "description"]]) {
-    rows[row] = pages
-      ? {
-          ...groupsBy(indexablePop, fieldName),
-          ...(hasIndexability ? {} : { note: "indeksowalność nieznana — grupy wśród wszystkich stron 200" }),
-          scope: pages.input.scope,
-          source: ["strony"],
-        }
-      : unknown({ missing: ["pages"] });
+  return { out, inCount: (u) => inbound.get(u)?.size ?? 0 };
+}
+
+// Links to redirects and errors: the link file's status, else the pages file's status of the target.
+function linksToErrorsRow({ links, pages, pageByUrl }) {
+  if (!links.hasStatus && !pages) {
+    return unknown({ missing: ["pages"], reason: "plik linków bez statusu celu — dołącz plik stron", source: ["linki"] });
   }
-
-  // Graph rows: only a link file decides them, within that file's coverage.
-  const graphRows = ["orphans", "clickDepth", "inbound", "linksToErrors"];
-  if (!links) for (const r of graphRows) rows[r] = unknown({ missing: ["links"] });
-  else if (!links.links.length) {
-    for (const r of graphRows) rows[r] = unknown({ reason: "brak hiperłączy", source: ["linki"] });
-  } else {
-    const scope = links.input.scope;
-    const out = new Map();
-    const inbound = new Map();
-    for (const { source, target } of links.links) {
-      if (source === target) continue;
-      if (!out.has(source)) out.set(source, []);
-      out.get(source).push(target);
-      if (!inbound.has(target)) inbound.set(target, new Set());
-      inbound.get(target).add(source);
+  const byTarget = new Map();
+  const known = new Set();
+  const noStatus = new Set();
+  let joined = false;
+  for (const l of links.links) {
+    let status = l.status;
+    if (status === null && pages) {
+      status = pageByUrl.get(l.target)?.status ?? null;
+      joined = true;
     }
-    const inCount = (u) => inbound.get(u)?.size ?? 0;
-
-    // Links to redirects and errors: the link file's status, else the pages file's status of the target.
-    if (!links.hasStatus && !pages) {
-      rows.linksToErrors = unknown({ missing: ["pages"], reason: "plik linków bez statusu celu — dołącz plik stron", source: ["linki"] });
-    } else {
-      const byTarget = new Map();
-      let joined = false;
-      for (const l of links.links) {
-        let status = l.status;
-        if (status === null && pages) {
-          status = pageByUrl.get(l.target)?.status ?? null;
-          joined = true;
-        }
-        if (status === null || status < 300) continue;
-        if (!byTarget.has(l.target)) byTarget.set(l.target, { target: l.target, status, sources: [], links: 0 });
-        const g = byTarget.get(l.target);
-        g.links++;
-        if (!g.sources.includes(l.source)) g.sources.push(l.source);
-      }
-      const all = [...byTarget.values()].sort(
-        (a, b) => (b.status >= 400) - (a.status >= 400) || b.sources.length - a.sources.length,
-      );
-      rows.linksToErrors = {
-        verdict: all.some((g) => g.status >= 400) ? "fail" : all.length ? "warn" : "pass",
-        targets: all.slice(0, LIST_TARGETS).map((g) => ({
-          target: g.target,
-          status: g.status,
-          sources: g.sources.slice(0, LIST_SOURCES),
-          sourceCount: g.sources.length,
-        })),
-        totalTargets: all.length,
-        totalLinks: all.reduce((n, g) => n + g.links, 0),
-        redirects: all.filter((g) => g.status < 400).length,
-        errors: all.filter((g) => g.status >= 400).length,
-        scope,
-        source: sorted(["linki", ...(joined ? ["strony"] : [])]),
-      };
+    if (status === null) {
+      noStatus.add(l.target);
+      continue;
     }
+    known.add(l.target);
+    if (status < 300) continue;
+    if (!byTarget.has(l.target)) byTarget.set(l.target, { target: l.target, status, sources: [], links: 0 });
+    const g = byTarget.get(l.target);
+    g.links++;
+    if (!g.sources.includes(l.source)) g.sources.push(l.source);
+  }
+  // A target with no status in either file is unchecked, never a clean link.
+  const unresolvedTargets = [...noStatus].filter((t) => !known.has(t)).length;
+  const source = sorted(["linki", ...(joined ? ["strony"] : [])]);
+  if (!known.size) return unknown({ reason: "żaden cel nie ma znanego statusu", unresolvedTargets, source });
+  const all = [...byTarget.values()].sort(
+    (a, b) => (b.status >= 400) - (a.status >= 400) || b.sources.length - a.sources.length,
+  );
+  return {
+    verdict: all.some((g) => g.status >= 400) ? "fail" : all.length ? "warn" : unresolvedTargets ? "info" : "pass",
+    unresolvedTargets,
+    targets: all.slice(0, LIST_TARGETS).map((g) => ({
+      target: g.target,
+      status: g.status,
+      sources: g.sources.slice(0, LIST_SOURCES),
+      sourceCount: g.sources.length,
+    })),
+    totalTargets: all.length,
+    totalLinks: all.reduce((n, g) => n + g.links, 0),
+    redirects: all.filter((g) => g.status < 400).length,
+    errors: all.filter((g) => g.status >= 400).length,
+    scope: links.input.scope,
+    source,
+  };
+}
 
-    if (!out.has(start)) {
-      for (const r of ["orphans", "clickDepth", "inbound"]) {
-        rows[r] = unknown({ reason: "eksport nie obejmuje strony startowej", source: ["linki"] });
-      }
-    } else {
-      // Click depth: BFS over the link file from the start URL.
-      const depth = new Map([[start, 0]]);
-      const queue = [start];
-      while (queue.length) {
-        const u = queue.shift();
-        for (const v of out.get(u) ?? []) {
-          if (!depth.has(v)) {
-            depth.set(v, depth.get(u) + 1);
-            queue.push(v);
-          }
-        }
-      }
-      const distribution = {};
-      for (const d of depth.values()) distribution[d] = (distribution[d] ?? 0) + 1;
-      const medianDepth = pages ? median(indexablePop.filter((r) => depth.has(r.url)).map((r) => depth.get(r.url))) : null;
-      const strategicDepth = strategic.map((url) => {
-        const d = depth.has(url) ? depth.get(url) : null;
-        const verdict = d === null ? "fail" : medianDepth === null ? "info" : d > medianDepth ? "warn" : "pass";
-        return { url, depth: d, verdict };
-      });
-      const unreachableAll = (pages ? indexablePop.map((r) => r.url) : strategic).filter((u) => !depth.has(u));
-      rows.clickDepth = {
-        verdict: worst(strategicDepth.map((s) => s.verdict)),
-        distribution,
-        ...(medianDepth !== null ? { medianDepth } : {}),
-        strategic: strategicDepth,
-        unreachable: unreachableAll.slice(0, LIST_URLS),
-        unreachableTotal: unreachableAll.length,
-        scope,
-        source: sorted(["linki", ...(medianDepth !== null ? ["strony"] : [])]),
-      };
-
-      // Inbound: unique source URLs per strategic page; the median needs the pages file's population.
-      const med = pages ? median(indexablePop.map((r) => inCount(r.url))) : null;
-      const strategicIn = strategic.map((url) => {
-        const n = inCount(url);
-        const verdict = n === 0 ? "fail" : med === null ? "info" : n < med ? "warn" : "pass";
-        return { url, inbound: n, verdict };
-      });
-      rows.inbound = {
-        verdict: worst(strategicIn.map((s) => s.verdict)),
-        ...(med !== null ? { median: med } : {}),
-        strategic: strategicIn,
-        scope,
-        source: sorted(["linki", ...(med !== null ? ["strony"] : [])]),
-      };
-
-      // Orphans: a member of an independent page list with no inbound link, indexable by evidence.
-      const independent = new Map();
-      const add = (urls, kind) => {
-        for (const u of urls) if (!independent.has(u)) independent.set(u, kind);
-      };
-      if (urlList) add(urlList.urls, "lista-url");
-      if (sitemap) add(sitemap.urls, "mapa");
-      if (gsc) add(gsc.examples.map((e) => e.url), "gsc");
-      add(strategic, "rama");
-      if (!independent.size) rows.orphans = unknown({ missing: ["independent-list"], source: ["linki"] });
-      else {
-        const gscIndexed = new Set((gsc?.examples ?? []).filter((e) => e.state === "indexed").map((e) => e.url));
-        const orphans = [];
-        const noEvidence = [];
-        for (const u of independent.keys()) {
-          if (u === start || inCount(u) > 0) continue;
-          const rec = pageByUrl.get(u);
-          const fromPages = hasIndexability && rec ? rec.status === 200 && rec.indexable === true : null;
-          if (fromPages === true || gscIndexed.has(u) || probeIndexable.has(u)) orphans.push(u);
-          else if (fromPages === null) noEvidence.push(u);
-        }
-        const kinds = ["linki", ...(pages ? ["strony"] : [])];
-        if (urlList) kinds.push("lista-url");
-        if (sitemap) kinds.push("mapa");
-        if (gsc) kinds.push("gsc");
-        rows.orphans = {
-          verdict: orphans.length ? "warn" : "pass",
-          orphans: orphans.slice(0, LIST_URLS),
-          total: orphans.length,
-          noEvidence: noEvidence.slice(0, LIST_URLS),
-          noEvidenceTotal: noEvidence.length,
-          scope,
-          source: sorted(kinds),
-        };
+// Click depth: BFS over the link file from the start URL.
+function clickDepthRow({ start, strategic, hasIndexability, indexablePop, links }, { out }) {
+  const depth = new Map([[start, 0]]);
+  const queue = [start];
+  while (queue.length) {
+    const u = queue.shift();
+    for (const v of out.get(u) ?? []) {
+      if (!depth.has(v)) {
+        depth.set(v, depth.get(u) + 1);
+        queue.push(v);
       }
     }
   }
+  const distribution = {};
+  for (const d of depth.values()) distribution[d] = (distribution[d] ?? 0) + 1;
+  const medianDepth = hasIndexability ? median(indexablePop.filter((r) => depth.has(r.url)).map((r) => depth.get(r.url))) : null;
+  const strategicDepth = strategic.map((url) => {
+    const d = depth.has(url) ? depth.get(url) : null;
+    const verdict = d === null ? "fail" : medianDepth === null ? "info" : d > medianDepth ? "warn" : "pass";
+    return { url, depth: d, verdict };
+  });
+  const unreachableAll = (hasIndexability ? indexablePop.map((r) => r.url) : strategic).filter((u) => !depth.has(u));
+  return {
+    verdict: worst(strategicDepth.map((s) => s.verdict)),
+    distribution,
+    ...(medianDepth !== null ? { medianDepth } : {}),
+    strategic: strategicDepth,
+    unreachable: unreachableAll.slice(0, LIST_URLS),
+    unreachableTotal: unreachableAll.length,
+    scope: links.input.scope,
+    source: sorted(["linki", ...(medianDepth !== null ? ["strony"] : [])]),
+  };
+}
 
-  // Index state of strategic pages: an absent URL proves nothing (the export lists ≤ 1000 examples per reason).
-  if (!gsc) rows.gscStrategic = unknown({ missing: ["gsc"] });
-  else if (!strategic.length) rows.gscStrategic = unknown({ reason: "brak stron strategicznych", source: ["gsc"] });
-  else {
-    const ex = new Map(gsc.examples.map((e) => [e.url, e]));
-    const list = strategic.map((url) => {
-      const e = ex.get(url);
-      const entry = e
-        ? { url, state: e.state, reason: e.reason, expectedAlternate: e.expectedAlternate, file: e.file }
-        : { url, state: "absent", provesNothing: true };
-      const rec = pageByUrl.get(url);
-      if (rec) entry.crawl = { status: rec.status, indexable: rec.indexable };
-      return entry;
-    });
-    const v = list.map((p) =>
-      p.state === "indexed" ? "pass" : p.state === "not-indexed" && p.expectedAlternate !== true ? "fail" : "info",
-    );
-    rows.gscStrategic = {
-      verdict: worst(v),
-      pages: list,
-      aggregates: gsc.aggregates,
-      scope: gsc.input.scope,
-      source: sorted(["gsc", ...(list.some((p) => p.crawl) ? ["strony"] : [])]),
+// Inbound: unique source URLs per strategic page; the median needs the pages file's population.
+function inboundRow({ strategic, hasIndexability, indexablePop, links }, { inCount }) {
+  const med = hasIndexability ? median(indexablePop.map((r) => inCount(r.url))) : null;
+  const strategicIn = strategic.map((url) => {
+    const n = inCount(url);
+    const verdict = n === 0 ? "fail" : med === null ? "info" : n < med ? "warn" : "pass";
+    return { url, inbound: n, verdict };
+  });
+  return {
+    verdict: worst(strategicIn.map((s) => s.verdict)),
+    ...(med !== null ? { median: med } : {}),
+    strategic: strategicIn,
+    scope: links.input.scope,
+    source: sorted(["linki", ...(med !== null ? ["strony"] : [])]),
+  };
+}
+
+// Orphans: a member of an independent page list with no inbound link, indexable by evidence.
+function orphansRow(f, { inCount }) {
+  const lists = [
+    ["lista-url", f.urlList?.urls],
+    ["mapa", f.sitemap?.urls],
+    ["gsc", f.gsc?.examples.map((e) => e.url)],
+  ].filter(([, urls]) => urls);
+  const candidates = new Set([...lists.flatMap(([, urls]) => urls), ...f.strategic]);
+  if (!candidates.size) return unknown({ missing: ["independent-list"], source: ["linki"] });
+  const gscState = new Map((f.gsc?.examples ?? []).map((e) => [e.url, e.state]));
+  const orphans = [];
+  const noEvidence = [];
+  for (const u of candidates) {
+    if (u === f.start || inCount(u) > 0) continue;
+    const rec = f.pageByUrl.get(u);
+    const fromPages = f.hasIndexability && rec ? rec.status === 200 && rec.indexable === true : null;
+    if (fromPages === true || gscState.get(u) === "indexed" || f.probeIndexable.has(u)) orphans.push(u);
+    // A Search Console reason that the page is not indexed is evidence too, not its absence.
+    else if (fromPages === null && gscState.get(u) !== "not-indexed") noEvidence.push(u);
+  }
+  return {
+    verdict: orphans.length ? "warn" : "pass",
+    orphans: orphans.slice(0, LIST_URLS),
+    total: orphans.length,
+    noEvidence: noEvidence.slice(0, LIST_URLS),
+    noEvidenceTotal: noEvidence.length,
+    scope: f.links.input.scope,
+    source: sorted(["linki", ...(f.pages ? ["strony"] : []), ...lists.map(([kind]) => kind)]),
+  };
+}
+
+// Graph rows: only a link file decides them, within that file's coverage.
+function graphRows(f) {
+  const each = (names, extra) => Object.fromEntries(names.map((r) => [r, unknown(structuredClone(extra))]));
+  if (!f.links) return each(["orphans", "clickDepth", "inbound", "linksToErrors"], { missing: ["links"] });
+  if (!f.links.links.length) {
+    return each(["orphans", "clickDepth", "inbound", "linksToErrors"], { reason: "brak hiperłączy", source: ["linki"] });
+  }
+  const graph = linkGraph(f.links.links);
+  const linksToErrors = linksToErrorsRow(f);
+  if (!graph.out.has(f.start)) {
+    return {
+      linksToErrors,
+      ...each(["orphans", "clickDepth", "inbound"], { reason: "eksport nie obejmuje strony startowej", source: ["linki"] }),
     };
   }
+  return { linksToErrors, clickDepth: clickDepthRow(f, graph), inbound: inboundRow(f, graph), orphans: orphansRow(f, graph) };
+}
 
-  if (!psi) rows.pagespeed = unknown({ missing: ["psi"] });
-  else {
-    const ok200 = psi.results.filter((r) => !r.error);
-    rows.pagespeed = {
-      verdict: ok200.some((r) => r.opportunities.length) ? "warn" : ok200.length ? "pass" : "unknown",
-      results: psi.results,
-      source: ["psi"],
-    };
-  }
-  return rows;
+// Index state of strategic pages: an absent URL proves nothing (the export lists ≤ 1000 examples per reason).
+function gscStrategicRow({ gsc, strategic, pageByUrl }) {
+  if (!gsc) return unknown({ missing: ["gsc"] });
+  if (!strategic.length) return unknown({ reason: "brak stron strategicznych", source: ["gsc"] });
+  const ex = new Map(gsc.examples.map((e) => [e.url, e]));
+  const list = strategic.map((url) => {
+    const e = ex.get(url);
+    const entry = e
+      ? { url, state: e.state, reason: e.reason, expectedAlternate: e.expectedAlternate, file: e.file }
+      : { url, state: "absent", provesNothing: true };
+    const rec = pageByUrl.get(url);
+    if (rec) entry.crawl = { status: rec.status, indexable: rec.indexable };
+    return entry;
+  });
+  const v = list.map((p) =>
+    p.state === "indexed" ? "pass" : p.state === "not-indexed" && p.expectedAlternate !== true ? "fail" : "info",
+  );
+  return {
+    verdict: worst(v),
+    pages: list,
+    aggregates: gsc.aggregates,
+    scope: gsc.input.scope,
+    source: sorted(["gsc", ...(list.some((p) => p.crawl) ? ["strony"] : [])]),
+  };
+}
+
+function pagespeedRow({ psi }) {
+  if (!psi) return unknown({ missing: ["psi"] });
+  const ok200 = psi.results.filter((r) => !r.error);
+  return {
+    verdict: ok200.some((r) => r.opportunities.length) ? "warn" : ok200.length ? "pass" : "unknown",
+    results: psi.results,
+    source: ["psi"],
+  };
+}
+
+export function derive(data, ctx) {
+  const f = frame(data, ctx);
+  return {
+    indexableShare: indexableShareRow(f),
+    duplicateTitles: duplicatesRow(f, "title"),
+    duplicateDescriptions: duplicatesRow(f, "description"),
+    ...graphRows(f),
+    gscStrategic: gscStrategicRow(f),
+    pagespeed: pagespeedRow(f),
+  };
 }
 
 // ---------- the --out guard ----------
@@ -954,7 +970,9 @@ function realpathNearest(p) {
     if (parent === cur) break;
     cur = parent;
   }
-  return path.join(fs.realpathSync(cur), ...missing);
+  // .native returns the on-disk letter case: on a case-insensitive volume a differently cased
+  // path to the repository must still compare as inside it.
+  return path.join(fs.realpathSync.native(cur), ...missing);
 }
 
 // Not the lexical `startsWith('..')`: a repository directory named "..owner" is inside.
@@ -965,7 +983,7 @@ function isInside(child, parent) {
 
 function repoRoot(cwd) {
   const r = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8" });
-  return r.status === 0 && r.stdout.trim() ? fs.realpathSync(r.stdout.trim()) : null;
+  return r.status === 0 && r.stdout.trim() ? fs.realpathSync.native(r.stdout.trim()) : null;
 }
 
 export function assertOutsideRepo(out) {

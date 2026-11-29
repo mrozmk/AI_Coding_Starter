@@ -175,6 +175,22 @@ test('links without target status and no pages file leave the row unknown', () =
   assert.deepEqual(joined.linksToErrors.source, ['linki', 'strony']);
 });
 
+test('link targets without a known status are never a clean pass', () => {
+  const none = od.readLinks(tmpFile('empty-status.csv', `source,target,status\n${W('/')},${W('/x/')},\n`), { host: HOST });
+  const r1 = od.derive({ links: none }, { host: HOST, start: HOST, strategic: [] });
+  assert.equal(r1.linksToErrors.verdict, 'unknown');
+  assert.equal(r1.linksToErrors.unresolvedTargets, 1);
+  const part = od.readLinks(
+    tmpFile('part-status.csv', `source,target,status\n${W('/')},${W('/ok/')},200\n${W('/')},${W('/x/')},\n`),
+    { host: HOST },
+  );
+  const r2 = od.derive({ links: part }, { host: HOST, start: HOST, strategic: [] });
+  assert.equal(r2.linksToErrors.verdict, 'info');
+  assert.equal(r2.linksToErrors.unresolvedTargets, 1);
+  const full = od.readLinks(tmpFile('full-status.csv', `source,target,status\n${W('/')},${W('/ok/')},200\n`), { host: HOST });
+  assert.equal(od.derive({ links: full }, { host: HOST, start: HOST, strategic: [] }).linksToErrors.verdict, 'pass');
+});
+
 test('orphans need a link file, an independent list and indexability evidence', () => {
   const links = od.readLinks(fx('links-neutral.csv'), { host: HOST });
   const pages = od.readPages(fx('pages-neutral.csv'), { host: HOST });
@@ -223,10 +239,28 @@ test('indexability needs positive evidence', () => {
   assert.equal(rows.indexableShare.reason, 'brak kolumn indeksowalności');
   assert.deepEqual(rows.orphans.orphans, []);
   assert.deepEqual(rows.orphans.noEvidence, [W('/x/')]);
+  assert.equal(rows.duplicateTitles.verdict, 'unknown');
+  assert.equal(rows.duplicateTitles.reason, 'brak kolumn indeksowalności');
+  assert.equal('medianDepth' in rows.clickDepth, false);
+  assert.equal('median' in rows.inbound, false);
   const robots = od.readPages(tmpFile('mr.csv', `url,status,meta_robots,canonical\n${W('/')},200,,${W('/')}\n`), { host: HOST });
   const r2 = od.derive({ pages: robots }, { host: HOST, start: HOST, strategic: [] });
   assert.equal(r2.indexableShare.indexable, 1);
   assert.equal(r2.indexableShare.total, 1);
+});
+
+test('a Search Console not-indexed example is no orphan candidate without evidence', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-gsc-'));
+  fs.mkdirSync(path.join(dir, 'gone'));
+  fs.writeFileSync(path.join(dir, 'gone', 'Metadata.csv'), 'Property,Value\nIssue,Not found (404)\n');
+  fs.writeFileSync(path.join(dir, 'gone', 'Table.csv'), `URL,Last crawled\n${W('/gone/')},2026-11-12\n`);
+  const gsc = od.readGsc([dir], { host: HOST });
+  const links = od.readLinks(tmpFile('l.csv', `source,target\n${W('/')},${W('/y/')}\n`), { host: HOST });
+  const list = od.readUrlList(tmpFile('list.txt', `${W('/x/')}\n`), { host: HOST });
+  const rows = od.derive({ links, gsc, urlList: list }, { host: HOST, start: HOST, strategic: [] });
+  assert.deepEqual(rows.orphans.orphans, []);
+  assert.deepEqual(rows.orphans.noEvidence, [W('/x/')]);
+  assert.deepEqual(rows.orphans.source, ['gsc', 'linki', 'lista-url']);
 });
 
 test('click depth comes from a BFS over the link file from the start URL', () => {
@@ -371,6 +405,23 @@ test('Lighthouse 13 insights and older opportunities both list savings and resou
   assert.deepEqual(err, { url: W('/uslugi/audyt/'), error: 'NO_FCP' });
 });
 
+test('a passed Lighthouse 12 opportunity with savings is not listed', () => {
+  const lhr = {
+    requestedUrl: W('/'),
+    audits: {
+      'uses-text-compression': {
+        id: 'uses-text-compression',
+        score: 1,
+        details: { type: 'opportunity', overallSavingsMs: 0, overallSavingsBytes: 4000, items: [{ url: W('/a.js') }] },
+      },
+    },
+  };
+  const r = od.readPsi([tmpFile('lh12-passed.json', JSON.stringify(lhr))], { host: HOST }).results[0];
+  assert.deepEqual(r.opportunities, []);
+  const rows = od.derive({ psi: { results: [r] } }, { host: HOST, start: HOST, strategic: [] });
+  assert.equal(rows.pagespeed.verdict, 'pass');
+});
+
 test('importer makes no network request', () => {
   const before = fetchCalls;
   const summary = od.run({
@@ -433,6 +484,15 @@ test('out inside the repository is refused and nothing is created', (t) => {
   assert.equal(r.status, 0, r.stderr);
   assert.equal(JSON.parse(fs.readFileSync(ok, 'utf8')).version, 1);
   assert.equal(r.stdout.trim(), `wrote ${ok}`);
+});
+
+test('out inside the repository in another letter case is refused on a case-insensitive volume', (t) => {
+  const swapped = ROOT.replace(/[a-z]/gi, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()));
+  if (!fs.existsSync(swapped)) {
+    t.skip('case-sensitive volume');
+    return;
+  }
+  assert.throws(() => od.assertOutsideRepo(path.join(swapped, 'owner-case-out.json')), /inside the repository/);
 });
 
 test('inputs record full paths, fingerprints and the kinds each row used', () => {
