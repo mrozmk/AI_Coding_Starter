@@ -78,7 +78,7 @@ This is the heart of the starter, battle-tested on real projects. Pick a task fr
 | `/execute` | **BUILD** the plan step by step, checking each step against its expected result. No improvising |
 | `/check-implementation` | **CHECK** it, and never by its own author: a bug hunt, a structural cleanup, your tests and linters, then an independent verifier compares the code with the plan. It loops until clean |
 | `/commit` | **COMMIT** exactly the files that changed, with a clean conventional message |
-| `/qa-verify PROJ-142` | **VERIFY** every acceptance criterion of the task with evidence, and get a signed verdict table |
+| `/qa-verify PROJ-142` | **VERIFY** after the merge, where someone does QA: every acceptance criterion with evidence, and a signed verdict table. Not a step every project runs — what the flow could not prove is decided before the merge, by you or the team's TeamLead |
 
 Why a spec *and* a plan? The spec is the decision: what and why. It is reviewed while changing
 it still costs a paragraph, not a rewrite. The plan is the execution: how, in what order, and how we

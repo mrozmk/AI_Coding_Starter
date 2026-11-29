@@ -128,10 +128,10 @@ The first half is always the same — **prime → brainstorm → plan-feature** 
 **A — Manual (more human-in-the-loop):**
 
 ```
-New chat → /prime → /brainstorm <feature> → /plan-feature → /execute → /check-implementation → /commit → /push → /qa-verify
+New chat → /prime → /brainstorm <feature> → /plan-feature → /execute → /check-implementation → /commit → /push
 ```
 
-Tracker-driven variant — `/start-task <KEY>` replaces the first three steps (branch + prime + brainstorm from the issue); in a PR-gated repo `/pr-create` replaces `/push`. `/qa-verify` runs in a fresh session after `/prime-qa`.
+Tracker-driven variant — `/start-task <KEY>` replaces the first three steps (branch + prime + brainstorm from the issue); in a PR-gated repo `/pr-create` replaces `/push`. `/qa-verify` is not a step of this flow: it is the after-merge check — run by a QA person where there is one (the tickets waiting in `qa.pool_status`), or proposed by the Supervisor at a batch point — in a fresh session after `/prime-qa`. What the flow could not prove is an open item: in flow A its author decides it (prove it, settle it with the reason, or name it for you), in flow B the run's TeamLead.
 
 > You run and review each step. `/check-implementation` **applies** fixes (two parallel read-only finders report, your session applies bugs first, then structure) and loops the read-only gate until it passes, then stops at a clean tree for **you** to `/commit` and `/push`. Best for high-stakes changes, or when you want eyes on every gate.
 
@@ -141,7 +141,7 @@ Tracker-driven variant — `/start-task <KEY>` replaces the first three steps (b
 Main session → /start-team <team> <ticket>
 ```
 
-> The team pipeline (opt-in, `/setup:teams`) runs the same chain in separate role sessions inside a team clone — planner (`/brainstorm` → `/plan-feature`) → coder (`/execute`, draft PR) → QA (`/check-implementation`, PR published) → wrapup — with a per-run TeamLead judging each gate and answering the stages' questions. Without a tracker the ticket comes from a brief: `/start-team <team> --brief "<text>"`. Runbook: [.agents/reference/team-pipeline.md](../../.agents/reference/team-pipeline.md).
+> The team pipeline (opt-in, `/setup:teams`) runs the same chain in separate role sessions inside a team clone — planner (`/brainstorm` → `/plan-feature`) → coder (`/execute`, draft PR) → QA (`/check-implementation`, PR published) → wrapup — with a per-run TeamLead judging each gate and answering the stages' questions. Without a tracker the ticket comes from a brief: `/start-team <team> --brief "<text>"`. The TeamLead is also the reader of every verification item the run could not close: it proves, settles or escalates each one, and only an escalation reaches you, through the Supervisor. Runbook: [.agents/reference/team-pipeline.md](../../.agents/reference/team-pipeline.md).
 
 **C — Fast lane (small changes):**
 
@@ -160,7 +160,7 @@ New chat → /prime → /quick-change <what to change> → /commit
 | **`/execute`** *(flow A)* | Runs the active plan top to bottom. Moves it to `.agents/plans/done/` when complete. Add `codex` (`/execute codex`) to have Codex write the code at effort `medium` while Claude supervises and re-validates. |
 | **`/check-implementation`** *(flow A)* | Full quality loop: two parallel read-only finders (`correctness-reviewer` → `code-review`, `structure-reviewer` → `deep-review report-only`, pinned models) → your session applies their findings → `gates:verify-implementation` (read-only gate, incl. conditional design-parity), looping up to 3× until the gate approves; a one-shot codex cross-review of the approved diff follows (if `codex` is installed). **Applies** fixes; leaves a commit-ready tree — does **not** commit. `/check-implementation codex` makes Codex the fixer (effort `high`); Claude stays the judge, and the cross-review step is skipped whenever Codex actually applied fixes (Claude's gate is then the second model). |
 | **`/commit` → `/push`** *(flow A)* | Conventional-commit message + a memory-reflection checkpoint (in its own `chore(memory)` commit), then push to the current branch with a secret scan. |
-| **`/qa-verify <task>`** *(flow A)* | In a fresh session after `/prime-qa`: checks every acceptance criterion with evidence, lets you decide the findings in one pass, and leaves a fingerprinted record on the ticket (a file without a tracker); on a ticket that already has one it re-checks. With no argument it reads the tickets waiting for QA, groups the ones that form one feature and verifies a group together, including the path through the feature. You sign off by moving the ticket. |
+| **`/qa-verify <task>`** *(after the merge)* | The after-merge check — run by a QA person where there is one, or proposed by the Supervisor at a batch point. In a fresh session after `/prime-qa`: checks every acceptance criterion with evidence, lets you decide the findings in one pass, and leaves a fingerprinted record on the ticket (a file without a tracker); on a ticket that already has one it re-checks. With no argument it reads the tickets waiting for QA, groups the ones that form one feature and verifies a group together, including the path through the feature. You sign off by moving the ticket. |
 | **`/start-team <team> <ticket>`** *(flow B)* | Starts (or resumes) a team on the ticket: provisions its clone and launches the runner, which drives planner → coder → QA → wrapup in their own sessions. The Supervisor merges the PR after the run. |
 
 > Both flows share the same commands and gates — the team pipeline runs them in role sessions instead of you running each command. The read-only, report-only `/gates:verify-implementation` is also available standalone when you only want the verdict without applying fixes.
@@ -388,14 +388,14 @@ The full quality loop: bug review and fixes, structural cleanup, your `CLAUDE.md
 
 Conventional-commit message, plus a memory checkpoint — lessons, decisions, or patterns worth keeping go to `.agents/memory/` in a separate `chore(memory): …` commit.
 
-### 12. Verify the acceptance criteria
+### 12. Verify after the merge (optional)
 
 ```
 /prime-qa
 /qa-verify <task>
 ```
 
-Checks what shipped against the Task's acceptance criteria, one by one, and leaves a record on the ticket — you sign off by moving it. Run it in a fresh session: `/prime-qa` deliberately does not load specs or plans.
+The after-merge check: what shipped against the Task's acceptance criteria, one by one, with a record left on the ticket — you sign off by moving it. Run it where someone does QA (a QA person, the tickets waiting in `qa.pool_status`), or when the Supervisor proposes it at a batch point; it is not a step every project runs. Run it in a fresh session: `/prime-qa` deliberately does not load specs or plans.
 
 ---
 

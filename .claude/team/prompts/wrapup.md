@@ -25,7 +25,7 @@ tickets **only when they are worth it**. "Nothing to save, no new tasks" is a go
    `QA dropped N findings: a hypothetical, b cosmetic, c not own — list in the run notes`, counted
    from the `dropped —` lines of every round's notes (`notes.md` and each `r<n>/notes.md`),
    omitted when N is 0; no parking file), `## What matters for
-   you` (external effects, PR state). Short
+   you` (external effects, PR state). `## What matters for you` also names every escalated open item of the accepted brief's `## Open items` — a manual action for the Operator named as one, with the Operator's answer — every item marked `qa-queue` and every item settled as an after-deploy check. Short
    and concrete; explain any jargon in a few words. Add `## Supervisor decisions`: one plain line
    per `answers.md` entry — the authority (`class`, `teamlead`, `operator`, `operator-window`), the
    role and a few words of the answer; *none* when the file is absent or empty. The words follow

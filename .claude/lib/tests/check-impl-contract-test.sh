@@ -10,6 +10,7 @@
 # findings.
 # It also pins the per-criterion ledger of /gates:verify-implementation and its copy in Step 1c/3.
 # It also pins the sanctioned syntax-check form (#238) in the coder/qa/cli prompts and both finders.
+# It also pins the open verification items rule (#392): the TeamLead decides each one at acceptance.
 # Text checks only — nothing is spawned.
 #
 # Usage: bash .claude/lib/tests/check-impl-contract-test.sh [root]   (default: this checkout)
@@ -227,6 +228,46 @@ for needle in ("0 by default; at most 1 per run", "not fixable here:",
                "except one routed `→ follow-up`"):
     check(needle in tlr, f"team-lead.md: lacks {needle!r}")
 check("1 ticket and 1 memory entry per run" not in tlr, "team-lead.md: still carries the old ticket cap")
+
+# Open verification items (#392): the TeamLead decides every one at acceptance.
+n_open = len(fails)
+for needle in ("- **Open items.**", "**prove**", "**settle**", "**escalate**",
+               "prove or escalate, never settle",
+               "a future reader — a queue, a ticket — is never the reason on its own",
+               "` · qa-queue`", "a Supervisor mandate never covers it",
+               "a `prove` item whose closing state is not reached means `rework`, never `accept`",
+               "order lists the open items of that round's QA report",
+               "the session's author decides each open item"):
+    check(needle in tlr, f"team-lead.md: Open items lacks {needle!r}")
+brief_ = tlr.split("- **Brief:**", 1)[-1].split("- **Verdict**", 1)[0]
+check("`## Open items`" in brief_, "team-lead.md: Brief lacks the ## Open items heading")
+for needle in ("`## Open items`", "**prove**", "**settle**", "**escalate**",
+               "open item <id>: manual action for you",
+               "Accept only when every item has its line and every escalation is answered"):
+    check(needle in tl, f"teamlead.md: Open items lacks {needle!r}")
+check("Copy the final gate pass's `Runtime smoke:` line verbatim" in step5
+      and "then copy no earlier pass's" in step5, "qa.md step 5: does not copy the final Runtime smoke line")
+check("`Skipped tests: <name — reason, …>`" in step5
+      and "`Skipped tests: <n> — names not shown by the runner`" in step5,
+      "qa.md step 5: does not name the skipped tests")
+check("`To check by hand:` list is a copy for the reader after the merge" in step7
+      and "`To check by hand:` with every `deferred` row in" in step7,
+      "qa.md step 7: To check by hand is not kept as the labelled copy")
+check("every escalated open item" in wr, "wrapup.md: does not list the escalated open items")
+check("## Open items" in read(".agents/reference/team-mode.md"), "team-mode.md §7: no Open items pointer")
+check("**Open items (solo).**" in ci, f"{CI}: lacks the solo open-items rule")
+check("Otwarte punkty:" in read(".claude/commands/quick-change.md"),
+      "quick-change.md: Phase 6 report lacks the open-items line")
+ts_ = read(".claude/commands/tasks-status.md")
+check("decision list <team> --pending" in ts_ and "when the per-run TeamLead lands" not in ts_,
+      "tasks-status.md: pending decisions are not read")
+gd_ = read(".claude/docs/guide.md")
+check("/push → /qa-verify" not in gd_ and "after-merge check" in gd_,
+      "guide.md: flow A still ends with /qa-verify")
+check("Skip on a rerun keeps an existing value" in read(".claude/commands/setup/start.md"),
+      "setup/start.md: Q4 does not explain the QA pool")
+if len(fails) == n_open:
+    print("check-impl-contract-test: open-items contract OK")
 
 for t in ("github", "jira", "none"):
     tw = read(f".claude/team/tracker/{t}-wrapup.md")
