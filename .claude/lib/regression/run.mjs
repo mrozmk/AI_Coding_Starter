@@ -39,6 +39,7 @@ import { buildPlan, buildWalkPlan, buildVerifyPlan, buildProbePlan, confirmation
 import { validateRouteList } from './walk.mjs';
 import { ownerLock, LockError, createLedger, groupAlive, scenarioId, guardedFetch } from './guard.mjs';
 import { GUARD_MODULE, OWN_ROUTE_CALLS, dropCommentLines, importsOf, resolveModule } from './speclint.mjs';
+import { runEvidence, stableEvidence } from './proof.mjs';
 import {
   SOURCES, assertDisjoint, verifyBaselines, treeDigest, readIndex, toleranceCheck, baselinesWatch, readEvidence, readVisualReport,
   classifyPass, classifyVisual, classifyUpdate, emptyPass, decideVisual, summaryLine, portabilityLine, hashCandidates,
@@ -590,15 +591,38 @@ async function prepare(args, buildFn, { strictIntegration, requireVisual = false
 
 const releaseAll = (locks) => { for (const l of [...locks].reverse()) { try { l.release(); } catch { /* the lock holds its token */ } } };
 
+/** Publish `record.json` atomically: a gate reading mid-write must never see a truncated record. */
+function writeRecord(dir, record) {
+  const file = path.join(dir, 'record.json');
+  const tmp = path.join(dir, 'record.json.tmp');
+  fs.writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`);
+  fs.renameSync(tmp, file);
+  return file;
+}
+
+/**
+ * Drop the proof key of every scenario with a case that never installed the guard or lacks its
+ * account session: a key present means every case of the scenario ran guarded and signed in.
+ */
+function withholdUnattested(evidence, cls, plan, guard, events) {
+  for (const c of cls.cases) {
+    if (!(c.id in evidence.scenarios)) continue;
+    const installed = events.some((e) => e.kind === 'installed' && e.id === c.id && e.project === c.project);
+    const needs = plan.cases.find((p) => p.id === c.id)?.needs ?? [];
+    if (!installed || sessionProblem(c, needs, guard, events) !== null) delete evidence.scenarios[c.id];
+  }
+}
+
 /** The run record (regression.md §12): digests, devices, results and guard facts — never model output. */
-function buildRecord({ root, plan, runId, startedAt, command, confirmed, build, runner, cls, guard, v, visual = null }) {
+function buildRecord({ root, plan, runId, startedAt, command, confirmed, build, runner, cls, guard, v, visual = null, evidence = null }) {
   const count = (r) => cls.cases.filter((c) => c.result === r).length;
   return {
-    schema: 1, run_id: runId, env: plan.env, kind: plan.kind, base_url: plan.base_url, mode: plan.mode,
+    schema: 2, run_id: runId, env: plan.env, kind: plan.kind, base_url: plan.base_url, mode: plan.mode,
     started_at: startedAt, ended_at: new Date().toISOString(), head_sha: headSha(root),
     build_sha: build.before.sha, build_sha_after: build.after.sha, build_sha_source: build.before.source,
     runner_exit: runner.code, runner_signal: runner.signal ?? null, report_errors: cls.report_errors,
-    digests: plan.digests, devices: [...new Set(plan.cases.map((c) => c.project))], command,
+    digests: plan.digests, evidence: evidence ?? { runner_config_sha256: null, scenarios: {} },
+    devices: [...new Set(plan.cases.map((c) => c.project))], command,
     versions: { node: process.version, runner: cls.runner_version }, confirmed,
     cases: cls.cases.map(({ id, project, result, duration_ms }) => ({ id, project, result, duration_ms })),
     orphans: cls.orphans, outside_selection: cls.outside_selection,
@@ -807,10 +831,15 @@ async function cmdRun(args) {
     const before = await fetchBuildSha(root, cfg, plan.env, plan.policy);
     let runner = { code: null, signal: null };
     let report = null;
+    // The proof key of each run scenario (regression.md §12 item 7): taken before the functional
+    // pass and kept only when the pass left it unchanged. Never part of the verdict.
+    const ids = [...new Set(plan.cases.map((c) => c.id))];
+    const evBefore = runEvidence(root, cfg, ids);
     if (plan.cases.length) {
       ({ runner, report } = await runPass({ root, plan, manifest, manifestFile, command, reportFile, locks }));
       watch?.check('functional');
     }
+    const evidence = stableEvidence(evBefore, runEvidence(root, cfg, ids));
     const settings = catalogSettings(cfg);
     const cls = classifyReport(report, plan, { idPattern: settings.id_pattern, catalogIds: new Set(plan.catalog_ids), root, configDir: path.dirname(path.resolve(root, cfg.runner.config)) });
     // A stopped or interrupted functional pass ends the run's sequence: no visual pass after it.
@@ -825,6 +854,7 @@ async function cmdRun(args) {
 
     const guard = readGuard(dir, nonce, casesRan(cls));
     failBlockedCases(cls, guard);
+    withholdUnattested(evidence, cls, plan, guard, createLedger(dir, { nonce }).events());
     const base = decideVerdict({ kind: plan.kind, cls, guard, runnerExit: runner.code, signal: runner.signal, plan, build: { before, after } });
     let v = base;
     if (visual) v = combineVerdict(applyVisual({ ...base.parts, warnings: base.warnings }, visual, { production: plan.kind === 'production' }));
@@ -832,9 +862,8 @@ async function cmdRun(args) {
       visual = { integrity: [watch.changed] };
       v = combineVerdict({ ...base.parts, incomplete: [...base.parts.incomplete, watch.changed], warnings: base.warnings });
     }
-    const record = buildRecord({ root, plan, runId, startedAt, command: plan.cases.length ? command : null, confirmed, build: { before, after }, runner, cls, guard, v, visual });
-    const recordFile = path.join(dir, 'record.json');
-    fs.writeFileSync(recordFile, `${JSON.stringify(record, null, 2)}\n`);
+    const record = buildRecord({ root, plan, runId, startedAt, command: plan.cases.length ? command : null, confirmed, build: { before, after }, runner, cls, guard, v, visual, evidence });
+    const recordFile = writeRecord(dir, record);
     if (visual?.action) printVisual(visual);
     printOutcome(root, v, before, after, recordFile);
     if (v.verdict === 'RED') console.log(`next: /regression-tests heal --run ${runId}`);
@@ -1222,8 +1251,7 @@ async function cmdVisual(args) {
     const v = visualVerdict({ plan, guard, block: res.block, build: { before, after } });
     const runner = res.runners[plan.visual.passes.at(-1)] ?? Object.values(res.runners).at(-1) ?? { code: null, signal: null };
     const record = buildRecord({ root, plan, runId, startedAt, command: s.command, confirmed, build: { before, after }, runner, cls: EMPTY_CLS, guard, v, visual: res.block });
-    const recordFile = path.join(dir, 'record.json');
-    fs.writeFileSync(recordFile, `${JSON.stringify(record, null, 2)}\n`);
+    const recordFile = writeRecord(dir, record);
     printVisual(res.block);
     printOutcome(root, v, before, after, recordFile);
     if (plan.visual.action !== 'update') return v.exit;

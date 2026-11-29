@@ -10,8 +10,11 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { extractFingerprintBlock, fingerprint, currentFingerprint } from '../regression/catalog.mjs';
-import { validateConfig } from '../regression/config.mjs';
+import { extractFingerprintBlock, fingerprint, currentFingerprint, loadCatalog, automationState } from '../regression/catalog.mjs';
+import { validateConfig, loadConfig } from '../regression/config.mjs';
+import { lintSpec } from '../regression/speclint.mjs';
+import { digestFiles, sha256 } from '../regression/policy.mjs';
+import { runEvidence } from '../regression/proof.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(HERE, '../../..');
@@ -118,6 +121,100 @@ function candidate(root, { backlog, epicText, catalog = {} }) {
   for (const [name, text] of Object.entries(catalog)) write(root, `${CAND}/regression/${name}`, text);
 }
 
+// The green proof (regression.md §16.4): a lint-clean spec of the speclint fixture, bound to T1.
+const SL = path.join(FIX, 'speclint');
+const SPEC4 = 'e2e/regression/cart/cart-004.spec.ts';
+const HELPER4 = 'e2e/regression/cart/helpers/cart.ts';
+const RUN_ID = 'test-20261129T120000Z-abcd';
+const block4 = (viewport = 'desktop') => [
+  '### CART-004 — Open the cart',
+  `- **Priority:** P0 · **Viewport:** ${viewport} · **Status:** READY · **Effect:** read`,
+  '- **Goal:** Open the cart page and see it.',
+  '- **Steps:**',
+  '  1. Open the cart.',
+  '- **Expected:** The cart heading is visible.',
+  `- **Source:** ${T1} · **Spec:** ${SPEC4} › CART-004 — Open the cart`,
+].join('\n');
+const SPEC5 = 'e2e/regression/cart/cart-005.spec.ts';
+const block5 = [
+  '### CART-005 — See the cart badge',
+  '- **Priority:** P1 · **Viewport:** desktop · **Status:** READY · **Effect:** read',
+  '- **Goal:** See the badge.',
+  '- **Steps:**',
+  '  1. Open the cart.',
+  '- **Expected:** The badge is visible.',
+  `- **Source:** live · **Spec:** ${SPEC5} › CART-005 — See the cart badge`,
+].join('\n');
+const spec5 = `import { test, expect } from '../../fixtures';
+
+test.use({ account: null });
+
+// regression: CART-005 · source: live
+test('CART-005 — See the cart badge', { tag: ['@regression'] }, async ({ page }) => {
+  await page.goto('/cart');
+  await expect(page.getByRole('status')).toBeVisible();
+});
+`;
+const cfgOf = (root) => loadConfig(root).config;
+const editJson = (root, rel, fn) => { const v = JSON.parse(read(root, rel)); fn(v); write(root, rel, v); };
+/** Make a helper import `rel` (repo-relative) — the closure then reaches it. */
+const importInHelper = (root, rel) => write(root, HELPER4, `import { X } from '../../../../${rel}';\n${read(root, HELPER4)}`);
+
+/**
+ * A committed repo whose CART-004 proof is green once `writeRecord` runs: `o.viewport`, `o.blocks`
+ * (more catalog blocks), `o.before(root)` (edits before the commit), `o.untracked` (paths dropped
+ * from the index after the commit, so they stay on disk untracked).
+ */
+function greenRepo(o = {}) {
+  const root = mkRepo({ [SPEC]: spec([`- **E1-1.AC1** — ${A1}`]) });
+  write(root, '.claude/regression.json', read(SL, '.claude/regression.json'));
+  fs.cpSync(path.join(SL, 'e2e'), path.join(root, 'e2e'), { recursive: true });
+  write(root, SPEC4, read(root, SPEC4).replace('// regression: CART-004 · source: live', `// regression: CART-004 · source: ${T1}`));
+  write(root, 'e2e/playwright.config.ts', 'export default {};\n');
+  write(root, `${CAT}/cart.md`, cat(block4(o.viewport), ...(o.blocks ?? [])));
+  write(root, PLAN, plan({ criteria: [crit(`- **E1-1.AC1** — ${A1}`, 'scenario — CART-004')] }));
+  write(root, '.agents/regression/runs/.gitignore', '*\n');
+  o.before?.(root);
+  commit(root, 'green');
+  if (o.untracked?.length) { git(root, 'rm', '-q', '--cached', '--', ...o.untracked); git(root, 'commit', '-qm', 'untrack'); }
+  // A broken fixture must fail here, not read as a deferred proof.
+  assert.equal(cli(root).status, 0, out(cli(root)));
+  const cfg = cfgOf(root);
+  assert.deepEqual(validateConfig(cfg), []);
+  assert.equal(automationState(root, loadCatalog(root, cfg).blocks.find((b) => b.id === 'CART-004')).state, 'verified');
+  assert.deepEqual(lintSpec(root, cfg, SPEC4, 'CART-004').violations, []);
+  return root;
+}
+
+/** A run record of the current inputs (`o` overrides a field; `o.edit(rec)` changes it last). */
+function writeRecord(root, o = {}) {
+  const cfg = cfgOf(root);
+  const head = git(root, 'rev-parse', 'HEAD');
+  const run = o.run ?? RUN_ID;
+  const rec = {
+    schema: 2, run_id: run, env: 'test', mode: o.mode ?? 'smoke', ended_at: o.ended_at ?? '2026-11-29T12:00:00.000Z', verdict: o.verdict ?? 'GREEN',
+    build_sha: o.build ?? head, head_sha: o.head ?? head,
+    digests: { catalog: digestFiles(root, loadCatalog(root, cfg).files), config: sha256(fs.readFileSync(path.join(root, '.claude/regression.json'))), plan: 'x' },
+    evidence: runEvidence(root, cfg, o.ids ?? ['CART-004']),
+    cases: o.cases ?? [{ id: 'CART-004', project: 'desktop-chrome', result: 'passed', duration_ms: 1 }],
+  };
+  o.edit?.(rec);
+  write(root, `.agents/regression/runs/${run}/record.json`, rec);
+  return rec;
+}
+const proofCli = (root) => cli(root, '--delta', 'none', '--plan', PLAN);
+const isGreen = (r, run = RUN_ID) => { exit(r, 0); has(r, `proof CART-004 green ${run}`); lacks(r, 'deferred'); };
+const isDeferred = (r, code = 0) => { exit(r, code); has(r, 'proof CART-004 deferred'); lacks(r, 'green'); };
+/** A commit on a side branch `deploy` (left again for `main`): its sha. */
+function sideCommit(root, files) {
+  git(root, 'switch', '-q', '-c', 'deploy');
+  for (const [rel, text] of Object.entries(files)) write(root, rel, text);
+  commit(root, 'deploy side');
+  const sha = git(root, 'rev-parse', 'HEAD');
+  git(root, 'switch', '-q', 'main');
+  return sha;
+}
+
 // ---------------------------------------------------------------------------------------------
 
 test('crosscheck: not adopted — --backlog and --delta print nothing and exit 0', () => {
@@ -128,6 +225,13 @@ test('crosscheck: not adopted — --backlog and --delta print nothing and exit 0
     assert.equal(r.status, 0, args.join(' '));
   }
   assert.equal(cli(root).stdout, 'regression not adopted\n');
+  // A GREEN record on disk changes nothing once the config is gone.
+  const green = greenRepo();
+  writeRecord(green);
+  remove(green, '.claude/regression.json');
+  const r = proofCli(green);
+  assert.equal(r.stdout, '');
+  assert.equal(r.status, 0);
 });
 
 test('crosscheck: --backlog reports unknown, withdrawn and superseded Source ids', () => {
@@ -364,19 +468,162 @@ test('crosscheck: --delta none skips only the historical checks', () => {
   lacks(r, 'removed');
 });
 
-test('crosscheck: a Proof: scenario stays deferred even with a GREEN record', () => {
-  const cfg = JSON.parse(fs.readFileSync(path.join(FIX, 'run/root/.claude/regression.json'), 'utf8'));
-  assert.equal(validateConfig(cfg).length, 0);
-  const root = mkRepo({ [SPEC]: spec([`- **E1-1.AC1** — ${A1}`]), [`${CAT}/cart.md`]: cat(block('CART-001', { source: T1 })) });
-  write(root, '.claude/regression.json', cfg);
-  write(root, PLAN, plan({ criteria: [crit(`- **E1-1.AC1** — ${A1}`, 'scenario — CART-001')] }));
-  const head = git(root, 'rev-parse', 'HEAD');
-  write(root, '.agents/regression/runs/20261127-test/record.json', { schema: 1, verdict: 'GREEN', env: 'test', build_sha: head,
-    cases: [{ scenario: 'CART-001', project: 'desktop-chrome', status: 'passed' }, { scenario: 'CART-001', project: 'mobile-safari', status: 'passed' }] });
-  const r = cli(root, '--delta', 'none', '--plan', PLAN);
-  exit(r, 0);
-  has(r, 'proof CART-001 deferred');
-  lacks(r, 'green');
+test('crosscheck: a GREEN record bound to the current inputs makes the proof green', () => {
+  const root = greenRepo();
+  isDeferred(proofCli(root));
+  writeRecord(root);
+  isGreen(proofCli(root));
+});
+
+test('crosscheck: a spec, helper or fixtures module changed after the run leaves the proof deferred', () => {
+  for (const rel of [SPEC4, HELPER4, 'e2e/fixtures.ts']) {
+    const root = greenRepo();
+    writeRecord(root);
+    fs.appendFileSync(path.join(root, rel), '// changed after the run\n');
+    commit(root, `edit ${rel}`);
+    isDeferred(proofCli(root));
+  }
+});
+
+test('crosscheck: no record, a record not GREEN or a record without spec digests leaves the proof deferred', () => {
+  isDeferred(proofCli(greenRepo()));
+  const red = greenRepo();
+  writeRecord(red, { verdict: 'RED' });
+  isDeferred(proofCli(red));
+  const old = greenRepo();
+  writeRecord(old, { edit: (rec) => { delete rec.evidence; rec.schema = 1; } });
+  isDeferred(proofCli(old));
+  const noKey = greenRepo();
+  writeRecord(noKey, { edit: (rec) => { rec.evidence.scenarios = {}; } });
+  isDeferred(proofCli(noKey));
+
+  const LATER = '2026-11-29T13:00:00.000Z';
+  const newerRed = greenRepo();
+  writeRecord(newerRed);
+  writeRecord(newerRed, { run: 'test-20261129T130000Z-beef', ended_at: LATER, verdict: 'RED' });
+  isDeferred(proofCli(newerRed));
+  const visual = greenRepo();
+  writeRecord(visual);
+  writeRecord(visual, { run: 'test-20261129T130000Z-beef', ended_at: LATER, mode: 'visual', cases: [] });
+  isGreen(proofCli(visual));
+  const truncated = greenRepo();
+  writeRecord(truncated);
+  write(truncated, '.agents/regression/runs/test-20261129T130000Z-beef/record.json', '{"schema": 2, "run_id": "test-');
+  isDeferred(proofCli(truncated));
+  for (const edit of [(rec) => { rec.cases = null; }, (rec) => { rec.ended_at = 'garbage'; }]) {
+    const bad = greenRepo();
+    writeRecord(bad);
+    writeRecord(bad, { run: 'test-20261129T130000Z-beef', ended_at: LATER, edit });
+    isDeferred(proofCli(bad));
+  }
+
+  const inputs = [
+    (root) => fs.appendFileSync(path.join(root, 'e2e/playwright.config.ts'), '// changed\n'),
+    (root) => editJson(root, '.claude/regression.json', (c) => { c._doc_x = 'x'; }),
+    (root) => fs.appendFileSync(path.join(root, `${CAT}/cart.md`), `\n${block('CART-005')}\n`),
+  ];
+  for (const change of inputs) {
+    const root = greenRepo();
+    writeRecord(root);
+    change(root);
+    commit(root, 'input changed after the run');
+    exit(cli(root), 0);
+    isDeferred(proofCli(root));
+  }
+});
+
+test('crosscheck: the evaluated code must be the deployed code', () => {
+  // (a) an application commit after the deployed build.
+  const after = greenRepo();
+  writeRecord(after);
+  write(after, 'src/app.js', 'export const fix = 1;\n');
+  commit(after, 'app change');
+  isDeferred(proofCli(after));
+  // (b) the deployed build carries an application change HEAD lacks.
+  const ahead = greenRepo();
+  writeRecord(ahead, { build: sideCommit(ahead, { 'src/app.js': 'export const fix = 1;\n' }) });
+  isDeferred(proofCli(ahead));
+  // (c) an untracked application file; (d) the run's own report is not one.
+  const untracked = greenRepo();
+  writeRecord(untracked);
+  write(untracked, 'src/x.js', 'export const x = 1;\n');
+  isDeferred(proofCli(untracked));
+  const report = greenRepo();
+  writeRecord(report);
+  write(report, 'e2e/.results/report.json', '{}\n');
+  isGreen(proofCli(report));
+  // (e) the spec authored untracked, run, then committed alone.
+  const authored = greenRepo({ untracked: [SPEC4] });
+  writeRecord(authored);
+  isGreen(proofCli(authored));
+  git(authored, 'add', '--', SPEC4);
+  git(authored, 'commit', '-qm', 'spec');
+  isGreen(proofCli(authored));
+  // (f) two specs authored and run together bind each other's files.
+  const batch = greenRepo({ blocks: [block5], before: (root) => write(root, SPEC5, spec5), untracked: [SPEC4, SPEC5] });
+  writeRecord(batch, { ids: ['CART-004', 'CART-005'], cases: [{ id: 'CART-004', project: 'desktop-chrome', result: 'passed' }, { id: 'CART-005', project: 'desktop-chrome', result: 'passed' }] });
+  commit(batch, 'both specs');
+  isGreen(proofCli(batch));
+  // (g) an application module in the closure changed on the deploy side only.
+  const limits = (root) => { write(root, 'src/limits.js', 'export const X = 9;\n'); importInHelper(root, 'src/limits.js'); };
+  const deployLimits = greenRepo({ before: limits });
+  writeRecord(deployLimits, { build: sideCommit(deployLimits, { 'src/limits.js': 'export const X = 10;\n' }) });
+  isDeferred(proofCli(deployLimits));
+  // (h) the same module edited in the working tree, unstaged and staged.
+  for (const stage of [false, true]) {
+    const local = greenRepo({ before: limits });
+    write(local, 'src/limits.js', 'export const X = 11;\n');
+    if (stage) git(local, 'add', '--', 'src/limits.js');
+    writeRecord(local);
+    isDeferred(proofCli(local));
+  }
+  // (i) an untracked module the helper imports; (k) an ignored one.
+  const fresh = greenRepo({ before: (root) => { write(root, 'src/new.js', 'export const X = 1;\n'); importInHelper(root, 'src/new.js'); }, untracked: ['src/new.js'] });
+  writeRecord(fresh);
+  isDeferred(proofCli(fresh));
+  const ignored = greenRepo({ before: (root) => { write(root, '.gitignore', 'dist/\n'); write(root, 'dist/gen.js', 'export const X = 1;\n'); importInHelper(root, 'dist/gen.js'); } });
+  writeRecord(ignored);
+  isDeferred(proofCli(ignored));
+  // (l) a symbolic build revision is no build sha; a 7-hex abbreviation is.
+  const symbolic = greenRepo();
+  writeRecord(symbolic, { build: 'HEAD' });
+  isDeferred(proofCli(symbolic));
+  const short = greenRepo();
+  writeRecord(short, { build: git(short, 'rev-parse', 'HEAD').slice(0, 7) });
+  isGreen(proofCli(short));
+  // (m) the run was made from another checkout with other test-side code.
+  const otherHead = greenRepo();
+  writeRecord(otherHead, { head: sideCommit(otherHead, { 'e2e/test-data/adapter.sh': 'echo other\n' }) });
+  isDeferred(proofCli(otherHead));
+  // (n) a configured trailing slash on runner.spec_dir.
+  const slash = greenRepo({ before: (root) => editJson(root, '.claude/regression.json', (c) => { c.runner.spec_dir = 'e2e/regression/'; }), untracked: [SPEC4] });
+  writeRecord(slash);
+  isGreen(proofCli(slash));
+  // (j) the /execute bookkeeping: the plan moved, a new spec, both uncommitted.
+  const moved = greenRepo();
+  writeRecord(moved);
+  fs.mkdirSync(path.join(moved, '.agents/plans/done'), { recursive: true });
+  git(moved, 'mv', PLAN, '.agents/plans/done/cart.md');
+  write(moved, '.agents/specs/x.md', '# x\n');
+  isGreen(proofCli(moved));
+});
+
+test('crosscheck: an unobservable clause, a missing device case or a wrongly bound second use defers the proof', () => {
+  const unobservable = greenRepo({ before: (root) => write(root, SPEC4, read(root, SPEC4).replace(/(\/\/ regression: CART-004 .*\n)/, '$1// regression-unobservable: CART-004 · The cart heading is visible — not observable\n')) });
+  writeRecord(unobservable);
+  isDeferred(proofCli(unobservable));
+  const both = greenRepo({ viewport: 'both' });
+  writeRecord(both);
+  isDeferred(proofCli(both));
+  const oneProject = greenRepo({ viewport: 'both', before: (root) => editJson(root, '.claude/regression.json', (c) => { c.runner.devices.mobile = 'desktop-chrome'; }) });
+  writeRecord(oneProject);
+  isDeferred(proofCli(oneProject));
+  const second = greenRepo();
+  writeRecord(second);
+  write(second, PLAN, plan({ criteria: [crit(`- **E1-1.AC1** — ${A1}`, 'scenario — CART-004'), crit(`- **E1-2.AC1** — ${B1}`, 'scenario — CART-004')] }));
+  const r = proofCli(second);
+  isDeferred(r, 1);
+  has(r, 'does not cite');
 });
 
 test('crosscheck: an invalid catalog stops both modes with its validation errors', () => {
