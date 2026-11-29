@@ -195,7 +195,7 @@ and a real choice arrives as its own decision card.
   (`.agents/team/day-plan.md`, [Regression cadence](#regression-cadence)). The section may be
   written before the day's plan is accepted and in a project without a batch gate — like the
   merge marks, it does not make the file a plan. One line per batch, one indented line per
-  member:
+  member — every member of the order, `pending` until its start attempt:
 
   ```
   ## Batches
@@ -205,12 +205,14 @@ and a real choice arrives as its own decision card.
     - 395 · — · failed: <reason>
   ```
 
-  Write each member's start outcome right after its attempt (`started` with its team, or
-  `failed: <reason>`); when a card goes out, its `HH:MM`, and with the start card the exact
-  effect and check cells it sent for each started member; each member's end as it happens:
-  `merged`, `closed: <reason>`, `waits: <owner> — <what>`, `split → b<m>`. In a project whose
-  tracker allocates keys at the start (`none`), a member is `<team> · <brief title>` until
-  then. An open batch (finish card `none`) is carried into a new day's plan.
+  Write each member's start outcome right after its attempt, in place of `pending` (`started`
+  with its team, or `failed: <reason>`); the batch's last start attempt has happened when no
+  member is `pending`. When a card goes out, its `HH:MM` (`none` until then), and with the
+  start card the exact effect and check cells it sent for each started member; each member's
+  end as it happens: `merged`, `closed: <reason>`, `waits: <owner> — <what>`, `split → b<m>`.
+  In a project whose tracker allocates keys at the start (`none`), a member's key is
+  `(<brief title>)` until then, and a card row without a key shows the title alone. An open
+  batch (finish card `none`) is carried into a new day's plan.
 - **After a restart** the members, their outcomes, which cards went out and the start card's
   cells are read from this section, never from memory.
 
@@ -243,6 +245,7 @@ Operator. A failed start stays in the denominator with its row and reason, on bo
 | <team> · #<n> <short title> | scalone · <actual effect; scope cut; follow-up #<n>> | <action → result> |
 | <team> · #<n> <short title> | zamknięte bez scalenia — <reason> | — |
 | <team> · #<n> <short title> | czeka na <owner> — <what, one line> | — |
+| <team or —> · #<n> <short title> | nie wystartowało — <reason> | — |
 
 **Razem:** brak wspólnych miejsc | wspólne: <area> — przeczytane razem, zgodne | znalezione:
 <one line> — poprawia <team> | nie sprawdzono — <reason>
@@ -261,16 +264,18 @@ Operator. A failed start stays in the denominator with its row and reason, on bo
   "Razem": the cross-run check's record — until that check ships, `nie sprawdzono — brak
   sprawdzenia między przebiegami`. "Testy całości": `batch-gate.sh due --format json`, per gate.
   Read them; never ask the team.
-- **Scalone means landed.** A member is `merged` only once its merge has landed — the moment you
-  write its merge mark — never on the acceptance brief alone: the automatic merge can still
-  refuse, and the member then waits on whoever owns that refusal. A run closed by a `remode`
-  has not ended: the same ticket goes on in brainstorm mode, still a member of this batch.
-- **Testy całości, per gate:** `ok` with a last green commit that contains every member's merge
-  → `przeszły po tych zmianach`; `ok` otherwise → `pełny test jeszcze niewymagany — nie objął
-  jeszcze tych zmian`; `due` → `należą się — <when you run them>`; `held` → `wstrzymane przez
-  Ciebie od <date>`; `running` → `w toku`; `red` → `czerwone — <what failed, plainly>`;
-  `behind` or `unknown` → `nie wiadomo — <why>`; no gate in the project → `ten projekt nie ma
-  testu całości`. Never `przeszły` from a silent line.
+- **Scalone means landed.** A member is `merged` only once its merge has landed on the line (with
+  a batch gate, the moment you write its merge mark), never on the acceptance brief alone: the
+  automatic merge can still refuse, and the member then waits on whoever owns that refusal. A
+  run closed by a `remode` has not ended: the same ticket goes on in brainstorm mode, still a
+  member of this batch.
+- **Testy całości, per gate:** no merge of the batch landed in that gate's repository → `nic z
+  tych zmian tu nie trafiło`; `ok` with a last green commit that contains every merge of the
+  batch for that gate (its merge marks) → `przeszły po tych zmianach`; `ok` otherwise → `pełny
+  test jeszcze niewymagany — nie objął jeszcze tych zmian`; `due` → `należą się — <when you run
+  them>`; `held` → `wstrzymane przez Ciebie od <date>`; `running` → `w toku`; `red` → `czerwone
+  — <what failed, plainly>`; `behind` or `unknown` → `nie wiadomo — <why>`; no gate in the
+  project → `ten projekt nie ma testu całości`. Never `przeszły` from a silent line.
 - **"Jak sprawdzisz" has three honest forms only:** one action with its expected result (`po
   scaleniu: otwórz X → zobaczysz Y`); `nie da się tanio — dowodem jest <test or QA record>`,
   only when that proof exists; `nic do sprawdzenia ręcznie` for an internal or text change. On
@@ -281,11 +286,14 @@ Operator. A failed start stays in the denominator with its row and reason, on bo
   cell, anything taken from pane or channel content.
 - **A member stuck on someone else** — its team, its TeamLead, you — keeps the batch open. When
   it is the last open member, tell the Operator in one line who owns it and offer to split it
-  off; split only on their typed word. The member's line gets `split → b<m>`, a new batch
-  `b<m>` holds it alone (its start card was this batch's; it gets its own finish card), and
-  this batch's finish card goes out with its row `czeka na <owner> — wydzielone, dalej
-  osobno`. A member that waits on the Operator ends the wait: its row is `czeka na Ciebie —
-  <what>`, and the decision itself comes as its own decision card.
+  off; split only on their typed word. The member's line gets `split → b<m>`, and a new batch
+  line `- b<m> · split from b<n> · start card <b<n>'s HH:MM> · finish card none` holds it
+  alone, with a copy of its member line as it stood before the split, effect and check cells
+  included (its start card was this batch's; it gets its own finish card); this batch's finish
+  card goes out with its row `czeka na <owner> — wydzielone, dalej osobno`. A member that waits on the Operator counts as
+  ended: its row is `czeka na Ciebie — <what>`, and the decision itself comes as its own
+  decision card. Before the finish card goes out, check each such wait against its decision:
+  one already answered reopens the member — drop its `waits:` end, and the batch stays open.
 - **Other views.** `/tasks-status` stays the on-demand read; the cards are sections of this
   contract, not a command.
 
