@@ -100,15 +100,18 @@ restart_merge() {  # one PATCH per gate run; ADO may show the old merge for a wh
 }
 
 full() {
-  local r pr v src tgt sl st
+  local r pr v ef src tgt sl st
   if r="$(freeze_reason)"; then no "$r"; fi
   pr="$(qa_ready)" || { echo "$pr"; exit 1; }
   [[ "$pr" =~ ^[0-9]+$ ]] || no "the accepted record has no PR id"
   merge_check
   if [ "$rc" = 3 ] && grep -q '^stale merge' <<<"$out"; then restart_merge "$pr"; fi
   if [ "$rc" != 0 ]; then
-    v="$(grep -m1 '^VERDICT:' <<<"$out" || grep -m1 -i 'error\|refus\|void\|stale\|not ' <<<"$out" \
-      || tail -n 1 <<<"$out")"
+    # The overlap check's informational lines (#394) never name the reason; its refusal does.
+    ef="$(grep -v -e '^overlap: ' -e '^not visible:' -e '^sources:' -e '^list: ' -e '^unresolved: ' \
+      -e '^\(file\|symbol\|contract\)\( test\)\{0,1\}: ' <<<"$out" || true)"
+    v="$(grep -m1 '^VERDICT:' <<<"$out" || grep -m1 '^overlap: .* refused' <<<"$out" \
+      || grep -m1 -i 'error\|refus\|void\|stale\|not ' <<<"$ef" || tail -n 1 <<<"$ef")"
     no "merge-check: $v$restarted"
   fi
   src="$(sed -n 's/^validated source=\([^ ]*\) target=.*/\1/p' <<<"$out" | tail -n 1)"

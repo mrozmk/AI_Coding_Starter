@@ -241,7 +241,8 @@ every other verb runs first.
 2. `bash .claude/lib/team-automerge-check.sh <team>` with `run_in_background: true` (the merge
    check builds for minutes). It refuses on a release freeze (`.agents/team/release-freeze`), a QA
    record that is not accepted `done`, a report without `Verdict: ready|ready-with-warnings` or
-   `Gate final-build: passed`, any `team-merge-check.sh` failure, and a `.claude/**/*settings*.json`
+   `Gate final-build: passed`, any `team-merge-check.sh` failure (among them an overlap review due
+   or unresolved, `team-overlap.sh`), and a `.claude/**/*settings*.json`
    change other than added `allow-offline` entries. On `stale merge` it restarts the merge once
    through the provider's restart verb when there is one; otherwise `AUTOMERGE: no — stale merge,
    restart not available for <provider>`.

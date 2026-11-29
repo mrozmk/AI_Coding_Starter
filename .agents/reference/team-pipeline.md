@@ -335,7 +335,12 @@ team question.
    for the Operator (the PR must carry the same resolution). A rerun after a successful landing
    finds no worktree (exit 3): the earlier `landed: … M=<sha>` line, or that merge on the starter's
    `origin/main`, is the evidence to continue at step 4. A run without a starter half skips this.
-4. `bash .claude/lib/team-merge-check.sh <team>` (below).
+   With `teams.pr_provider` = `github`, after the target fetch the lander runs the overlap check
+   (`team-overlap.sh`, both repos, below) before any merge — a refusal is exit 3, nothing merged —
+   and after the landing it writes the receipt `.agents/team/overlap/<team>-<run>.starter.json`
+   (exit 6 when that write fails: landed and pushed, rerun before step 4).
+4. `bash .claude/lib/team-merge-check.sh <team>` (below). With github it runs the overlap check
+   after its memory checks and prints its `overlap:` line.
 5. `bash .claude/lib/team-integrate.sh <team>` (§8a of team-mode.md). It deletes the team's remote
    branch itself: `deleted: <branch>`, `kept: <branch> moved to <sha> after validation`,
    `kept: <branch> — head of open PR #<n>` (or another `kept: … — <reason>`), or
@@ -364,13 +369,32 @@ there are no memory checks. After `/pr-merge` the Jira ticket moves to Merged or
 `--memory-reviewed`; a real conflict → fix the memory in the clone, commit and push on the team
 branch (memory files only), then rerun with `--memory-reviewed`.
 
+`overlap: review due — <n> places` / `overlap: unresolved — <what>` (github; the merge check and
+the starter land, exit 3) → the run's delta met the line since its base or another team of this
+machine in the listed places (`file`, `symbol`, `contract`, each with both locations), or a side
+could not be read. Read the listed places (the reader #395 once it exists; by hand until then):
+- harmless → `bash .claude/lib/team-overlap.sh record <team> <the printed pins> --list <digest>
+  --by <you> --note "<what you read>"`, then rerun. The refusal prints the full command;
+- a real fault → the run not yet merged adapts, through its TeamLead. A record clears only the
+  places it fingerprinted: a later move of either side makes a touched place due again, and a
+  digest that is not the current list is refused with the `new:` / `gone:` places.
+
+`overlap: none` / `overlap: not applicable` → nothing to do. Another machine's runs are not
+visible here; they are compared when they land on the line.
+
 **PR conflicting in memory files** — the provider reports the PR as conflicting
 (`team-pr.sh readiness` → `conflict`, GitHub `CONFLICTING`) and every conflicted path is a
 union-merged memory log (`git check-attr merge -- <path>` → `union`). `merge=union`
 (`.gitattributes`) applies to local merges only; the PR merge on the provider does not rely on it.
 The procedure:
-1. in the team clone: `git fetch origin`, note the target sha (`git rev-parse origin/<line>`),
-   then `git merge --no-ff --no-commit origin/<line>` into the team branch — `--no-commit` because
+0. the overlap first — this procedure routes around the refused merge check, and merging the line
+   into the branch would empty the run's own delta afterwards: in the team clone `git fetch origin`
+   **once**, note `T` (`git rev-parse origin/<line>`), then from the main checkout run
+   `bash .claude/lib/team-overlap.sh check <team> --source <PR head> --target <T>` and resolve or
+   record every listed place. Steps 1 and 5 use that exact `T`; a line that moved anywhere in
+   between restarts at step 0;
+1. in the team clone: `git merge --no-ff --no-commit <T>` (the sha from step 0, not a newly
+   fetched `origin/<line>`) into the team branch — `--no-commit` because
    with `merge=union` a clean merge would otherwise commit itself before the review in step 2;
    never rebase, never force-push;
 2. keep both entries at the top of each conflicted file, the newer one (date in its heading)
@@ -393,7 +417,7 @@ The procedure:
 5. green → plain push, check `git ls-remote origin refs/heads/<branch>` equals the tested sha;
    the merge is then an Operator action: the Operator merges the PR in the
    provider's UI after checking `git ls-remote origin refs/heads/<line>`
-   still equals the target sha from step 1 (moved → repeat from step 1). Red → stop, nothing
+   still equals `T` from step 0 (moved → repeat from step 0). Red → stop, nothing
    pushed; bring the output to the Operator.
 
 A conflict in an excluded memory file (`git check-attr merge` → `unspecified`: `index.md`,

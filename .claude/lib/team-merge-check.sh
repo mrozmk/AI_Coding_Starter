@@ -10,6 +10,8 @@
 #   cli mode: the accepted cli record replaces qa + wrapup; no memory checks.
 #   quick: the accepted qa record replaces qa + wrapup; no memory checks (a quick run provisioned
 #   before quick lost its wrapup keeps it — the final record is the mode's last role).
+#   github: the cross-run overlap check (team-overlap.sh) runs on the validated pair after the
+#   memory checks; a refusal prints the `team-overlap.sh record` command that clears it.
 #
 # Run from the main checkout; works in the team clone (teams.clone_name).
 # Never merges — github: team-integrate.sh, ADO: /pr-merge.
@@ -17,12 +19,13 @@
 # gate; a lock timeout is exit 3.
 # Exit: 0 VERDICT ok · 1 VERDICT fail or dirty clone
 #   3 refused (identity, stale merge, moved tips, records changed during the check, gate lock,
-#     a local merge that conflicts or overlaps union-merged memory logs)
+#     a local merge that conflicts or overlaps union-merged memory logs, an overlap review due or
+#     unresolved)
 #   4 recalculating (github merge ref pending), or an unreadable standards/patterns blob (repair the
 #     clone's objects, e.g. git fetch, then rerun)
 set -euo pipefail
 
-usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -ge 1 ] && [ $# -le 2 ] || usage
 case "${2:-}" in "") REVIEWED=0 ;; --memory-reviewed) REVIEWED=1 ;; *) usage ;; esac
 TEAM="$1"
@@ -148,6 +151,41 @@ if [ -n "$delta" ]; then
     [ "$REVIEWED" = 1 ] || die 3 "memory overlap: $(echo $ov) changed on $LINE since wrapup — review them in the PR, then rerun with --memory-reviewed"
     echo "memory overlap reviewed: $(echo $ov)"
   fi
+fi
+
+# Cross-run overlap (#394): the validated pair against the line since the run's base and this
+# machine's other teams. Any unsuccessful check removes this run's earlier verdict, so integrate
+# cannot publish on an `ok` the latest check contradicts.
+ov_refuse() {
+  [ "$(jq -r '.run // ""' "$TD/runs/$RUN/merge-check.json" 2>/dev/null)" != "$RUN" ] \
+    || rm -f "$TD/runs/$RUN/merge-check.json"
+  die 3 "$1"
+}
+if [ "$TEAM_PR_PROVIDER" = github ]; then
+  ov_pins="--source $SRC --target $TGT"
+  OSR="$(jq -r '.teams.starter_root // empty' "$root/.claude/project-profile.json" 2>/dev/null || true)"
+  if [ -n "$OSR" ]; then
+    case "$OSR" in /*) ;; *) OSR="$root/$OSR" ;; esac
+    git -C "$OSR" fetch --quiet origin main 2>/dev/null \
+      || ov_refuse "overlap: unresolved — refused, starter fetch failed ($OSR)"
+    ost="$(git -C "$OSR" rev-parse --verify -q refs/remotes/origin/main 2>/dev/null)" \
+      || ov_refuse "overlap: unresolved — refused, starter origin/main unreadable ($OSR)"
+    ov_pins="$ov_pins --starter-target $ost"
+  fi
+  orc=0
+  # shellcheck disable=SC2086 # the pins are shas and flags, no spaces
+  oout="$(cd "$root" && bash "$root/.claude/lib/team-overlap.sh" check "$TEAM" $ov_pins --save-list 2>&1)" || orc=$?
+  printf '%s\n' "$oout"
+  if [ "$orc" != 0 ]; then
+    res="$(grep -m1 '^overlap:' <<<"$oout" || true)"
+    dig="$(sed -n 's/^list: //p' <<<"$oout" || true)"
+    # No list: the check stopped before the core, so no review can clear it.
+    [ -n "$dig" ] || ov_refuse "${res:-overlap: unresolved — overlap check exit $orc} — refused; no list to review: fix the cause above, then rerun the merge check"
+    ov_refuse "${res:-overlap: unresolved — overlap check exit $orc} — refused; record a review:
+  bash .claude/lib/team-overlap.sh record $TEAM $ov_pins --list $dig --by <who> --note \"<what you read>\""
+  fi
+else
+  echo "overlap: not checked — provider $TEAM_PR_PROVIDER"
 fi
 
 if [ "$TEAM_PR_PROVIDER" = github ]; then

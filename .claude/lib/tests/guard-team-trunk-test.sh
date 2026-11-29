@@ -73,6 +73,28 @@ passes 'grep -n lock .claude/lib/team-integrate.sh | head -5'
 expect 0 between "" 'bash .claude/lib/team-integrate.sh beta'
 expect 0 main "" 'bash .claude/lib/team-integrate.sh beta'
 
+# --- the overlap review record and its ledger (#394): every clone session, the lead included
+OV="are the Supervisor's, from the main checkout"
+for f in role between; do
+  expect 2 "$f" "$OV" 'bash /x/.claude/lib/team-overlap.sh record alfa --list d --by a --note n'
+  expect 2 "$f" "$OV" 'bash .claude/lib/team-overlap.sh record alfa --source a --target b --list d --by a --note n'
+  expect 2 "$f" "$OV" 'python3 -I .claude/lib/team_overlap.py record in.json --list d'
+  expect 2 "$f" "$OV" 'cat > /m/.agents/team/overlap/alfa-r.json'
+  expect 2 "$f" "$OV" 'cp /tmp/f.json /m/.agents/team/overlap'
+  expect 2 "$f" "$OV" 'bash .claude/lib/team-overlap.sh check alfa --save-list'
+done
+expect 2 role "$OV" 'bash team-overlap.sh --starter s record alfa --list d'
+# an inspection that names the record form passes; fed to a shell it does not (#394 qa)
+for f in role between; do
+  expect 0 "$f" "" "grep -n 'team-overlap.sh record' .agents/reference/team-pipeline.md"
+  expect 0 "$f" "" 'git commit -m "docs(team): explain team-overlap.sh record"'
+  expect 2 "$f" "$OV" "grep -h 'team-overlap.sh record alfa' notes.md | bash"
+  expect 2 "$f" "$OV" "grep -c x f; bash -c 'bash team-overlap.sh record alfa --list d'"
+done
+expect 0 role "" 'bash .claude/lib/team-overlap.sh check alfa'
+expect 0 role "" 'bash .claude/lib/team-overlap.sh check alfa --source a --target b'
+expect 0 main "" 'bash .claude/lib/team-overlap.sh record alfa --list d --by a --note n'
+
 # --- the verdict rule is intact
 expect 2 role "not it (refused)" 'TEAM_SESSION_ROLE=TeamLead bash .claude/lib/team-verdict.sh plan approve'
 

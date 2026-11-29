@@ -19,7 +19,9 @@
 # So are the Operator's mandate (team-mandate.sh grant|pause, .agents/team/mandate.json), the
 # Supervisor's delegated answer (decision answer --delegated, decision handback) and its ledger
 # (.agents/team/delegated/). An answer relayed with `team-answer.sh --authority delegated` stays
-# the lead's.
+# the lead's. So are an overlap review (team-overlap.sh / team_overlap.py record or --save-list)
+# and the overlap ledger (.agents/team/overlap/) — `team-overlap.sh check` and an inspection form
+# that names a writer (grep, a commit message) pass.
 #
 # Problem rule 2 solves: team-verdict.sh proves its caller with the role env and teamlead.json, and any
 # stage session can prefix TEAM_SESSION_ROLE=TeamLead to its own command — the planner could
@@ -37,29 +39,35 @@ PAYLOAD=$(cat)
 case "$PAYLOAD" in
   *team-verdict.sh*|*team-answer.sh*|*team-lead.sh*|*asks*|*decisions*|*relays*|*delegated*|*mandate*) ;;
   *team-merge-check.sh*|*team-integrate*|*team-automerge-check.sh*|*team-starter-land.sh*) ;;
+  *team-overlap*|*team_overlap*|*team/overlap*) ;;
   *) exit 0 ;;
 esac
 refuse() { echo "$*" >&2; [ -f "$(dirname "$0")/../lib/touches.sh" ] && bash "$(dirname "$0")/../lib/touches.sh" block --source guard-team-verdict --what "$*" >/dev/null 2>&1; exit 2; }
 command -v jq >/dev/null 2>&1 || refuse "verdict guard needs jq — refused"
 CMD=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.command // ""' 2>/dev/null)
 
+# INSPECT is matched on the segment with quoted spans masked (no git grep: -O runs a pager command).
+# SYNTAX on the raw segment: bash|sh -n takes plain path operands only — a quote, $, \, glob or
+# brace could turn one into +n / -c.
+INSPECT='^[[:space:]]*(git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+(add|diff|show|log|status|ls-files|blame|commit|rm|mv)([[:space:]]|$)|(cat|head|tail|grep|wc|ls|diff|shellcheck)([[:space:]]|$))'
+SYNTAX='^[[:space:]]*(bash|sh)[[:space:]]+-n([[:space:]]+[[:alnum:]_./][[:alnum:]_./@%:,=+-]*)+[[:space:]]*$'
+# inspect_only <message> → refuses unless every segment of the command is an INSPECT or SYNTAX form
+# with no $( or backtick.
+inspect_only() {
+  { . "$(dirname "$0")/lib/git-segments.sh" && command -v git_segments >/dev/null; } 2>/dev/null \
+    || refuse "$1 — git-segments.sh missing"
+  while IFS= read -r seg; do
+    case "$seg" in *'$('*|*'`'*) refuse "$1" ;; esac
+    masked=$(printf '%s' "$seg" | sed -E "s/'[^']*'/Q/g; s/\"([^\"\\\\]|\\\\.)*\"/Q/g")
+    [[ "$masked" =~ $INSPECT ]] || [[ "$seg" =~ $SYNTAX ]] || refuse "$1"
+  done <<EOF_SEG
+$(git_segments "$CMD")
+EOF_SEG
+}
+
 TRUNK='team-(merge-check|integrate|integrate-lock|automerge-check|starter-land)\.sh'
 if [ -f "$ROOT/.agents/team/session.json" ] && [[ "$CMD" =~ $TRUNK ]]; then
-  TRUNK_MSG="team-merge-check.sh, team-integrate.sh, team-integrate-lock.sh, team-automerge-check.sh and team-starter-land.sh are the Supervisor's — run them from the main checkout, never from a role session (refused)"
-  # INSPECT is matched on the segment with quoted spans masked (no git grep: -O runs a pager command).
-  # SYNTAX on the raw segment: bash|sh -n takes plain path operands only — a quote, $, \, glob or
-  # brace could turn one into +n / -c.
-  INSPECT='^[[:space:]]*(git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+(add|diff|show|log|status|ls-files|blame|commit|rm|mv)([[:space:]]|$)|(cat|head|tail|grep|wc|ls|diff|shellcheck)([[:space:]]|$))'
-  SYNTAX='^[[:space:]]*(bash|sh)[[:space:]]+-n([[:space:]]+[[:alnum:]_./][[:alnum:]_./@%:,=+-]*)+[[:space:]]*$'
-  { . "$(dirname "$0")/lib/git-segments.sh" && command -v git_segments >/dev/null; } 2>/dev/null \
-    || refuse "$TRUNK_MSG — git-segments.sh missing"
-  while IFS= read -r seg; do
-    case "$seg" in *'$('*|*'`'*) refuse "$TRUNK_MSG" ;; esac
-    masked=$(printf '%s' "$seg" | sed -E "s/'[^']*'/Q/g; s/\"([^\"\\\\]|\\\\.)*\"/Q/g")
-    [[ "$masked" =~ $INSPECT ]] || [[ "$seg" =~ $SYNTAX ]] || refuse "$TRUNK_MSG"
-  done <<EOF_TRUNK
-$(git_segments "$CMD")
-EOF_TRUNK
+  inspect_only "team-merge-check.sh, team-integrate.sh, team-integrate-lock.sh, team-automerge-check.sh and team-starter-land.sh are the Supervisor's — run them from the main checkout, never from a role session (refused)"
 fi
 
 # Only an invocation — the script name followed by a gate — is checked, so git add, bash -n, cat or
@@ -85,6 +93,15 @@ MANDATES='(^|[^[:alnum:]_.-])(\./)?(\.agents/team/|[^[:space:]]*/\.agents/team/)
 if [[ "$CMD" =~ $MANDATE ]] || [[ "$CMD" =~ $MANDATES ]]; then
   refuse "the Operator's mandate, the Supervisor's delegated answer and the delegation ledger (.agents/team/mandate.json, .agents/team/delegated/) belong to the main checkout — never from a team clone (refused)"
 fi
+# The overlap review record (#394): the writers (record, the --save-list snapshot) and the ledger
+# that lets a merge through are the Supervisor's; `team-overlap.sh check` stays allowed. A command
+# naming a writer passes only as an inspection (the trunk rule's forms: a grep or a commit message
+# that mentions it); any command naming the ledger is refused.
+OVMSG="an overlap review record and the overlap ledger (.agents/team/overlap/) are the Supervisor's, from the main checkout — never from a team clone (refused)"
+OVREC='(team-overlap\.sh|team_overlap\.py)["'"'"']?([[:space:]]+[^[:space:]|;&]+)*[[:space:]]+["'"'"']?(record|--save-list)["'"'"']?([[:space:]]|$)'
+OVLED='(^|[^[:alnum:]_.-])(\./)?(\.agents/team/|[^[:space:]]*/\.agents/team/)overlap(/|[[:space:]]|$)'
+[[ "$CMD" =~ $OVLED ]] && refuse "$OVMSG"
+[[ "$CMD" =~ $OVREC ]] && inspect_only "$OVMSG"
 ASKCMD=""
 [[ "$CMD" =~ $ASKS ]] && ! [[ "$CMD" =~ $WAITF ]] && ASKCMD=1
 [ -n "$ASKCMD" ] || [[ "$CMD" =~ $INVOKE ]] || [[ "$CMD" =~ $ANSWER ]] || [[ "$CMD" =~ $DECIDE ]] || exit 0

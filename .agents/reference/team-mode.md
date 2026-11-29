@@ -57,6 +57,7 @@ All under `.agents/team/` (git-ignored, local to the clone):
 | `<main checkout>/.agents/team/inbox/Supervisor/new/` | `team-inbox.sh` (runner, `team-verdict.sh event`) | the Supervisor's four events: `accepted`, `closed`, `collision`, `session_dead` (team-lead.md §3); under a mandate also `delegated` |
 | `<main checkout>/.agents/team/mandate.json` | `team-mandate.sh grant` (from the Operator's typed message only) | the local record of the Operator's mandate to the Supervisor — classes, teams and their runs, expiry, their words; a cache, re-derived from the message at every use (team-lead.md §7) |
 | `<main checkout>/.agents/team/delegated/<team>-<run>-d-<n>.json` | `team-lead.sh decision answer --delegated` (the Supervisor) | one pinned record per delegated answer; re-verified by the stage hook |
+| `<main checkout>/.agents/team/overlap/<team>-<run>.json`, `<team>-<run>.starter.json`, `<team>-<run>.list-<digest>.json` | `team-overlap.sh record` (the Supervisor), `team-starter-land.sh`; `--save-list` of the merge check and the starter land | the overlap reviews (place fingerprints, digest, by, note), the starter landing receipt, and the snapshot of a refused list |
 | `lock/` (`lock/pid`) | `team-run.sh` | runner mutex |
 | `cancel` | `team-run.sh stop` | stop request for a live runner |
 | `roles.override.json` | `team-run.sh roles` | per-ticket model/effort override, merged over `.claude/team/roles.json` at each launch |
@@ -445,5 +446,8 @@ github goes only through `.claude/lib/team-pr.sh` (needs `gh`, `teams.github.rep
   reports `SKIPPED` with the reason. A test runner's own app (#375's E2E proof) is outside the pool
   unless the project declares heavy slots (none in v1);
 - merge a PR (`/pr-merge` or `team-integrate.sh` is the supervisor's) or run the trunk writers `team-merge-check.sh`, `team-integrate.sh`, `team-integrate-lock.sh` or `team-automerge-check.sh` — `guard-team-verdict.sh` refuses them in a role session, whatever `workflow.team_merge` says;
+- record an overlap review or write `.agents/team/overlap/` (`team-overlap.sh record`, its
+  `--save-list`; `guard-team-verdict.sh`, `guard-team-memory.sh` and the stage hook refuse it —
+  `team-overlap.sh check` is allowed);
 - push to a protected branch;
 - delete the clone or `.agents/team/`.

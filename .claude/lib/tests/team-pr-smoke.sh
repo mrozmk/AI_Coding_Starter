@@ -611,6 +611,22 @@ c_trunk_mv_append() {  # c_trunk_mv_append <from> <to> <line> — one trunk comm
   rm -rf "$SGW"
 }
 
+OV="bash .claude/lib/team-overlap.sh"
+AM="bash .claude/lib/team-automerge-check.sh"
+# c_review <team> — record a review of the overlap the merge check would list on the current PR head
+# and trunk, for a case whose subject is not the overlap (both sides must touch one file there).
+c_review() {
+  local s tg d
+  git -C "$WORK/main-$1" fetch --quiet origin
+  s="$(bare rev-parse "refs/heads/$BRC")"; tg="$(bare rev-parse "refs/heads/$TRUNK")"
+  run "$MAIN" $OV check "$1" --source "$s" --target "$tg"
+  d="$(sed -n 's/^list: //p' "$WORK/out")"
+  [ -n "$d" ] || fail "c_review $1: no overlap list to review"
+  run "$MAIN" $OV record "$1" --source "$s" --target "$tg" --list "$d" --by smoke \
+    --note "fixture overlap, not this case's subject"
+  expect 0 "recorded" "c_review $1"
+}
+
 # (C-setup) delta carries the refusal battery; its trunk pushes move the line, so it comes first.
 mk_ready delta 44
 run "$MAIN" $IT delta
@@ -621,8 +637,15 @@ expect 3 "no merge-check for run" "integrate without a merge check is refused"
 export STUB_GH_MERGEABLE=CONFLICTING
 run "$MAIN" $MC delta
 expect 3 "conflicts with $TRUNK" "a conflicting PR fails the merge check"
+grep -Eq '^overlap: (none|not applicable)$' "$WORK/out" || fail "the passing overlap line is missing"
+# The auto-merge gate names that refusal, not the overlap line that passed before it (#394).
+run "$MAIN" env TEAM_AUTOMERGE_MERGE_CHECK="$MAIN/.claude/lib/team-merge-check.sh" $AM delta
+expect 1 "AUTOMERGE: no — merge-check: " "automerge reports the eligibility refusal"
+grep '^AUTOMERGE: no' "$WORK/out" | grep -q 'overlap' && fail "automerge named the passing overlap line as the reason"
+grep '^AUTOMERGE: no' "$WORK/out" | grep -q 'conflict\|not eligible' || fail "automerge does not name the conflict refusal"
 unset STUB_GH_MERGEABLE
 [ ! -f "$RDC/merge-check.json" ] || fail "a conflicting PR still got a merge-check verdict"
+echo "PASS [overlap line on a refusal]"
 
 # (C3) no merge ref at all, then one built against an older base: the check builds the merge
 # commit itself instead of waiting for GitHub to rebuild the ref.
@@ -819,6 +842,9 @@ mk_ready beta 42
 CL_B="$CL"; BR_B="$BRC"; RD_B="$RDC"
 run "$MAIN" $MC alfa
 expect 0 "VERDICT: ok" "merge check alfa"
+# AC-11 on a pass: the overlap line is printed for whoever merges, also when nothing meets.
+grep -Eq '^overlap: (none|not applicable)$' "$WORK/out" || fail "a disjoint merge check printed no overlap line"
+echo "PASS [overlap line on a pass]"
 M_A="$(jq -r .merge_sha "$RD_A/merge-check.json")"
 run "$MAIN" $MC beta
 expect 0 "VERDICT: ok" "merge check beta"
@@ -881,11 +907,37 @@ expect 0 '"status":"completed"' "PR 42 reads as merged after the local merge lan
 mk_ready xi 60
 c_head_append 60 c3c.txt head
 smoke_gh_append "$TRUNK" c3c.txt trunk
+c_review xi
 run "$MAIN" $MC xi
 expect 3 "conflicts with $TRUNK on the current base" "a local merge that conflicts is refused"
 [ ! -f "$RDC/merge-check.json" ] || fail "a conflicting local merge wrote a verdict"
 ! git -C "$CL" rev-parse -q --verify refs/team-pr/60/local-merge >/dev/null \
   || fail "a conflicting local merge left a local-merge ref"
+
+# (C3i) merge-check overlap refusal (#394): the head and the trunk edit two sections of one file — a
+# clean merge, but a place both changed. Refused with the record command, the run's earlier verdict
+# removed; the printed command, run as is, records the review and the same check passes.
+c_trunk_write c3i.md $'## A\na\n\n## B\nb\n'
+mk_ready ovl 79
+c_head_write 79 c3i.md $'## A\na head\n\n## B\nb\n'
+c_trunk_write c3i.md $'## A\na\n\n## B\nb trunk\n'
+jq -n --arg r "$RUNC" '{run: $r, verdict: "ok"}' > "$RDC/merge-check.json"
+run "$MAIN" $MC ovl
+expect 3 "overlap: review due — 1 places — refused; record a review" "merge-check overlap refusal"
+has "file: c3i.md" "$WORK/out" || fail "merge-check overlap refusal: the place is not named"
+has "list: " "$WORK/out" || fail "merge-check overlap refusal: no list digest"
+[ ! -f "$RDC/merge-check.json" ] || fail "merge-check overlap refusal: the earlier verdict was kept"
+rcmd="$(grep -m1 'bash .claude/lib/team-overlap.sh record ovl ' "$WORK/out" | sed -e 's/^ *//' \
+  -e 's/<who>/smoke/' -e 's/"<what you read>"/"two sections, consistent"/')"
+[ -n "$rcmd" ] || fail "merge-check overlap refusal: no record command printed"
+run "$MAIN" env TEAM_AUTOMERGE_MERGE_CHECK="$MAIN/.claude/lib/team-merge-check.sh" $AM ovl
+expect 1 "AUTOMERGE: no — merge-check: overlap: review due" "automerge names the overlap refusal"
+run "$MAIN" bash -c "$rcmd"
+expect 0 "recorded: 1 places" "the printed record command records the review"
+run "$MAIN" $MC ovl
+expect 0 "VERDICT: ok" "merge-check overlap refusal: a recorded review passes"
+has "overlap: reviewed — 1 places" "$WORK/out" || fail "merge-check overlap refusal: no reviewed line"
+echo "PASS [merge-check overlap refusal]"
 
 # (C3d) union-merged memory logs: a log changed on both sides is refused (the provider would call
 # it conflicting); two different logs merge as usual.
@@ -931,6 +983,7 @@ mk_ready pi 63
 c_head_append 63 .gitattributes 'c3f/*.md merge=union'
 c_head_append 63 c3f/log.md "head entry"
 smoke_gh_append "$TRUNK" c3f/log.md "trunk entry"
+c_review pi
 run "$MAIN" $MC pi
 expect 3 "conflicts with $TRUNK on the current base" "a union rule only the head adds is not applied"
 [ ! -f "$RDC/merge-check.json" ] || fail "a head-only union rule wrote a verdict"
