@@ -1057,7 +1057,9 @@ stage clock is paused while the gate waits (`lead_waiting`).
     with `--question "open item <id>: question — <why the lead cannot settle it>"` (`--reason
     no-rule` or `lead-unsure`) or `--question "open item <id>: manual action for you — <what,
     where, when> — <why no session can do it>"` (`--reason human-only`), options and a
-    recommendation. A manual action for the Operator is the exception, named as one. The
+    recommendation; the decision reaches the Operator through the lead's dialog and through
+    the Supervisor (the `decision` event and its decision card, §3). A manual action for the
+    Operator is the exception, named as one. The
     decision is bound to no ask, so a Supervisor mandate never covers it: it stays the
     Operator's, and the Supervisor may only relay the Operator's answer. `accept` waits until
     every escalation is answered; an answer that asks for proof or drops a criterion becomes a
