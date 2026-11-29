@@ -365,8 +365,8 @@ fx c33; clone alfa 394
 line lib/rec.json '{"merge_commit": "abc"}\n'
 put "$(cl alfa)" read.sh "jq -n --argjson t \"\$x\" '\$t.merge_sha'\n"
 fetch; chk; ok "jq variable field" 3 "contract: merge_sha" "project:cand: read.sh:1" || true
-fx c33b; clone alfa 394
-line sel.sh "jq -n --argjson t \"\$x\" '\$t.merge_sha'\n"
+fx c33b; line sel.sh "jq -n --argjson t \"\$x\" '\$t.merge_sha'\n"; clone alfa 394
+line sel.sh "jq -n --argjson t \"\$x\" '\$t.merge_commit'\n"
 put "$(cl alfa)" read.sh 'jq -r .merge_sha "$f"\n'
 fetch; chk; ok "jq variable field" 3 "contract: merge_sha" "project:line:main: sel.sh:1" || true
 fx c33c; clone alfa 394
@@ -427,6 +427,32 @@ if ok "symbol in a second file" 3 "symbol: do_y" "review due — 1 places"; then
   ok "symbol in a second file" 3 "review due — 1 places" "project:line:main: c.sh:1" \
     && pass "symbol in a second file"
 fi
+
+# 37 — a field only mentioned on a changed line is no contract: a jq read whose line changed, a
+# JSON key kept with its value while another key on its line changed.
+fx c37; line sel.sh 'jq -r .merge_sha "$f"\n'; clone alfa 394
+line sel.sh 'jq -r .merge_sha "$g"\n'
+line lib/rec.json '{"merge_sha": "abc", "n": 2}\n'
+put "$(cl alfa)" read.sh 'jq -r .merge_sha "$f"\n'
+fetch; chk; ok "field mention is no contract" 0 "overlap: none" && no "field mention is no contract" "contract:" \
+  && pass "field mention is no contract"
+
+# 38 — a landed starter half: a symbol the line added before the landing and reverted after it is
+# no place (the line's net change, not its two parts).
+fx c38 starter; clone alfa 394
+put "$(cl alfa)" x.txt 'x\n'
+WA="$D/AI_Coding_Starter-alfa-394"; sb="$(git -C "$ST" rev-parse main)"
+git -C "$ST" worktree add -q "$WA" -b feat/394-s --no-track main && put "$WA" a.sh 'do_z() {\n  :\n}\n'
+put "$ST" b.sh 'do_z() {\n  true\n}\n'
+tip="$(git -C "$WA" rev-parse HEAD)"
+git -C "$ST" merge -q --no-ff -m "land alfa" "$tip" || die "c38 land"
+mkdir -p "$M/.agents/team/overlap"
+jq -n --arg t "$tip" --arg b "$sb" --arg m "$(git -C "$ST" rev-parse HEAD)" \
+  '{team: "alfa", run: "alfa-run1", tip: $t, base: $b, M: $m}' > "$M/.agents/team/overlap/alfa-alfa-run1.starter.json"
+git -C "$ST" rm -q b.sh && git -C "$ST" commit -qm "revert b.sh" && put "$ST" c.txt 'c\n' \
+  && git -C "$ST" push -q origin main || die "c38 revert"
+chk; ok "line net change after landing" 0 && no "line net change after landing" "symbol: do_z" "b.sh" \
+  && pass "line net change after landing"
 
 echo "team-overlap-test: $checks checks"
 [ "$fail" = 0 ] || { echo "team-overlap-test: FAIL"; exit 1; }

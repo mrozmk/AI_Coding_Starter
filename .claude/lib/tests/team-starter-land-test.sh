@@ -32,6 +32,7 @@ fx() {
   printf '.agents/jira/\n' > "$D/seed/.gitignore"
   printf 'base\n' > "$D/seed/f.txt"
   printf 'm1\nm2\nm3\nm4\nm5\n' > "$D/seed/m.txt"
+  printf '{"merge_sha": "a"}\n' > "$D/seed/rec.json"
   git -C "$D/seed" init -q -b main . && git -C "$D/seed" add -A && git -C "$D/seed" commit -qm base \
     && git -C "$D/seed" push -q "$O" main || die "seed $1"
   git clone -q "$O" "$ST" || die "starter clone $1"
@@ -362,6 +363,7 @@ if ok "$L" 0 "already in main"; then
 fi
 
 # ---- exit-5 recovery check: the resolution alone reads a field main changed since the fork ------
+# (a key kept with a changed value: an added key is no producer)
 L="exit-5 recovery check"
 fx ovx5; proj
 printf 'worktree\n' > "$W/f.txt"; git -C "$W" commit -qam wt || die "x5 wt"

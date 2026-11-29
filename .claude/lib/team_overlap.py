@@ -288,6 +288,50 @@ def jq_fields(text):
     return out
 
 
+ASSIGN = re.compile(r"\s*\|?=(?!=)\s*(.*)")
+
+
+def field_defs(text):
+    """→ [(name, value)] of one line: a JSON key with its text up to the next key, a jq assignment
+    with its right side; value None is a mention (a read)."""
+    out = []
+    keys = list(KEY_RE.finditer(text))
+    for i, m in enumerate(keys):
+        end = keys[i + 1].start() if i + 1 < len(keys) else len(text)
+        out.append((m.group(1), text[m.end():end].strip().rstrip(",}] ")))
+    found = [(m, text) for m in JQPATH.finditer(text)]
+    for seg in SQ.findall(text):
+        found.extend((m, seg) for m in VARPATH.finditer(seg))
+    for m, src in found:
+        names = m.group(1).split(".")[1:]
+        a = ASSIGN.match(src, m.end())
+        out.extend((n, None) for n in names[:-1])
+        out.append((names[-1], a.group(1).strip() if a else None))
+    return out
+
+
+def field_occ(lines):
+    """→ {name: (values, the first (line, text))} of the field names on the lines."""
+    occ = {}
+    for ln, t in lines:
+        for name, val in field_defs(t):
+            occ.setdefault(name, (set(), (ln, t)))[0].add(val)
+    return occ
+
+
+def changed_fields(e):
+    """→ [(name, line, text)]: the fields an entry changed itself — a name its removed lines carry
+    and its added lines do not (removed, renamed), or a kept key or assignment with a changed value.
+    A name that merely stands on a changed line is no change of that field."""
+    rem, add = field_occ(e["removed"]), field_occ(e["added"])
+    out = []
+    for name, (vals, (ln, t)) in rem.items():
+        defs = vals - {None}
+        if name not in add or (defs and defs != add[name][0] - {None}):
+            out.append((name, ln, t))
+    return out
+
+
 def producers(repo, entries, alt):
     """→ list of Prod: names a side changed that a consumer may read. Function definition ranges
     produce no name (the plan's first cut line): a function name is a common word (`main`,
@@ -319,11 +363,8 @@ def producers(repo, entries, alt):
             if m and p.endswith(".md"):
                 out.append(Prod("heading", m.group(1), p, ln, t))
         if FIELD_FILES.search(os.path.basename(p)):
-            for ln, t in e["removed"] + e["added"]:
-                for k in KEY_RE.findall(t):
-                    out.append(Prod("field", k, p, ln, t))
-                for k in jq_fields(t):
-                    out.append(Prod("field", k, p, ln, t))
+            for k, ln, t in changed_fields(e):
+                out.append(Prod("field", k, p, ln, t))
     seen, uniq = set(), []
     for x in out:
         if (x.kind, x.name, x.path) not in seen:
@@ -532,6 +573,45 @@ def candidate_of(repo, notes):
     return entries, landed["base"], m, line_parts, source
 
 
+def in_hunk(h, e):
+    return any(h[0] <= ln < h[0] + h[1] for ln, _ in e["removed"]) or \
+        any(h[2] <= ln < h[2] + h[3] for ln, _ in e["added"])
+
+
+def line_delta(path, parts, tgt, own):
+    """→ the line's delta over its parts. Two parts (before and after a landing) become the net
+    change: base..target on the paths the parts touched, minus the lines the landing itself
+    brought in (`own`, the candidate's delta) — so what the line added before the landing and
+    reverted after it is no change."""
+    parts = [(a, b) for a, b in parts if a != b]
+    if len(parts) < 2:
+        return delta(path, *parts[0]) if parts else []
+    touched = set()
+    for a, b in parts:
+        touched |= side_paths(delta(path, a, b))
+    mine = {p: e for e in own for p in entry_paths(e)}
+    out = []
+    for e in delta(path, parts[0][0], tgt):
+        if not entry_paths(e) & touched:
+            continue
+        ce = next((mine[p] for p in sorted(entry_paths(e)) if p in mine), None)
+        if ce and not e["binary"]:
+            for k in ("added", "removed"):
+                left = collections.Counter(t for _, t in ce[k])
+                kept = []
+                for ln, t in e[k]:
+                    if left[t]:
+                        left[t] -= 1
+                    else:
+                        kept.append((ln, t))
+                e[k] = kept
+            e["hunks"] = [h for h in e["hunks"] if in_hunk(h, e)]
+            if e["status"] == "M" and not e["hunks"]:
+                continue
+        out.append(e)
+    return out
+
+
 def peer_side(repo, p, half):
     """→ the peer's Side in this repo, or None when its tip is already on the target; a git
     failure raises GitFail."""
@@ -584,10 +664,9 @@ def compute(inp):
         sides_meta.append({"id": cand.id, "repo": rn, "sha": ctip})
         others = []
         try:
-            le = []
-            for a, b in line_parts:
-                if a != b:
-                    le.extend(delta(path, a, b))
+            m = (repo.get("landed") or {}).get("M")
+            own = cand_entries if m and is_ancestor(path, m, tgt) else []
+            le = line_delta(path, line_parts, tgt, own)
             sources.append("%s line %s@%s from %s" % (rn, line, tgt[:12], line_parts[0][0][:12]))
             if le:
                 other_sides += 1
