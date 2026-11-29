@@ -98,6 +98,21 @@ codex_model_flag() { [ "$1" = default ] || printf -- '-m %s ' "$1"; }
 # codex_model_word <model> <effort> → "model: <pinned name | CLI default> · effort <effort>", as /roles
 # prints it for a started codex role.
 codex_model_word() { local m="$1"; [ "$m" != default ] || m="CLI default"; echo "model: $m · effort $2"; }
+# The sub-agent policy's Codex defaults (workflow.subagent_policy), one argument per line; nothing
+# when off. $LIB and $MAIN are absolute: here cds to the checkout before exec.
+codex_policy_args() {
+  if [ -f "$LIB/subagent-policy.sh" ]; then
+    bash "$LIB/subagent-policy.sh" codex-flags "$MAIN/.claude/project-profile.json"
+  else
+    echo "roles: subagent policy helper missing — policy off" >&2
+  fi
+}
+# codex_policy_flags → the same arguments for launch_cmd's shell line, each sh_quote'd (the pane's
+# shell re-parses the line, which would strip a quoted TOML value), with a trailing space.
+codex_policy_flags() {
+  local a
+  while IFS= read -r a; do printf '%s ' "$(sh_quote "$a")"; done < <(codex_policy_args)
+}
 
 # launch_cmd <role> <session id> [resume] → the one shell line the session runs. A Claude role keeps
 # its pane after an exit (`; read`, so an error stays readable; start replaces that pane next time).
@@ -108,7 +123,7 @@ launch_cmd() {
   m="$(roles_cfg "$r" model)" && e="$(roles_cfg "$r" effort)" || return 2
   if [ "$(roles_cfg "$r" cli)" = codex ]; then
     c="$(roles_cfg "$r" contract)"
-    echo "codex --no-daemon $(codex_model_flag "$m")-c model_reasoning_effort=$e $(sh_quote "$(boot "$r") Contract: $c")"
+    echo "codex --no-daemon $(codex_model_flag "$m")-c model_reasoning_effort=$e $(codex_policy_flags)$(sh_quote "$(boot "$r") Contract: $c")"
     return 0
   fi
   s="$(roles_cfg "$r" settings)"
@@ -542,7 +557,9 @@ here() {
     echo "$r: $(codex_model_word "$m" "$e")"
     set -- "$@" codex --no-daemon
     [ "$m" = default ] || set -- "$@" -m "$m"
-    exec env "$@" -c "model_reasoning_effort=$e" "$(boot "$r") Contract: $c"
+    set -- "$@" -c "model_reasoning_effort=$e"
+    while IFS= read -r pa; do set -- "$@" "$pa"; done < <(codex_policy_args)
+    exec env "$@" "$(boot "$r") Contract: $c"
   fi
   s="$(roles_cfg "$r" settings)"
   # shellcheck disable=SC2086

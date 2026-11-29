@@ -1,7 +1,10 @@
 import { expect, test } from 'claude-code/testing'
-import type { AgentSpawnInput, AgentSpawnResult } from 'claude-code'
+import type { AgentSpawnInput, AgentSpawnResult, TurnStepInput } from 'claude-code'
 
-import { DEFAULT_TABLE, type Deps, decide, family, findRoot, onSpawn, parseConfig, resolveRoot } from '../hooks/register'
+import {
+  DEFAULT_TABLE, type Deps, type Effort, decide, decidePolicy, family, findRoot, onSpawn, parseConfig, parsePolicy,
+  renderLine, resolveRoot, resolveStepEffort, stepEffort, stepHook,
+} from '../hooks/register'
 
 const FABLE = 'claude-fable-5-2[1m]'
 const ON = { table: DEFAULT_TABLE }
@@ -126,6 +129,7 @@ function harness(over: Partial<Deps> = {}, result: AgentSpawnResult | Error = { 
   const reads: string[] = []
   const traces: { argv: readonly string[]; cwd: string }[] = []
   const calls: Call[] = []
+  const notices: { id: string; text: string }[] = []
   const deps: Deps = {
     root: async () => '/proj',
     read: async (p) => {
@@ -137,6 +141,14 @@ function harness(over: Partial<Deps> = {}, result: AgentSpawnResult | Error = { 
     trace: async (argv, cwd) => {
       traces.push({ argv, cwd })
     },
+    efforts: new Map(),
+    notice: (id, text) => {
+      notices.push({ id, text })
+    },
+    pending: new Set(),
+    seen: new Set(),
+    spawns: new Map(),
+    sleep: async () => undefined,
     ...over,
   }
   const next = async (e: AgentSpawnInput): Promise<AgentSpawnResult> => {
@@ -144,7 +156,7 @@ function harness(over: Partial<Deps> = {}, result: AgentSpawnResult | Error = { 
     if (result instanceof Error) throw result
     return result
   }
-  return { deps, next, reads, traces, calls }
+  return { deps, next, reads, traces, calls, notices }
 }
 
 test('onSpawn reads the profile under root, dispatches once lowered, and traces core\'s model', async () => {
@@ -222,4 +234,259 @@ test('onSpawn: a pass returns whatever next gave, never a deny of its own', asyn
   expect(h.calls[0]?.e).toBe(e)
   await tick()
   expect(h.traces).toHaveLength(0)
+})
+
+// Policy mode (workflow.subagent_policy).
+
+const policyProfile = (block: unknown) => JSON.stringify({ workflow: { subagent_policy: block } })
+const POLICY = { model: 'opus', effort: 'medium' } as const
+const LINE = 'subagent policy (workflow.subagent_policy): opus/medium'
+const policyOn = async () => policyProfile({ enabled: true })
+const WORKFLOW = { subagentType: 'workflow-subagent', workflow: { runId: 'wf_1', agentIndex: 1 } }
+const never = <T>() => new Promise<T>(() => undefined)
+
+const step = (over: Partial<TurnStepInput> = {}): TurnStepInput => ({
+  turnId: 'turn1',
+  index: 0,
+  model: 'claude-opus-5-5',
+  effort: 'high',
+  messageCount: 1,
+  agentId: 'a1',
+  ...over,
+})
+
+test('parsePolicy: on only with enabled true; defaults fill missing fields; an invalid field turns the Claude half off', async () => {
+  expect(parsePolicy(policyProfile({ enabled: true }))).toEqual(POLICY)
+  expect(parsePolicy(policyProfile({ enabled: true, claude: { model: 'fable' } }))).toEqual({ model: 'fable', effort: 'medium' })
+  expect(parsePolicy(policyProfile({ enabled: true, claude: { model: 'claude-opus-5-5[1m]', effort: 'high' } })))
+    .toEqual({ model: 'claude-opus-5-5[1m]', effort: 'high' })
+  expect(parsePolicy(policyProfile({ enabled: true, claude: { effort: 'ultra' } }))).toEqual({ invalid: 'effort' })
+  expect(parsePolicy(policyProfile({ enabled: true, claude: { model: 'x;rm' } }))).toEqual({ invalid: 'model' })
+  expect(parsePolicy(policyProfile({ enabled: true, claude: { model: 3 } }))).toEqual({ invalid: 'model' })
+  expect(parsePolicy(policyProfile({ enabled: true, claude: 'opus' }))).toEqual({ invalid: 'claude' })
+  expect(parsePolicy(policyProfile({ enabled: false }))).toBe(null)
+  expect(parsePolicy(policyProfile({ enabled: 'true' }))).toBe(null)
+  expect(parsePolicy(JSON.stringify({ workflow: {} }))).toBe(null)
+  expect(parsePolicy('{not json')).toBe(null)
+})
+
+test('policy: default — an unpinned built-in or workflow agent runs on the policy model, its steps on the policy effort', async () => {
+  for (const subagentType of ['general-purpose', 'claude', 'Explore', 'Plan']) {
+    expect(decidePolicy(spawn({ subagentType }), POLICY, {})).toEqual({ model: 'opus', effort: 'medium' })
+  }
+  expect(decidePolicy(spawn(WORKFLOW), POLICY, {})).toEqual({ model: 'opus', effort: 'medium' })
+  const h = harness({ read: policyOn })
+  const res = await onSpawn(h.deps, spawn(), h.next)
+  expect(res).toEqual({ model: 'claude-opus-5-5', agentId: 'a1' })
+  expect(h.calls).toHaveLength(1)
+  expect(h.calls[0]?.e.model).toBe('opus')
+  expect(h.deps.efforts.get('a1')).toBe('medium')
+  expect(stepEffort(step({ agentId: 'a1', effort: 'high' }), h.deps.efforts)).toBe('medium')
+  const w = harness({ read: policyOn })
+  await onSpawn(w.deps, spawn(WORKFLOW), w.next)
+  expect(w.calls[0]?.e.model).toBe('opus')
+  expect(w.deps.efforts.get('a1')).toBe('medium')
+})
+
+test('policy: pinned agent — project, plugin and pinned built-in agents, forks and teammates pass untouched', async () => {
+  for (const e of [
+    spawn({ subagentType: 'qa-contract', provider: { plugin: 'project', tier: 'user' } }),
+    spawn({ subagentType: 'Explore', provider: { plugin: 'some-plugin', tier: 'user' } }),
+    spawn({ subagentType: 'web-fetch' }),
+    spawn({ subagentType: 'claude-code-guide' }),
+    spawn({ subagentType: 'workflow-subagent' }),
+    spawn({ fork: true }),
+    spawn({ isTeammate: true }),
+  ]) {
+    expect('pass' in decidePolicy(e, POLICY, {})).toBe(true)
+    const h = harness({ read: policyOn })
+    await onSpawn(h.deps, e, h.next)
+    expect(h.calls).toHaveLength(1)
+    expect(h.calls[0]?.e).toBe(e)
+    expect(h.deps.efforts.size).toBe(0)
+    expect(h.notices).toHaveLength(0)
+  }
+})
+
+test('policy: mismatch — a named model and a step effort that differ are corrected', async () => {
+  const h = harness({ read: policyOn })
+  await onSpawn(h.deps, spawn({ model: 'fable' }), h.next)
+  expect(h.calls).toHaveLength(1)
+  expect(h.calls[0]?.e.model).toBe('opus')
+  expect(stepEffort(step({ agentId: 'a1', effort: 'xhigh' }), h.deps.efforts)).toBe('medium')
+  expect(stepEffort(step({ agentId: 'a1', effort: undefined }), h.deps.efforts)).toBe(undefined)
+  expect(stepEffort(step({ agentId: 'zz', effort: 'high' }), h.deps.efforts)).toBe(undefined)
+})
+
+test('policy: override — SUBAGENT_POLICY=off, the [operator-override] marker and the env levers leave the call as named', async () => {
+  for (const policyOff of ['off', ' OFF ']) {
+    expect(decidePolicy(spawn(), POLICY, { policyOff })).toEqual({ pass: 'session override' })
+    const h = harness({ read: policyOn, env: async () => ({ policyOff }) })
+    const e = spawn({ model: 'fable' })
+    await onSpawn(h.deps, e, h.next)
+    expect(h.calls[0]?.e).toBe(e)
+    expect(h.deps.efforts.size).toBe(0)
+  }
+  const m = harness({ read: policyOn })
+  await onSpawn(m.deps, spawn({ description: '[operator-override] scan', model: 'fable' }), m.next)
+  expect(m.calls).toHaveLength(1)
+  expect(m.calls[0]?.e.description).toBe('scan')
+  expect(m.calls[0]?.e.model).toBe('fable')
+  expect(m.deps.efforts.size).toBe(0)
+  expect(m.notices).toEqual([{ id: 't1', text: 'subagent policy: operator override' }])
+  for (const env of [{ subagentModel: 'sonnet' }, { subagentModelForce: '1' }]) {
+    const h = harness({ read: policyOn, env: async () => env })
+    await onSpawn(h.deps, spawn(), h.next)
+    expect(h.calls[0]?.e.model).toBe(undefined)
+    expect(h.deps.efforts.get('a1')).toBe('medium')
+  }
+  for (const env of [{ subagentEffort: 'high' }, { effortLevel: 'low' }]) {
+    const h = harness({ read: policyOn, env: async () => env })
+    await onSpawn(h.deps, spawn(), h.next)
+    expect(h.calls[0]?.e.model).toBe('opus')
+    expect(h.deps.efforts.size).toBe(0)
+  }
+})
+
+test('policy: resume re-decides its effort entry from the current policy', async () => {
+  const resumed = (over: Partial<AgentSpawnInput> = {}) => spawn({ resume: { agentId: 'x' }, ...over })
+  const on = harness({ read: policyOn })
+  on.deps.efforts.set('x', 'high')
+  const e = resumed()
+  await onSpawn(on.deps, e, on.next)
+  expect(on.deps.efforts.get('x')).toBe('medium')
+  expect(on.calls).toHaveLength(1)
+  expect(on.calls[0]?.e).toBe(e)
+  for (const over of [
+    { read: async () => policyProfile({ enabled: false }) },
+    { read: async () => JSON.stringify({ workflow: {} }) },
+    { read: async () => { throw new Error('ENOENT') } },
+    { read: async () => policyProfile({ enabled: true, claude: { effort: 'ultra' } }) },
+    { read: policyOn, env: async () => ({ policyOff: 'off' }) },
+  ] as Partial<Deps>[]) {
+    const h = harness(over)
+    h.deps.efforts.set('x', 'high')
+    const r = resumed()
+    await onSpawn(h.deps, r, h.next)
+    expect(h.deps.efforts.has('x')).toBe(false)
+    expect(h.calls).toHaveLength(1)
+    expect(h.calls[0]?.e).toBe(r)
+  }
+  for (const over of [{ description: '[operator-override] go on' }, { isTeammate: true }] as Partial<AgentSpawnInput>[]) {
+    const h = harness({ read: policyOn })
+    h.deps.efforts.set('x', 'high')
+    await onSpawn(h.deps, resumed(over), h.next)
+    expect(h.deps.efforts.has('x')).toBe(false)
+  }
+})
+
+test('policy: a step that arrives before the spawn resolves waits for it; a spawn that never resolves times out without hanging', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((r) => { release = r })
+  const h = harness({ read: policyOn, sleep: () => never<void>() })
+  const spawning = onSpawn(h.deps, spawn(), async (e) => {
+    h.calls.push({ e })
+    await gate
+    return { model: 'claude-opus-5-5', agentId: 'a1' }
+  })
+  await tick()
+  expect(h.deps.pending.size).toBe(1)
+  const stepping = resolveStepEffort(step({ agentId: 'a1', effort: 'high' }), h.deps)
+  await tick()
+  release()
+  await spawning
+  expect(await stepping).toBe('medium')
+  expect(h.deps.pending.size).toBe(0)
+
+  const stuck = harness({ read: policyOn })
+  void onSpawn(stuck.deps, spawn(), () => never<AgentSpawnResult>())
+  await tick()
+  expect(stuck.deps.pending.size).toBe(1)
+  expect(await resolveStepEffort(step({ agentId: 'a9', effort: 'high' }), stuck.deps)).toBe(undefined)
+  expect(stuck.deps.seen.has('a9')).toBe(true)
+
+  const main = harness({ read: policyOn, sleep: () => never<void>() })
+  void onSpawn(main.deps, spawn(), () => never<AgentSpawnResult>())
+  await tick()
+  expect(await resolveStepEffort(step({ agentId: undefined, effort: 'high' }), main.deps)).toBe(undefined)
+
+  let releaseA!: () => void
+  const gateA = new Promise<void>((r) => { releaseA = r })
+  const two = harness({ read: policyOn, sleep: () => never<void>() })
+  const spawnA = onSpawn(two.deps, spawn({ tool_use_id: 'tA' }), async () => {
+    await gateA
+    return { model: 'claude-opus-5-5', agentId: 'A' }
+  })
+  void onSpawn(two.deps, spawn({ tool_use_id: 'tB' }), () => never<AgentSpawnResult>())
+  await tick()
+  expect(two.deps.pending.size).toBe(2)
+  const stepA = resolveStepEffort(step({ agentId: 'A', effort: 'high' }), two.deps)
+  releaseA()
+  await spawnA
+  expect(await stepA).toBe('medium')
+  expect(two.deps.pending.size).toBe(1)
+})
+
+test('policy: the registered turn.step hook is a generator that delegates once and passes chunks and the result through', async () => {
+  const deps = { efforts: new Map<string, Effort>([['a1', 'medium']]), pending: new Set<{ promise: Promise<void> }>(), seen: new Set<string>(), sleep: async () => undefined }
+  const sent: unknown[] = []
+  async function* fakeNext(e: TurnStepInput): AsyncGenerator<string, string> {
+    sent.push(e.effort)
+    yield 'c1'
+    yield 'c2'
+    return 'R'
+  }
+  const gen = stepHook(deps, step({ agentId: 'a1', effort: 'high' }), fakeNext)
+  const chunks: string[] = []
+  let r = await gen.next()
+  while (!r.done) {
+    chunks.push(r.value)
+    r = await gen.next()
+  }
+  expect(chunks).toEqual(['c1', 'c2'])
+  expect(r.value).toBe('R')
+  expect(sent).toEqual(['medium'])
+  const h = harness({ read: policyOn, env: async () => ({ policyOff: undefined, subagentEffort: undefined, effortLevel: undefined }) })
+  await onSpawn(h.deps, spawn(), h.next)
+  expect(h.calls[0]?.e.model).toBe('opus')
+  expect(h.deps.efforts.get('a1')).toBe('medium')
+})
+
+test('policy: notice names the policy once per applied spawn; an empty tool_use_id gets none and the spawn is unaffected', async () => {
+  const same = harness({ read: policyOn })
+  await onSpawn(same.deps, spawn({ model: 'opus' }), same.next)
+  expect(same.notices).toEqual([{ id: 't1', text: LINE }])
+  const wf = harness({ read: policyOn })
+  await onSpawn(wf.deps, spawn({ ...WORKFLOW, tool_use_id: 'wf' }), wf.next)
+  await onSpawn(wf.deps, spawn({ ...WORKFLOW, tool_use_id: 'wf' }), wf.next)
+  expect(wf.notices.map((n) => n.text)).toEqual([LINE, `${LINE} (2 spawns)`])
+  const lines = new Map([['wf', `${LINE} (2 spawns)`]])
+  expect(renderLine('wf', lines)).toBe(`${LINE} (2 spawns)`)
+  expect(renderLine('t9', lines)).toBe(undefined)
+  const empty = harness({ read: policyOn })
+  expect(await onSpawn(empty.deps, spawn({ tool_use_id: '' }), empty.next)).toEqual({ model: 'claude-opus-5-5', agentId: 'a1' })
+  expect(empty.notices).toHaveLength(0)
+  expect(empty.deps.efforts.get('a1')).toBe('medium')
+  const boom = harness({ read: policyOn, notice: () => { throw new Error('ui') } })
+  expect(await onSpawn(boom.deps, spawn(), boom.next)).toEqual({ model: 'claude-opus-5-5', agentId: 'a1' })
+  expect(boom.calls).toHaveLength(1)
+  const res = harness({ read: policyOn })
+  await onSpawn(res.deps, spawn({ resume: { agentId: 'x' } }), res.next)
+  expect(res.notices).toEqual([{ id: 't1', text: 'subagent policy (workflow.subagent_policy): resume/medium' }])
+})
+
+test('policy: an invalid Claude half falls back to the legacy decision', async () => {
+  const text = JSON.stringify({ workflow: { subagent_policy: { enabled: true, claude: { effort: 'ultra' } }, subagent_model: { enabled: true } } })
+  const h = harness({ read: async () => text })
+  await onSpawn(h.deps, spawn(), h.next)
+  await tick()
+  expect(h.calls).toHaveLength(1)
+  expect(h.calls[0]?.e.model).toBe('opus')
+  expect(h.traces).toHaveLength(1)
+  expect(h.deps.efforts.size).toBe(0)
+  expect(h.notices).toEqual([{ id: 't1', text: 'subagent policy: invalid effort — off' }])
+  const opus = harness({ read: async () => text })
+  const e = spawn({ parentModel: 'claude-opus-5-5' })
+  await onSpawn(opus.deps, e, opus.next)
+  expect(opus.calls[0]?.e).toBe(e)
 })

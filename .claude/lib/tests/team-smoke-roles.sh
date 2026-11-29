@@ -204,6 +204,21 @@ run "$MAIN" $RS stop Astra; expect 0 "Astra: stopped" "(5b) stop claude Astra"
 cp "$WORK/prof.bak" "$P"
 echo "team-smoke-roles: (5b) codex model, floating and pinned OK"
 
+# ---- (5c) the sub-agent policy's Codex defaults on a Codex role's launch line -------------------
+astra "policy" '.workflow.subagent_policy = {enabled: true}'
+line "codex --no-daemon -c model_reasoning_effort=high '-c' 'agents.default_subagent_model=gpt-6.2-sol' '-c' 'agents.default_subagent_reasoning_effort=medium' 'You are Astra." "$WORK/astra" "(5c) policy argv"
+run "$MAIN" $RS stop Astra; expect 0 "Astra: stopped" "(5c) stop policy"
+astra "quoted model" '.workflow.subagent_policy = {enabled: true, codex: {model: "123"}}'
+line "'agents.default_subagent_model=\"123\"'" "$WORK/astra" "(5c) quoted model argv"
+# The tmux pane's shell re-parses the line: the TOML quotes must survive as part of the element.
+cmd="$(sed -n 's/^.*\(codex --no-daemon .*\)$/\1/p' "$WORK/astra")"
+bash -c "codex() { printf '%s\n' \"\$@\"; }; $cmd" > "$WORK/astra-argv"
+grep -qxF 'agents.default_subagent_model="123"' "$WORK/astra-argv" \
+  || { cp "$WORK/astra-argv" "$WORK/out"; fail "(5c) quoted model argv: the re-parsed element lost its quotes"; }
+run "$MAIN" $RS stop Astra; expect 0 "Astra: stopped" "(5c) stop quoted model"
+cp "$WORK/prof.bak" "$P"
+echo "team-smoke-roles: (5c) subagent policy OK"
+
 # ---- (6) the window line; the trust dialog -----------------------------------------------------------
 printf 'Do you trust the files in this folder?\n' > "$WORK/trust.txt"
 clr; STUB_PANE="$WORK/trust.txt" TMUX=/tmp/fake,1,0 STUB_SELF=smk-other run "$MAIN" $RS up Fable
@@ -506,6 +521,29 @@ nsline supervisor; line "-e CODEX_HOME=$CH " "$WORK/ns-supervisor" "(13c) value:
 run "$MAIN" $RS stop all; expect 0 "" "(13c) value: stop after resume"
 clr; run "$MAIN" $RS here Astra; expect 0 "" "(13c) value: here Astra"
 grep -q "^codex .* ch=$CH\$" "$STUB_LOG" || { cp "$STUB_LOG" "$WORK/out"; fail "(13c) value: here Astra: no ch=$CH"; }
+# (5c) here argv: the policy flags as separate elements, started from a subdirectory by a relative
+# script path (here cds to the checkout before exec); a stub that records one element per line.
+relpath() {  # <from dir> <to path>, both physical
+  local from="$1" to="$2" up=""
+  while [ "$from" != / ] && [ "${to#"$from"/}" = "$to" ]; do from="$(dirname "$from")"; up="../$up"; done
+  if [ "$from" = / ]; then echo "${up}${to#/}"; else echo "${up}${to#"$from"/}"; fi
+}
+mkdir -p "$MAIN/sub"
+RREL="$(relpath "$(cd "$MAIN/sub" && pwd -P)" "$(cd "$SRC/.claude/lib" && pwd -P)/roles.sh")"
+cp "$WORK/bin/codex" "$WORK/codex.bak"
+printf '%s\n' '#!/usr/bin/env bash' 'for a in "$@"; do printf "%s\n" "$a"; done > "$ARGV_OUT"' > "$WORK/bin/codex"
+export ARGV_OUT="$WORK/here-argv"; : > "$ARGV_OUT"
+prof '.workflow.subagent_policy = {enabled: true}'
+run "$MAIN/sub" bash "$RREL" here Astra; expect 0 "" "(5c) here argv"
+awk 'p == "-c" && $0 == "agents.default_subagent_model=gpt-6.2-sol" { m = 1 }
+     p == "-c" && $0 == "agents.default_subagent_reasoning_effort=medium" { e = 1 }
+     { p = $0 } END { exit !(m && e) }' "$ARGV_OUT" \
+  || { cp "$ARGV_OUT" "$WORK/out"; fail "(5c) here argv: no separate -c / assignment pairs"; }
+[ "$(tail -1 "$ARGV_OUT")" = "You are Astra. Follow the role contract the session context names and reconcile now — inbox \`new/\`, open records, pending decisions. Contract: .agents/reference/roles/advisor.md" ] \
+  || { cp "$ARGV_OUT" "$WORK/out"; fail "(5c) here argv: the bootstrap prompt is not the last element"; }
+cp "$WORK/codex.bak" "$WORK/bin/codex"; unset ARGV_OUT
+cp "$WORK/prof.bak" "$P"
+echo "team-smoke-roles: (5c) here argv OK"
 # no value line
 printf '# template — no value\n' > "$CP"
 LCH="$WORK/launcher-ch"; mkdir -p "$LCH"

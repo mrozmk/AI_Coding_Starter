@@ -67,6 +67,16 @@ The wrapper bakes in, non-negotiably: `< /dev/null`, `-C "$REPO"`, `--skip-git-r
 `--output-last-message "$OUT"`, `-c model_reasoning_effort=$CODEX_EFFORT`, stdout → `$OUT.stdout`,
 stderr → `$LOG`.
 
+**Sub-agent policy.** With `workflow.subagent_policy` on, the wrapper also passes
+`-c agents.default_subagent_model=<m> -c agents.default_subagent_reasoning_effort=<e>` (the policy's
+Codex half, from `.claude/lib/subagent-policy.sh`), read from the profile of the checkout that owns
+the wrapper, never `REPO`'s. LOG's third line names it (`codex-bg.sh: subagent policy <m>/<e>` or
+`subagent policy off`). The spawned session keeps the matrix effort and model below; only the
+sub-agents it spawns get the policy. **Limit:** these are defaults for a fresh child that names
+none — an explicit per-spawn model or effort, a role file's model, and a full-history fork
+(`fork_turns` omitted or `"all"` under multi_agent v2) are not corrected; the test covers the argv
+only, not the child's effective model.
+
 **`SCHEMA` and `SANDBOX` are mutually exclusive.** `--sandbox read-only` combined with
 `--output-schema` has hung in testing, so the wrapper applies `--sandbox` *only when `SCHEMA` is
 unset*. Structured reviews (with `SCHEMA`) enforce read-only via the prompt instead; prose reviews

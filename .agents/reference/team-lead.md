@@ -324,6 +324,8 @@ The lead loads project knowledge in three layers:
    (`teamlead.md` → Constraint digest).
 3. **Never:** `/prime` (either mode) or the whole `domain/*`.
 
+**Sub-agent policy.** With `workflow.subagent_policy` on, the lead's own sub-agents (the digest sub-agent included) run on the policy's model and effort unless pinned (the `subagent-model` mod corrects an unpinned spawn); spawn by name an agent pinned on purpose, and use the `[operator-override]` description prefix only on the Operator's explicit word.
+
 When it is required: always in brainstorm (decisions.md alone is input); in quick only when a path
 the plan names maps to a routed domain. A project without `memory-domains.json` has no routed
 domains, so quick never needs one. `team-lead.sh digest-check <team> <plan path>` decides;

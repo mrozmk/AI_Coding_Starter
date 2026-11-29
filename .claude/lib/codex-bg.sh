@@ -49,6 +49,9 @@
 #   CODEX_MODEL (optional) — model id passed as -m; unset = the CLI default of
 #                         $CODEX_HOME/config.toml. Pinned per caller; see
 #                         codex-spawn.md → Effort matrix (Model column).
+#   (sub-agent policy)  — with workflow.subagent_policy on in this checkout's profile, the
+#                         Codex sub-agent defaults `-c agents.default_subagent_*` are appended
+#                         (subagent-policy.sh); the session's own effort and model stay as above.
 #   IMAGES   (optional) — newline-separated image paths attached with `-i`
 #                         (visual reviews: /design-ui). `-i` is variadic in
 #                         codex-cli, so the wrapper closes the list with `--`;
@@ -99,6 +102,24 @@ fi
 
 args=(exec --skip-git-repo-check -C "$REPO" -c "model_reasoning_effort=${CODEX_EFFORT}")
 [ -z "${CODEX_MODEL:-}" ] || args+=(-m "$CODEX_MODEL")
+
+# Sub-agent defaults from the owning checkout's profile, never REPO's (it may be outside the checkout).
+policy_helper="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/subagent-policy.sh"
+policy_profile="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/project-profile.json"
+policy_args=()
+if [ -f "$policy_helper" ]; then
+  while IFS= read -r a; do
+    policy_args+=("$a")
+  done < <(bash "$policy_helper" codex-flags "$policy_profile")
+else
+  echo "codex-bg.sh: subagent policy helper missing — policy off" >&2
+fi
+policy_log="off"
+if [ "${#policy_args[@]}" -gt 0 ]; then
+  args+=("${policy_args[@]}")
+  policy_model="${policy_args[1]#agents.default_subagent_model=}"
+  policy_log="${policy_model}/${policy_args[3]#agents.default_subagent_reasoning_effort=}"
+fi
 
 # Sandbox vs schema are mutually exclusive in practice (see contract note).
 if [ -n "${SCHEMA:-}" ]; then
@@ -162,6 +183,7 @@ fi
 # Truncated before either process starts: a reused LOG must not expose an old thread header.
 printf 'codex-bg.sh: CODEX_HOME=%s\n' "$have_real" > "$LOG"
 printf 'codex-bg.sh: model=%s\n' "${CODEX_MODEL:-CLI default}" >> "$LOG"
+printf 'codex-bg.sh: subagent policy %s\n' "$policy_log" >> "$LOG"
 : > "$OUT.partial"
 # `< /dev/null` is the load-bearing stdin guard — never remove it.
 codex "${args[@]}" "$PROMPT" < /dev/null > "${OUT}.stdout" 2>> "$LOG" &

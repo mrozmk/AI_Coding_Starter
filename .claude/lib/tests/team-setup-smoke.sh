@@ -43,7 +43,8 @@ mkdir -p "$TPL"; git -C "$TPL" init --quiet
 echo README > "$TPL/README"; git -C "$TPL" add README; git -C "$TPL" commit --quiet -m README
 # The core files a synced project already has (team-setup.sh refuses without them, see (20)).
 mkdir -p "$TPL/.claude/lib/costs" "$TPL/.claude/hooks/lib"
-cp "$ST/.claude/lib/team-profile.sh" "$ST/.claude/lib/team-tracker.sh" "$TPL/.claude/lib/"
+cp "$ST/.claude/lib/team-profile.sh" "$ST/.claude/lib/team-tracker.sh" "$ST/.claude/lib/subagent-policy.sh" \
+  "$TPL/.claude/lib/"
 cp "$ST/.claude/lib/costs/runtime-mark.sh" "$TPL/.claude/lib/costs/"
 cp "$ST/.claude/hooks/lib/guard_destructive_sql.py" "$TPL/.claude/hooks/lib/"
 mkdir -p "$TPL/.claude/lib/lockq" && cp "$ST/.claude/lib/lockq/lockq.py" "$TPL/.claude/lib/lockq/"
@@ -520,6 +521,13 @@ setup "$T"
 [ "$RC" = 2 ] && has "core file .claude/lib/lockq/lockq.py is missing" \
   || fail "20: a missing lockq is not refused: $RC"
 [ "$(treehash "$T")" = "$before" ] || fail "20: a refused install (lockq) wrote to the target"
+T=$(mktarget core-subagent-policy)
+rm -f "$T/.claude/lib/subagent-policy.sh"
+before=$(treehash "$T")
+setup "$T"
+[ "$RC" = 2 ] && has "core file .claude/lib/subagent-policy.sh is missing" \
+  || fail "20: a missing sub-agent policy helper is not refused: $RC"
+[ "$(treehash "$T")" = "$before" ] || fail "20: a refused install (subagent-policy) wrote to the target"
 T=$(mktarget core-current)
 setup "$T" --check
 [ "$RC" != 2 ] || fail "20: current core files are refused: $(cat "$WORK/out")"

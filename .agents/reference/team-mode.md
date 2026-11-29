@@ -191,6 +191,8 @@ once, so overwriting a bad value may repair an override; remaining invalid data 
 `roles --clear`. Input refusals preserve the old file and send no stopped notification. `status`
 shows invalid overrides as `invalid — <message>`.
 
+**Sub-agent policy.** With `workflow.subagent_policy` on, every unpinned sub-agent a role spawns runs on the policy's model and effort (the `subagent-model` mod corrects it at the spawn); spawn by name an agent pinned on purpose, and use the `[operator-override]` description prefix only on the Operator's explicit word.
+
 ## 4. Decision policy
 
 **Material — never guessed.** The coder/qa writes a `blocked` record with the question and waits:
