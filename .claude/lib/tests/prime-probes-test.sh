@@ -188,7 +188,7 @@ stub() {  # <dir> <pkg> <version> [noentry] — a package the probe can only res
   [ "${4:-}" = noentry ] || : > "$1/node_modules/$2/index.js" || die "stub entry $2"
 }
 QOUT=""
-qrun() {  # <dir> <label> [VAR=value …] — run the probe, assert exit 0, keep its output
+qrun() {  # <dir> <label> [VAR=value …] — run the probe, assert exit 0, keep its output; a QARGS shell variable adds probe args
   local d="$1" l="$2" rc; shift 2
   QOUT=$(cd "$d" && env "$@" CLAUDE_PROJECT_DIR="$d" bash "$QAP" ${QARGS:-} 2>/dev/null </dev/null); rc=$?
   CHECKS=$((CHECKS + 1)); [ "$rc" -eq 0 ] || bad "$l" "qa-probe exit $rc"
