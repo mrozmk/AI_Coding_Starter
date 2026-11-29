@@ -152,7 +152,7 @@ export function blockTexts(root, files) {
 }
 
 /** `[{clause, reason}]` of the spec's `// regression-unobservable:` lines for `id`. */
-function unobservableOf(root, b) {
+export function unobservableOf(root, b) {
   const spec = specOf(b);
   if (!spec || spec.error) return [];
   let text;
@@ -477,11 +477,13 @@ const USAGE = 'usage: node .claude/lib/regression/catalog.mjs [--root <dir>] [--
 const errorLine = (e) => `${e.file}${e.line ? `:${e.line}` : ''}: ${e.message}`;
 
 /** `--backlog` / `--delta`: lines, then `warning:` lines, then errors; exit 1 on errors (a refusal throws → 2). */
-async function crossCheck(root, args, settings) {
+async function crossCheck(root, args, settings, config) {
   const { backlogCheck, deltaCheck } = await import('./crosscheck.mjs');
+  // Only a plan's proof lines read run records: --backlog and --spec never load the proof module.
+  const proof = args.delta !== undefined && args.plan !== undefined ? await import('./proof.mjs') : null;
   const res = args.backlog
     ? backlogCheck(root, settings, { candidate: args.candidate })
-    : deltaCheck(root, settings, { rev: args.delta, spec: args.spec, plan: args.plan, key: args.key, planning: args.planning });
+    : deltaCheck(root, settings, { rev: args.delta, spec: args.spec, plan: args.plan, key: args.key, planning: args.planning, config, configPath: args.config, proof });
   for (const l of res.lines) console.log(l);
   for (const w of res.warnings) console.log(`warning: ${w}`);
   for (const e of res.errors) console.log(errorLine(e));
@@ -509,7 +511,7 @@ export async function main(argv = process.argv.slice(2)) {
     return 2;
   }
   const settings = catalogSettings(loaded.config);
-  if (cross) return crossCheck(root, args, settings);
+  if (cross) return crossCheck(root, args, settings, loaded.config);
   const files = catalogFiles(root, settings);
   const blocks = parseCatalog(root, files);
   const errors = validateCatalog(blocks, settings);

@@ -1,6 +1,6 @@
 ---
 description: Mirror .agents/backlog.md into GitHub issues — Epics as issues, Tasks as their sub-issues, every issue on the profile's Project; one-way, create-only, idempotent, previewed and confirmed per Epic
-argument-hint: "[E<n>] [--preview]"
+argument-hint: "[E<n>] [--preview] [--unchecked]"
 allowed-tools: Bash(node .claude/lib/github-sync.mjs:*), Bash(node .claude/lib/backlog-check.mjs:*), AskUserQuestion
 ---
 
@@ -13,7 +13,8 @@ All the work — and every GitHub call, through `.claude/lib/team-tracker.sh` �
 `.claude/lib/github-sync.mjs`; this command previews, asks, and runs it.
 
 Argument: **$ARGUMENTS** — an Epic id limits the run to that group; `--preview` stops after the
-preview.
+preview; `--unchecked` proceeds past a missing or stale backlog review and records the skip on the
+`**Last check:**` line (at the first apply).
 
 ## What it does
 
@@ -48,12 +49,16 @@ preview.
    create**. It writes nothing. A non-zero exit → show its message and stop:
    1 = refused (fix the backlog or the conflict it names) · 3 = the tracker is not `github` ·
    4 = GitHub failed partway through a read (retry later).
+   The script also refuses a backlog whose `**Last check:**` line is missing or stale
+   (`backlog review: none | stale — run /check-backlog before /github-sync, …`, exit 1) unless
+   `--unchecked` is passed. When the argument has it, pass `--unchecked` to the preview and to every
+   group's apply: `--preview` writes nothing, and the first `--apply` records the skip.
 2. **Show the preview** to the user in full — the bodies are what will be published. `--preview`
    in the argument → stop here.
 3. **Confirm per Epic group** with `AskUserQuestion`: "Create/link these for `E<n>`?" — Yes · Skip
    this Epic · Stop. Only a group with something to create, recover, link or verify needs asking;
    a fully synced group is reported and skipped.
-4. **Apply each confirmed group** — `node .claude/lib/github-sync.mjs --epic E<n> --apply --yes`.
+4. **Apply each confirmed group** — `node .claude/lib/github-sync.mjs --epic E<n> --apply --yes [--unchecked]`.
    Never pass `--yes` without that group's Yes. Non-zero exit → show it and stop the remaining
    groups; the cells written so far stay (`#n (unverified)` rows are adopted by the next run).
 5. **Report** — per group: created · recovered · verified · changed since sync (not pushed) ·
@@ -64,3 +69,4 @@ preview.
 - Never call `gh` yourself, never edit an issue, never move a status, never re-create an issue a
   cell already names.
 - Never run `--apply --yes` for a group the user did not confirm in this run.
+- Never pass `--unchecked` unless the user's argument has it.

@@ -5,6 +5,7 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/team-smoke-lib.sh"
+. "$SRC/.claude/lib/portable-lib.sh"
 smoke_init
 
 W="bash .claude/lib/worker-next.sh"
@@ -111,7 +112,7 @@ ID1=$(field id)
 B0=$(git -C "$SOL" rev-parse origin/develop)
 head_on chore/AB-900-a "$B0"
 [ -d "$WORKER_ARTIFACTS/$ID1" ] || fail "start A made no artifacts dir"
-[ "$(stat -f %Lp "$WORKER_ARTIFACTS")" = 700 ] || fail "start A made the artifacts root wider than 0700"
+[ "$(file_mode "$WORKER_ARTIFACTS")" = 700 ] || fail "start A made the artifacts root wider than 0700"
 [ ! -e "$HOME/.agent-mail" ] || fail "start A created ~/.agent-mail"
 run "$MAIN" $W status
 expect 0 "state: active" "status while A is active"
@@ -235,7 +236,7 @@ expect 0 "artifacts:" "restart AB-902"
 ID4=$(field id)
 [ "$ID4" != "$ID3" ] || fail "restart reused the id $ID3"
 [ -d "$HOME/.agent-mail/worker/$ID4" ] || fail "an existing ~/.agent-mail/worker was not kept"
-[ "$(stat -f %Lp "$HOME/.agent-mail")" = 700 ] || fail "the kept mail home is wider than 0700"
+[ "$(file_mode "$HOME/.agent-mail")" = 700 ] || fail "the kept mail home is wider than 0700"
 release "$ID4"
 expect 0 "outcome:     empty" "release the AB-902 restart"
 rm -r "$HOME/.agent-mail"

@@ -55,6 +55,15 @@ BP_PREFIX=$(cfg breakpoint_token_prefix)
 
 emit "qa-config: present"
 
+# `--browser-only` is the design gate's network-free call; /prime-qa and /qa-verify keep the
+# argument-free call. Any other argument is ignored (full run, exit 0).
+BROWSER_ONLY=0
+[ "${1:-}" = --browser-only ] && BROWSER_ONLY=1
+[ "$BROWSER_ONLY" -eq 1 ] && emit "mode: browser-only — deployed, build-sha, local and readiness probes skipped"
+
+# The network sections below (deployed host through readiness) run only without --browser-only;
+# no later section reads a variable they set.
+if [ "$BROWSER_ONLY" -eq 0 ]; then
 # --- Deployed host -------------------------------------------------------------
 DEPLOYED_OK=1
 FAIL_REASON=""
@@ -250,6 +259,7 @@ else
   done
   [ "$NR" -gt 10 ] && emit "readiness-checks: $((NR - 10)) more not run (limit 10)"
 fi
+fi  # BROWSER_ONLY -eq 0
 
 # --- Credentials file: presence only, never contents ---------------------------
 # Never use `rg`/`grep --files` to test for .env — ripgrep honours .gitignore and

@@ -31,6 +31,7 @@
 #   lead cannot commit/push/edit/record              20 d, e; 23 z
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/team-smoke-lib.sh"
+. "$SRC/.claude/lib/portable-lib.sh"
 smoke_init
 T0="$WORK/t0"; touch "$T0"
 
@@ -123,7 +124,7 @@ brief() {  # brief <dir> — the blind check, then the acceptance brief written 
 }
 lead_said() {  # lead_said <text> <uuid> — the Operator typed it into the lead window
   local t; t="$(transcript "$(jq -r .session_id "$TD/teamlead.json")")"; mkdir -p "$(dirname "$t")"
-  jq -cn --arg x "$1" --arg u "$2" --arg ts "$(date -u -v+1S +%Y-%m-%dT%H:%M:%SZ)" \
+  jq -cn --arg x "$1" --arg u "$2" --arg ts "$(epoch_fmt -u "$(( $(date +%s) + 1 ))" +%Y-%m-%dT%H:%M:%SZ)" \
     '{type: "user", uuid: $u, timestamp: $ts, message: {role: "user", content: $x}}' >> "$t"
 }
 events() { grep -h '^event: ' "$SUP"/* 2>/dev/null | sed 's/^event: //' | sort | tr '\n' ' ' || true; }
@@ -381,7 +382,8 @@ echo "team-smoke-24: off (switch off) OK"
 
 # ---- nothing outside the fixture ------------------------------------------------------------------
 case_mark "nothing outside the fixture"
-REAL="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+REAL="$(if [ "$(uname)" = Darwin ]; then dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}'; else getent passwd "$(id -un)" | cut -d: -f6; fi)"
+[ -n "$REAL" ] || fail "nothing outside the fixture: cannot read the account's real home"
 fixture_files() {  # fixture_files <dir> — files newer than $T0 that carry a fixture id in their path (relative to <dir>) or contents
   [ -d "$1" ] || return 0
   local pats=(-e "$WORK" -e AB-2400) f r

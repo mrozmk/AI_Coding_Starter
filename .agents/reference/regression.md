@@ -258,7 +258,8 @@ node .claude/lib/regression/weaken-check.mjs <before> <after> [--refresh] [--jso
   a current-format backlog one `backlog cross-check: n/a — …` line. `--candidate <dir>` reads the
   backlog and the catalog files of `/update-backlog`'s candidate set instead, never writing the repo.
 - `catalog.mjs --delta` compares the catalog with its base and a spec's or plan's tagged criteria
-  (§16.1, §16.4): lines `added <ids>`, `changed <ID> (<labels>)`, `proof <ID> deferred`,
+  (§16.1, §16.4): lines `added <ids>`, `changed <ID> (<labels>)`, `proof <ID> green <run_id>` |
+  `proof <ID> deferred`,
   `delta: not evaluated — no base`; errors `uncovered <token> (<Pn>) — …`, `priority …`,
   `undeclared <ID>`, `<ID>: removed — …`, `Expected of <ID> …`, `Proof: scenario — …`.
 - Both cross-checks print **nothing** and exit 0 when regression is not adopted, unlike the plain
@@ -467,13 +468,20 @@ sessions`): re-copy both again.
      changed during the run.
    - `GREEN` — runner exit 0, a valid report with no report-level errors, an actual `passed` result
      for every required case, the build SHA known and unchanged, no stop.
-7. **Record** `record.json` (schema 1): `run_id, env, kind, base_url, mode, started_at, ended_at,
-   head_sha` (informational) `, build_sha, build_sha_after, build_sha_source, runner_exit,
-   report_errors, digests, devices, command, versions{node, runner}, confirmed, cases[{id, project,
-   result, duration_ms}], orphans, outside_selection, not_run_policy, no_device, guard{attested,
-   blocked, budget, stop}, counts, visual, verdict, reasons, exit` — `visual` is the §13 block,
+7. **Record** `record.json` (schema 2): `run_id, env, kind, base_url, mode, started_at, ended_at,
+   head_sha` (informational for the verdict, read by the proof check of §16.4) `, build_sha,
+   build_sha_after, build_sha_source, runner_exit, report_errors, digests, evidence, devices,
+   command, versions{node, runner}, confirmed, cases[{id, project, result, duration_ms}], orphans,
+   outside_selection, not_run_policy, no_device, guard{attested, blocked, budget, stop}, counts,
+   visual, verdict, reasons, exit` — `visual` is the §13 block,
    `null` when the lane did not run (`run smoke`), `{integrity: [...]}` when it did not run but
-   the baselines changed. No model output and no runner free
+   the baselines changed. `evidence` = `{runner_config_sha256, scenarios: {<ID>: {spec,
+   spec_sha256, inputs_sha256, block_sha256}}}`: the `evidenceKey` of each run scenario over its
+   `lintSpec` closure (spec, relative helpers, fixtures module) and block — the key verify and claim
+   use — taken before the functional pass and kept only when unchanged after it; a scenario whose
+   lint fails, or with a case that never installed the guard or lacks its account session, gets no
+   key; never part of the verdict (a visual run records `scenarios: {}`). The file is published
+   atomically (`record.json.tmp`, then a rename). No model output and no runner free
    text: statuses, ids, titles, durations, digests, SHAs, URLs reduced to origin + path.
    `.agents/regression/runs/` is **per machine** and ignores itself (its `.gitignore` holds `*`);
    it is never committed and never synced.
@@ -808,9 +816,36 @@ does not run for it.
   a catalog diff (`added` ∪ `changed`) unequal to the plan family's `**Scenarios:**` declarations
   (the family: plans with the same source spec that this branch added or changed since the base);
   a removed id; an `Expected` change without the spec-recorded yes or not matching its digest.
-- **Ledger.** A `Proof: scenario — <ID>` proof is `deferred` with evidence `deferred — <ID>`. It is
-  never `met` in this release: no run record yet binds the spec bytes that ran (promotion to `met`
-  is a follow-up, together with spec digests in the run record).
+- **Ledger.** A `Proof: scenario — <ID>` proof is `met` with evidence `green run <run_id>` only on
+  `catalog.mjs`'s `proof <ID> green <run_id>` line; otherwise `proof <ID> deferred` and the row stays
+  `deferred` with evidence `deferred — <ID>`. The line is information: it never changes the exit.
+  An id with an unbound use in the plan (no such scenario, a missing citation, a block only planned)
+  is never green. The **deciding record** is the newest `record.json` (by `ended_at`) under
+  `.agents/regression/runs/` whose `cases` hold the id; any `record.json` that does not parse, or has
+  no `cases` array or parseable `ended_at`, defers every id (a later run of the scenario cannot be
+  excluded). It proves the scenario when **every** condition holds:
+  - verdict `GREEN`; `digests.catalog` and `digests.config` equal the current catalog files and
+    `regression.json`; `evidence.runner_config_sha256` non-null and equal to `runner.config` now;
+  - `evidence.scenarios[<ID>]` equals the scenario's key now (spec path, spec, `lintSpec` closure,
+    block — §12 item 7), the lint is clean now, the automation state is `verified` and the spec has
+    no `// regression-unobservable:` line for the id;
+  - a `passed` case for every device project of the scenario's `Viewport`, the projects pairwise
+    distinct (two devices on one project prove one run);
+  - `build_sha` and `head_sha` are SHA-shaped (`^[0-9a-f]{7,40}$`), resolve to commits, and
+    `git diff --name-only --no-renames <sha> HEAD` lists only **exempt** files; every **bound** file
+    that is not exempt is tracked and identical in the build, in `HEAD` and on disk; every uncommitted
+    path (staged, unstaged, untracked — ignored excluded) is exempt, `runner.report` or the visual
+    report.
+  **Bound** files: the catalog files, `regression.json`, `runner.config` and the closure of every
+  scenario of the deciding record whose recorded key still equals its current key (specs authored
+  and run together bind each other's files). **Exempt** files: the catalog files, `regression.json`,
+  `runner.config`, the bound closure files under `runner.spec_dir`, each bound scenario's fixtures
+  module and every path under `.agents/` (the workflow layer, never application code) — a closure
+  file anywhere else (a relative import into application code) must match the build and the tree.
+  Records are per machine (§12 item 7): a team clone or a fresh machine has none, so its rows stay
+  `deferred`. A scenario added with the Task has no green record at the Task's own gate (its spec is
+  authored after the deploy, §16.3); its row reads `met` at a gate re-run on the delivery branch once
+  that branch's build is deployed and the spec authored and run.
 - **Existing tests.** Files under `runner.spec_dir` — the current config's and the one at `BASE`,
   renames followed — that exist at `BASE` are in scope; a removed or loosened assertion, or an added
   `skip` / `fixme` / `fail` marker, there is **High in both modes, with no plan-task exemption**:

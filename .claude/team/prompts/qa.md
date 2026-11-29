@@ -64,6 +64,15 @@ Without a lead nobody answers questions and the tool is disabled.
      `Verdict: ready-with-warnings`. Status `n/a (…)`: no `AC:` line; copy it verbatim.
    - Neither a status line nor a block (a `/check-implementation` older than the ledger): no `AC:`
      line; write the free-text line `Acceptance criteria: not reported by the gate`.
+   - Copy the final gate pass's `Runtime smoke:` line verbatim as a free-text line (also
+     `not configured`), when that
+     pass printed one; a substituted code gate printed none — then copy no earlier pass's.
+   - `Tests:` with `skipped=` above 0: add the free-text line
+     `Skipped tests: <name — reason, …>` from step 4's test output, or
+     `Skipped tests: <n> — names not shown by the runner`.
+   - In a rework round, for each item the rework order (`.agents/team/runs/{{RUN}}/rework-*.md`)
+     asks to prove by an observation (a `Proof: manual` procedure), add the free-text line
+     `Observed: <id> — <what was observed> — at <output_rev>`; nothing observed → say so.
 6. Verdict `❌ Escalated` (more than 8 own findings included — the message names them as back to
    the coder) or any rethink signal →
    `bash .claude/lib/team-record.sh --verdict blocked --message "<question>"` and wait.
@@ -87,6 +96,9 @@ Without a lead nobody answers questions and the tool is disabled.
      the budget. When the host still refuses the body (the Azure DevOps hard cap), run
      `bash .claude/lib/team-record.sh --verdict blocked --message "PR body over the host limit with <n> open criteria"`
      and wait.
+   - The `To check by hand:` list is a copy for the reader after the merge, never the rows'
+     only place: with a TeamLead the lead decides every open item at acceptance from the report
+     (`.agents/reference/team-lead.md` §8 → Open items), and the report keeps every row.
    - {{PR_BODY_SET}}
    - {{PR_PUBLISH}}
    In a later round (a rework) the PR may already be published: the publish step is then a no-op,

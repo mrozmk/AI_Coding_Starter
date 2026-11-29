@@ -128,10 +128,10 @@ The first half is always the same — **prime → brainstorm → plan-feature** 
 **A — Manual (more human-in-the-loop):**
 
 ```
-New chat → /prime → /brainstorm <feature> → /plan-feature → /execute → /check-implementation → /commit → /push → /qa-verify
+New chat → /prime → /brainstorm <feature> → /plan-feature → /execute → /check-implementation → /commit → /push
 ```
 
-Tracker-driven variant — `/start-task <KEY>` replaces the first three steps (branch + prime + brainstorm from the issue); in a PR-gated repo `/pr-create` replaces `/push`. `/qa-verify` runs in a fresh session after `/prime-qa`.
+Tracker-driven variant — `/start-task <KEY>` replaces the first three steps (branch + prime + brainstorm from the issue); in a PR-gated repo `/pr-create` replaces `/push`. `/qa-verify` is not a step of this flow: it is the after-merge check — run by a QA person where there is one (the tickets waiting in `qa.pool_status`), or proposed by the Supervisor at a batch point — in a fresh session after `/prime-qa`. What the flow could not prove is an open item: in flow A its author decides it (prove it, settle it with the reason, or name it for you), in flow B the run's TeamLead.
 
 > You run and review each step. `/check-implementation` **applies** fixes (two parallel read-only finders report, your session applies bugs first, then structure) and loops the read-only gate until it passes, then stops at a clean tree for **you** to `/commit` and `/push`. Best for high-stakes changes, or when you want eyes on every gate.
 
@@ -141,7 +141,7 @@ Tracker-driven variant — `/start-task <KEY>` replaces the first three steps (b
 Main session → /start-team <team> <ticket>
 ```
 
-> The team pipeline (opt-in, `/setup:teams`) runs the same chain in separate role sessions inside a team clone — planner (`/brainstorm` → `/plan-feature`) → coder (`/execute`, draft PR) → QA (`/check-implementation`, PR published) → wrapup — with a per-run TeamLead judging each gate and answering the stages' questions. Without a tracker the ticket comes from a brief: `/start-team <team> --brief "<text>"`. Runbook: [.agents/reference/team-pipeline.md](../../.agents/reference/team-pipeline.md).
+> The team pipeline (opt-in, `/setup:teams`) runs the same chain in separate role sessions inside a team clone — planner (`/brainstorm` → `/plan-feature`) → coder (`/execute`, draft PR) → QA (`/check-implementation`, PR published) → wrapup — with a per-run TeamLead judging each gate and answering the stages' questions. Without a tracker the ticket comes from a brief: `/start-team <team> --brief "<text>"`. The TeamLead is also the reader of every verification item the run could not close: it proves, settles or escalates each one, and only an escalation reaches you, through the Supervisor. Runbook: [.agents/reference/team-pipeline.md](../../.agents/reference/team-pipeline.md).
 
 **C — Fast lane (small changes):**
 
@@ -160,7 +160,7 @@ New chat → /prime → /quick-change <what to change> → /commit
 | **`/execute`** *(flow A)* | Runs the active plan top to bottom. Moves it to `.agents/plans/done/` when complete. Add `codex` (`/execute codex`) to have Codex write the code at effort `medium` while Claude supervises and re-validates. |
 | **`/check-implementation`** *(flow A)* | Full quality loop: two parallel read-only finders (`correctness-reviewer` → `code-review`, `structure-reviewer` → `deep-review report-only`, pinned models) → your session applies their findings → `gates:verify-implementation` (read-only gate, incl. conditional design-parity), looping up to 3× until the gate approves; a one-shot codex cross-review of the approved diff follows (if `codex` is installed). **Applies** fixes; leaves a commit-ready tree — does **not** commit. `/check-implementation codex` makes Codex the fixer (effort `high`); Claude stays the judge, and the cross-review step is skipped whenever Codex actually applied fixes (Claude's gate is then the second model). |
 | **`/commit` → `/push`** *(flow A)* | Conventional-commit message + a memory-reflection checkpoint (in its own `chore(memory)` commit), then push to the current branch with a secret scan. |
-| **`/qa-verify <task>`** *(flow A)* | In a fresh session after `/prime-qa`: checks every acceptance criterion with evidence, lets you decide the findings in one pass, and leaves a fingerprinted record on the ticket (a file without a tracker); on a ticket that already has one it re-checks. With no argument it reads the tickets waiting for QA, groups the ones that form one feature and verifies a group together, including the path through the feature. You sign off by moving the ticket. |
+| **`/qa-verify <task>`** *(after the merge)* | The after-merge check — run by a QA person where there is one, or proposed by the Supervisor at a batch point. In a fresh session after `/prime-qa`: checks every acceptance criterion with evidence, lets you decide the findings in one pass, and leaves a fingerprinted record on the ticket (a file without a tracker); on a ticket that already has one it re-checks. With no argument it reads the tickets waiting for QA, groups the ones that form one feature and verifies a group together, including the path through the feature. You sign off by moving the ticket. |
 | **`/start-team <team> <ticket>`** *(flow B)* | Starts (or resumes) a team on the ticket: provisions its clone and launches the runner, which drives planner → coder → QA → wrapup in their own sessions. The Supervisor merges the PR after the run. |
 
 > Both flows share the same commands and gates — the team pipeline runs them in role sessions instead of you running each command. The read-only, report-only `/gates:verify-implementation` is also available standalone when you only want the verdict without applying fixes.
@@ -179,7 +179,7 @@ New chat → /prime → /quick-change <what to change> → /commit
 **Optional (per integration):**
 - **Jira Cloud + `mcp-atlassian`** — needed for `/jira`, `/confluence` and every command that reads a ticket (`/start-task`, `/brainstorm <KEY>`, `/prime-ba`, `/qa-verify`, `/pr-create`, `/pr-merge`, the team commands). The starter ships the skill itself but does not require Jira to function. See [Jira integration setup](#jira-integration-optional) below.
 - **`uvx`** (from [uv](https://github.com/astral-sh/uv)) — runtime for the `mcp-atlassian` MCP server, only if you wire up Jira.
-- **MCP Playwright** — needed for browser work: `/qa-verify` UI checks under its `mcp` or `subagent` driver (the default `script` driver runs the project's own Playwright), `/design-ui`, `/gates:design-quality-check`, `/seo-geo-audit`.
+- **MCP Playwright** — needed for browser work: `/qa-verify` UI checks under its `mcp` or `subagent` driver (the default `script` driver runs the project's own Playwright), `/design-ui`, `/gates:design-quality-check` (follows `browser_driver` like `/qa-verify`: the project's Playwright by default, else the MCP), `/seo-geo-audit`.
 - **`/wcag-audit`** — Node ≥ 22.12, Google Chrome (or `install.sh --with-chromium`) and a one-time `bash .claude/skills/wcag-audit/install.sh` (pinned engines into `~/.cache/wcag-audit/`, never the repo).
 - **Team layer** — macOS, a session host (Herdr or `tmux` — `teams.session_host: "auto"`, the default, takes Herdr when it answers, else tmux), `python3`, `perl` and the Codex CLI (`sqlite3` only for the optional agent-mail kit); see [Team supervision](#team-supervision-opt-in). See [MCP Playwright setup](#mcp-playwright-optional) below.
 
@@ -192,7 +192,7 @@ These three MCP servers extend the shipped commands. All three are already decla
 | MCP | What it does | Repo | Used by |
 |-----|--------------|------|---------|
 | **context7** | Fetches up-to-date library / API docs on demand | [upstash/context7](https://github.com/upstash/context7) | Any command researching external libs (`/plan-feature` Phase 2, `/architect` stack research, `/execute`, `/recon`) |
-| **playwright-mcp** | Browser automation — drives a real browser for testing and UI verification | [microsoft/playwright-mcp](https://github.com/microsoft/playwright-mcp) | `/qa-verify` (drivers `mcp` and `subagent`), `/design-ui`, `/gates:design-quality-check`, `/seo-geo-audit` |
+| **playwright-mcp** | Browser automation — drives a real browser for testing and UI verification | [microsoft/playwright-mcp](https://github.com/microsoft/playwright-mcp) | `/qa-verify` (drivers `mcp` and `subagent`), `/design-ui`, `/gates:design-quality-check` (driver `mcp`), `/seo-geo-audit` |
 | **mcp-atlassian** | Jira Cloud — create / edit / search / transition Epics, Tasks, Bugs | [sooperset/mcp-atlassian](https://github.com/sooperset/mcp-atlassian) | `/jira`, `/confluence`, `/start-task`, `/brainstorm <KEY>`, `/prime-ba`, `/qa-verify`, `/recon`, PR and team commands |
 
 **Installing outside this project** (the `.mcp.json` entries already cover it here):
@@ -388,14 +388,14 @@ The full quality loop: bug review and fixes, structural cleanup, your `CLAUDE.md
 
 Conventional-commit message, plus a memory checkpoint — lessons, decisions, or patterns worth keeping go to `.agents/memory/` in a separate `chore(memory): …` commit.
 
-### 12. Verify the acceptance criteria
+### 12. Verify after the merge (optional)
 
 ```
 /prime-qa
 /qa-verify <task>
 ```
 
-Checks what shipped against the Task's acceptance criteria, one by one, and leaves a record on the ticket — you sign off by moving it. Run it in a fresh session: `/prime-qa` deliberately does not load specs or plans.
+The after-merge check: what shipped against the Task's acceptance criteria, one by one, with a record left on the ticket — you sign off by moving it. Run it where someone does QA (a QA person, the tickets waiting in `qa.pool_status`), or when the Supervisor proposes it at a batch point; it is not a step every project runs. Run it in a fresh session: `/prime-qa` deliberately does not load specs or plans.
 
 ---
 
@@ -419,7 +419,7 @@ Checks what shipped against the Task's acceptance criteria, one by one, and leav
 | `/discover [idea] \| --import <path>` | Once at the start of a product (and again when scope shifts — every existing id is preserved) — BA interview or import of existing requirements → `docs/discovery.md` + `docs/PRD.md` with stable ids, judged by an independent critic. |
 | `/architect [--stack <area>]` | Once after `/discover` — subdomains, per-context decisions (`AD-n`), stack → `docs/architecture.md` + `docs/map/system.yaml`; ad-hoc later with `--stack <area>` for focused research (`--stack realtime`, `--stack auth`). |
 | `/setup:create-backlog` | Once after `/architect` — the structure: Epics and Tasks with sizes, a dependency DAG, Scope CORE / MUST / COULD, developer work only (an outside-the-dev-backlog section) → `.agents/backlog.md`, and a one-line Summary per Task in the Epic files. Acceptance criteria come from `/setup:delivery-plan`. |
-| `/check-backlog` | After `/setup:create-backlog`, before building from it — the independent critic grades the backlog, you decide, accepted fixes go through `/update-backlog`. |
+| `/check-backlog` | After `/setup:create-backlog`, before building from it — the independent critic grades the backlog, you decide, accepted fixes go through `/update-backlog`. `/setup:delivery-plan`, `/jira sync` and `/github-sync` refuse a backlog whose review is missing or stale (`--unchecked` proceeds and records the skip). |
 | `/setup:delivery-plan [plan]` | After `/check-backlog`, and after each structural backlog change — the Tech Lead picks the team mode and the Tech Lead's share after CORE (stored in the profile's `delivery` block); the command details the Epics (acceptance criteria per Task; `plan` skips this) and computes the plan: `delivery-plan.mjs` writes `.agents/backlog/delivery-plan.md` (order per person and session, CORE for Tech Lead alone or + 1, working days / weeks / sprints at two velocities, and per outside row the day it is needed and the day it can start) and `delivery-analyst` fills its `## Analysis`. No calendar, no money; in the backlog it writes only the Epic files' Goal / scope lines and criteria and the `**Detail:**` value (plus the plan file) — never the Task table. |
 | `/meeting-notes <transcript>` | After a meeting — turns one transcript (DOCX, Markdown or text) into one dated, immutable note in `.agents/meeting-notes/`, after a clarification loop and a review gate. |
 | `/update-backlog` | When scope changes after the baseline (meeting notes, specs, decisions said in chat) — applies them to the PRD and `.agents/backlog.md` in one reviewed, validated write, shows the impact first, protects work in progress, records one `D-n`. |

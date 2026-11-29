@@ -4,7 +4,7 @@
 // Each argument may be a comma list: entry REGRESSION_PASS - 1 (default 0) is taken — one entry
 // per verify pass.
 //
-//   node fake-runner.mjs <report|-> [attest-all|attest-pass|attest-none|attest-skip-first|stop-429|session-missing|session-failed|
+//   node fake-runner.mjs <report|-> [attest-all|attest-pass|attest-none|attest-skip-first|attest-skip-<ID>|stop-429|session-missing|session-failed|
 //        blocked-case|blocked-outside|attest-cases-only|session-first-only|session-no-test|attest-budget|
 //        walk-groups|walk-groups-missing-last|walk-groups-session-missing|
 //        server-error-case|nav-500-case|network-failed-case|-] [exit]
@@ -36,8 +36,11 @@ if (events !== '-' && process.env.REGRESSION_RUN) {
   const accountOf = (c) => (c.needs ?? []).find((k) => k.startsWith('account:'))?.slice('account:'.length);
   // sessions: 'session' (attested) | 'none' (missing) | 'session-failed' (the adapter failed) |
   // 'skip' (no sign-in at all). Each case signs in under its own test id, as the fixture does.
-  const attestAll = ({ sessions = 'session', skipFirst = false, onlyFirstSession = false, withTest = true } = {}) => {
-    const cases = manifest.selection.slice(skipFirst ? 1 : 0);
+  const attestAll = ({ sessions = 'session', skipFirst = false, onlyFirstSession = false, withTest = true, skipId = null } = {}) => {
+    const all = manifest.selection.slice(skipFirst ? 1 : 0);
+    // `skipId`: the first case of that scenario never installs the guard (and so never signs in).
+    const skipAt = skipId ? all.findIndex((c) => c.id === skipId) : -1;
+    const cases = all.filter((_, i) => i !== skipAt);
     for (const c of cases) line({ kind: 'installed', test: testId(c), id: c.id, project: c.project });
     let signed = 0;
     for (const c of cases) {
@@ -60,6 +63,7 @@ if (events !== '-' && process.env.REGRESSION_RUN) {
   };
   if (events === 'attest-all' || events === 'attest-pass') attestAll();
   else if (events === 'attest-skip-first') attestAll({ skipFirst: true });
+  else if (events.startsWith('attest-skip-')) attestAll({ skipId: events.slice('attest-skip-'.length) });
   else if (events === 'session-missing') attestAll({ sessions: 'none' });
   else if (events === 'session-failed') attestAll({ sessions: 'session-failed' });
   else if (events === 'attest-cases-only') attestAll({ sessions: 'skip' });

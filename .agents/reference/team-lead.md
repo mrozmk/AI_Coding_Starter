@@ -1021,14 +1021,91 @@ stage clock is paused while the gate waits (`lead_waiting`).
   the order brief and the patch path; the lead saves its answer as `blind-check.md` and never opens
   the patch.
 - **Brief:** `acceptance-brief.md` with `## Ordered vs delivered`, `## Scope delta`, `## Fit risks`,
-  `## Open defects`, `## Warnings`, `## Recommendation`, and — for a lead launched with
+  `## Open defects`, `## Warnings`, `## Open items` (the **Open items** below), `## Recommendation`, and — for a lead launched with
   `ask_operator` — `## Decided by the TeamLead`: one `- a-<n> — <one line> → <value> — <why>` line
   per verification-only answer of the run (§6 → Decision classes), or `none`.
+- **Open items.** The lead is the reader of every verification item the run could not close;
+  none is left only in the PR body (the QA prompt's `To check by hand:` list is a copy for the
+  reader after the merge). An open item is any of the QA report's: a ledger row `deferred`; a
+  ledger row `unconfirmed` with effect `WARN`; `AC not evaluated` or the free-text line
+  `Acceptance criteria: not reported by the gate` (every active criterion of the accepted plan is
+  then open — never an empty list); a report with no `AC:` line, no ledger and no status line
+  while the accepted plan has active criteria (an older clone's QA prompt) — every active
+  criterion is then open; an active criterion of the accepted plan with no ledger row (the lead
+  reconciles the ledger's ids, the gate's decorated `<id> (k)` kept, and the `AC:` counts
+  against the plan before writing `none`); no `Runtime smoke:` line in a report whose
+  `Gate code:` is not `substituted` (an older clone's QA prompt — the smoke result is then
+  unreported); a `Gate <g>:` line `skipped`, `substituted` or `not-verified`
+  that applies (a design gate skipped for a backend change or with no reference does not); a
+  `Runtime smoke: SKIPPED — …` line; a `Tests:` line with `skipped=` above 0 (its
+  `Skipped tests:` line names them, or says the output does not).
+  - **Missing proof or justified deferral.** An `unmet` row and an `unconfirmed` row with effect
+    `BLOCK` never reach a `done` record (team-mode.md §7). A `deferred` row whose plan gives no
+    procedure and no reason (`manual check: no procedure in the plan — …`), and an
+    `unconfirmed — no proof declared` row, are a missing proof too:
+    prove or escalate, never settle.
+    Before settling any item the lead checks that the accepted plan and the order do not require
+    its proof in this delivery. A justified deferral — `Proof: none — <why>`, `Proof: manual`
+    with its what-and-where, or a `Proof: scenario` row left `deferred` by the regression
+    contract, the reason still holding on the delivered change — may be settled by citing that
+    reason. A skipped test whose name the report does not show, or that checks ordered
+    behaviour, is never settled.
+  - **Three outcomes**, one per item: **prove** — an item of the next rework order (§9), with
+    the state that closes it (a criterion `met`, a gate `passed`, the named test run and
+    passed; for a `Proof: manual` row, which the gate keeps `deferred`, an observation of the
+    plan's procedure on the delivered revision cited in the round's QA report as an
+    `Observed:` line);
+    **settle** — closed within the ticket's scope on a reason cited for this delivery (an order
+    line, a digest line, another proof that covers it, a check that does not apply, the plan's
+    still-valid deferral reason);
+    a future reader — a queue, a ticket — is never the reason on its own;
+    **escalate** — an Operator decision (§7), `decision open --source <qa record>`
+    with `--question "open item <id>: question — <why the lead cannot settle it>"` (`--reason
+    no-rule` or `lead-unsure`) or `--question "open item <id>: manual action for you — <what,
+    where, when> — <why no session can do it>"` (`--reason human-only`), options and a
+    recommendation; the decision reaches the Operator through the lead's dialog and through
+    the Supervisor (the `decision` event and its decision card, §3). A manual action for the
+    Operator is the exception, named as one. The
+    decision is bound to no ask, so a Supervisor mandate never covers it: it stays the
+    Operator's, and the Supervisor may only relay the Operator's answer. `accept` waits until
+    every escalation is answered; an answer that asks for proof or drops a criterion becomes a
+    rework or a close.
+  - **The record** is `## Open items` of the round's `acceptance-brief.md`, one line per item —
+    `- <id or check> — <kind> → prove (rework <n>) | settle — <reason> | escalate d-<n> →
+    <answer> — <why>` — or `none`. An item that is also a `Warnings:` item keeps its
+    `## Warnings` line and agrees with it (`fix` = prove, `keep` = settle, `follow-up` = settle
+    on the bar's `not fixable here: …`; an escalation's answer becomes `keep — d-<n>: <answer>`
+    or `fix — d-<n>: <answer>` there, while `## Open items` keeps `escalate d-<n> → <answer>`).
+    The accepted round's brief carries every earlier
+    round's line with its final disposition (a `prove` item proved in round <n>, an escalation's
+    answer); an `Observed:` proof is bound to its revision, so one a later round's change can
+    affect is observed again; a `prove` item whose closing state is not reached means `rework`, never `accept`.
+    A round with no brief (a rework ordered from a qa `blocked` stop) still counts: its rework
+    order lists the open items of that round's QA report, and the accepting lead carries them.
+    The heading is the lead's rule: `team-verdict.sh` does not check it.
+  - **QA queue.** With `qa.pool_status` set in the main checkout's `.claude/project-profile.json`
+    (`teamlead.json` → `main_root`), an item only a
+    host or a person can decide (design parity, configuration, an integration after deploy)
+    also ends ` · qa-queue` — routing next to its decision, never the decision; nothing is
+    posted (#376, #381). Without it nothing is marked. Either way the key only decides the
+    mark: a host-only check the plan validly defers to after the deploy is settled on that
+    reason, and one whose proof the delivery needs before acceptance, with no session able to
+    give it, is escalated as a question (who checks it after the deploy, or is the risk
+    accepted) — a manual action only when it is a concrete step only the Operator can do.
+  - **Where they are listed.** A brainstorm run's wrapup names every escalated item, every
+    `qa-queue` item and every item settled as an after-deploy check under
+    `## What matters for you`; a quick run has no wrapup, so its accepted
+    brief — the `accepted` event's `ref` — is the list. A pending escalation shows in
+    `/tasks-status` → Waiting for you (`team-lead.sh decision list <team> --pending`).
+  - **Solo** (no TeamLead — `/check-implementation`, `/quick-change`):
+    the session's author decides each open item the same three ways and names it in the final
+    report for the Operator.
 - **Verdict** (`team-verdict.sh acceptance <v> --for <qa record>`):
   - `accept` — needs `blind-check.md`, then the brief (not older than the blind check) with the six
-    headings, and for a QA `Verdict: ready-with-warnings` one `- <warning> → keep|fix|follow-up —
+    headings the script checks (every **Brief** heading but `## Open items` and `## Decided by the
+    TeamLead`), and for a QA `Verdict: ready-with-warnings` one `- <warning> → keep|fix|follow-up —
     <why>` line under `## Warnings` per comma-separated item of the report's `Warnings:` line;
-    for an `ask_operator` lead also the seventh heading and, for every `runs/<run>/asks/a-*.answer.json`
+    for an `ask_operator` lead also `## Decided by the TeamLead` and, for every `runs/<run>/asks/a-*.answer.json`
     with `authority: teamlead` and a `why` starting `verification-only:` (the structured fields,
     never a substring of the log line), a line starting `- <id> ` or `- <id>:` under it;
     otherwise exit 8 naming the missing piece. An older lead keeps the six-heading check. The runner accepts the qa record and launches the
@@ -1069,6 +1146,7 @@ runs again.
   runs/<run>/rework-<n>.md`. `--for` is the qa's newest record of the current round, `done` or
   `blocked`. The order also lists every own-and-reached finding the earlier rounds left open,
   except one routed `→ follow-up` — a rework round leaves no logged finding of this run behind.
+  Every open item routed `prove` (§8 → Open items) is an item of the order; a rework ordered from a qa `blocked` stop also lists that round's QA report's open items, so the accepting round can carry them.
 - **Budget:** rounds the lead may order alone = `teams.teamlead.rework_budget.<mode>` (defaults
   brainstorm 2, quick 1) + the consumed Operator `continue` grants of decisions opened with
   `--notify abandon_decision` — one grant, one round. The count is derived from files (rework

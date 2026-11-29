@@ -12,6 +12,7 @@
 # Exit 1 on any FAIL, on a fixture setup error, or when the selected sections ran no PASS (R1-12).
 set -u
 SRC="$(cd "$(dirname "$0")/../../.." && pwd)"
+. "$SRC/.claude/lib/portable-lib.sh"
 FX="$(cd "$(dirname "$0")" && pwd)/fixtures/clearance"
 SECTIONS=""
 while [ $# -gt 0 ]; do
@@ -263,7 +264,7 @@ if want switch || want seal || want refusals || want ledger; then
   shadow_line; CL grant
   ok '[ "$CLRC" = 1 ] && grep -q "predates the first shadow line" "$T/cl.out"' "#323 switch: a message older than the first shadow line refuses ($(cat "$T/cl.out"))"
   grant_now
-  ok '[ "$CLRC" = 0 ] && [ "$(stat -f %Lp "$MAIN/.agents/team/clearance.json" 2>/dev/null || stat -c %a "$MAIN/.agents/team/clearance.json")" = 600 ] && [ "$(mode)" = enforce ]' \
+  ok '[ "$CLRC" = 0 ] && [ "$(file_mode "$MAIN/.agents/team/clearance.json")" = 600 ] && [ "$(mode)" = enforce ]' \
     "#323 switch: a typed switch after a shadow line grants and enforces ($(cat "$T/cl.out"))"
   # R1-7: a policy change needs a new typed message, newer than the new version's first shadow line.
   cp "$MAIN/.claude/hooks/lib/clearance-classes.json" "$T/classes.keep"; printf '\n' >> "$MAIN/.claude/hooks/lib/clearance-classes.json"
@@ -343,7 +344,7 @@ if want ledger; then
   ok '[ -n "$R9" ] && grep -qF "$R9 — class starter-worktree-edit" "$T/cl.out" && grep -q "starter, edited by the stage" "$T/cl.out" && grep -q "answer $R9 allow|deny|unsure" "$T/cl.out"' \
     "#323 ledger: pending renders the edit and the full id ($(head -c 300 "$T/cl.out"))"
   ok 'grep -q "pin: .*README.md" "$T/cl.out"' "#323 ledger: pending renders the edited file's pin"
-  ok '[ "$(stat -f %Lp "$MAIN/.agents/team/clearance/requests" 2>/dev/null || stat -c %a "$MAIN/.agents/team/clearance/requests")" = 700 ]' "#323 ledger: the state dir is private"
+  ok '[ "$(file_mode "$MAIN/.agents/team/clearance/requests")" = 700 ]' "#323 ledger: the state dir is private"
 fi
 
 # ---- carrier A: the role-profile hook ---------------------------------------------------------------

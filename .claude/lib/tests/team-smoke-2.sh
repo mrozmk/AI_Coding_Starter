@@ -2,6 +2,7 @@
 # Wrapup, transcript and role-override checks with an independent fixture.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/team-smoke-lib.sh"
+. "$SRC/.claude/lib/portable-lib.sh"
 unset HARNESS_MAIN  # a role session running this suite has one; the merge check must supply it
 smoke_init
 smoke_team AB-792 feature/AB-792-next
@@ -214,7 +215,7 @@ expect 1 "no pid recorded" "unlock without a pid"
 echo $$ > "$TD/lock/pid"
 run "$MAIN" $TR alfa unlock
 expect 1 "is alive" "unlock a live runner"
-echo 999999 > "$TD/lock/pid"; touch -t "$(date -v-1M +%Y%m%d%H%M.%S)" "$TD/lock"
+echo 999999 > "$TD/lock/pid"; touch -t "$(epoch_fmt "$(( $(date +%s) - 60 ))" +%Y%m%d%H%M.%S)" "$TD/lock"
 # No reader of the lock's age (stat failing, Python refusing st_mtime): refused, the lock stays.
 PY3="$(command -v python3)"
 printf '#!/bin/sh\nexit 1\n' > "$WORK/bin/stat"
@@ -271,7 +272,7 @@ sub_tool() {  # <id> <tool> <result id | ->
         content: [{type: "tool_result", tool_use_id: $id, content: "returned"}]}}'
     fi; } > "$CL2/s2/subagents/agent-$1.jsonl"
 }
-sub_stale() { touch -t "$(date -v-"$2"S +%Y%m%d%H%M.%S)" "$CL2/s2/subagents/agent-$1.jsonl"; }
+sub_stale() { touch -t "$(epoch_fmt "$(( $(date +%s) - $2 ))" +%Y%m%d%H%M.%S)" "$CL2/s2/subagents/agent-$1.jsonl"; }
 sub_tool handback SubagentHandback call-handback
 snap "fresh handback" 'any(.subagents[]; .id == "handback" and .status == "done")'
 sub_stale handback 600

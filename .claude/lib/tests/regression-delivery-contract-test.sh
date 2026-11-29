@@ -54,6 +54,8 @@ RG|--planning
 RG|(Expected <d>)
 RG|--candidate <dir>
 RG|delta: not evaluated — no base
+RG|proof <ID> green <run_id>
+VI|proof <ID> green <run_id>
 BR|regression.md §16.1
 PF|regression.md §16.2
 PF|Proof: scenario — <ID>

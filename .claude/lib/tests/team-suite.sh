@@ -62,12 +62,12 @@ case "$OUT" in ''|/*) ;; *) OUT="$PWD/$OUT" ;; esac
 STANDALONE=(team-setup-smoke team-profile-smoke team-tracker-smoke team-tracker-sync-smoke team-pr-smoke worker-smoke
   cost-tests guard-team-egress-test guard-team-trunk-test guard-destructive-sql-test guard-leak-smoke team-audit-test
   gate-lock-smoke env-pool-test rm-in-project-smoke rm-in-scratchpad-smoke
-  finder-model-test codex-bg-model-test check-impl-contract-test coding-standards-contract-test coding-standards-gen-test qa-verify-contract-test refresh-brief-contract-test check-backlog-upkeep-contract-test start-claim-contract-test team-scope-test create-task-contract-test brainstorm-ba-contract-test team-inbox-test team-ask-test team-batch-test team-clearance-test herdr-dock-test herdr-kit-test herdr-kit-sync-test herdr-rate-limits-test notify-resolve-test touches-test prompt-replay-test
+  finder-model-test codex-bg-model-test check-impl-contract-test coding-standards-contract-test coding-standards-gen-test qa-verify-contract-test refresh-brief-contract-test check-backlog-upkeep-contract-test backlog-review-gate-contract-test start-claim-contract-test team-scope-test create-task-contract-test brainstorm-ba-contract-test team-inbox-test team-ask-test team-batch-test team-clearance-test herdr-dock-test herdr-kit-test herdr-kit-sync-test herdr-rate-limits-test notify-resolve-test touches-test prompt-replay-test
   prime-probes-test prime-ba-test arch-assess-test upkeep-test batch-gate-test
   starter-fork-commit-test team-starter-land-test branch-model-test guard-push-protected-test
   guard-jira-transition-test tracker-snapshot-test tracker-pointers-test pr-create-open-test pr-merge-github-test
   guarded-writes-az-test guarded-writes-ops-sql-test local-env-test trunk-trust-test remote-build-test
-  portable-userland-test wcag-audit-test browser-close-test regression-test regression-backlog-contract-test regression-delivery-contract-test)
+  portable-userland-test wcag-audit-test browser-close-test design-gate-live-test seo-geo-audit-test regression-test regression-backlog-contract-test regression-delivery-contract-test)
 ALL=()
 [ ! -f "$TESTS/team-smoke.sh" ] \
   || read -r -a ALL <<<"$(sed -n 's/^ *all) parts=(\(.*\)) ;;$/\1/p' "$TESTS/team-smoke.sh")"
@@ -469,7 +469,7 @@ self_test_list() {
 # four STANDALONE names). Every wait is a bounded poll (10 s); a timeout writes <n>.timeout.
 self_test_jobs() {
   local t="$1" H="$1/hs" J4="team-setup-smoke team-profile-smoke team-tracker-smoke team-tracker-sync-smoke"
-  local rc v n f order bp
+  local rc v n f order bp pty
   jf() {  # jf <n> <body lines…> — fake n: records started + its HOME/TMPDIR, then the body
     local n="$1"; shift
     { printf '%s\n' "H='$H'" "touch \"\$H/$n.started\"" "printf '%s\n%s\n' \"\$HOME\" \"\$TMPDIR\" > \"\$H/$n.env\"" \
@@ -542,10 +542,12 @@ self_test_jobs() {
   # (b6) Ctrl-C in a real terminal: the pty sends SIGINT to the suite's foreground group. The pty
   # stays open until the log has its result line, so a pass cannot come from the later hang-up.
   rm -rf "$H" "$t/j-b6"; mkdir -p "$H" "$t/j-b6"
+  if [ "$(uname)" = Darwin ]; then pty=(script -q /dev/null bash "$HERE/team-suite.sh" --out "$t/o-b6")
+  else pty=(script -qec "$(printf '%q ' bash "$HERE/team-suite.sh" --out "$t/o-b6")" /dev/null); fi
   { upto '[ -s "$H/child.pid" ] && rc2 "$t/j-b6"'; printf '\003'
     upto 'grep -q "^team-suite: " "$t"/o-b6/suite-*.log 2>/dev/null'; } \
     | env TEAM_SUITE_TESTS="$t" TEAM_SUITE_ONLY="$J4" TEAM_SUITE_SKIP= TEAM_SUITE_SELFTEST=0 TEAM_SUITE_CASE_TIMES= \
-      TEAM_SUITE_JOBS=2 TMPDIR="$t/j-b6/" script -q /dev/null bash "$HERE/team-suite.sh" --out "$t/o-b6" > "$t/r-b6" 2>&1
+      TEAM_SUITE_JOBS=2 TMPDIR="$t/j-b6/" "${pty[@]}" > "$t/r-b6" 2>&1
   v=""; ! upto gone || v=gone
   f="$(ls "$t"/o-b6/suite-*.log 2>/dev/null | head -n 1)"
   [ -s "$H/child.pid" ] && [ "$v" = gone ] && [ -n "$f" ] && grep -qx interrupted "$f" && grep -qx 'team-suite: FAIL' "$f" \

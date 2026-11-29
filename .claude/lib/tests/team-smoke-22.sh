@@ -7,6 +7,7 @@
 # caller, tier, form, decision relay, answers.md, the .answered marker); the runner rings asks.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/team-smoke-lib.sh"
+. "$SRC/.claude/lib/portable-lib.sh"
 smoke_init
 
 smoke_team AB-1500 feature/AB-1500-x
@@ -489,9 +490,14 @@ OLD_TMPDIR="$TMPDIR"; export TMPDIR="$WORK/tz"; mkdir -p "$TMPDIR" "$CLONE/sub"
 for c in "rm -rf build/" "rm -fr $TMPDIR/x" "rm -r -f sub/y"; do
   bashp "$c"; tier "tier: lead" "(k) rm inside: $c"
 done
-for c in "rm -rf ~/x" "rm -rf /usr/local/x" "rm -rf ../x" "rm -rf \$HOME/x" "sudo rm -r -f ~/x" \
+# The fixture HOME and the clone's parent may sit in a temp root (GNU/Linux: /tmp): point `~` and
+# the relative operand at paths outside every temp root, and prove that with the classifier's roots.
+H22=/nonexistent/smoke-22-home; X22=/nonexistent/smoke-22/x
+UP22="$(python3 -I -c 'import os,sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$X22" "$CREAL")"
+python3 -I -c 'import os,sys,tempfile; c,u,x,h=sys.argv[1:5]; t=os.path.realpath(os.path.join(c,u)); roots={os.path.realpath(r) for r in ("/tmp","/private/tmp",tempfile.gettempdir(),os.environ.get("TMPDIR") or "/tmp")}; bad=[p for p in (t,os.path.realpath(os.path.join(h,"x"))) if any(p==r or p.startswith(r+os.sep) for r in roots)]; sys.exit(0 if t==x and not bad else 1)' "$CREAL" "$UP22" "$X22" "$H22" || fail "(k) premise: the rm-outside targets do not resolve outside every temp root"
+for c in "rm -rf ~/x" "rm -rf /usr/local/x" "rm -rf $UP22" "rm -rf \$HOME/x" "sudo rm -r -f ~/x" \
   "cd sub && rm -rf y" "rm -rf nothing-*"; do
-  bashp "$c"; tier "tier: operator — irreversible delete outside the clone" "(k) rm outside: $c"
+  bashp "$c"; HOME="$H22" tier "tier: operator — irreversible delete outside the clone" "(k) rm outside: $c"
 done
 for c in "rm -rf .git/objects" "rm -rf .git/refs/heads/x" "rm -rf .GIT/objects"; do
   bashp "$c"; tier "tier: operator — irreversible delete inside the git dir" "(k) $c"
@@ -643,7 +649,7 @@ jq --arg r "$RUN_ID" --argjson o "$SN" '.lead_sessions = {run: $r, ids: ["sid-le
 SAID=0
 said_in_lead() {  # said_in_lead <text> — the Operator typed it into the lead window, now
   SAID=$((SAID + 1))
-  jq -cn --arg t "$1" --arg ts "$(date -u -v+1S +%Y-%m-%dT%H:%M:%SZ)" --arg u "u-$SAID" \
+  jq -cn --arg t "$1" --arg ts "$(epoch_fmt -u "$(( $(date +%s) + 1 ))" +%Y-%m-%dT%H:%M:%SZ)" --arg u "u-$SAID" \
     '{type: "user", uuid: $u, timestamp: $ts, message: {role: "user", content: $t}}' >> "$LTX"
 }
 # ---- (m) open: a pending file, the escalate verdict with notify, one notification -----------------

@@ -31,7 +31,7 @@ This command produces a backlog — never code, never a spec, never a plan. Do N
 ## Where it sits in the pipeline
 
 ```
-/discover → /architect → /maintain:refresh-brief → /prime → [/setup:create-backlog] → (/check-backlog) → (/setup:delivery-plan) → (/jira sync) → /brainstorm | /quick-change (per Task) → /plan-feature → /execute
+/discover → /architect → /maintain:refresh-brief → /prime → [/setup:create-backlog] → /check-backlog → (/setup:delivery-plan) → (/jira sync) → /brainstorm | /quick-change (per Task) → /plan-feature → /execute
 ```
 
 - **Greenfield:** run after `/discover` and `/architect`. The backlog traces every Task to the ids they produced; where architecture is still open it records the assumption and keeps going.
@@ -211,13 +211,12 @@ node .claude/lib/backlog-check.mjs --write
 
 Run from the project root. It reads the PRD path from the header written in Phase 6, the Epic files in `.agents/backlog/`, and `docs/discovery.md`, `docs/architecture.md`, `docs/map/system.yaml` when present; validates ids, the DAG, sizes, trace coverage, `Node` cells, the system tree and the Epic files (every live Task has its block in its Epic's file with a `**Summary:**` — under `**Detail:** structure` criteria may be missing, and any that exist are validated); then — only when there are **no errors** — fills the `storymap` marker region and the `>` meta line under each Task heading in the Epic files (ordering and parallel work are `/setup:delivery-plan`'s job). **Fix every error and rerun until it exits 0** — through `@backlog-author` first, as Phase 2.5 says. Quote every warning verbatim in the report — except the quality warnings (Phase 4.5): they go back to `@backlog-author` with the errors first, and only one still there after that is quoted — a warning is a judgment call for the human, not something to silence by editing the checker's input into shape. Never hand-edit the marker region or a `>` meta line; `--write` owns them. If the script is missing (a workflow older than this command) record `backlog: not validated — backlog-check.mjs missing` in the report and continue; that line is never dropped.
 
-### Phase 7.5: Independent check — `/check-backlog` (recommended)
+### Phase 7.5: Next step — /check-backlog (required before the backlog is used)
 
-Offer `/check-backlog` now (`AskUserQuestion`: **run it now** (Recommended) / later): an independent
-critic grades the judgement calls the checker cannot (CORE sufficiency and minimality, size
-honesty, Summary quality, developer-only scope; in structure mode it defers the rules that grade criteria) and routes accepted fixes through `/update-backlog`, with its own approval gates.
-Run → its verdict goes into the Phase 8 report as `**Check:** <verdict> (<D-n> if fixes were
-applied)`; later → `**Check:** not run — /check-backlog before the first /jira draft`.
+Ask nothing and spawn nothing here. The backlog is not reviewed yet: `/setup:delivery-plan`,
+`/jira sync` and `/github-sync` refuse it until `/check-backlog` records a fresh `**Last check:**`
+line (or the user passes `--unchecked`, which records the skip on that line). The Phase 8 report
+ends with the line `Next step: /check-backlog`.
 
 ### Phase 8: Report
 
@@ -231,16 +230,17 @@ applied)`; later → `**Check:** not run — /check-backlog before the first /ji
 **Outside the dev backlog:** <N> rows (<owners>)
 **Chains:** <token: E1-2 → E1-3 (12 pts), … — or "none">
 **Quality & upkeep:** <E<n>> — audits <ids> · <n> occurrences of each recurring command (<P> product pts) · ruled out: <marker — reason, or "none">
-**Check:** <verdict from Phase 7.5, or "not run — /check-backlog before the first /jira draft">
 **backlog-check warnings:** <each one verbatim, or "none">
 
 **Next steps:**
 1. Review the backlog — correct the CORE boundary, the MUST / COULD line, sizes or DAG if you disagree (edit the file, then `node .claude/lib/backlog-check.mjs --write`).
-2. `/check-backlog` (if Phase 7.5 did not run it) — the structure review.
+2. `/check-backlog` — required: the structure review; `/setup:delivery-plan`, `/jira sync` and `/github-sync` refuse an unreviewed backlog.
 3. `/setup:delivery-plan` — details the Epics (Goal, scope and acceptance criteria per Task) and computes who builds what in which order and how many working days it takes.
 4. Jira project? `/jira sync` mirrors Epics and Tasks (create-only, writes keys back); a Task needs its criteria first.
 5. Start the first Task: `/brainstorm <Task id>` for H/XH Tasks, `/quick-change <Task id>` for M Tasks. The size is a suggestion — the destination command's own guard decides (`/quick-change` Phase 0 may still send an `M` Task to `/brainstorm`).
    When a backlog exists, the pipeline writes `Status`/`Ref` back into it automatically.
+
+Next step: /check-backlog
 ```
 
 Keep the report to this skeleton — add lines only for a blocker the user must act on (a missing source file, an unresolved fork), which is never compressed.
