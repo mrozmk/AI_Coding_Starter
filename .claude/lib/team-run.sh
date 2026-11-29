@@ -85,6 +85,15 @@ artifact() { jq -r --arg p "$2" '[.artifacts[] | select(startswith($p))][0] // e
 end_session() {
   team_end_session "$TD" "$(sess_name "$1")" "$1" "$EXIT_WAIT" \
     || die 1 "error: session $(sess_name "$1") did not end"
+  pool_sweep
+}
+
+# Environment pool (local-env-pool.md §4): a stage that ended frees its slot. Detached — a stop may
+# take stop_timeout_s per slot and the runner has wait budgets; failures reach the Supervisor
+# through the pool's own alert. A main checkout without the kit runs nothing.
+pool_sweep() {
+  [ -f "$root/.claude/lib/env-pool/env-pool.sh" ] || return 0
+  nohup bash "$root/.claude/lib/env-pool/env-pool.sh" --main "$root" sweep "$@" >/dev/null 2>&1 </dev/null &
 }
 
 cancel_exit() {
@@ -256,6 +265,7 @@ launch() {
 
 dead_attempt() {
   local role="$1" attempt="$2" input tip
+  pool_sweep  # the dead stage's slot, before a retry reserves again
   input="$(session_json input_rev)"
   tip="$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)"
   if [ "$(git rev-parse HEAD)" = "$input" ] && [ -z "$(git status --porcelain)" ] \

@@ -515,20 +515,32 @@ line until that gate has a record (git cannot recover either).
 `new/` without acting again, so a doorbell after `/clear`, a restart or a second reconcile never
 repeats a merge, a restart or a reply.
 
+## Environments
+
+The machine-wide environment pool ([local-env-pool.md](../local-env-pool.md)) hands one slot per
+runtime check to a stage. Nothing rests on memory: the runner's stage end sweeps the pool,
+`team-lead.sh finalize` and a closed run sweep it with `--all`, `/roles` restore and the bootstrap
+below sweep it first. An `environment` inbox message (a slot expired, a dead holder's slot stopped,
+a stop failed) is an Operator line while the slot stays blocked (`Environment slot 1 blocked — its
+stop failed; fix and run sweep.`); once `status` shows it free, move the message to `done/`.
+
 ## Bootstrap (start, resume, `/clear`, compaction)
 
 Reconcile from files, never from memory:
 1. the release freeze state (`supervisor-sessions.sh freeze status`);
 2. the inbox `new/` (above);
 3. open records: runs waiting for a merge or for a clone to be freed;
-4. open operator records (`.agents/team/operator/*.md` with `status: open`): close those whose
+4. environments: `bash .claude/lib/env-pool/env-pool.sh sweep`, then `status` — a busy or blocked
+   slot is an open item (`Environments 1/1 — alfa holds slot 1 since 14:20.`, `Environment slot 1
+   blocked — its stop failed; fix and run sweep.`); `SKIPPED` (no contract) is nothing to report;
+5. open operator records (`.agents/team/operator/*.md` with `status: open`): close those whose
    step the Operator has already done;
-5. pending decisions: the latest commits to `.agents/memory/decisions.md`.
-6. only when CLAUDE.md → Validation names a batch gate: the regression cadence — today's day
+6. pending decisions: the latest commits to `.agents/memory/decisions.md`.
+7. only when CLAUDE.md → Validation names a batch gate: the regression cadence — today's day
    plan and the hold ([Regression cadence](#regression-cadence)); no plan for today, or a batch
    due, is an open item (`No day plan for today — proposing it now.`, `Batch due — 4 merges since
    this morning; held by you since Monday.`).
-7. open batches: the day plan's `## Batches` ([Batch cards](#batch-cards)) — a start card not
+8. open batches: the day plan's `## Batches` ([Batch cards](#batch-cards)) — a start card not
    sent after the batch's last start attempt, or a finish card due and not sent, is an open
    item (`Batch of 3 came back — sending its summary now.`).
 
@@ -549,7 +561,8 @@ path; say each finding in the Operator's terms.
 `team-mandate.sh grant|show|pause|answers`,
 `team-lead.sh decision answer <team> d-<n> --delegated …` (the whole command is in the `delegated` inbox message),
 `team-lead.sh decision handback <team> d-<n> --why "<line>"`,
-`batch-gate.sh due [--merged <gate>=<sha>] | run <gate> [--expect-head <sha>] | hold|lift --text "<words>"`.
+`batch-gate.sh due [--merged <gate>=<sha>] | run <gate> [--expect-head <sha>] | hold|lift --text "<words>"`,
+`env-pool/env-pool.sh status|sweep [--all]`.
 
 ## Not restored
 

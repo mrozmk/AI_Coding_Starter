@@ -105,5 +105,14 @@ s5=$(FAKE_NOW=20261127T120004Z ti --main "$M" write Supervisor decision --from a
 ok '[ "$rc4" = 0 ] && grep -qx "event: decision" "$s4" && grep -qx "ref: runs/r9/decisions/d-1.md" "$s4" && grep -qx "d-1: which way" "$s4" && [ "$rc5" = 2 ]' \
   "a decision event to Supervisor from a team; refused from a role or ad-hoc session"
 
+# ---- #379: the environment pool tells the Supervisor --------------------------------------------
+s6=$(FAKE_NOW=20261129T120000Z ti --main "$M" write Supervisor environment --from env-pool \
+  --message "slot 1: time limit — stopped and freed" 2>/dev/null); rc6=$?
+ok '[ "$rc6" = 0 ] && grep -qx "event: environment" "$s6" && grep -qx "from: env-pool" "$s6" && grep -qx "ticket: " "$s6" && grep -qx "slot 1: time limit — stopped and freed" "$s6"' \
+  "env-pool may send environment to the Supervisor"
+s7=$(FAKE_NOW=20261129T120001Z ti --main "$M" write Supervisor accepted --from env-pool 2>/dev/null); rc7=$?
+ok '[ "$rc7" = 2 ] && [ -z "$s7" ] && [ ! -e "$B/new/20261129T120001Z-env-pool-accepted.md" ]' \
+  "env-pool may not send accepted"
+
 [ "$fail" -eq 0 ] || exit 1
 echo "team-inbox-test: OK ($n checks)"

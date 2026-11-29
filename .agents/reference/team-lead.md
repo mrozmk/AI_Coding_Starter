@@ -201,6 +201,11 @@ answers; a message that cannot be filed is skipped.
 Only while the Operator's mandate is in force (§7, **Delegated to the Supervisor**) the lead sends
 `delegated` instead, for a pending decision the mandate covers (`ref` = the decision file).
 
+Outside any run, the environment pool (`--from env-pool`, no ticket or run) sends `environment`
+when a slot expired, a dead holder's slot was stopped or a stop failed
+([local-env-pool.md](local-env-pool.md) §4); the Supervisor shows it as an Operator line while the
+slot stays blocked.
+
 Layout (`team-inbox.sh`): `<main>/.agents/team/inbox/<address>/{tmp,new,done}/`, files
 `<UTC %Y%m%dT%H%M%SZ>-<from>-<event>[-n].md`, written to `tmp/` and hard-linked into `new/` (never over an existing name: a clash takes the next `-n`). Frontmatter
 `id` (the file stem), `from`, `to`, `event`, `ticket`, `run`, `ref`, then a one-line body and an
@@ -210,7 +215,8 @@ clone writes with `--main <teamlead.json main_root>`, never its own git root. A 
 reach only its own lead.
 
 **Sender rules.** To the Supervisor: a team sender (an anchor exists for `--from`) only the four
-events above; a declared role or an `adhoc-*` session also `message` and `advice`; any other
+events above; a declared role or an `adhoc-*` session also `message` and `advice`; `env-pool` only
+`environment`; any other
 `--from` is refused (exit 2). A role or team address takes any event.
 
 **Ring.** After the rename, `write` rings the address's session through `session-host.sh send`: a

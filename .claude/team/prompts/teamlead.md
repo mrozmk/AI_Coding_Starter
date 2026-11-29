@@ -197,6 +197,10 @@ the stage. No screen is read and nothing is typed into a stage.
    `PROMPT="$(cat <prompt file>)" OUT=.agents/team/runs/{{RUN}}/opinion-<n>.md LOG=<scratchpad>/opinion-<n>.log bash .claude/lib/codex-bg.sh`
    (read-only sandbox by default, no `SCHEMA`, prose; run it in the background and wait for it) —
    then decide and cite the opinion in `--why`.
+8. **An environment ask** (no slot of the environment pool is free — `local-env-pool.md` §3): wait
+   when the ticket's criteria need the running app and the hold limit leaves time; otherwise go on —
+   the check reports `SKIPPED — TeamLead chose not to wait`. Yours (`--authority teamlead`), no
+   decision.
 
 ### Human decisions
 

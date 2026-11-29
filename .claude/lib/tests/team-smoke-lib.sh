@@ -15,6 +15,26 @@ expect() {  # expect <rc> <text> <label>
   [ "$RC" = "$1" ] || fail "$3: exit $RC, expected $1"
   [ -z "$2" ] || has "$2" "$WORK/out" || fail "$3: output lacks '$2'"
 }
+# pool_stub <main> [secs] — a recording environment pool in <main>: each call appends
+# "<argv> cwd=<pwd> <eval of $POOL_PROBE>" to $WORK/pool.calls and its pid to $WORK/pool.pids, then
+# sleeps <secs>. pool_unstub removes it and kills the stubs still sleeping.
+pool_stub() {
+  mkdir -p "$1/.claude/lib/env-pool"; : > "$WORK/pool.calls"; : > "$WORK/pool.pids"
+  printf '%s\n' '#!/usr/bin/env bash' "echo \$\$ >> '$WORK/pool.pids'" \
+    'p=""; [ -z "${POOL_PROBE:-}" ] || p="$(eval "$POOL_PROBE")"' \
+    "echo \"\$* cwd=\$PWD \$p\" >> '$WORK/pool.calls'" "exec sleep ${2:-0}" > "$1/.claude/lib/env-pool/env-pool.sh"
+}
+pool_unstub() {
+  local p
+  while read -r p; do [ -z "$p" ] || kill "$p" 2>/dev/null || true; done < "$WORK/pool.pids"
+  rm -rf "$1/.claude/lib/env-pool"; unset POOL_PROBE
+}
+pool_called() {  # pool_called <fixed string> — wait ≤ 10 s for a matching call line
+  local i=0
+  until grep -qF -- "$1" "$WORK/pool.calls" 2>/dev/null; do
+    i=$((i + 1)); [ "$i" -lt 100 ] || return 1; sleep 0.1
+  done
+}
 
 session() {  # session <role> <attempt> <input_rev> [session_id]
   jq -n --arg role "$1" --argjson attempt "$2" --arg input "$3" --arg run "$RUN_ID" \
@@ -681,6 +701,7 @@ smoke_repos() {
   cp "$SRC/.claude/lib/worker-next.sh" "$SEED/.claude/lib/"
   cp "$SRC/.claude/lib/worker-lib.sh" "$SEED/.claude/lib/"
   cp "$SRC/.claude/lib/gate-lock.sh" "$SRC/.claude/lib/gate_lock.py" "$SRC/.claude/lib/batch-gate.sh" "$SEED/.claude/lib/"
+  mkdir -p "$SEED/.claude/lib/lockq" && cp "$SRC/.claude/lib/lockq/lockq.py" "$SEED/.claude/lib/lockq/"  # gate_lock.py imports it
   mkdir -p "$SEED/.agents/reference"
   cp "$SRC/.agents/reference/worker-clone.md" "$SEED/.agents/reference/"
   cp "$SRC/AGENTS.md" "$SEED/"

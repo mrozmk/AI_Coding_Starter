@@ -270,6 +270,9 @@ finalize() {
   # notifications are resolved; never blocks.
   [ -z "$RUN" ] || bash "$LIB/team-inbox.sh" --main "$MAIN" close-run "$1" "$RUN" >/dev/null 2>&1 || true
   [ -z "$RUN" ] || bash "$LIB/notify.sh" resolve --team "$1" --run "$RUN" --all >/dev/null 2>&1 || true
+  # Environment pool (local-env-pool.md §4): detached, so a slow stop never holds the finalize.
+  [ ! -f "$MAIN/.claude/lib/env-pool/env-pool.sh" ] \
+    || nohup bash "$MAIN/.claude/lib/env-pool/env-pool.sh" --main "$MAIN" sweep --all >/dev/null 2>&1 </dev/null &
   if [ -n "$RUN" ] && [ -d "$TD/runs/$RUN" ] && [ ! -e "$TD/runs/$RUN/finalized" ]; then
     printf '%s %s\n' "$2" "$(team_utc)" > "$TD/runs/$RUN/finalized"
   fi

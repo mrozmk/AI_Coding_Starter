@@ -362,7 +362,15 @@ if [ "$n" -ge 6 ] && [ ! -f "$rd/teamlead-decision-2.json" ]; then
 fi
 [ ! -f "$rd/closed.json" ] || [ -f "$WORK/closed.n" ] || echo "$n" > "$WORK/closed.n"
 HS
+pool_stub "$MAIN" 30; export POOL_PROBE="[ -e '$TD/session.json' ] && echo stage_alive=1 || echo stage_alive=0"
 run "$MAIN" $TR alfa; expect 8 "closed: abandon-before-mode — clone free — release the claim" "(35a) runner closes"
+# close_run sweeps --all after the stage ended (session.json gone), detached, through main's kit.
+pool_called "sweep --all cwd=" || fail "close_run sweeps --all after the stage ended: no call"
+grep -q '^--main [^ ]* sweep --all cwd=[^ ]* stage_alive=0$' "$WORK/pool.calls" \
+  || { cp "$WORK/pool.calls" "$WORK/out"; fail "close_run sweeps --all after the stage ended: argv or order"; }
+kill -0 "$(head -1 "$WORK/pool.pids")" 2>/dev/null || fail "close_run sweeps --all after the stage ended: waited for"
+pool_unstub "$MAIN"
+echo "team-smoke-27: close_run sweeps --all after the stage ended OK"
 has "waiting for TeamLead: mode choice" "$WORK/out" || fail "(35a) no mode-choice wait"
 jq -e '.reason == "abandon-before-mode" and (.ref | endswith("teamlead-decision-2.json")) and .pr_id == null' \
   "$RD/closed.json" >/dev/null || fail "(35a) closed.json: $(cat "$RD/closed.json" 2>/dev/null)"

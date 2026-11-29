@@ -76,7 +76,7 @@ Rules and pointers for Claude Code in this repository — loaded into every sess
 {validation-commands}
 ```
 
-**Runtime smoke — conditional.** A change under `{ui-paths}` with an app running → the check in [.agents/reference/runtime-smoke.md](.agents/reference/runtime-smoke.md); no running app → `SKIPPED` with a reason, never `FAIL`, never a silent pass. {Delete in a project with no rendered UI.}
+**Runtime smoke — conditional.** A change under `{ui-paths}` with an app reachable (running, or a pool slot — [.agents/reference/local-env-pool.md](.agents/reference/local-env-pool.md)) → the check in [.agents/reference/runtime-smoke.md](.agents/reference/runtime-smoke.md); no reachable app → `SKIPPED` with a reason, never `FAIL`, never a silent pass. {Delete in a project with no rendered UI.}
 
 **Test policy — which layers MUST have tests:**
 

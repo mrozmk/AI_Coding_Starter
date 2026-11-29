@@ -13,9 +13,7 @@ Env: TEAM_GATE_LOCK_DIR, _LOG, _WAIT (s), _NOTICE (s), _POLL (s), _WORKLOAD (reg
 _TEST_PAUSE (smoke hook only).
 """
 import contextlib
-import datetime
 import errno
-import fcntl
 import os
 import re
 import secrets
@@ -25,87 +23,18 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lockq'))
+from lockq import (  # noqa: E402  (re-exported: gate_lock.<name> keeps resolving)
+    SIGNALS, Cancelled, LockError, alive, control, live_tickets, on_signal, pid_exists, proc,
+    read_kv, ticket_name, utc_now, write_kv)
+
 # A surviving member of the holder's process group still running a gate keeps the lock (no
 # reclaim). The engine knows its own scripts and the team suite (a batch-gate run's workload); a
 # project adds its build/test tools with TEAM_GATE_LOCK_WORKLOAD, e.g. 'dotnet (build|test)|testhost'.
 WORKLOAD = re.compile(r'test-gate\.sh|team-merge-check\.sh|team-suite\.sh'
                       + ('|' + os.environ['TEAM_GATE_LOCK_WORKLOAD']
                          if os.environ.get('TEAM_GATE_LOCK_WORKLOAD') else ''))
-SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 HOLDER_KEYS = ('pid', 'pid_start', 'pgid', 'clone', 'what', 'since', 'token')
-
-
-class Cancelled(Exception):
-    pass
-
-
-class LockError(Exception):
-    pass
-
-
-def on_signal(signum, frame):
-    raise Cancelled()
-
-
-def utc_now():
-    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-
-
-@contextlib.contextmanager
-def control(root):
-    # Signals stay pending until the mutex is released: no half-done reclaim, no flock re-entry.
-    old = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
-    fd = None
-    try:
-        fd = os.open(os.path.join(root, 'control.lock'), os.O_RDWR | os.O_CREAT, 0o644)
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
-    finally:
-        if fd is not None:
-            os.close(fd)
-        signal.pthread_sigmask(signal.SIG_SETMASK, old)
-
-
-def proc(pid):
-    """(lstart, pgid) of a live pid, or None."""
-    r = subprocess.run(['ps', '-o', 'pgid=,lstart=', '-p', str(pid)],
-                       capture_output=True, text=True, check=False)
-    parts = r.stdout.strip().split(None, 1)
-    if r.returncode != 0 or len(parts) != 2:
-        return None
-    return parts[1].strip(), parts[0]
-
-
-def pid_exists(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        pass
-    return True
-
-
-def alive(pid, lstart):
-    p = proc(pid) if pid_exists(pid) else None
-    return p is not None and p[0] == lstart
-
-
-def read_kv(path):
-    """key=value file → dict; None when absent; a partial file yields a partial dict."""
-    try:
-        with open(path, encoding='utf-8', errors='replace') as f:
-            lines = f.read().splitlines()
-    except FileNotFoundError:
-        return None
-    except OSError:
-        return {}
-    return dict(line.split('=', 1) for line in lines if '=' in line)
-
-
-def write_kv(path, data):
-    with open(path, 'w', encoding='utf-8') as f:
-        f.writelines(f'{k}={v}\n' for k, v in data.items())
 
 
 def complete(holder):
@@ -157,7 +86,7 @@ class Gate:
         return read_kv(os.path.join(self.lock, 'holder'))
 
     def new_ticket(self):
-        name = f'{time.time_ns():020d}-{self.owner}'
+        name = ticket_name(self.owner)
         write_kv(os.path.join(self.queue, name),
                  {'pid_start': self.me[0], 'clone': self.clone, 'what': self.what})
         self.ticket = name
@@ -173,16 +102,7 @@ class Gate:
 
     def live_tickets(self):
         """Sorted live ticket names; dead ones are removed."""
-        live = []
-        for name in sorted(os.listdir(self.queue)):
-            pid = name.rpartition('-')[2]
-            data = read_kv(os.path.join(self.queue, name)) or {}
-            if pid.isdigit() and alive(int(pid), data.get('pid_start')):
-                live.append(name)
-            else:
-                with contextlib.suppress(FileNotFoundError):
-                    os.remove(os.path.join(self.queue, name))
-        return live
+        return live_tickets(self.queue)
 
     def sweep(self):
         for d in os.listdir(self.root):

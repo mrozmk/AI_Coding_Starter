@@ -39,6 +39,9 @@ file stays English. Scratch files go to one `mktemp -d` directory, never into th
    `teams[]` to tasks by `ticket` (github `7` = `#7`). Per team keep: the current role and its
    status, `runner`, `state` (`free` / `awaiting_merge` / `pr_unknown`), `pr_id`, `pr_status`,
    `resume_hint`. A team whose ticket is not in the task list gets its own row.
+   **Environments** — when `.claude/lib/env-pool/env-pool.sh` exists (with or without a `teams`
+   block): `bash .claude/lib/env-pool/env-pool.sh status` once (read-only; exit 3 — no contract —
+   or another non-zero exit → no line). It feeds the report's `Environments:` line.
 
 4. **What blocks Done — from evidence only.**
    - **jira / github:** Haiku extractors — `Agent` calls with `model: haiku` (the alias, never a
@@ -103,6 +106,8 @@ file stays English. Scratch files go to one `mktemp -d` directory, never into th
 # Task status (<YYYY-MM-DD>) — <tracker>: <scope, e.g. "owner/repo open issues" | the JQL | "backlog">
 
 <1–2 sentences: how many tasks, how many wait for you, how many the team can move now>
+
+Environments: <busy>/<N> — <holder per busy slot: team/clone, since> (or `slot <n> blocked — its stop failed`) — omit when the status call gave no line
 
 ## W. Waiting for you (<n>)
 | # | Team / task | Decision needed | Since | Next action |

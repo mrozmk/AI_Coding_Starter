@@ -300,6 +300,11 @@ up() {
   local only="${1:-}" list r rc=0 st todo="" res="" out err cli sid ch="" rch cmd name trust="" wait="" panes mw
   sh_pick_host "$MAIN" >/dev/null || exit $?
   roles_validate || exit 2
+  # Environment pool (local-env-pool.md §4): synchronous, before the roles lock — a stop may outlast
+  # the lock's 30 s waiters.
+  [ ! -f "$MAIN/.claude/lib/env-pool/env-pool.sh" ] \
+    || bash "$MAIN/.claude/lib/env-pool/env-pool.sh" --main "$MAIN" sweep >/dev/null 2>&1 \
+    || echo "warn: environments not swept — bash .claude/lib/env-pool/env-pool.sh sweep" >&2
   roles_lock "$REG" "${TEAM_ROLES_LOCK_WAIT:-30}" || exit 1
   trap 'roles_unlock "$REG"' EXIT
   list="$(roles_list --standing)" || exit 2

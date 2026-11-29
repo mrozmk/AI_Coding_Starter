@@ -293,7 +293,16 @@ for r in "$RUN_ID" alfa-20990101-000000; do
   run "$MAIN" bash .claude/lib/notify.sh human_decision --project smk --team alfa --ticket AB-1 --run "$r" \
     --decision x-1 --summary s --answer alfa-lead --main "$MAIN"; expect 0 "written" "(h) seed a notification"
 done
+pool_stub "$MAIN" 30
 run "$MAIN" bash .claude/lib/team-lead.sh finalize alfa merged; expect 0 "finalized: alfa $RUN_ID merged" "(h) finalize"
+# finalize sweeps --all through main: detached (a slow stop never holds it), main's kit, --main main.
+pool_called "sweep --all cwd=" || fail "finalize sweeps --all through main: no call"
+{ grep -qxF -- "--main $MAIN sweep --all cwd=$MAIN " "$WORK/pool.calls" \
+    || grep -qxF -- "--main $(cd "$MAIN" && pwd -P) sweep --all cwd=$MAIN " "$WORK/pool.calls"; } \
+  || { cp "$WORK/pool.calls" "$WORK/out"; fail "finalize sweeps --all through main: argv"; }
+kill -0 "$(head -1 "$WORK/pool.pids")" 2>/dev/null || fail "finalize sweeps --all through main: waited for"
+pool_unstub "$MAIN"
+echo "team-smoke-22: finalize sweeps --all through main OK"
 NST="$HOME/.agent-comms/outbox/state"
 [ -f "$NST/smk_alfa_${RUN_ID}_x-1.resolved" ] && [ ! -e "$NST/smk_alfa_alfa-20990101-000000_x-1.resolved" ] \
   || { ls "$NST" > "$WORK/out" 2>&1; fail "(h) finalize did not resolve exactly the run's notifications"; }

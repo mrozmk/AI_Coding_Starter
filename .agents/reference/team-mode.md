@@ -82,6 +82,7 @@ All under `.agents/team/` (git-ignored, local to the clone):
 | `<main checkout>/.agents/touches/<yyyy-mm>.jsonl` | `touches.sh` (decision answer, the runner's dialog watch, the Notification hook, the egress guard, by hand) | one JSON line per human intervention, per project and machine ([operator-touches.md](operator-touches.md)) |
 | `send-<role>.lock/` (`pid`, `owner`) | the session-host driver (`sh_send`, `sh_kill`), `team-run.sh end_session` | per-target send lock: one writer of keys into the role's pane (the doorbell, `/exit`); never reclaimed automatically (remove a stale lock once its pid is dead) |
 | `send-<role>.log` | the driver, `team-run.sh` | append-only: `doorbell-skipped …`; `stop-during-send <utc> <owner>` when a stop found the lock held |
+| `~/.agent-ops/env-pool/<key>/` (outside the clone) | `env-pool.sh` | the project's environment slots, queue and binding — machine-wide, shared by every clone of the project; log `~/.agent-ops/env-pool.log` ([local-env-pool.md](local-env-pool.md)) |
 
 **Run audit, outside the clone.** `<main checkout>/.agents/team/audit/` holds
 `<YYYYMMDD>-<team>-<ticket>-<run>.{md,json}`, `index.jsonl` (one line per run) and `*.retro.md/log`.
@@ -433,7 +434,10 @@ github goes only through `.claude/lib/team-pr.sh` (needs `gh`, `teams.github.rep
 - write `.agents/memory/` — except the `wrapup` role after acceptance per team-decision-model.md §3
   (the hook `guard-team-memory.sh` enforces both); the same holds for `docs/coding-standards.md`,
   which the wrapup writes only through `team-standards.sh add` for an accepted standards item;
-- start the app — runtime smoke reports `SKIPPED`;
+- start the app other than through a reserved slot — runtime smoke reserves one through
+  `.claude/lib/env-pool/env-pool.sh` ([local-env-pool.md](local-env-pool.md)); without a contract it
+  reports `SKIPPED` with the reason. A test runner's own app (#375's E2E proof) is outside the pool
+  unless the project declares heavy slots (none in v1);
 - merge a PR (`/pr-merge` or `team-integrate.sh` is the supervisor's) or run the trunk writers `team-merge-check.sh`, `team-integrate.sh`, `team-integrate-lock.sh` or `team-automerge-check.sh` — `guard-team-verdict.sh` refuses them in a role session, whatever `workflow.team_merge` says;
 - push to a protected branch;
 - delete the clone or `.agents/team/`.

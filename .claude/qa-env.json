@@ -69,5 +69,22 @@
   },
 
   "_readiness_checks_doc": "Optional list of { \"name\", \"url\", \"expect_status\" } for external systems a feature needs (a CMS API, a content space, an auth provider), e.g. {\"name\":\"cms\",\"url\":\"https://cms.example/api/health\",\"expect_status\":200}. The probe requests each once (http/https only, 5 s connect / 10 s total, no body, no credentials, at most 10 entries) and prints 'readiness <name>: ok | FAILED | UNREACHABLE | MALFORMED' — information for the gate, never a gate itself. name matches [A-Za-z0-9._-]{1,40}; expect_status is an integer 100-599, absent = any 2xx/3xx. A URL with userinfo (user:pass@) is refused. Never put a secret here — this file is committed and a token in a query string cannot be detected; the URL itself is never printed.",
-  "readiness_checks": []
+  "readiness_checks": [],
+
+  "_env_pool_doc": "Optional: how one slot of the machine-wide environment pool (.claude/lib/env-pool/env-pool.sh) is started, found and stopped, so the runtime check can run against a running app in a team stage or a solo session without one. Read from the MAIN checkout only (never a team clone), so a ticket that edits it is checked with main's version until merged. Every command runs with cwd = the main checkout and a minimal env: PATH, HOME, LANG, TMPDIR plus ENV_POOL_SLOT (1..N), ENV_POOL_SLOTS, ENV_POOL_CLONE (the checkout whose code to serve) and ENV_POOL_WHAT. Capacity N is workflow.env_pool.slots in .claude/project-profile.json. Empty start = no contract: the pool reports SKIPPED and starts nothing. Contract and checklist: .agents/reference/local-env-pool.md.",
+  "env_pool": {
+    "_start_doc": "Shell command that starts slot $ENV_POOL_SLOT from $ENV_POOL_CLONE on ports derived from the slot number, resets the slot's data, fails clearly on a taken port and returns only once its processes are launched (detached into their own session — daemons are stop's to end).",
+    "start": "",
+    "_stop_doc": "Shell command that ends every process and container of slot $ENV_POOL_SLOT (workers included), idempotent, never by process name. It must also end slots started by an earlier version of it: change it only on an idle pool, or keep it compatible.",
+    "stop": "",
+    "_url_doc": "Shell command that prints the slot's base URL on one line: http(s), host localhost / 127.0.0.1 / [::1], an explicit port.",
+    "url": "",
+    "_ready_path_doc": "Route appended to the URL (<url><ready_path>) that answers 2xx without a redirect once the app is ready — a route the check needs, never '/'.",
+    "ready_path": "",
+    "ready_timeout_s": 120,
+    "stop_timeout_s": 60,
+    "max_hold_min": 30,
+    "_needs_secret_doc": "true when the environment cannot start without a secret: the pool reports SKIPPED (secrets are not in v1).",
+    "needs_secret": false
+  }
 }
