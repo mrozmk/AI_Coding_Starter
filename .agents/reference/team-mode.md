@@ -381,6 +381,12 @@ ledger, `Warnings:` and the PR. A `deferred` row ends `manual check:
 verbatim with their effect; when that pass stopped before §6 it copies the final
 `not evaluated — …` status instead, never an earlier pass's rows.
 
+**Open items.** With a per-run TeamLead every open item of the report — a `deferred` or
+`unconfirmed` row, an unevaluated ledger, a skipped or unverified check — is decided by the lead
+at acceptance and recorded under `## Open items` of its brief
+([team-lead.md](team-lead.md) §8 → Open items); the PR's `To check by hand:` list is a copy for
+the reader after the merge.
+
 ## 8. What team mode changes per command
 
 | Command | Team mode |
