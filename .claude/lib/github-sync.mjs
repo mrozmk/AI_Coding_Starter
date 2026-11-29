@@ -4,8 +4,11 @@
 // One-way and create-only: an existing issue is never edited, closed or deleted, and no status is
 // moved. Every GitHub call goes through `.claude/lib/team-tracker.sh` (the single gh boundary).
 //
-//   node .claude/lib/github-sync.mjs [--root <dir>] [--epic E<n>] --preview
-//   node .claude/lib/github-sync.mjs [--root <dir>] --epic E<n> --apply --yes
+//   node .claude/lib/github-sync.mjs [--root <dir>] [--epic E<n>] --preview [--unchecked]
+//   node .claude/lib/github-sync.mjs [--root <dir>] --epic E<n> --apply --yes [--unchecked]
+//
+// A backlog whose `**Last check:**` review is missing or stale is refused unless `--unchecked` is
+// passed; then the first `--apply` records the skip on that line (`--preview` writes nothing).
 //
 // Reads `.agents/backlog.md` and its Epic files (`.agents/backlog/E<n>-….md`, the criteria). A
 // selected Task with no acceptance criterion yet (Epic file and approved spec both empty) stops the
@@ -28,6 +31,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   PRE_DETAIL_MESSAGE, PRE_SCOPE_MESSAGE, cleanId, loadInventory, parseBacklog, parseTables, readBacklogFiles, resolveTask,
+  reviewFingerprint, reviewGateMessage, reviewState, skipReview,
 } from './backlog-check.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -40,7 +44,7 @@ class Stop extends Error { constructor(code, msg) { super(msg); this.code = code
 const say = (s) => process.stdout.write(`${s}\n`);
 
 function parseArgs(argv) {
-  const a = { root: process.cwd(), epic: null, preview: false, apply: false, yes: false };
+  const a = { root: process.cwd(), epic: null, preview: false, apply: false, yes: false, unchecked: false };
   for (let i = 0; i < argv.length; i += 1) {
     const k = argv[i];
     if (k === '--root') a.root = argv[++i];
@@ -48,6 +52,7 @@ function parseArgs(argv) {
     else if (k === '--preview') a.preview = true;
     else if (k === '--apply') a.apply = true;
     else if (k === '--yes') a.yes = true;
+    else if (k === '--unchecked') a.unchecked = true;
     else throw new Stop(2, `unknown argument '${k}'`);
   }
   if (a.preview === a.apply) throw new Stop(2, 'exactly one of --preview / --apply');
@@ -193,7 +198,7 @@ function run(a) {
   if (!fs.existsSync(file)) throw new Stop(1, 'no .agents/backlog.md — run /setup:create-backlog first');
   const check = spawnSync(process.execPath, [path.join(HERE, 'backlog-check.mjs'), '--root', a.root], { encoding: 'utf8' });
   if (check.status !== 0) throw new Stop(1, `the backlog checker refuses it — fix these first:\n${check.stdout}${check.stderr}`);
-  const { md, epicFiles } = readBacklogFiles(file);
+  let { md, epicFiles } = readBacklogFiles(file);
   const ns = NAMESPACE.exec(md)?.[1];
   if (!ns) throw new Stop(1, 'the backlog header has no **Jira namespace:** — the markers need it');
   const rev = SCOPE_REV.exec(md);
@@ -204,7 +209,21 @@ function run(a) {
       throw new Stop(1, `the backlog trails the PRD (v${rev[1]}.${rev[2]} < ${prd}) — run /update-backlog first`);
     }
   }
-  const { epics, tasks } = loadRows(a.root, md, epicFiles);
+  let { epics, tasks } = loadRows(a.root, md, epicFiles);
+  const review = reviewState(md, epicFiles);
+  if (review.state !== 'fresh' && !a.unchecked) throw new Stop(1, reviewGateMessage(review.state, '/github-sync'));
+  if (review.state !== 'fresh' && a.apply) {
+    const r = skipReview(a.root, file, '/github-sync');
+    if (!r.ok) throw new Stop(1, r.message);
+    // The inserted line shifts every row line setCell uses: re-read, and refuse a backlog whose
+    // reviewed content changed after the checks above validated it.
+    ({ md, epicFiles } = readBacklogFiles(file));
+    if (reviewFingerprint(md, epicFiles) !== review.current) throw new Stop(1, 'the backlog changed during the run — rerun /github-sync --preview');
+    ({ epics, tasks } = loadRows(a.root, md, epicFiles));
+    say(`backlog review: ${review.state} — skipped on record: unchecked: ${r.date} by ${r.who} via /github-sync`);
+  } else if (review.state !== 'fresh') {
+    say(`backlog review: ${review.state} — --unchecked: the skip is recorded at the first apply`);
+  }
   const chosen = a.epic ? epics.filter((e) => e.id === a.epic) : epics;
   if (!chosen.length) throw new Stop(1, `no Epic ${a.epic} in the backlog`);
   // Create-only: an issue mirrored before its Task has criteria would never get them. Stop before

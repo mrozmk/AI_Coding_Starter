@@ -87,8 +87,8 @@ Inspect `$0` (first word of `$ARGUMENTS`). Route to the matching flow below:
 | `create` | Single-issue create (see Flow A) |
 | `update` | Single-issue edit (Flow B) |
 | `bulk` | Bulk create under parent (Flow C → `references/bulk-pattern.md`) |
-| `sync [E<n>]` | `draft` (silent for already-drafted rows) then `send` — one confirm per Epic group (Flow H1 + Flow H2) |
-| `send [E<n> \| --all] [--ops-only]` | Publish draft files: validate, recover, confirm the exact outgoing text, create sequentially, then each recorded post-create operation (Flow H2 → `references/send-pattern.md`) |
+| `sync [E<n>] [--unchecked]` | `draft` (silent for already-drafted rows) then `send` — one confirm per Epic group (Flow H1 + Flow H2) — refused while the backlog's `**Last check:**` is missing or stale (`--unchecked` records the skip) |
+| `send [E<n> \| --all] [--ops-only] [--unchecked]` | Publish draft files: validate, recover, confirm the exact outgoing text, create sequentially, then each recorded post-create operation (Flow H2 → `references/send-pattern.md`) — refused while the backlog's `**Last check:**` is missing or stale (`--unchecked` records the skip) |
 | `draft [E<n>]` — and `sync draft [E<n>]`, which is matched **before** plain `sync` | Backlog rows without a key → local draft files under `.agents/jira/inprogress/` — no MCP call (Flow H1 → `references/draft-pattern.md`) |
 | `drafts` | List and validate draft files (AC vs the resolver, scope revision, duplicates) — local |
 | `edit <path>` | Edit a draft file under `inprogress/` — local |
@@ -323,6 +323,11 @@ Summary of invariants carried through: `jira_get_transitions` first → pick id 
 
 ## Flow H — Sync (backlog → Jira) = H1 draft + H2 send
 
+First — before H1 writes any draft — `sync` runs `node .claude/lib/backlog-check.mjs` and then the
+review gate `node .claude/lib/backlog-check.mjs --review-gate "/jira sync"` (add `--unchecked` when
+the argument has it). Exit 1 → print its output verbatim and stop. The H2 send of this run then
+skips its own gate, and only after this check passed in the same run.
+
 `sync` runs Flow H1 (draft, silent for rows already drafted) and then Flow H2 (send) for every
 folder. The shared primitives — correlation label, Step 0 recovery, the Step 2 estimate resolver,
 the Step 4 metadata check, the Step 6 create/verify primitive, Step 7 link reconciliation, the
@@ -341,7 +346,7 @@ close the `D-n` refresh markers the run realised → report.
 
 Summary of invariants carried through: `node .claude/lib/backlog-check.mjs` must pass → recover orphans by the `<namespace>:<row id>` correlation label → `jira_get_project_issue_types` + `jira_get_create_fields` prove `parent` / `labels` / estimate are on the create screen (there is no Jira-side dry-run for this flow) → confirm table + every description verbatim per Epic group → **sequential** `jira_create_issue`, each key written back as `KEY (unverified)` immediately and promoted to `KEY` only after `jira_get_issue` verifies it → `Blocks` links reconciled against existing `issuelinks` → report with skipped / deferred / failed rows.
 
-**Creation is create-only, and only `Jira` cells are written.** Post-create operations (Epic Scope links, attachments, initial transition, open-questions comment, links, AC repair) are separate, recorded in the draft's `ops` before execution and marked `done` after verification; nothing else edits an issue. `Status` is never touched and batch create is never used (`sync-pattern.md` → Why sequential creates explains why that transport loses `parent`, labels and the estimate).
+**Creation is create-only, and only `Jira` cells are written** (plus the ` · unchecked:` skip field on the `**Last check:**` line when the run passed `--unchecked`). Post-create operations (Epic Scope links, attachments, initial transition, open-questions comment, links, AC repair) are separate, recorded in the draft's `ops` before execution and marked `done` after verification; nothing else edits an issue. `Status` is never touched and batch create is never used (`sync-pattern.md` → Why sequential creates explains why that transport loses `parent`, labels and the estimate).
 
 ## Flow H1 — Draft (backlog → local files)
 

@@ -34,6 +34,11 @@ Do **not** reach for the batch-create tool or a `validate_only` dry-run here —
   Non-zero exit → **STOP** and print the errors verbatim. Never mirror an invalid backlog: a broken
   DAG or a duplicated id would become permanent Jira issues. Warnings do not block — quote them and
   continue.
+- **Review gate — once, before H1 writes any draft:** `node .claude/lib/backlog-check.mjs --review-gate "/jira sync"`
+  (add `--unchecked` when the argument has it). Exit 1 → print its output verbatim and stop. Exit 0
+  → continue; with `--unchecked` the skip field is recorded now — the one backlog write before the
+  Jira confirmation, kept if the user later answers `n`. The H2 send this run makes uses this
+  decision and does not run the gate again.
 - **`**Jira namespace:**`** — the kebab slug in the backlog header, written by
   `/setup:create-backlog`. Required. Absent → stop: `"Nagłówek backlogu nie ma **Jira namespace:** — dodaj go i uruchom node .claude/lib/backlog-check.mjs --write."`
   The sync refuses to run without it, because the namespace is what makes the correlation labels
@@ -365,7 +370,7 @@ report exists to catch.
 - **Never reads ordering, structure, sizes or dependencies back from Jira.** The backlog is the
   source of truth for all of them. `Relates` links are reconciled like `Blocks` — never inferred
   from Jira.
-- **Writes only `Jira` cells** in `.agents/backlog.md`. Never `Status`, never `Ref`, never the table
+- **Writes only `Jira` cells** in `.agents/backlog.md` — and the skip field the review gate records under `--unchecked`. Never `Status`, never `Ref`, never the table
   structure, never the generated `storymap` region.
 - **No auto-retry on 4xx; no rollback.**
 - **No sub-tasks** (HARD-GATE invariant 3) — Epics and Tasks only.

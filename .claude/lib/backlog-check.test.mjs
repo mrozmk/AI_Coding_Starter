@@ -11,7 +11,7 @@ import {
   loadPlanTasks, staleTaskWarnings, SCOPES, PRE_SCOPE_MESSAGE, NO_CORE_WARNING,
   PRE_DETAIL_MESSAGE, EPIC_DIR, readBacklogFiles, backlogFingerprint, epicSlug, epicFileName,
   renderMeta, renderEpicFile, checkAgainstRoot, fenceScanner, QUALITY_MARKERS, regressionTag,
-  REGRESSION_TAG_PREFIX,
+  REGRESSION_TAG_PREFIX, reviewFingerprint, reviewState, reviewGateMessage, recordUnchecked, skipReview,
 } from './backlog-check.mjs';
 
 const SCRIPT = fileURLToPath(import.meta.url).replace(/\.test\.mjs$/, '.mjs');
@@ -1440,7 +1440,7 @@ test('--fingerprint: stable, covers the Epic files, ignores **Last check:**, ref
   assert.match(a.out, /^[0-9a-f]{12}\n$/);
   assert.equal(run(dir, '--fingerprint').out, a.out);
   const { md, epicFiles: files } = readBacklogFiles(path.join(dir, '.agents', 'backlog.md'));
-  assert.equal(a.out.trim(), backlogFingerprint(md, files));
+  assert.equal(a.out.trim(), reviewFingerprint(md, files));
   assert.equal(backlogFingerprint(md, [...files].reverse()), backlogFingerprint(md, files), 'order-independent input');
   const backlogPath = path.join(dir, '.agents', 'backlog.md');
   fs.writeFileSync(backlogPath, md.replace('## Epic map', '**Last check:** 2026-11-21 · critic ship\n\n## Epic map'));
@@ -2045,4 +2045,234 @@ test('regression: markers planned, ruled out and missing', () => {
 test('regression: regression markers count as known quality markers', () => {
   const res = regQuality([...QUALITY_ROWS, FOUNDATION, baseline(1)], { epics: [...BASE_EPICS, qepic(56)] });
   assert.ok(!res.warnings.some((w) => /^Task E3-(8|9): (tech Task with no trace|unknown quality marker)/.test(w)), res.warnings.join('\n'));
+});
+
+// ---------------------------------------------------------------------------------------------
+// Review gate (`--review-gate`): the review fingerprint, the states and the recorded skip
+// ---------------------------------------------------------------------------------------------
+
+const E0_2 = '| E0-2 | E0 | Auth skeleton | tech | M | 4 | E0-1 | CORE | authn | AD-2, NFR-1 | TODO | — | — |';
+const backlogFile = (dir) => path.join(dir, '.agents', 'backlog.md');
+const readBacklog = (dir) => fs.readFileSync(backlogFile(dir), 'utf8');
+const withLine = (md, line) => md.replace(/^(\*\*Date:\*\*.*)$/m, `$1\n${line}`);
+const reviewLine = (hash, scope = 'all') => `**Last check:** 2026-11-29 · mode: detail · scope: ${scope} · verdict: ship · backlog sha256: ${hash}`;
+const PLACEHOLDER = '**Last check:** — (written by `/check-backlog`, always on its own line)';
+const SKIP_FIELD = / · unchecked: \d{4}-\d{2}-\d{2} by .+ via \/setup:delivery-plan$/m;
+
+/** A project whose header carries a review line built from its own review fingerprint. */
+function reviewedProject(scope = 'all') {
+  const dir = project();
+  const fp = run(dir, '--fingerprint').out.trim();
+  fs.writeFileSync(backlogFile(dir), withLine(readBacklog(dir), reviewLine(fp, scope)));
+  return dir;
+}
+
+test('review fingerprint ignores Status, Jira and Ref cells', () => {
+  const md = backlogMd();
+  const files = epicFilesFor(md);
+  const base = reviewFingerprint(md, files);
+  const same = [
+    md.replace(E0_2, E0_2.replace('| TODO | — | — |', '| DONE | — | — |')),
+    md.replace(E0_2, E0_2.replace('| TODO | — | — |', '| TODO | PROJ-9 | — |')),
+    md.replace(E0_2, E0_2.replace('| TODO | — | — |', '| TODO | — | .agents/specs/x.md |')),
+    md.replace('| monolith is enough | 12 | — | — |', '| monolith is enough | 12 | — | PROJ-1 |'),
+  ];
+  for (const edited of same) {
+    assert.notEqual(edited, md, 'the edit applied');
+    assert.equal(reviewFingerprint(edited, files), base, 'a tracking-cell edit keeps the review fingerprint');
+  }
+  const changed = [
+    md.replace(E0_2, E0_2.replace('| M | 4 |', '| H | 8 |')),
+    md.replace(E0_2, E0_2.replace('Auth skeleton', 'Auth core')),
+    md.replace('| E1-1 | E1 | Sign in | story | M | 4 | E0-2 |', '| E1-1 | E1 | Sign in | story | M | 4 | E0-1 |'),
+  ];
+  for (const edited of changed) {
+    assert.notEqual(edited, md, 'the edit applied');
+    assert.notEqual(reviewFingerprint(edited, files), base, 'a content edit changes the review fingerprint');
+  }
+  const done = md.replace(E0_2, E0_2.replace('| TODO |', '| DONE |'));
+  assert.notEqual(backlogFingerprint(done, files), backlogFingerprint(md, files), 'the plan header hash stays status-sensitive');
+});
+
+test('--review-gate refuses a backlog with no review and names /check-backlog', () => {
+  const dir = project();
+  const before = readBacklog(dir);
+  const r = run(dir, '--review-gate', '/github-sync');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /backlog review: none — run \/check-backlog before \/github-sync/);
+  assert.equal(readBacklog(dir), before, 'the refusal writes nothing');
+  fs.writeFileSync(backlogFile(dir), withLine(before, PLACEHOLDER));
+  const placeholder = run(dir, '--review-gate', '/github-sync');
+  assert.equal(placeholder.code, 1, placeholder.out);
+  assert.match(placeholder.out, /backlog review: none/);
+  assert.equal(reviewState(readBacklog(dir), []).state, 'none');
+});
+
+test('--review-gate passes a fresh review and refuses a structural change', () => {
+  const dir = reviewedProject();
+  const fresh = run(dir, '--review-gate', '/setup:delivery-plan');
+  assert.equal(fresh.code, 0, fresh.out);
+  assert.match(fresh.out, /backlog review: fresh — \*\*Last check:\*\* 2026-11-29/);
+  fs.writeFileSync(backlogFile(dir), readBacklog(dir).replace(E0_2, E0_2.replace('| TODO |', '| DONE |')));
+  assert.equal(run(dir, '--review-gate', '/setup:delivery-plan').code, 0, 'a Status-only edit keeps the review fresh');
+  fs.writeFileSync(backlogFile(dir), readBacklog(dir).replace('Auth skeleton', 'Auth core'));
+  const stale = run(dir, '--review-gate', '/setup:delivery-plan');
+  assert.equal(stale.code, 1, stale.out);
+  assert.match(stale.out, /backlog review: stale — run \/check-backlog before \/setup:delivery-plan/);
+});
+
+test('--review-gate passes a fresh partial review', () => {
+  const dir = reviewedProject('since D-4');
+  const r = run(dir, '--review-gate', '/jira sync');
+  assert.equal(r.code, 0, r.out);
+  assert.ok(r.out.includes('fresh (partial: since D-4)'), r.out);
+});
+
+test('--review-gate --unchecked records the skip and keeps the hash', () => {
+  const dir = project();
+  fs.writeFileSync(backlogFile(dir), withLine(readBacklog(dir), reviewLine('000000000000')));
+  const skipped = run(dir, '--review-gate', '/setup:delivery-plan', '--unchecked');
+  assert.equal(skipped.code, 0, skipped.out);
+  assert.match(skipped.out, /backlog review: stale — skipped on record: unchecked: /);
+  const line = () => readBacklog(dir).split('\n').find((l) => l.startsWith('**Last check:**'));
+  assert.match(line(), SKIP_FIELD);
+  assert.match(line(), / · backlog sha256: 000000000000 · unchecked: /, 'the recorded hash is unchanged');
+  assert.equal(run(dir, '--review-gate', '/setup:delivery-plan').code, 1, 'still stale without --unchecked');
+  assert.equal(run(dir, '--review-gate', '/setup:delivery-plan', '--unchecked').code, 0);
+  assert.equal(line().split('unchecked:').length - 1, 1, 'a second skip replaces the field');
+
+  const bare = project();
+  assert.equal(run(bare, '--review-gate', '/setup:delivery-plan', '--unchecked').code, 0);
+  const lines = readBacklog(bare).split('\n');
+  const at = lines.findIndex((l) => l.startsWith('**Date:**'));
+  assert.match(lines[at + 1], /^\*\*Last check:\*\* — · unchecked: \d{4}-\d{2}-\d{2} by .+ via \/setup:delivery-plan$/);
+
+  const fresh = reviewedProject();
+  const before = readBacklog(fresh);
+  assert.equal(run(fresh, '--review-gate', '/setup:delivery-plan', '--unchecked').code, 0);
+  assert.equal(readBacklog(fresh), before, 'a fresh review records no skip');
+
+  const crlf = withLine(backlogMd(), reviewLine('000000000000')).replace(/\n/g, '\r\n');
+  const out = recordUnchecked(crlf, { date: '2026-11-29', who: 'x', command: '/jira sync' });
+  assert.ok(out.includes(`${reviewLine('000000000000')} · unchecked: 2026-11-29 by x via /jira sync\r\n`), 'CRLF kept');
+  assert.equal(out.replace(/\r\n/g, '').includes('\n'), false, 'no bare LF');
+});
+
+test('--review-gate refusal says rerun the same command with --unchecked appended', () => {
+  const msg = reviewGateMessage('stale', '/jira sync');
+  assert.ok(msg.includes('or rerun the same command with --unchecked appended'), msg);
+  assert.ok(!msg.includes('/jira sync --unchecked'), 'the invocation is never rebuilt');
+});
+
+test('--review-gate refuses a legacy backlog with its regeneration hint and writes nothing', () => {
+  const dir = project({ backlog: LEGACY_BACKLOG });
+  for (const extra of [[], ['--unchecked']]) {
+    const r = run(dir, '--review-gate', '/github-sync', ...extra);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /legacy WP backlog — regenerate with \/setup:create-backlog/);
+    assert.equal(readBacklog(dir), LEGACY_BACKLOG);
+  }
+  const pre = run(project({ backlog: PRE_SCOPE_BACKLOG }), '--review-gate', '/github-sync', '--unchecked');
+  assert.equal(pre.code, 1, pre.out);
+  assert.ok(pre.out.includes(PRE_SCOPE_MESSAGE), pre.out);
+});
+
+test('--review-gate usage errors', () => {
+  const dir = project();
+  const before = readBacklog(dir);
+  const cases = [
+    ['--review-gate'],
+    ['--unchecked'],
+    ['--review-gate', '/github-sync', '--candidate', writeCandidate(dir, backlogMd())],
+    ['--review-gate', '/other'],
+    ['--review-gate', '/github-sync\n## injected', '--unchecked'],
+  ];
+  for (const c of cases) {
+    const r = run(dir, ...c);
+    assert.equal(r.code, 2, `${c.join(' ')} → ${r.out}`);
+    assert.equal(readBacklog(dir), before);
+  }
+});
+
+test('--review-gate is exclusive with the other operation modes', () => {
+  const dir = project();
+  const before = readBacklog(dir);
+  for (const c of [['--system-only'], ['--fingerprint'], ['--write'], ['--json'], ['--next-ids'], ['--chains'], ['--impact', 'x']]) {
+    const r = run(dir, '--review-gate', '/github-sync', ...c);
+    assert.equal(r.code, 2, `${c.join(' ')} → ${r.out}`);
+    assert.match(r.out, /--review-gate takes only --root and --unchecked/);
+    assert.equal(readBacklog(dir), before);
+  }
+});
+
+test('--review-gate --unchecked names the git user and refuses during a pending update', () => {
+  const dir = project();
+  spawnSync('git', ['init', '-q', dir]);
+  spawnSync('git', ['-C', dir, 'config', 'user.name', 'gate-tester']);
+  fs.writeFileSync(backlogFile(dir), withLine(readBacklog(dir), reviewLine('000000000000')));
+  const env = { ...process.env, USER: 'someone-else' };
+  const gate = (...flags) => {
+    const r = spawnSync(process.execPath, [SCRIPT, '--root', dir, '--review-gate', '/setup:delivery-plan', ...flags], { encoding: 'utf8', env });
+    return { code: r.status, out: r.stdout + r.stderr };
+  };
+  assert.equal(gate('--unchecked').code, 0);
+  assert.match(readBacklog(dir), / · unchecked: \d{4}-\d{2}-\d{2} by gate-tester via \/setup:delivery-plan$/m);
+
+  const stale = withLine(backlogMd(), reviewLine('000000000000'));
+  fs.writeFileSync(backlogFile(dir), stale);
+  const pending = path.join(dir, '.agents', '.pending-update');
+  fs.mkdirSync(pending);
+  const building = gate('--unchecked');
+  assert.equal(building.code, 1, building.out);
+  assert.match(building.out, /an \/update-backlog candidate build is in progress or was interrupted before its manifest/);
+  assert.equal(readBacklog(dir), stale);
+  fs.writeFileSync(path.join(pending, 'manifest.json'), '{}\n');
+  const interrupted = gate('--unchecked');
+  assert.equal(interrupted.code, 1, interrupted.out);
+  assert.match(interrupted.out, /an interrupted \/update-backlog is pending — rerun \/update-backlog first/);
+  assert.equal(readBacklog(dir), stale);
+});
+
+test('reviewState reads only the review fields', () => {
+  const md = backlogMd();
+  const files = epicFilesFor(md);
+  const fp = reviewFingerprint(md, files);
+  const tail = withLine(md, `${reviewLine('000000000000')} · unchecked: 2026-11-29 by x · backlog sha256: ${fp} via /jira sync`);
+  assert.equal(reviewState(tail, files).state, 'stale', 'audit text is not review metadata');
+  assert.equal(reviewState(withLine(md, reviewLine(`${fp}0`)), files).state, 'none', 'a 13-hex value is no hash field');
+  assert.equal(reviewState(withLine(md, reviewLine(fp)), files).state, 'fresh');
+});
+
+test('skipReview keeps a cell written after the caller read the backlog', () => {
+  const dir = project();
+  fs.writeFileSync(backlogFile(dir), withLine(readBacklog(dir), reviewLine('000000000000')));
+  const md = readBacklog(dir);
+  fs.writeFileSync(backlogFile(dir), md.replace(E0_2, E0_2.replace('| TODO |', '| DONE |')));
+  const r = skipReview(dir, backlogFile(dir), '/jira send');
+  assert.equal(r.ok, true);
+  const after = readBacklog(dir);
+  assert.ok(after.includes(E0_2.replace('| TODO |', '| DONE |')), 'the cell written meanwhile survives');
+  assert.match(after, / · unchecked: \d{4}-\d{2}-\d{2} by .+ via \/jira send$/m);
+});
+
+test('a skip on a never-reviewed backlog never reads as fresh', () => {
+  const dir = project();
+  const { md, epicFiles: files } = readBacklogFiles(backlogFile(dir));
+  const fp = reviewFingerprint(md, files);
+  fs.writeFileSync(backlogFile(dir), withLine(md, `${PLACEHOLDER} · unchecked: 2026-11-29 by x · backlog sha256: ${fp} via /jira sync`));
+  assert.equal(reviewState(readBacklog(dir), files).state, 'none');
+  assert.equal(run(dir, '--review-gate', '/jira sync').code, 1);
+});
+
+test('the header Last check line is the one read and written', () => {
+  const example = '```\n**Last check:** 2026-11-29 · mode: detail · scope: all · verdict: ship · backlog sha256: 0123456789ab\n```';
+  const md = backlogMd().replace('## Open questions\n- none', `## Open questions\n${example}`);
+  const dir = project({ backlog: md });
+  const { epicFiles: files } = readBacklogFiles(backlogFile(dir));
+  assert.equal(reviewState(md, files).state, 'none', 'a body example is content');
+  assert.equal(run(dir, '--review-gate', '/setup:delivery-plan', '--unchecked').code, 0);
+  const after = readBacklog(dir);
+  const lines = after.split('\n');
+  assert.match(lines[lines.findIndex((l) => l.startsWith('**Date:**')) + 1], SKIP_FIELD);
+  assert.ok(after.includes(example), 'the fenced example stays byte-identical');
 });
