@@ -7,7 +7,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, terminals, exec, notify } from "herdr";
+import { panes, props, run, theme, home, terminals, exec, hc, notify } from "herdr";
 
 function icon(p, size, color) {
   if (!p?.icon) return null;
@@ -20,11 +20,19 @@ function folder(cwd) {
   return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
 }
 
-// "hc send <terminal> " on the clipboard, to hand another session this one's address.
+// "hc send <machine>/<terminal> " on the clipboard, to hand another session this one's address.
 // The terminal's name when it has one, else its address (t52): both stay valid while it runs.
+// The machine goes first, because two machines run sessions of the same name (hd-supervisor):
+// a remote terminal's address carries it (mrozo-gamer/t57); this computer's is its core name,
+// and the bare name stays when hc cannot say it.
 async function copySend(terminal) {
-  const name = terminals().find(x => x.address === terminal)?.name || terminal;
-  const text = `hc send ${name} `;
+  const slash = terminal.indexOf("/");
+  let machine = slash > 0 ? terminal.slice(0, slash) : "";
+  if (!machine) {
+    try { const s = await hc(["server", "status"]); machine = (s.code === 0 && JSON.parse(s.stdout).core?.name) || ""; } catch { machine = ""; }
+  }
+  const name = terminals().find(x => x.address === terminal)?.name || (slash > 0 ? terminal.slice(slash + 1) : terminal);
+  const text = `hc send ${machine ? machine + "/" : ""}${name} `;
   const r = await exec("sh", ["-c", 'printf %s "$1" | pbcopy', "copy-send", text]);
   if (r.code === 0) notify({ title: "Copied", body: text, level: "success", timeout: 2500 });
   else notify({ title: "Cannot copy", body: (r.stderr || "").trim(), level: "error" });
