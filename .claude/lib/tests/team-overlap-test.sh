@@ -343,15 +343,52 @@ line lib/rec.json '{"merge_commit": "abc"}\n'
 put "$(cl alfa)" read.sh 'jq -r ".merge_sha//empty" "$f"\n'
 fetch; chk; ok "paths are no fields" 3 "contract: merge_sha" && pass "paths are no fields"
 
-# 30 — a function's range ends at its closing brace: a top-level edit below it produces no name.
+# 30 — an edited function body produces no contract name (the plan's first cut line).
 fx c30; clone alfa 394
-line lib/producer.sh 'do_thing() {\n  echo v1\n}\necho top\n'
-put "$(cl alfa)" run.sh 'do_thing now\n'
-fetch; chk; ok "function range ends at its brace" 0 "overlap: none" || true
-fx c30b; clone alfa 394
 line lib/producer.sh 'do_thing() {\n  echo v2\n}\n'
 put "$(cl alfa)" run.sh 'do_thing now\n'
-fetch; chk; ok "function range ends at its brace" 3 "contract: do_thing" && pass "function range ends at its brace"
+fetch; chk; ok "function edit is no contract" 0 "overlap: none" && pass "function edit is no contract"
+
+# 32 — a quoted name is a field only as an index, key, lookup or jq argument, not a bare string.
+fx c32; clone alfa 394
+line lib/rec.json '{"merge_commit": "abc"}\n'
+put "$(cl alfa)" read.sh 'case "$k" in "merge_sha") echo "merge_sha" ;; esac\n'
+fetch; chk; ok "bare string is no field" 0 "overlap: none" || true
+fx c32b; clone alfa 394
+line lib/rec.json '{"merge_commit": "abc"}\n'
+put "$(cl alfa)" read.py 'v = d.get("merge_sha")\n'
+fetch; chk; ok "bare string is no field" 3 "contract: merge_sha" && pass "bare string is no field"
+
+# 33 — a jq variable read in single quotes is a field, for the consumer and the producer; a shell
+# "$f.json" is not.
+fx c33; clone alfa 394
+line lib/rec.json '{"merge_commit": "abc"}\n'
+put "$(cl alfa)" read.sh "jq -n --argjson t \"\$x\" '\$t.merge_sha'\n"
+fetch; chk; ok "jq variable field" 3 "contract: merge_sha" "project:cand: read.sh:1" || true
+fx c33b; clone alfa 394
+line sel.sh "jq -n --argjson t \"\$x\" '\$t.merge_sha'\n"
+put "$(cl alfa)" read.sh 'jq -r .merge_sha "$f"\n'
+fetch; chk; ok "jq variable field" 3 "contract: merge_sha" "project:line:main: sel.sh:1" || true
+fx c33c; clone alfa 394
+line lib/rec.json '{"json": "abc"}\n'
+put "$(cl alfa)" read.sh 'cat "$f.json"\n'
+fetch; chk; ok "jq variable field" 0 "overlap: none" && pass "jq variable field"
+
+# 34 — a rename on one side, an edit on the other: one file place under both paths.
+fx c34; clone alfa 394
+git -C "$LW" mv cmd.md cmd2.md && git -C "$LW" commit -qm rename && git -C "$LW" push -q origin main || die "c34"
+put "$(cl alfa)" cmd.md '# Cmd\n\n## A\na1 always\na2\n\n## B\nb1\nb2\n'
+fetch; chk
+ok "rename followed" 3 "file: cmd.md — project:cand: cmd.md" "project:line:main: cmd2.md" \
+  && [ "$(printf '%s\n' "$OUT" | grep -c '^file: ')" = 1 ] && pass "rename followed" \
+  || bad "rename followed" "file place count; out: $OUT"
+
+# 35 — a profile key added on both sides (in two profile files) is a symbol place.
+fx c35; clone alfa 394; clone beta 395
+put "$(cl alfa)" .claude/project-profile.json.example '{"fresh_key": 1}\n'
+put "$(cl beta)" .claude/project-profile.json '{"fresh_key": 2}\n'
+chk; ok "profile key both" 3 "symbol: fresh_key — project:cand: .claude/project-profile.json.example:1" \
+  "project:peer:beta: .claude/project-profile.json:1" && pass "profile key both"
 
 # 31 — a landing merge over a moved starter line: a symbol both added stays listed (base = fork),
 # and a path the line changed before and after the landing is one place.

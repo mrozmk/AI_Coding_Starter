@@ -645,6 +645,7 @@ grep '^AUTOMERGE: no' "$WORK/out" | grep -q 'overlap' && fail "automerge named t
 grep '^AUTOMERGE: no' "$WORK/out" | grep -q 'conflict\|not eligible' || fail "automerge does not name the conflict refusal"
 unset STUB_GH_MERGEABLE
 [ ! -f "$RDC/merge-check.json" ] || fail "a conflicting PR still got a merge-check verdict"
+echo "PASS [overlap line on a refusal]"
 
 # (C3) no merge ref at all, then one built against an older base: the check builds the merge
 # commit itself instead of waiting for GitHub to rebuild the ref.
@@ -843,6 +844,7 @@ run "$MAIN" $MC alfa
 expect 0 "VERDICT: ok" "merge check alfa"
 # AC-11 on a pass: the overlap line is printed for whoever merges, also when nothing meets.
 grep -Eq '^overlap: (none|not applicable)$' "$WORK/out" || fail "a disjoint merge check printed no overlap line"
+echo "PASS [overlap line on a pass]"
 M_A="$(jq -r .merge_sha "$RD_A/merge-check.json")"
 run "$MAIN" $MC beta
 expect 0 "VERDICT: ok" "merge check beta"
@@ -935,6 +937,7 @@ expect 0 "recorded: 1 places" "the printed record command records the review"
 run "$MAIN" $MC ovl
 expect 0 "VERDICT: ok" "merge-check overlap refusal: a recorded review passes"
 has "overlap: reviewed — 1 places" "$WORK/out" || fail "merge-check overlap refusal: no reviewed line"
+echo "PASS [merge-check overlap refusal]"
 
 # (C3d) union-merged memory logs: a log changed on both sides is refused (the provider would call
 # it conflicting); two different logs merge as usual.

@@ -140,7 +140,7 @@ def delta(repo, a, b, alt=None):
             chunks.append([l for l in body if not l.startswith("diff --git ")])
     for e, ch in zip(entries, chunks):
         parse_chunk(ch, e)
-        e["from"], e["to"] = a, b
+        e["from"], e["at"] = a, b  # `at`: the revision the place's blob is read at
     return entries
 
 
@@ -159,7 +159,14 @@ FIELD_FILES = re.compile(r"\.(json|sh|bash|py|mjs|js|jq)$|^[^.]*$")
 # `x\.sh`, `.claude-x`) and not a method call (`", ".join(`); otherwise every path in a workflow
 # repo reads as a record field. jq's `.x//empty` stays a field.
 JQPATH = re.compile(r"(?<![\w/~*}>\\-])((?:\.[A-Za-z_]\w*)+)(?![\w.(-]|/(?!/))")
-FIELD_QUOTED = re.compile(r"""\[['"]([A-Za-z_]\w*)['"]\]|["']([A-Za-z_]\w*)["']|--arg\s+([A-Za-z_]\w*)\b""")
+# A jq variable read (`$t.batch_gate`) only inside a single-quoted segment: the shell expands no
+# `$` there, while a shell `"$f.json"` stays a file name.
+SQ = re.compile(r"'([^']*)'")
+VARPATH = re.compile(r"\$[A-Za-z_]\w*((?:\.[A-Za-z_]\w*)+)(?![\w.(-]|/(?!/))")
+# A quoted name is a field only as an index, a key, a lookup or a jq argument — a bare string
+# literal (`"status"`, `'main'`) is not.
+FIELD_QUOTED = re.compile(r"""\[['"]([A-Za-z_]\w*)['"]\]|"([A-Za-z_]\w*)"\s*:|"""
+                          r"""(?:get|has)\(\s*['"]([A-Za-z_]\w*)['"]|--arg\s+([A-Za-z_]\w*)\b""")
 MAXLINE = 160
 Sym = collections.namedtuple("Sym", "kind scope name path line text")
 Prod = collections.namedtuple("Prod", "kind name path line text")
@@ -235,25 +242,6 @@ def base_has(repo, base, kind, scope, name, cache):
     return cache[key]
 
 
-def def_end(base, start, nxt):
-    """→ the last line of the definition at `start` (1-based): a shell/JS body ends at its closing
-    `}` at the definition's indentation, a Python body before the first line indented no deeper;
-    without such a line, before the next definition `nxt`."""
-    t = base[start - 1]
-    ind = len(t) - len(t.lstrip())
-    py = re.match(r"\s*def\s", t) is not None
-    if not py and t.rstrip().endswith("}"):
-        return start  # a one-line body
-    for i in range(start, min(nxt - 1, len(base))):
-        s = base[i]
-        if py:
-            if s.strip() and len(s) - len(s.lstrip()) <= ind:
-                return i
-        elif s.startswith(t[:ind] + "}"):
-            return i + 1
-    return nxt - 1
-
-
 def changed_base_lines(e):
     lines = {ln for ln, _ in e["removed"]}
     for a, b, _c, _d in e["hunks"]:
@@ -263,16 +251,27 @@ def changed_base_lines(e):
 
 
 def base_text(repo, e, alt):
+    """→ the base lines of the entry; a git failure raises (the side is then unresolved)."""
     if not e["old"] or e["binary"]:
         return []
-    try:
-        return git(repo, "cat-file", "blob", "%s:%s" % (e["from"], e["old"]), alt=alt)[1].split("\n")
-    except GitFail:
-        return []
+    return git(repo, "cat-file", "blob", "%s:%s" % (e["from"], e["old"]), alt=alt)[1].split("\n")
+
+
+def jq_fields(text):
+    """→ the field names of the jq-style chains in one line (`.a.b`, `'$t.a'`)."""
+    out = []
+    chains = JQPATH.findall(text)
+    for seg in SQ.findall(text):
+        chains.extend(VARPATH.findall(seg))
+    for chain in chains:
+        out.extend(chain.split(".")[1:])
+    return out
 
 
 def producers(repo, entries, alt):
-    """→ list of Prod: names a side changed that a consumer may read."""
+    """→ list of Prod: names a side changed that a consumer may read. Function definition ranges
+    produce no name (the plan's first cut line): a function name is a common word (`main`,
+    `usage`) and matched as a bare word it listed most of a real merge."""
     out = []
     for e in entries:
         p = path_of(e)
@@ -283,17 +282,8 @@ def producers(repo, entries, alt):
         if e["binary"]:
             continue
         changed = changed_base_lines(e)
-        base = base_text(repo, e, alt) if changed else []
+        base = base_text(repo, e, alt) if changed and p.endswith(".md") else []
         if base:
-            defs = [(i + 1, funcs_in(t)) for i, t in enumerate(base) if funcs_in(t)]
-            removed = {ln for ln, _ in e["removed"]}
-            inserted = {a for a, b, _c, _d in e["hunks"] if b == 0}  # inserted after base line a
-            for k, (start, name) in enumerate(defs):
-                end = def_end(base, start, defs[k + 1][0] if k + 1 < len(defs) else len(base) + 1)
-                # After a closing `}` is outside; after a Python body's last line is still inside.
-                last = end if re.match(r"\s*def\s", base[start - 1]) else end - 1
-                if any(start <= c <= end for c in removed) or any(start <= c <= last for c in inserted):
-                    out.append(Prod("function", name, p, start, base[start - 1]))
             heads = [(i + 1, len(t) - len(t.lstrip("#")), HEAD_RE.match(t).group(1))
                      for i, t in enumerate(base) if HEAD_RE.match(t) and p.endswith(".md")]
             for k, (start, lvl, text) in enumerate(heads):
@@ -312,9 +302,8 @@ def producers(repo, entries, alt):
             for ln, t in e["removed"] + e["added"]:
                 for k in KEY_RE.findall(t):
                     out.append(Prod("field", k, p, ln, t))
-                for chain in JQPATH.findall(t):
-                    for k in chain.split(".")[1:]:
-                        out.append(Prod("field", k, p, ln, t))
+                for k in jq_fields(t):
+                    out.append(Prod("field", k, p, ln, t))
     seen, uniq = set(), []
     for x in out:
         if (x.kind, x.name, x.path) not in seen:
@@ -324,9 +313,7 @@ def producers(repo, entries, alt):
 
 
 def fields_of(text):
-    s = set()
-    for chain in JQPATH.findall(text):
-        s.update(chain.split(".")[1:])
+    s = set(jq_fields(text))
     for m in FIELD_QUOTED.finditer(text):
         s.update(g for g in m.groups() if g)
     return s
@@ -335,8 +322,6 @@ def fields_of(text):
 def consumes(kind, name, text):
     if kind == "file":
         return re.search(r"(?<![\w.-])%s(?![\w-])" % re.escape(name), text) is not None
-    if kind == "function":
-        return re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(name), text) is not None
     if kind == "heading":
         return re.search(r"(?<!\w)%s(?!\w)" % re.escape(name), text) is not None
     return name in fields_of(text)
@@ -375,13 +360,26 @@ def loc(path, line):
     return path if not line else "%s:%d" % (path, line)
 
 
+class SideFail(Exception):
+    def __init__(self, side, err):
+        Exception.__init__(self, str(err))
+        self.side = side
+
+
 class Side:
     def __init__(self, repo, sid, label, tip, entries, alt=None):
         self.repo, self.id, self.label, self.tip, self.alt = repo, sid, label, tip, alt
         self.entries = entries
+        # Each path's blob is read where its entry ends; a later part of the line wins, so a
+        # review clears a place only while neither side changed it again.
+        self.at = {}
+        for e in entries:
+            for p in (e["old"], e["new"]):
+                if p:
+                    self.at[p] = e.get("at") or tip
 
     def blob(self, path):
-        return blob(self.repo["path"], self.tip, path, self.alt)
+        return blob(self.repo["path"], self.at.get(path, self.tip), path, self.alt)
 
 
 def places_between(repo, cand, other, base, cache):
@@ -425,7 +423,11 @@ def places_between(repo, cand, other, base, cache):
     # contract, both directions
     for prod, cons in ((cand, other), (other, cand)):
         seen = set()
-        for kind, name, ppath, pline, ptext in producers(repo["path"], prod.entries, prod.alt):
+        try:
+            prods = producers(repo["path"], prod.entries, prod.alt)
+        except GitFail as e:
+            raise SideFail(prod, e)
+        for kind, name, ppath, pline, ptext in prods:
             for ce in cons.entries:
                 cp = path_of(ce)
                 if ce["binary"] or not ce["new"] or cp == ppath:
@@ -476,9 +478,14 @@ def compute(inp):
                     raise GitFail("starter receipt has no base")
                 if landed.get("M"):
                     m = landed["M"]
+                    if not tip:
+                        raise GitFail("starter receipt has no tip")
                     m1 = rev(path, m + "^1")
                     # The symbol base stays the fork: M^1 already holds the line's own additions.
                     cand_entries, cbase, ctip = delta(path, m1, m), landed["base"], m
+                    # Blobs at the landed tip, as the check before the landing read them.
+                    for e in cand_entries:
+                        e["at"] = tip
                     line_parts = [(landed["base"], m1)]
                     # An unpushed merge (exit-4/5 recovery) has the target behind M: M..target
                     # would replay the candidate in reverse as a line change.
@@ -548,7 +555,11 @@ def compute(inp):
         for o in others:
             if o.label == "line":
                 sides_meta.append({"id": o.id, "repo": rn, "sha": tgt})
-            places.extend(places_between(repo, cand, o, cbase, cache))
+            try:
+                places.extend(places_between(repo, cand, o, cbase, cache))
+            except SideFail as e:
+                unresolved.append({"repo": rn, "side": e.side.label,
+                                   "reason": "%s %s base text: %s" % (rn, e.side.id, e)})
     uniq, seen = [], set()
     for pl in places:
         pl["fingerprint"] = fingerprint(pl)
@@ -556,8 +567,13 @@ def compute(inp):
             seen.add(pl["fingerprint"])
             uniq.append(pl)
     places = uniq
+    uniq, seen = [], set()
     for u in unresolved:
         u["fingerprint"] = unresolved_fp(u)
+        if u["fingerprint"] not in seen:  # one candidate failure met against every other side
+            seen.add(u["fingerprint"])
+            uniq.append(u)
+    unresolved = uniq
     return {"places": places, "unresolved": unresolved, "sources": sources, "sides": sides_meta,
             "targets": targets, "notes": notes,
             "applicable": other_sides > 0 or bool(unresolved)}

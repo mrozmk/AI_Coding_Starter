@@ -13,8 +13,9 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_A
 # The live-session check must never see the developer's own sessions or main checkout.
 unset HARNESS_MAIN HARNESS_REGISTRY TEAM_PROFILE_LOADED SH_LIB
 die() { echo "team-starter-land-test: FAIL — fixture setup: $1"; exit 1; }
-fail=0
-bad() { echo "FAIL [$1]: $2"; fail=1; }
+fail=0; nbad=0
+bad() { echo "FAIL [$1]: $2"; fail=1; nbad=$((nbad + 1)); }
+pass() { echo "PASS [$1]"; }
 
 RUN=alfa-20261123-000001
 # fx <name> → a fresh tree under $T/<name>; sets D ST W O CL TIPX.
@@ -30,6 +31,7 @@ fx() {
   printf '#!/usr/bin/env bash\ntouch "%s/suite-ran"; exit 1\n' "$D" > "$D/seed/.claude/lib/tests/team-suite.sh"
   printf '.agents/jira/\n' > "$D/seed/.gitignore"
   printf 'base\n' > "$D/seed/f.txt"
+  printf 'm1\nm2\nm3\nm4\nm5\n' > "$D/seed/m.txt"
   git -C "$D/seed" init -q -b main . && git -C "$D/seed" add -A && git -C "$D/seed" commit -qm base \
     && git -C "$D/seed" push -q "$O" main || die "seed $1"
   git clone -q "$O" "$ST" || die "starter clone $1"
@@ -130,7 +132,7 @@ if ok "$L" 0 "removed: worktree" "deleted: branch feat/x" "batch due (starter):"
   L="receipt after landing"
   [ "$(jq -r .tip "$(RCPT)" 2>/dev/null)" = "$TIPX" ] && [ "$(jq -r .M "$(RCPT)")" = "$M" ] \
     && [ "$(jq -r .base "$(RCPT)")" = "$(git -C "$D/seed" rev-parse HEAD)" ] \
-    || bad "$L" "receipt: $(cat "$(RCPT)" 2>&1)"
+    && pass "$L" || bad "$L" "receipt: $(cat "$(RCPT)" 2>&1)"
 fi
 
 # ---- dirty worktree -----------------------------------------------------------------------------
@@ -251,7 +253,7 @@ if ok "$L" 0 "already merged" "M=$MM" "removed: worktree" "deleted: branch feat/
   [ "$(omain)" != "$MM" ] || bad "$L" "fixture: the later merge is missing"
   L="receipt on already merged"
   [ "$(jq -r .tip "$(RCPT)" 2>/dev/null)" = "$TIPX" ] && [ "$(jq -r .M "$(RCPT)")" = "$MM" ] \
-    || bad "$L" "receipt: $(cat "$(RCPT)" 2>&1)"
+    && pass "$L" || bad "$L" "receipt: $(cat "$(RCPT)" 2>&1)"
 fi
 
 # ---- overlap refusal before merge (github): beta's starter worktree also adds s.txt -------------
@@ -259,9 +261,11 @@ L="overlap refusal before merge"
 fx ovref; proj; ghprof; peer_beta
 OM0="$(omain)"; land
 if ok "$L" 3 "review due" "refused, nothing merged" "file: s.txt" "starter:peer:beta"; then
+  n0="$nbad"
   [ "$(omain)" = "$OM0" ] && [ "$(git -C "$ST" rev-parse main)" = "$OM0" ] || bad "$L" "main moved"
   [ -d "$W" ] && has_branch feat/x || bad "$L" "worktree or branch removed"
   [ ! -e "$(RCPT)" ] || bad "$L" "a receipt without a landing"
+  [ "$nbad" != "$n0" ] || pass "$L"
 fi
 
 # ---- --worktree with the check: the printed record clears it, the rerun lands -------------------
@@ -275,7 +279,29 @@ if ok "$L" 3 "review due" "refused, nothing merged" "--worktree"; then
   rout="$(cd "$D/main" && eval "bash \"\$OVL\" record $cmd --by op --note \"read s.txt both\"" 2>&1)" \
     || bad "$L" "record failed: $rout"
   land --worktree "$W"
-  ok "$L" 0 "overlap: reviewed" "landed: feat/x into main" || true
+  ok "$L" 0 "overlap: reviewed" "landed: feat/x into main" && pass "$L"
+fi
+
+# ---- a review recorded at the landing still clears the place in the merge check ----------------
+# The line changed m.txt before the landing (no conflict): before it the place is read at the tip and
+# the checked target, after it through the receipt — the same blobs, so the same fingerprint.
+L="landing review holds in the merge check"
+fx ovrec; proj; ghprof
+printf 'm1 wt\nm2\nm3\nm4\nm5\n' > "$W/m.txt" && git -C "$W" commit -qam m || die "ovrec wt"
+printf 'm1\nm2\nm3\nm4\nm5 line\n' > "$ST/m.txt" && git -C "$ST" commit -qam line \
+  && git -C "$ST" push -q origin main || die "ovrec line"
+land
+if ok "$L" 3 "review due" "file: m.txt — starter:cand: m.txt" "starter:line:main: m.txt"; then
+  cmd="$(printf '%s\n' "$OUT" | sed -n 's/^  bash \.claude\/lib\/team-overlap\.sh record //p' | sed 's/ --by <who>.*$//')"
+  rout="$(cd "$D/main" && eval "bash \"\$OVL\" record $cmd --by op --note \"read m.txt both\"" 2>&1)" \
+    || bad "$L" "record failed: $rout"
+  land
+  if ok "$L" 0 "overlap: reviewed" "landed: feat/x into main"; then
+    # The merge check's own call: the PR pair and the fetched starter origin/main, the half from the receipt.
+    OUT="$(cd "$D/main" && bash "$OVL" check alfa --source "$PS" --target "$(git -C "$CL" rev-parse origin/main)" \
+      --starter-target "$(omain)" 2>&1)"; RC=$?
+    ok "$L" 0 "starter cand landed" "file: m.txt" "overlap: reviewed — 1 places" && pass "$L"
+  fi
 fi
 
 # ---- project tip not accepted -------------------------------------------------------------------
@@ -302,7 +328,7 @@ if ok "$L" 0 "already in main"; then
   printf 'foreign\n' > "$ST/a.txt" && git -C "$ST" commit -qam foreign && git -C "$ST" push -q origin main \
     || die "ff foreign"
   OUT="$(cd "$D/main" && bash "$OVL" check alfa 2>&1)"; RC=$?
-  ok "$L" 3 "file: a.txt — starter:cand: a.txt" "starter:line:main: a.txt" || true
+  ok "$L" 3 "file: a.txt — starter:cand: a.txt" "starter:line:main: a.txt" && pass "$L"
 fi
 
 # ---- exit-5 recovery check: the resolution alone reads a field main changed since the fork ------
@@ -320,7 +346,7 @@ if ok "$L" 5 "team-overlap.sh check alfa" "--starter-merge"; then
     --starter-target "$(git -C "$ST" rev-parse origin/main)" --source "$PS" \
     --target "$(git -C "$CL" rev-parse origin/main)" 2>&1)"; RC=$?
   ok "$L" 3 "review due" "contract: merge_sha" && ! printf '%s\n' "$OUT" | grep -qF 'starter:line:main: use.sh' \
-    || bad "$L" "self-place on the line side; out: $OUT"
+    && pass "$L" || bad "$L" "self-place on the line side; out: $OUT"
 fi
 
 # ---- static -------------------------------------------------------------------------------------

@@ -109,7 +109,7 @@ full() {
   if [ "$rc" != 0 ]; then
     # The overlap check's informational lines (#394) never name the reason; its refusal does.
     ef="$(grep -v -e '^overlap: ' -e '^not visible:' -e '^sources:' -e '^list: ' -e '^unresolved: ' \
-      -e '^\(file\|symbol\|contract\)' <<<"$out" || true)"
+      -e '^\(file\|symbol\|contract\)\( test\)\{0,1\}: ' <<<"$out" || true)"
     v="$(grep -m1 '^VERDICT:' <<<"$out" || grep -m1 '^overlap: .* refused' <<<"$out" \
       || grep -m1 -i 'error\|refus\|void\|stale\|not ' <<<"$ef" || tail -n 1 <<<"$ef")"
     no "merge-check: $v$restarted"
