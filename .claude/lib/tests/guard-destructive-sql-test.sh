@@ -400,6 +400,13 @@ twin tt-subst.sh "x=\"\$(bash -c \"bash -c 'bash -c \\\"sqlcmd -S s\\\"'\")\""
 twin tt-lkp.sh '"$(command -v sqlcmd)" -S s'
 twin tt-pipero.sh 'cat read.sql | sqlcmd -?'
 twin sp/tt-pipedoc.sh "cat <<'EOF' | bash" "bash './with space/danger.sh'" 'EOF'
+twin sp/tt-procsub.sh "tee >(bash) <<'EOF'" "bash './with space/danger.sh'" 'EOF'
+twin sp/tt-hashdoc.sh "cat # <<'EOF'" "bash './with space/danger.sh'" 'EOF'
+twin tt-var2.sh 'S="sqlcmd -S s"' '$S -Q "UPDATE dbo.X SET A=1"'
+twin tt-eval.sh "eval \"sqlcmd -Q 'UPDATE dbo.X SET A=1'\""
+twin tt-which.sh 'S=$(which sqlcmd)' '"$S" -Q "UPDATE dbo.X SET A=1"'
+twin tt-grep.sh 'n="$(grep -c sqlcmd notes.txt)"'
+twin tests/tt-echobash.sh "echo \"sqlcmd -Q 'DROP TABLE dbo.X'\" | bash"
 twin tests/tt-doc.sh "tee notes.md <<'EOF'" "$DRP" 'EOF'
 twin tests/tt-docdrop.sh "tee notes.md <<'EOF'" "$DRP" 'EOF' "$DRP"
 twin tests/tt-seldrop.sh "$SEL" "$DRP"
@@ -433,6 +440,13 @@ run deny "stub-test + docdrop"               "bash ./tests/tt-docdrop.sh"
 run deny "stub-test + select then drop"      "bash ./tests/tt-seldrop.sh"
 run deny "stub-test + drop then select"      "bash ./tests/tt-dropsel.sh"
 run deny "stub-test + pipedoc"               "bash tt-pipedoc.sh" "$D/sp"
+run deny "stub-test + output process substitution on a heredoc" "bash tt-procsub.sh" "$D/sp"
+run deny "stub-test + heredoc opener behind a comment" "bash tt-hashdoc.sh" "$D/sp"
+run ask  "stub-test + variable holding a sqlcmd command" "bash tt-var2.sh"
+run ask  "stub-test + eval of a sqlcmd string" "bash tt-eval.sh"
+run ask  "stub-test + which lookup substituted" "bash tt-which.sh"
+run_none "stub-test + grep count of a mention substituted" "bash tt-grep.sh"
+run ask  "stub-test + sqlcmd text piped to a shell" "bash ./tests/tt-echobash.sh"
 run_none "unresolvable script name in an unparsable script" "bash tt-unres.sh"
 # --- The repo's own TeamLead Bash guard parses cleanly: checking or running it never asks
 R="${H%/.claude/hooks/guard-destructive-sql.sh}"
