@@ -8,6 +8,7 @@ set -uo pipefail
 unset ${!HARNESS_@} TEAM_SESSION_ROLE TEAM_RUN_TEAM CLAUDE_PROJECT_DIR TOUCHES_BLOCK_OFF
 export TOUCHES_GRACE_S=0
 SRC="$PWD"; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+. "$SRC/.claude/lib/portable-lib.sh"
 T="$(cd "$T" && pwd -P)"
 export HOME="$T/home" TMPDIR="$T/tmp"; mkdir -p "$HOME" "$TMPDIR" "$T/p"
 TS="bash $SRC/.claude/lib/touches.sh"
@@ -21,7 +22,7 @@ count() { if [ -f "$1" ]; then grep -c . "$1" || true; else echo 0; fi; }
 mkrepo() { mkdir -p "$1/.agents" && git -C "$1" init -q; }
 add_in() { local d="$1"; shift; (cd "$d" && $TS add "$@"); }
 MACHINE="$(uname -n | cut -d. -f1 | tr -cd 'A-Za-z0-9._-' | cut -c1-100)"
-utc_ago() { date -u -r $(( $(date +%s) - $1 )) +%Y-%m-%dT%H:%M:%SZ; }
+utc_ago() { epoch_fmt -u "$(( $(date +%s) - $1 ))" +%Y-%m-%dT%H:%M:%SZ; }
 entry() { # <at> <who> <where> <kind> <what> <reason> — one hand-written log line
   jq -nc --arg at "$1" --arg who "$2" --arg w "$3" --arg k "$4" --arg what "$5" --arg r "$6" \
     '{at:$at, machine:"m", who:$who, where:$w, kind:$k, what:$what, reason:$r, answer:"", wait_s:null}'

@@ -6,6 +6,7 @@
 set -euo pipefail
 
 ST=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
+. "$ST/.claude/lib/portable-lib.sh"
 ts() { node "$ST/.claude/lib/tracker-snapshot.mjs" "$@"; }
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -15,7 +16,7 @@ run() {  # run <args…> → RC, OUT (stdout+stderr); fails the test if a fixtur
   set +e; OUT=$(ts "$@" 2>&1); RC=$?; set -e; N=$((N + 1))
   case "$OUT" in *SECRETWORD*) fail "output echoed ticket text: $OUT" ;; esac
 }
-mode() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+mode() { file_mode "$1"; }
 
 # ---- github: a show result (team-tracker.sh show shape) -----------------------------------------
 gh_show() {  # gh_show <file> <comment-2 body> [description]

@@ -469,7 +469,7 @@ self_test_list() {
 # four STANDALONE names). Every wait is a bounded poll (10 s); a timeout writes <n>.timeout.
 self_test_jobs() {
   local t="$1" H="$1/hs" J4="team-setup-smoke team-profile-smoke team-tracker-smoke team-tracker-sync-smoke"
-  local rc v n f order bp
+  local rc v n f order bp pty
   jf() {  # jf <n> <body lines…> — fake n: records started + its HOME/TMPDIR, then the body
     local n="$1"; shift
     { printf '%s\n' "H='$H'" "touch \"\$H/$n.started\"" "printf '%s\n%s\n' \"\$HOME\" \"\$TMPDIR\" > \"\$H/$n.env\"" \
@@ -542,10 +542,12 @@ self_test_jobs() {
   # (b6) Ctrl-C in a real terminal: the pty sends SIGINT to the suite's foreground group. The pty
   # stays open until the log has its result line, so a pass cannot come from the later hang-up.
   rm -rf "$H" "$t/j-b6"; mkdir -p "$H" "$t/j-b6"
+  if [ "$(uname)" = Darwin ]; then pty=(script -q /dev/null bash "$HERE/team-suite.sh" --out "$t/o-b6")
+  else pty=(script -qec "$(printf '%q ' bash "$HERE/team-suite.sh" --out "$t/o-b6")" /dev/null); fi
   { upto '[ -s "$H/child.pid" ] && rc2 "$t/j-b6"'; printf '\003'
     upto 'grep -q "^team-suite: " "$t"/o-b6/suite-*.log 2>/dev/null'; } \
     | env TEAM_SUITE_TESTS="$t" TEAM_SUITE_ONLY="$J4" TEAM_SUITE_SKIP= TEAM_SUITE_SELFTEST=0 TEAM_SUITE_CASE_TIMES= \
-      TEAM_SUITE_JOBS=2 TMPDIR="$t/j-b6/" script -q /dev/null bash "$HERE/team-suite.sh" --out "$t/o-b6" > "$t/r-b6" 2>&1
+      TEAM_SUITE_JOBS=2 TMPDIR="$t/j-b6/" "${pty[@]}" > "$t/r-b6" 2>&1
   v=""; ! upto gone || v=gone
   f="$(ls "$t"/o-b6/suite-*.log 2>/dev/null | head -n 1)"
   [ -s "$H/child.pid" ] && [ "$v" = gone ] && [ -n "$f" ] && grep -qx interrupted "$f" && grep -qx 'team-suite: FAIL' "$f" \

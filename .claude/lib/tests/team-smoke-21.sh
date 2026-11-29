@@ -4,6 +4,7 @@
 # brainstorm plan approve, no spec gate, older-base refusal, quick remode → closed).
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/team-smoke-lib.sh"
+. "$SRC/.claude/lib/portable-lib.sh"
 smoke_init
 
 smoke_team AB-1400 feature/AB-1400-x
@@ -499,13 +500,13 @@ cp "$VF" "$WORK/ws-v.json"; ST add --verdict "$WORK/ws-v.json" --item memory-1 -
 expect 4 "the verdict is not this run's" "(ws) a verdict from elsewhere"
 ST add --verdict "$VF" --item memory-2 --target-rev "$QA"; expect 4 "memory-2 is not accepted" "(ws) a declined item"
 ST add --verdict "$VF" --item memory-9 --target-rev "$QA"; expect 4 "not accepted" "(ws) an item not in the verdict"
-MODE0="$(stat -f %Lp "$DOC")"
+MODE0="$(file_mode "$DOC")"
 ST add --verdict "$VF" --item memory-1 --target-rev "$QA"; expect 0 "applied CS-4" "(ws) written"
 has "### CS-4 — c" "$DOC" || fail "(ws) the rule is not CS-4"
 grep -qxF "$OLD — promoted to docs/coding-standards.md CS-4" "$PAT" && ! grep -qxF "$OLD" "$PAT" \
   && grep -qxF "## Next (2026-01-02)" "$PAT" && [ "$(head -n 12 "$PAT")" = "$(head -n 12 "$QP")" ] \
   || fail "(ws) patterns.md after the promotion: $(cat "$PAT")"
-[ "$(stat -f %Lp "$DOC")" = "$MODE0" ] || fail "(ws) the writer changed the doc's mode"
+[ "$(file_mode "$DOC")" = "$MODE0" ] || fail "(ws) the writer changed the doc's mode"
 cp "$DOC" "$WORK/ws-as"; cp "$PAT" "$WORK/ws-ap"; AS="$WORK/ws-as"; AP="$WORK/ws-ap"
 ST add --verdict "$VF" --item memory-1 --target-rev "$QA"; expect 0 "already applied CS-4" "(ws) a rerun"
 cmp -s "$DOC" "$AS" && cmp -s "$PAT" "$AP" || fail "(ws) a rerun changed a file"
@@ -742,7 +743,7 @@ cmp -s "$CLONE/docs/copy.md" "$QS" || fail "(ws) the symlink target changed"
 rm -f "$DOC" "$CLONE/docs/copy.md"; qa_files
 printf 'keep' > "$DOC.tmp"; chmod 600 "$DOC.tmp"
 ST add --verdict "$VF" --item memory-1 --target-rev "$QA"; expect 0 "applied CS-4" "(ws) written beside a foreign .tmp"
-[ "$(cat "$DOC.tmp")" = keep ] && [ "$(stat -f %Lp "$DOC.tmp")" = 600 ] || fail "(ws) the writer touched docs/coding-standards.md.tmp"
+[ "$(cat "$DOC.tmp")" = keep ] && [ "$(file_mode "$DOC.tmp")" = 600 ] || fail "(ws) the writer touched docs/coding-standards.md.tmp"
 rm -f "$DOC.tmp"
 
 slate; rm -f "$RD"/wrapup-* "$RD/opinion-1.md"

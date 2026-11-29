@@ -7,6 +7,7 @@
 set -euo pipefail
 
 ST=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
+. "$ST/.claude/lib/portable-lib.sh"
 SETUP="$ST/.claude/lib/team-mail-setup.sh"
 MAIL="$ST/.claude/lib/team-mail.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/team-smoke-mail.XXXXXX")
@@ -290,7 +291,7 @@ rm "$P13/.claude/codex-profile"
 chmod 755 "$HOME/.agent-mail"
 P12=$(mkproj p12)
 setup "$P12"
-[ "$RC" = 0 ] && [ "$(stat -f %Lp "$HOME/.agent-mail")" = 700 ] || fail "7f: the mail home is not 0700"
+[ "$RC" = 0 ] && [ "$(file_mode "$HOME/.agent-mail")" = 700 ] || fail "7f: the mail home is not 0700"
 
 # ---- (7e) --key reuse of an entry with another mail suffix is refused, nothing written --------
 P11=$(mkproj p11)
