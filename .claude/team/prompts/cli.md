@@ -44,7 +44,9 @@ base revision `{{BASE_SHA}}`, run `{{RUN}}`, attempt `{{ATTEMPT}}`, {{PR_HOST_KI
    note what you dropped under `## Unattended decisions`. `codex` not on PATH → skip and say so in
    the PR.
 7. Write `{{RUN_DIR}}/cli-{{ATTEMPT}}.md` in plain Polish: `## Co zmieniono`
-   (2–3 sentences, no file names) and `## Co to daje` (1–2 sentences). The Supervisor reads this file.
+   (2–3 sentences, no file names) and `## Co to daje` (1–2 sentences), keeping the step-5 `proof:`
+   lines below them — rerun those cases and rewrite their lines first when step 6 changed the code.
+   The Supervisor reads this file.
 8. **Tracker comments (opt-in, as at step 2):** before `/commit`, run the freshness check
    (tracker-comments.md §5) against `{{RUN_DIR}}/ticket.json`. Exit 3 → `bash
    .claude/lib/team-record.sh --verdict blocked --message "new tracker input: <ids>"`; exit 4 or a

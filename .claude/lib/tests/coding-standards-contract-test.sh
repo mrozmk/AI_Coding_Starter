@@ -72,7 +72,7 @@ check(heading_slice("see `## A`\n## A\ny\n## B\n", "## A", "## B") == (True, "\n
 
 GRAMMAR = ("Proof: static — <path>[ :: <literal>]",
            "Proof: test — <test file> :: <test name literal>",
-           "Proof: manual — <what a human observes, and where>",
+           "Proof: manual — <what a human observes, and where> — reason: <why no executable proof exists>",
            "Proof: none — <why>")
 
 seed = read(SEED)

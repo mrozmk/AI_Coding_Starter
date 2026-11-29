@@ -33,12 +33,16 @@ def check(ok, what):
     if not ok:
         fails.append(what)
 
-def between(text, start, end):
+def between(text, start, end=None):
+    """Fail closed: a missing end marker is a failure, never a slice widened to end of file."""
     i = text.find(start)
     if i < 0:
         return ""
+    if end is None:
+        return text[i:]
     j = text.find(end, i + len(start))
-    return text[i:] if j < 0 else text[i:j]
+    check(j >= 0, f"slice {start!r} … {end!r}: end marker not found")
+    return text[i:j] if j >= 0 else ""
 
 def has(text, rel, *needles):
     for n in needles:
@@ -135,7 +139,7 @@ has(read(QA), QA, "evidence starts `manual —`",
 
 TM = ".agents/reference/team-mode.md"
 tm = read(TM)
-s9 = between(tm, "## 9. Never in team mode", "\n## 10.")
+s9 = between(tm, "## 9. Never in team mode")
 has(s9, TM + " §9", "is not a session starting the app", "executable-proof.md")
 s7 = between(tm, "## 7. QA report", "## 8. ")
 has(s7, TM + " §7", "— reason: <reason>")
