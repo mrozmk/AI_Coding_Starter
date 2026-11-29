@@ -1,0 +1,4 @@
+https://www.example.test/
+https://www.example.test/oferta/
+https://www.example.test/blog/post-3/
+https://www.example.test/nowa-strona/

@@ -95,12 +95,13 @@ export function hopChanges(from, to) {
 // recorded and checked against the agreed host before it is requested.
 export async function request(
   url,
-  { method = "GET", headers = {}, hosts, follow = true, headersOnly = false } = {},
+  { method = "GET", headers = {}, hosts, follow = true, headersOnly = false, timeoutMs = TIMEOUT_MS, maxBytes = 0 } = {},
 ) {
   const hops = [];
   const visited = new Set();
   const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  // The timer spans the body read too: it is cleared only in `finally`.
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
   const started = Date.now();
   let current = url;
   try {
@@ -127,7 +128,9 @@ export async function request(
       // Headers are in once fetch resolves — measure TTFB before reading the body.
       const ttfbMs = Date.now() - started;
       let text = "";
+      let truncated = false;
       if (method === "HEAD" || headersOnly) await res.body?.cancel();
+      else if (maxBytes > 0) ({ text, truncated } = await readCapped(res, maxBytes));
       else text = await res.text();
       return {
         ok: res.ok,
@@ -137,13 +140,36 @@ export async function request(
         downloadMs: Date.now() - started,
         headers: Object.fromEntries(res.headers.entries()),
         text,
+        ...(truncated ? { truncated: true } : {}),
         hops,
       };
     }
   } catch (e) {
+    if (e?.name === "AbortError") return { ok: false, status: 0, error: "timeout", hops };
     return { ok: false, status: 0, error: String(e?.cause?.code ?? e.message), hops };
   } finally {
     clearTimeout(t);
+  }
+}
+
+// Reads at most maxBytes of the body and cancels the rest.
+async function readCapped(res, maxBytes) {
+  if (!res.body) return { text: "", truncated: false };
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let read = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return { text: text + decoder.decode(), truncated: false };
+    const room = maxBytes - read;
+    if (value.byteLength >= room) {
+      text += decoder.decode(value.subarray(0, room));
+      await reader.cancel();
+      return { text, truncated: true };
+    }
+    read += value.byteLength;
+    text += decoder.decode(value, { stream: true });
   }
 }
 
@@ -233,7 +259,7 @@ const stripHash = (href) => {
 
 // Character references decoded once — &amp; last, so "&amp;lt;" stays "&lt;".
 // WordPress writes "&" in an href as "&#038;" and dashes in text as "&#8211;".
-function decodeEntities(s) {
+export function decodeEntities(s) {
   const code = (m, n) => (n <= 0x10ffff ? String.fromCodePoint(n) : m);
   return s
     .replace(/&#x([0-9a-f]+);/gi, (m, h) => code(m, parseInt(h, 16)))
@@ -322,7 +348,7 @@ function visibleText(html) {
     .slice(0, TEXT_CAP);
 }
 
-function analyzeHtml(html, finalUrl, hosts) {
+export function analyzeHtml(html, finalUrl, hosts) {
   const head = html.slice(0, 200000);
   const active = activeMarkup(html);
   const metaContent = (name) =>

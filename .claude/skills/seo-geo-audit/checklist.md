@@ -7,7 +7,10 @@ Verdicts: `pass` / `warn` / `fail` / `unknown` (could not verify — never guess
 Every verdict also notes **"N of M checked pages"** (M = the pages on which that row ran) and its
 scope — `strona` (one URL), `szablon` (the same fault on pages of one template) or `serwis` (only
 robots.txt, sitemap, llms.txt, well-known files). A probe entry carrying `unread`, `offHost` or
-`error` was not read: it is `unknown`, never "missing".
+`error` was not read: it is `unknown`, never "missing". Two more scope sources exist for section J:
+from an owner file — `serwis (plik) — N z M adresów w <plik> (<zakres>, <data>)`, with
+`(data pliku)` after the date when it is the file's modification time, not a date the export
+carries; from the sitemap sample — `N z M w próbie (z <M> adresów mapy, przeczytane mapy k z K)`.
 
 Page classes (from the business frame; the command's Step 0 resolves them):
 
@@ -165,12 +168,45 @@ Never in the top findings, never in quick wins. One short block at the end: what
 | NLWeb, DNS-AID | not probed | 4.11, 4.12 | mention as emerging, no action |
 | Commerce protocols (UCP, ACP, AP2, x402, MPP) | not probed | 6.x | e-commerce only, experimental |
 
+## J. Site-wide (owner files and the sitemap sample)
+
+Rows the probed pages cannot answer. Evidence comes from `owner-data.json` (`rows.<name>`, written by
+`owner-data.mjs` from the owner's files) or `sample.json` (`sitemap-sample.mjs`). Every row states its
+prerequisite; without it the row is `unknown` and the closing block names the file that would decide
+it. Every file-derived verdict carries its scope and date (`serwis (plik) — …`) and a
+`Źródło: plik <kind> <file> (<date>)` line listing every kind the row used (`rows.<name>.source`).
+Graph rows (orphans, click depth, inbound, links to errors) are stated "w zakresie pliku <scope>":
+the link export is the owner's crawl, not a proven full crawl.
+
+| Check | Evidence | Verdict rule | Fix |
+| --- | --- | --- | --- |
+| Indexable share | `rows.indexableShare` (needs a page export with an indexability column, or meta robots + canonical columns) | measured indexable / HTML 200; `pass` with the number; no indexability column → `unknown` | — (context row) |
+| Links to redirects or errors | `rows.linksToErrors` (needs a link export with target status, or link + page export) | 3xx `warn`, 4xx/5xx `fail`; one line `źródło → cel (status)` per source, grouped by target, ≤ 10 sources per target, true totals beside | point the link at the final URL; remove or fix links to errors |
+| Orphans | `rows.orphans` (needs a link export **and** an independent page list **and** indexability evidence) | a URL of the **independent page list** (the sample's `sitemap-urls.txt`, the Search Console export's URLs, an owner `--url-list`, the business frame's strategic URLs — never the crawl's own page list) with no inbound link in the link export and indexable per the page export, Search Console's indexed examples or the probe → orphan; no indexability evidence → listed under `noEvidence` ("brak dowodu indeksowalności"), not an orphan; no link export or no independent list → `unknown` naming the missing one | link the page from a relevant indexable page, or drop it from the sitemap |
+| Click depth | `rows.clickDepth` (needs a link export; the median verdict also the page export) | BFS from the probe's final URL (`Adres końcowy:`); strategic page unreachable → `fail`, deeper than the median indexable page → `warn`; a crawler's own depth column is never used for a verdict | link the strategic page from the home page or a hub |
+| Inbound links to strategic pages | `rows.inbound` (needs a link export; the median verdict also the page export) | unique source URLs per strategic page; with the page export compared with the median indexable page (zero-inbound pages included) → `warn` below it; links alone → the counts, `fail` only for zero | add contextual links from related pages |
+| Duplicate titles / descriptions site-wide | `rows.duplicateTitles`, `rows.duplicateDescriptions` (needs a page export) | groups of ≥ 2 indexable HTML 200 URLs sharing the exact trimmed text → `warn` | a unique title / description per page |
+| Index state of strategic pages | `rows.gscStrategic` (needs the Search Console Page indexing export, unzipped; the page export adds the crawler's view, labelled `z crawla`) | the status and the export's reason always reported; in the indexed examples → `pass`; absent → `brak w eksporcie — nie dowodzi stanu (raport pokazuje do 1000 przykładów na powód)`, never a verdict; an expected-alternate reason (alternate page with proper canonical tag, page with redirect) → status only, no finding; aggregates are aggregates, never a URL list | per the reason: canonical, internal links, content, a redirect rule |
+| Sitemap hygiene | `sample.json` `aggregates` (needs the sample: no `--no-sample`, a readable sitemap) | redirecting / failing / `noindex` / canonical elsewhere, "N z M w próbie"; `unread` and `headIncomplete` pages are `unknown`, never failing; never extrapolated; `capHit` reported | list only final, indexable, self-canonical 200 URLs |
+| Duplicates in the sample | `sample.json` `aggregates.duplicateTitles` / `duplicateDescriptions` | groups inside the sample, "N z M w próbie" | as above |
+| PageSpeed opportunities | `rows.pagespeed.results[].opportunities` (needs a PageSpeed / Lighthouse result file or `--psi-api`) | one URL per template; one line per opportunity with its savings (Lighthouse unit) and ≤ 5 responsible resource URLs | per the opportunity |
+| Lab vs field, URL vs origin | `rows.pagespeed.results[].lab`, `fieldUrl`, `fieldOrigin` | three separate blocks — Lighthouse lab, CrUX for the URL (`loadingExperience` only when it is for that URL), CrUX for the origin; a missing block says "brak danych CrUX"; a lab value is never presented as field data | — |
+
+Priorities for section J: a strategic page Search Console reports not indexed, when it is the
+intended indexing target (the business frame's own URL, a reason that is not an expected alternate)
+→ P1; an expected-alternate reason → status reported, no finding; intent unclear → `unknown` naming
+the evidence that settles it (the canonical target, the redirect rule). A strategic orphan, an
+internal link to a 4xx/5xx, a strategic depth / inbound `fail` → P2. Links to redirects, duplicate
+titles / descriptions, sitemap hygiene, PageSpeed opportunities → P3 (P2 when the group contains a
+strategic page or the URL's CrUX field data rates a Core Web Vital poor). The page-class rule still
+orders inside a bucket.
+
 ---
 
 ## Things this audit does NOT measure — say so in the report
 
-- Rankings, traffic, backlinks, Search Console data (no access)
-- Core Web Vitals field data (only TTFB and HTML weight are measured)
+- Rankings, traffic and backlinks (no access); Search Console only from an export the owner supplies
+- Core Web Vitals field data only from a supplied or `--psi-api` PageSpeed result (otherwise only TTFB and HTML weight are measured)
 - Whether any AI engine currently cites the site (no prompt tracking)
 - Content quality beyond the structural signals above (handled by Audit AI Retrieval Score when the engine report is available — quote it, do not re-derive it)
 
@@ -180,9 +216,13 @@ The report's closing block maps every `unknown` to the source that would decide 
 
 | Unknown | Deciding source |
 | --- | --- |
-| Index state of a URL | Search Console Pages report / URL Inspection export |
-| Orphans, click depth, inbound links | a full crawl export (pages + links) |
-| Core Web Vitals field data | PageSpeed Insights / CrUX for that URL |
+| Index state of a URL, index state of strategic pages | the Search Console Page indexing export (unzipped, `--gsc`) / URL Inspection export |
+| Links to redirects or errors | a crawler's link export with target status (`--links`), or link + page export |
+| Orphans | a link export plus an independent page list (sitemap sample, Search Console export, an owner URL list `--url-list`) |
+| Click depth, inbound links | a link export (`--links`; the median verdict also the page export `--pages`) |
+| Duplicate titles / descriptions site-wide, indexable share | a page export (`--pages`) |
+| PageSpeed opportunities, CrUX field data | a PageSpeed result file (`--psi`) or `--psi-api` |
+| Sitemap hygiene, duplicates in the sample | a run without `--no-sample` (not an enrich) |
 | Bot block truth (WAF, UA differential) | CDN / WAF bot-management logs, server access logs |
 | Redirect intent (permanent move or routing) | the server / CDN redirect rules |
 | AI citations | prompt tracking |

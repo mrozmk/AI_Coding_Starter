@@ -1,0 +1,21 @@
+﻿"Internal - HTML"
+Address;Content Type;Status Code;Indexability;Indexability Status;Title 1;Meta Description 1;Meta Robots 1;Canonical Link Element 1;Crawl Depth;Redirect URL
+https://www.example.test/;"text/html; charset=UTF-8";200;Indexable;;Example — Strona główna;Opis strony głównej;;https://www.example.test/;0;
+https://www.example.test/oferta/;"text/html; charset=UTF-8";200;Indexable;;"Oferta, cennik — Example";Opis oferty;;https://www.example.test/oferta/;1;
+https://www.example.test/uslugi/audyt/;"text/html; charset=UTF-8";200;Indexable;;Audyt — Example;Opis audytu;;https://www.example.test/uslugi/audyt/;2;
+https://www.example.test/blog/;"text/html; charset=UTF-8";200;Indexable;;Blog — lista wpisów;Opis bloga;;https://www.example.test/blog/;1;
+https://www.example.test/blog/post-1/;"text/html; charset=UTF-8";200;Indexable;;Blog — Example;Opis wpisu 1;;https://www.example.test/blog/post-1/;2;
+https://www.example.test/blog/post-2/;"text/html; charset=UTF-8";200;Indexable;;Blog — Example;Opis wpisu 2;;https://www.example.test/blog/post-2/;2;
+https://www.example.test/blog/post-3/;"text/html; charset=UTF-8";200;Indexable;;Wpis 3 — Example;Opis wpisu 3;;https://www.example.test/blog/post-3/;;
+https://www.example.test/kontakt/;"text/html; charset=UTF-8";200;Indexable;;Kontakt — Example;Opis kontaktu;;https://www.example.test/kontakt/;1;
+https://www.example.test/polityka-prywatnosci/;"text/html; charset=UTF-8";200;Non-Indexable;noindex;Polityka prywatności — Example;Opis polityki;"noindex, follow";https://www.example.test/polityka-prywatnosci/;1;
+https://www.example.test/stara-oferta/;"text/html; charset=UTF-8";301;Non-Indexable;Redirected;;;;;1;https://www.example.test/oferta/
+https://www.example.test/usunieta/;"text/html; charset=UTF-8";404;Non-Indexable;Client Error;;;;;3;
+https://www.example.test/blog/?utm_source=x;"text/html; charset=UTF-8";200;Indexable;;Blog — lista wpisów;Opis bloga;;https://www.example.test/blog/;2;
+https://www.example.test/sklep/?page=2;"text/html; charset=UTF-8";200;Indexable;;Sklep — strona 2;Opis sklepu 2;;https://www.example.test/sklep/?page=2;;
+https://www.example.test/sklep/?page=3;"text/html; charset=UTF-8";200;Indexable;;Sklep — strona 3;Opis sklepu 3;;https://www.example.test/sklep/?page=3;;
+https://www.example.test/a;"text/html; charset=UTF-8";200;Indexable;;A bez ukośnika;Opis A;;https://www.example.test/a;;
+https://www.example.test/a/;"text/html; charset=UTF-8";200;Indexable;;A z ukośnikiem;Opis A z ukośnikiem;;https://www.example.test/a/;;
+https://other.example.test/x;"text/html; charset=UTF-8";200;Indexable;;Inny serwis;Opis innego serwisu;;https://other.example.test/x;;
+https://www.example.test/cennik.pdf;application/pdf;200;Indexable;;"Cennik
+2026";;;;2;

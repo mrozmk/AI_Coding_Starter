@@ -1,0 +1,69 @@
+{
+  "id": "https://www.example.test/oferta/",
+  "analysisUTCTimestamp": "2026-11-21T10:00:00.000Z",
+  "loadingExperience": {
+    "id": "https://www.example.test/oferta/",
+    "initial_url": "https://www.example.test/oferta/",
+    "overall_category": "SLOW",
+    "metrics": {
+      "LARGEST_CONTENTFUL_PAINT_MS": { "percentile": 4200, "category": "SLOW" },
+      "CUMULATIVE_LAYOUT_SHIFT_SCORE": { "percentile": 5, "category": "FAST" }
+    }
+  },
+  "originLoadingExperience": {
+    "id": "https://www.example.test",
+    "overall_category": "AVERAGE",
+    "metrics": {
+      "LARGEST_CONTENTFUL_PAINT_MS": { "percentile": 2900, "category": "AVERAGE" }
+    }
+  },
+  "lighthouseResult": {
+    "requestedUrl": "https://www.example.test/oferta/",
+    "finalDisplayedUrl": "https://www.example.test/oferta/",
+    "fetchTime": "2026-11-21T10:00:00.000Z",
+    "configSettings": { "formFactor": "mobile" },
+    "categories": { "performance": { "score": 0.62 } },
+    "audits": {
+      "first-contentful-paint": { "id": "first-contentful-paint", "numericValue": 1800, "displayValue": "1.8 s" },
+      "largest-contentful-paint": { "id": "largest-contentful-paint", "numericValue": 4100, "displayValue": "4.1 s" },
+      "total-blocking-time": { "id": "total-blocking-time", "numericValue": 320, "displayValue": "320 ms" },
+      "cumulative-layout-shift": { "id": "cumulative-layout-shift", "numericValue": 0.04, "displayValue": "0.04" },
+      "speed-index": { "id": "speed-index", "numericValue": 3500, "displayValue": "3.5 s" },
+      "image-delivery-insight": {
+        "id": "image-delivery-insight",
+        "title": "Improve image delivery",
+        "score": 0,
+        "scoreDisplayMode": "metricSavings",
+        "metricSavings": { "LCP": 1200, "FCP": 0 },
+        "details": {
+          "type": "table",
+          "items": [
+            { "url": "https://www.example.test/img/hero.jpg", "wastedBytes": 180000 },
+            { "url": "https://www.example.test/img/team.png", "wastedBytes": 60000 }
+          ]
+        }
+      },
+      "cache-insight": {
+        "id": "cache-insight",
+        "title": "Use efficient cache lifetimes",
+        "score": 0.5,
+        "scoreDisplayMode": "metricSavings",
+        "metricSavings": { "LCP": 0 },
+        "numericUnit": "byte",
+        "numericValue": 34000,
+        "details": {
+          "type": "table",
+          "items": [{ "url": "https://www.example.test/js/app.js", "wastedBytes": 34000 }]
+        }
+      },
+      "lcp-discovery-insight": {
+        "id": "lcp-discovery-insight",
+        "title": "LCP request discovery",
+        "score": 1,
+        "scoreDisplayMode": "metricSavings",
+        "metricSavings": { "LCP": 0 },
+        "details": { "type": "list", "items": [] }
+      }
+    }
+  }
+}
