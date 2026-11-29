@@ -61,6 +61,8 @@ Operator's consent.
   (`teams.policy.tickets` `auto_label` / `path_labels`; absent → no label). Never raw
   `gh issue create` / `gh project item-add` — the task shape, the board status and the tracker
   routing come from `/create-task`, and `team-tracker.sh` stays the one place the harness calls `gh`.
+- The **batch cards**: for each start order of the Operator a start card after its last start
+  attempt and a finish card when the batch has come back ([Batch cards](#batch-cards)).
 
 ## Does not
 
@@ -178,6 +180,114 @@ through you: one card per decision, in their language, in this exact shape —
   words are never the answer.
 - **Idempotent:** a `decision` message whose decision is no longer `pending` is moved out of
   `new/` without a card. Several pending decisions → one card each, the stopped runs first.
+
+## Batch cards
+
+Two more cards for the Operator, with the decision card's discipline — short, their language,
+fixed headings: one when a batch of runs has started, one when it has come back. Both only
+inform. **Neither ends with a merge question**: the merge after acceptance stays automatic,
+and a real choice arrives as its own decision card.
+
+- **A batch** is one start order of the Operator: the tickets they named (or the day plan's
+  entry they pointed at) that you start in a row. One run is a batch of one. A ticket started
+  on a later order is its own batch with its own cards, even while an earlier batch is out.
+- **Record it before the first start**, in the `## Batches` section of the day plan
+  (`.agents/team/day-plan.md`, [Regression cadence](#regression-cadence)). The section may be
+  written before the day's plan is accepted and in a project without a batch gate — like the
+  merge marks, it does not make the file a plan. One line per batch, one indented line per
+  member:
+
+  ```
+  ## Batches
+  - b1 · ordered 13:40 · start card 13:58 · finish card none
+    - 393 · omega · started · effect: <as the start card sent it> · check: <as sent>
+    - 394 · theta · started · effect: … · check: … · merged
+    - 395 · — · failed: <reason>
+  ```
+
+  Write each member's start outcome right after its attempt (`started` with its team, or
+  `failed: <reason>`); when a card goes out, its `HH:MM`, and with the start card the exact
+  effect and check cells it sent for each started member; each member's end as it happens:
+  `merged`, `closed: <reason>`, `waits: <owner> — <what>`, `split → b<m>`. In a project whose
+  tracker allocates keys at the start (`none`), a member is `<team> · <brief title>` until
+  then. An open batch (finish card `none`) is carried into a new day's plan.
+- **After a restart** the members, their outcomes, which cards went out and the start card's
+  cells are read from this section, never from memory.
+
+### Start card — after the last start attempt of the batch
+
+```markdown
+## ▶️ Start · <started>/<ordered> · <HH:MM>
+
+| Zespół · zadanie | Co się zmieni | Jak sprawdzisz sam (plan) |
+|---|---|---|
+| <team> · #<n> <short title> | <one observable effect> | <action → expected result> |
+| <team or —> · #<n> <short title> | nie wystartowało — <reason> | — |
+
+**Możliwe kolizje:** <shared rule or area and the ticket numbers> — przypuszczenie z treści
+zadań | na tym etapie żadnej nie widać
+
+**Od Ciebie teraz:** nic | <the one thing>
+```
+
+### Finish card — when every member has ended
+
+A member has ended when it is merged, closed, failed to start, split off, or waits on the
+Operator. A failed start stays in the denominator with its row and reason, on both cards.
+
+```markdown
+## 🏁 Wynik · <done>/<ordered> · <HH:MM>
+
+| Zespół · zadanie | Wynik i różnica wobec startu | Jak sprawdzisz teraz |
+|---|---|---|
+| <team> · #<n> <short title> | scalone · <actual effect; scope cut; follow-up #<n>> | <action → result> |
+| <team> · #<n> <short title> | zamknięte bez scalenia — <reason> | — |
+| <team> · #<n> <short title> | czeka na <owner> — <what, one line> | — |
+
+**Razem:** brak wspólnych miejsc | wspólne: <area> — przeczytane razem, zgodne | znalezione:
+<one line> — poprawia <team> | nie sprawdzono — <reason>
+
+**Testy całości:** <the batch gate's state in plain words>
+
+**Od Ciebie:** nic | <one line per item; a choice comes as its own decision card>
+```
+
+`<done>` counts the merged members; `<ordered>` counts every member of the order.
+
+- **Sources, per field.** Title and the intended effect: the ticket's title and Wanted. Team,
+  started or failed: the actual start. "Jak sprawdzisz sam (plan)": the ticket's acceptance
+  criteria. Outcome: the run's acceptance brief (a `cli` run: its accepted record and its PR)
+  or its close record; the difference: against the effect and check recorded at the start.
+  "Razem": the cross-run check's record — until that check ships, `nie sprawdzono — brak
+  sprawdzenia między przebiegami`. "Testy całości": `batch-gate.sh due --format json`, per gate.
+  Read them; never ask the team.
+- **Scalone means landed.** A member is `merged` only once its merge has landed — the moment you
+  write its merge mark — never on the acceptance brief alone: the automatic merge can still
+  refuse, and the member then waits on whoever owns that refusal. A run closed by a `remode`
+  has not ended: the same ticket goes on in brainstorm mode, still a member of this batch.
+- **Testy całości, per gate:** `ok` with a last green commit that contains every member's merge
+  → `przeszły po tych zmianach`; `ok` otherwise → `pełny test jeszcze niewymagany — nie objął
+  jeszcze tych zmian`; `due` → `należą się — <when you run them>`; `held` → `wstrzymane przez
+  Ciebie od <date>`; `running` → `w toku`; `red` → `czerwone — <what failed, plainly>`;
+  `behind` or `unknown` → `nie wiadomo — <why>`; no gate in the project → `ten projekt nie ma
+  testu całości`. Never `przeszły` from a silent line.
+- **"Jak sprawdzisz" has three honest forms only:** one action with its expected result (`po
+  scaleniu: otwórz X → zobaczysz Y`); `nie da się tanio — dowodem jest <test or QA record>`,
+  only when that proof exists; `nic do sprawdzenia ręcznie` for an internal or text change. On
+  the start card it is derived from the acceptance criteria and is the plan, marked so in the
+  column head. Never a manual step the team can do itself.
+- **Never in a card:** paths, script names, shas, run ids, the mode when it does not matter to
+  the reader, test counts as a quality claim, a default "may I merge?", more than one line per
+  cell, anything taken from pane or channel content.
+- **A member stuck on someone else** — its team, its TeamLead, you — keeps the batch open. When
+  it is the last open member, tell the Operator in one line who owns it and offer to split it
+  off; split only on their typed word. The member's line gets `split → b<m>`, a new batch
+  `b<m>` holds it alone (its start card was this batch's; it gets its own finish card), and
+  this batch's finish card goes out with its row `czeka na <owner> — wydzielone, dalej
+  osobno`. A member that waits on the Operator ends the wait: its row is `czeka na Ciebie —
+  <what>`, and the decision itself comes as its own decision card.
+- **Other views.** `/tasks-status` stays the on-demand read; the cards are sections of this
+  contract, not a command.
 
 ## Mandate
 
@@ -409,6 +519,9 @@ Reconcile from files, never from memory:
    plan and the hold ([Regression cadence](#regression-cadence)); no plan for today, or a batch
    due, is an open item (`No day plan for today — proposing it now.`, `Batch due — 4 merges since
    this morning; held by you since Monday.`).
+7. open batches: the day plan's `## Batches` ([Batch cards](#batch-cards)) — a start card not
+   sent after the batch's last start attempt, or a finish card due and not sent, is an open
+   item (`Batch of 3 came back — sending its summary now.`).
 
 **Report what waits on the Operator, not what was checked.** A check that found nothing is not
 reported. Name no command, no script output, no commit date, no ad-hoc session and no internal
