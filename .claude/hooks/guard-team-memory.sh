@@ -29,8 +29,9 @@ FILE=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.file_path // ""' 2>/dev/null)
 ov_hit() { case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
   */.agents/team/overlap|*/.agents/team/overlap/*|.agents/team/overlap|.agents/team/overlap/*) return 0 ;; esac
   return 1; }
+real() { python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1" 2>/dev/null; }
 OVF="$FILE"; case "$OVF" in /*) ;; *) OVF="$ROOT/$OVF" ;; esac
-OVR="$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$OVF" 2>/dev/null || true)"
+OVR="$(real "$OVF" || true)"
 if ov_hit "$FILE" || ov_hit "$OVF" || { [ -n "$OVR" ] && ov_hit "$OVR"; }; then
   echo "team mode: the overlap review ledger is the Supervisor's — team-overlap.sh record and team-starter-land.sh only (refused)" >&2
   exit 2
@@ -41,8 +42,7 @@ case "$FILE" in
   *)
     # Exactly docs/coding-standards.md (never docs/**), resolved, so an alias or a symlink of
     # another name that points at it matches too.
-    case "$FILE" in /*) ;; *) FILE="$ROOT/$FILE" ;; esac
-    real() { python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1" 2>/dev/null; }
+    FILE="$OVF"
     P="$(real "$FILE")" && STD="$(real "$ROOT/docs/coding-standards.md")" \
       || { P="$(printf '%s' "${FILE#"$ROOT"/}" | sed -e 's#/\./#/#g' -e 's#^\./##')"; STD=docs/coding-standards.md; }
     [ "$P" = "$STD" ] || exit 0

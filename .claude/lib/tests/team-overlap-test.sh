@@ -333,6 +333,45 @@ checks=$((checks + 1))
 ok "memory guard denies ledger edit" 0 || mg=1
 [ "$mg" = 1 ] || pass "memory guard denies ledger edit"
 
+# 29 — path segments and method calls are no record fields: both sides add the same paths and calls.
+fx c29; clone alfa 394
+line tool.sh 'bash .claude/lib/x.sh\nls *.md "$d/<run>.json" "${x}.json"\np=", ".join(a)\n'
+put "$(cl alfa)" run.sh 'bash .claude/lib/y.sh\ncat *.md "$d/<run>.json" "${y}.json"\nq=", ".join(b)\n'
+fetch; chk; ok "paths are no fields" 0 "overlap: none" && no "paths are no fields" "contract:" || true
+fx c29b; clone alfa 394
+line lib/rec.json '{"merge_commit": "abc"}\n'
+put "$(cl alfa)" read.sh 'jq -r ".merge_sha//empty" "$f"\n'
+fetch; chk; ok "paths are no fields" 3 "contract: merge_sha" && pass "paths are no fields"
+
+# 30 — a function's range ends at its closing brace: a top-level edit below it produces no name.
+fx c30; clone alfa 394
+line lib/producer.sh 'do_thing() {\n  echo v1\n}\necho top\n'
+put "$(cl alfa)" run.sh 'do_thing now\n'
+fetch; chk; ok "function range ends at its brace" 0 "overlap: none" || true
+fx c30b; clone alfa 394
+line lib/producer.sh 'do_thing() {\n  echo v2\n}\n'
+put "$(cl alfa)" run.sh 'do_thing now\n'
+fetch; chk; ok "function range ends at its brace" 3 "contract: do_thing" && pass "function range ends at its brace"
+
+# 31 — a landing merge over a moved starter line: a symbol both added stays listed (base = fork),
+# and a path the line changed before and after the landing is one place.
+fx c31 starter; clone alfa 394
+put "$(cl alfa)" x.txt 'x\n'
+WA="$D/AI_Coding_Starter-alfa-394"; sb="$(git -C "$ST" rev-parse main)"
+git -C "$ST" worktree add -q "$WA" -b feat/394-s --no-track main && put "$WA" s.md 's1 alfa\ns2\ns3\n' \
+  && put "$WA" a.sh 'do_x() {\n  :\n}\n'
+put "$ST" s.md 's1\ns2\ns3 pre\n' && put "$ST" b.sh 'do_x() {\n  true\n}\n'
+tip="$(git -C "$WA" rev-parse HEAD)"
+git -C "$ST" merge -q --no-ff -m "land alfa" "$tip" && git -C "$ST" push -q origin main || die "c31 land"
+mkdir -p "$M/.agents/team/overlap"
+jq -n --arg t "$tip" --arg b "$sb" --arg m "$(git -C "$ST" rev-parse HEAD)" \
+  '{team: "alfa", run: "alfa-run1", tip: $t, base: $b, M: $m}' > "$M/.agents/team/overlap/alfa-alfa-run1.starter.json"
+chk; ok "landed merge over a moved line" 3 "symbol: do_x" "file: s.md" || true
+put "$ST" s.md 's1 alfa\ns2 post\ns3 pre\n' && git -C "$ST" push -q origin main || die "c31 foreign"
+chk; ok "landed merge over a moved line" 3 "symbol: do_x" "review due — 2 places" \
+  && [ "$(printf '%s\n' "$OUT" | grep -c '^file: s.md')" = 1 ] && pass "landed merge over a moved line" \
+  || bad "landed merge over a moved line" "s.md count; out: $OUT"
+
 echo "team-overlap-test: $checks checks"
 [ "$fail" = 0 ] || { echo "team-overlap-test: FAIL"; exit 1; }
 echo "team-overlap-test: all passed"

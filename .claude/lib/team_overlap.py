@@ -9,6 +9,7 @@ refused) · 4 unresolved. Read-only except `record` (the ledger) and `check --sa
 of the list), both under the ledger dir of the main checkout.
 """
 import argparse
+import collections
 import datetime
 import hashlib
 import json
@@ -154,9 +155,14 @@ OPT_RE = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]+")
 KEY_RE = re.compile(r'"([A-Za-z_][\w-]*)"\s*:')
 PATH_RE = re.compile(r"\.(?:teams|workflow|github|upkeep|groups)(?:\.[A-Za-z_]\w*)+")
 FIELD_FILES = re.compile(r"\.(json|sh|bash|py|mjs|js|jq)$|^[^.]*$")
-JQPATH = re.compile(r"(?:(?<![\w/~-])|^)((?:\.[A-Za-z_]\w*)+)")
+# A jq-style chain only: not a path segment (`.claude/`, `*.md`, `${x}.json`, `<run>.json`,
+# `x\.sh`, `.claude-x`) and not a method call (`", ".join(`); otherwise every path in a workflow
+# repo reads as a record field. jq's `.x//empty` stays a field.
+JQPATH = re.compile(r"(?<![\w/~*}>\\-])((?:\.[A-Za-z_]\w*)+)(?![\w.(-]|/(?!/))")
 FIELD_QUOTED = re.compile(r"""\[['"]([A-Za-z_]\w*)['"]\]|["']([A-Za-z_]\w*)["']|--arg\s+([A-Za-z_]\w*)\b""")
 MAXLINE = 160
+Sym = collections.namedtuple("Sym", "kind scope name path line text")
+Prod = collections.namedtuple("Prod", "kind name path line text")
 
 
 def path_of(e):
@@ -177,7 +183,7 @@ def funcs_in(text):
 
 
 def symbols(entries):
-    """→ list of (kind, scope, name, path, lineno, text) added by one side."""
+    """→ list of Sym added by one side."""
     out = []
     for e in entries:
         if e["binary"] or not e["new"]:
@@ -185,17 +191,17 @@ def symbols(entries):
         for ln, t in e["added"]:
             m = HEAD_RE.match(t)
             if m and e["new"].endswith(".md"):
-                out.append(("heading", e["new"], m.group(1), e["new"], ln, t))
+                out.append(Sym("heading", e["new"], m.group(1), e["new"], ln, t))
             f = funcs_in(t)
             if f:
-                out.append(("function", "", f, e["new"], ln, t))
+                out.append(Sym("function", "", f, e["new"], ln, t))
             for o in OPT_RE.findall(t):
-                out.append(("option", "", o, e["new"], ln, t))
+                out.append(Sym("option", "", o, e["new"], ln, t))
             if is_profile(e["new"]):
                 for k in KEY_RE.findall(t):
-                    out.append(("key", "", k, e["new"], ln, t))
+                    out.append(Sym("key", "", k, e["new"], ln, t))
             for p in PATH_RE.findall(t):
-                out.append(("path", "", p, e["new"], ln, t))
+                out.append(Sym("path", "", p, e["new"], ln, t))
     return out
 
 
@@ -229,6 +235,25 @@ def base_has(repo, base, kind, scope, name, cache):
     return cache[key]
 
 
+def def_end(base, start, nxt):
+    """→ the last line of the definition at `start` (1-based): a shell/JS body ends at its closing
+    `}` at the definition's indentation, a Python body before the first line indented no deeper;
+    without such a line, before the next definition `nxt`."""
+    t = base[start - 1]
+    ind = len(t) - len(t.lstrip())
+    py = re.match(r"\s*def\s", t) is not None
+    if not py and t.rstrip().endswith("}"):
+        return start  # a one-line body
+    for i in range(start, min(nxt - 1, len(base))):
+        s = base[i]
+        if py:
+            if s.strip() and len(s) - len(s.lstrip()) <= ind:
+                return i
+        elif s.startswith(t[:ind] + "}"):
+            return i + 1
+    return nxt - 1
+
+
 def changed_base_lines(e):
     lines = {ln for ln, _ in e["removed"]}
     for a, b, _c, _d in e["hunks"]:
@@ -247,24 +272,28 @@ def base_text(repo, e, alt):
 
 
 def producers(repo, entries, alt):
-    """→ list of (kind, name, path, lineno, text): names a side changed that a consumer may read."""
+    """→ list of Prod: names a side changed that a consumer may read."""
     out = []
     for e in entries:
         p = path_of(e)
         if e["status"] in "MRDT" and e["old"]:
-            out.append(("file", os.path.basename(e["old"]), p, None, ""))
+            out.append(Prod("file", os.path.basename(e["old"]), p, None, ""))
             if e["new"] and os.path.basename(e["new"]) != os.path.basename(e["old"]):
-                out.append(("file", os.path.basename(e["new"]), p, None, ""))
+                out.append(Prod("file", os.path.basename(e["new"]), p, None, ""))
         if e["binary"]:
             continue
         changed = changed_base_lines(e)
         base = base_text(repo, e, alt) if changed else []
         if base:
             defs = [(i + 1, funcs_in(t)) for i, t in enumerate(base) if funcs_in(t)]
+            removed = {ln for ln, _ in e["removed"]}
+            inserted = {a for a, b, _c, _d in e["hunks"] if b == 0}  # inserted after base line a
             for k, (start, name) in enumerate(defs):
-                end = defs[k + 1][0] - 1 if k + 1 < len(defs) else len(base)
-                if any(start <= c <= end for c in changed):
-                    out.append(("function", name, p, start, base[start - 1]))
+                end = def_end(base, start, defs[k + 1][0] if k + 1 < len(defs) else len(base) + 1)
+                # After a closing `}` is outside; after a Python body's last line is still inside.
+                last = end if re.match(r"\s*def\s", base[start - 1]) else end - 1
+                if any(start <= c <= end for c in removed) or any(start <= c <= last for c in inserted):
+                    out.append(Prod("function", name, p, start, base[start - 1]))
             heads = [(i + 1, len(t) - len(t.lstrip("#")), HEAD_RE.match(t).group(1))
                      for i, t in enumerate(base) if HEAD_RE.match(t) and p.endswith(".md")]
             for k, (start, lvl, text) in enumerate(heads):
@@ -274,22 +303,22 @@ def producers(repo, entries, alt):
                         end = s2 - 1
                         break
                 if any(start <= c <= end for c in changed):
-                    out.append(("heading", text, p, start, base[start - 1]))
+                    out.append(Prod("heading", text, p, start, base[start - 1]))
         for ln, t in e["removed"]:
             m = HEAD_RE.match(t)
             if m and p.endswith(".md"):
-                out.append(("heading", m.group(1), p, ln, t))
+                out.append(Prod("heading", m.group(1), p, ln, t))
         if FIELD_FILES.search(os.path.basename(p)):
             for ln, t in e["removed"] + e["added"]:
                 for k in KEY_RE.findall(t):
-                    out.append(("field", k, p, ln, t))
+                    out.append(Prod("field", k, p, ln, t))
                 for chain in JQPATH.findall(t):
                     for k in chain.split(".")[1:]:
-                        out.append(("field", k, p, ln, t))
+                        out.append(Prod("field", k, p, ln, t))
     seen, uniq = set(), []
     for x in out:
-        if (x[0], x[1], x[2]) not in seen:
-            seen.add((x[0], x[1], x[2]))
+        if (x.kind, x.name, x.path) not in seen:
+            seen.add((x.kind, x.name, x.path))
             uniq.append(x)
     return uniq
 
@@ -381,18 +410,18 @@ def places_between(repo, cand, other, base, cache):
     cs, os_ = symbols(cand.entries), symbols(other.entries)
     index = {}
     for s in os_:
-        index.setdefault((s[0], s[1], s[2]), s)
+        index.setdefault((s.kind, s.scope, s.name), s)
     done = set()
     for s in cs:
-        k = (s[0], s[1], s[2])
+        k = (s.kind, s.scope, s.name)
         if k in done or k not in index:
             continue
         done.add(k)
-        if base_has(repo["path"], base, s[0], s[1], s[2], cache):
+        if base_has(repo["path"], base, s.kind, s.scope, s.name, cache):
             continue
         o = index[k]
-        places.append({"kind": "symbol", "test": False, "name": s[2],
-                       "sides": [side(cand, s[3], s[4], s[5]), side(other, o[3], o[4], o[5])]})
+        places.append({"kind": "symbol", "test": False, "name": s.name,
+                       "sides": [side(cand, s.path, s.line, s.text), side(other, o.path, o.line, o.text)]})
     # contract, both directions
     for prod, cons in ((cand, other), (other, cand)):
         seen = set()
@@ -448,7 +477,8 @@ def compute(inp):
                 if landed.get("M"):
                     m = landed["M"]
                     m1 = rev(path, m + "^1")
-                    cand_entries, cbase, ctip = delta(path, m1, m), m1, m
+                    # The symbol base stays the fork: M^1 already holds the line's own additions.
+                    cand_entries, cbase, ctip = delta(path, m1, m), landed["base"], m
                     line_parts = [(landed["base"], m1)]
                     # An unpushed merge (exit-4/5 recovery) has the target behind M: M..target
                     # would replay the candidate in reverse as a line change.
@@ -516,11 +546,16 @@ def compute(inp):
             others.append(Side(repo, "%s:%s" % (rn, sid), sid, ptip, drop_union(path, tgt, pe), alt))
         cache = {}
         for o in others:
-            if o.id.endswith(":line:" + line):
+            if o.label == "line":
                 sides_meta.append({"id": o.id, "repo": rn, "sha": tgt})
             places.extend(places_between(repo, cand, o, cbase, cache))
+    uniq, seen = [], set()
     for pl in places:
         pl["fingerprint"] = fingerprint(pl)
+        if pl["fingerprint"] not in seen:  # a path the line changed before and after a landing
+            seen.add(pl["fingerprint"])
+            uniq.append(pl)
+    places = uniq
     for u in unresolved:
         u["fingerprint"] = unresolved_fp(u)
     return {"places": places, "unresolved": unresolved, "sources": sources, "sides": sides_meta,
