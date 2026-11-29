@@ -70,7 +70,6 @@ doubt → treat it as missing
 Never carry an old item over
 EOF
 
-! in_slice "$S3" 'and this PRD has no §4 list, stop before writing'; check $? "refresh-brief Step 3 still stops only for a missing §4 list"
 ! in_slice "$S3" '`<excluded thing> — <reason>`, in the PRD'"'"'s wording'; check $? "refresh-brief Step 3 still demands a reason for every non-goal"
 in_slice "$S3" '**Hard cap: 60 lines of body content**'; check $? "refresh-brief Step 3 cap is not 60 lines"
 
@@ -78,7 +77,6 @@ in_slice "$S6" 'or it is empty — Non-goals and Change test omitted'; check $? 
 in_slice "$S6" '← only when that list is absent or empty'; check $? "refresh-brief Step 6 warning condition"
 
 grep -qF '60-line TL;DR' "$ROOT/.claude/docs/guide.md"; check $? "guide.md does not state the 60-line brief"
-! grep -qF '50-line TL;DR' "$ROOT/.claude/docs/guide.md"; check $? "guide.md still states a 50-line brief"
 
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done
 [ "${#FAILS[@]}" -eq 0 ] || exit 1

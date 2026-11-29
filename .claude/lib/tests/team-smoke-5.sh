@@ -75,8 +75,13 @@ true & DEAD=$!; wait "$DEAD"
 mkdir "$TD/send-coder.lock"; echo "$DEAD" > "$TD/send-coder.lock/pid"
 echo "q=q-66 attempt=1 pid=$DEAD" > "$TD/send-coder.lock/owner"
 touch -t 202601010000 "$TD/send-coder.lock"
-( . "$SRC/.claude/lib/team-send-lock.sh"; team_send_lock "$TD" coder 0 x >/dev/null ) && fail "contender 1 passed"
-( . "$SRC/.claude/lib/team-send-lock.sh"; team_send_lock "$TD" coder 0 y >/dev/null ) && fail "contender 2 passed"
+for c in 1 2; do
+  run "$MAIN" bash -euo pipefail -c '. "$1"; team_send_lock "$2" coder 0 "contender $3"' _ "$SRC/.claude/lib/team-send-lock.sh" "$TD" "$c"
+  expect 1 "q=q-66 attempt=1 pid=$DEAD" "(86b) contender $c"
+done
+[ -d "$TD/send-coder.lock" ] || fail "(86b) a contender removed the stale lock"
+[ "$(cat "$TD/send-coder.lock/pid")" = "$DEAD" ] || fail "(86b) a contender rewrote the lock pid"
+[ "$(cat "$TD/send-coder.lock/owner")" = "q=q-66 attempt=1 pid=$DEAD" ] || fail "(86b) a contender rewrote the lock owner"
 rm -rf "$TD/send-coder.lock"
 echo "team-smoke-5: (86b) send lock OK"
 

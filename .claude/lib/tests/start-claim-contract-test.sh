@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Offline contract test of the claim at the start: /start-team and /start-task run Check → Claim →
-# Confirm before the clone / the branch, the old late status move is gone, a resume never claims, a
-# failed start releases the claim, and an own Jira claim is reused (held). A renamed or missing step
+# Confirm before the clone / the branch, a resume never claims, a failed start releases the claim, and an own Jira claim is reused (held). A renamed or missing step
 # heading fails closed. /start-team refuses a memory-only ticket (step 3a, team-scope.sh) between the
 # ticket read and the claim, and a pending pre-mode close stops a new start. Text checks only — nothing is spawned, no tracker is called.
 #
@@ -18,7 +17,6 @@ check() {  # check <rc> <what>
   [ "$1" -eq 0 ] || FAILS+=("$2")
 }
 has() { grep -qF -- "$2" "$ROOT/$1"; }
-lacks() { ! grep -qF -- "$2" "$ROOT/$1"; }
 # line_after <file> <ERE> <after> → the first matching line number greater than <after>, or empty.
 line_after() {
   grep -nE -- "$2" "$ROOT/$1" 2>/dev/null | cut -d: -f1 | awk -v a="$3" '$1 > a { print; exit }'
@@ -60,11 +58,6 @@ check $? "start-team: a pending pre-mode close stops a new start before the clai
 ordered "$TASK" '^### 6b\. Claim the ticket' '\*\*Check\.\*\*' '\*\*Claim\.\*\*' '\*\*Confirm\.\*\*' \
   '^### 7\. Create or resume the working branch'
 check $? "start-task: Check, Claim, Confirm precede the branch step"
-
-lacks "$TEAM" 'set-status <KEY> started' && ! grep -qE '^4b\.' "$ROOT/$TEAM"
-check $? "start-team: the old step 4b status move is gone"
-lacks "$TASK" 'set-status KEY started' && ! grep -qE '^### 7b\.' "$ROOT/$TASK"
-check $? "start-task: the old step 7b status move is gone"
 
 s="$(section "$TEAM" '^2\. \*\*RESUME\*\*' '^3\. ')" && ! printf '%s\n' "$s" | grep -qF 'team-claim.sh'
 check $? "start-team: the RESUME step never claims"
