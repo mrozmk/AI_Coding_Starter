@@ -239,7 +239,7 @@ for needle in ("- **Open items.**", "**prove**", "**settle**", "**escalate**",
                "order lists the open items of that round's QA report",
                "the session's author decides each open item"):
     check(needle in tlr, f"team-lead.md: Open items lacks {needle!r}")
-brief_ = tlr.split("- **Brief:**", 1)[-1].split("- **Verdict**", 1)[0]
+brief_ = tlr.split("- **Brief:**", 1)[-1].split("- **Open items.**", 1)[0]
 check("`## Open items`" in brief_, "team-lead.md: Brief lacks the ## Open items heading")
 for needle in ("`## Open items`", "**prove**", "**settle**", "**escalate**",
                "open item <id>: manual action for you",

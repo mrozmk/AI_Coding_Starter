@@ -1070,7 +1070,8 @@ stage clock is paused while the gate waits (`lead_waiting`).
     or `fix — d-<n>: <answer>` there, while `## Open items` keeps `escalate d-<n> → <answer>`).
     The accepted round's brief carries every earlier
     round's line with its final disposition (a `prove` item proved in round <n>, an escalation's
-    answer); a `prove` item whose closing state is not reached means `rework`, never `accept`.
+    answer); an `Observed:` proof is bound to its revision, so one a later round's change can
+    affect is observed again; a `prove` item whose closing state is not reached means `rework`, never `accept`.
     A round with no brief (a rework ordered from a qa `blocked` stop) still counts: its rework
     order lists the open items of that round's QA report, and the accepting lead carries them.
     The heading is the lead's rule: `team-verdict.sh` does not check it.

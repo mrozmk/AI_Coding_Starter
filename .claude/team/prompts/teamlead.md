@@ -341,7 +341,8 @@ round's blind check or brief.
    ids and the `AC:` counts first), a `skipped|substituted|not-verified` gate that applies,
    `Runtime smoke: SKIPPED` or no `Runtime smoke:` line at all (unless `Gate code: substituted`),
    a `Tests:` line with `skipped=` above 0 and its `Skipped tests:`
-   line), each earlier round's line carried with its final disposition, or `none`:
+   line), each earlier round's line carried with its final disposition (an `Observed:` proof a
+   later round's change can affect is observed again), or `none`:
    `- <id or check> — <kind> → prove (rework <n>) | settle — <reason> | escalate d-<n> → <answer> — <why>`.
    Decide each: **prove** (a rework item, **Rework**, naming the state that closes it — a
    criterion `met`, a gate `passed`, the named test run and passed, for a `Proof: manual` row
