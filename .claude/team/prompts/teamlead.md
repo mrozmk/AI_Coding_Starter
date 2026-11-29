@@ -377,7 +377,9 @@ round: the coder continues on the same branch and the same PR, then qa runs agai
    one item per line, each tied to an order line or a QA defect — the coder fixes exactly these.
    The order also lists every own-and-reached finding the earlier rounds left open (the QA reports'
    warnings), except one routed `→ follow-up` — a rework round
-   leaves no logged finding of this run behind. In quick no wrapup creates a follow-up ticket:
+   leaves no logged finding of this run behind. Every open item routed `prove` (**Acceptance**
+   step 5) is an item of the order; a rework ordered from a qa `blocked` stop also lists that
+   round's QA report's open items, so the accepting round can carry them. In quick no wrapup creates a follow-up ticket:
    decide `keep` or `fix`, or escalate — `team-verdict.sh` refuses `follow-up` in quick.
 2. `bash .claude/lib/team-verdict.sh acceptance rework --for <qa record> --ref
    .agents/team/runs/{{RUN}}/rework-<n>.md --message "<line>"`. In quick mode the first rework adds

@@ -1093,9 +1093,10 @@ stage clock is paused while the gate waits (`lead_waiting`).
     report for the Operator.
 - **Verdict** (`team-verdict.sh acceptance <v> --for <qa record>`):
   - `accept` — needs `blind-check.md`, then the brief (not older than the blind check) with the six
-    headings, and for a QA `Verdict: ready-with-warnings` one `- <warning> → keep|fix|follow-up —
+    headings the script checks (every **Brief** heading but `## Open items` and `## Decided by the
+    TeamLead`), and for a QA `Verdict: ready-with-warnings` one `- <warning> → keep|fix|follow-up —
     <why>` line under `## Warnings` per comma-separated item of the report's `Warnings:` line;
-    for an `ask_operator` lead also the seventh heading and, for every `runs/<run>/asks/a-*.answer.json`
+    for an `ask_operator` lead also `## Decided by the TeamLead` and, for every `runs/<run>/asks/a-*.answer.json`
     with `authority: teamlead` and a `why` starting `verification-only:` (the structured fields,
     never a substring of the log line), a line starting `- <id> ` or `- <id>:` under it;
     otherwise exit 8 naming the missing piece. An older lead keeps the six-heading check. The runner accepts the qa record and launches the
