@@ -80,6 +80,7 @@ for f in role between; do
   expect 2 "$f" "$OV" 'bash .claude/lib/team-overlap.sh record alfa --source a --target b --list d --by a --note n'
   expect 2 "$f" "$OV" 'python3 -I .claude/lib/team_overlap.py record in.json --list d'
   expect 2 "$f" "$OV" 'cat > /m/.agents/team/overlap/alfa-r.json'
+  expect 2 "$f" "$OV" 'cp /tmp/f.json /m/.agents/team/overlap'
   expect 2 "$f" "$OV" 'bash .claude/lib/team-overlap.sh check alfa --save-list'
 done
 expect 2 role "$OV" 'bash team-overlap.sh --starter s record alfa --list d'

@@ -277,32 +277,35 @@ def base_text(repo, e, alt):
     return git(repo, "cat-file", "blob", "%s:%s" % (e["from"], e["old"]), alt=alt)[1].split("\n")
 
 
-def jq_fields(text):
-    """→ the field names of the jq-style chains in one line (`.a.b`, `'$t.a'`)."""
-    out = []
-    chains = JQPATH.findall(text)
-    for seg in SQ.findall(text):
-        chains.extend(VARPATH.findall(seg))
-    for chain in chains:
-        out.extend(chain.split(".")[1:])
-    return out
-
-
-ASSIGN = re.compile(r"\s*\|?=(?!=)\s*(.*)")
-
-
-def field_defs(text):
-    """→ [(name, value)] of one line: a JSON key with its text up to the next key, a jq assignment
-    with its right side; value None is a mention (a read)."""
-    out = []
-    keys = list(KEY_RE.finditer(text))
-    for i, m in enumerate(keys):
-        end = keys[i + 1].start() if i + 1 < len(keys) else len(text)
-        out.append((m.group(1), text[m.end():end].strip().rstrip(",}] ")))
+def chains(text):
+    """→ (match, source) of each jq-style chain in one line (`.a.b`, `'$t.a'`); group 1 is the
+    chain, the match's offsets are in its source."""
     found = [(m, text) for m in JQPATH.finditer(text)]
     for seg in SQ.findall(text):
         found.extend((m, seg) for m in VARPATH.finditer(seg))
-    for m, src in found:
+    return found
+
+
+def jq_fields(text):
+    """→ the field names of the jq-style chains in one line."""
+    return [n for m, _ in chains(text) for n in m.group(1).split(".")[1:]]
+
+
+ASSIGN = re.compile(r"\s*\|?=(?!=)\s*(.*)")
+# An unquoted key of a jq (or JS) object constructor — `{merge_sha: $m, at: .x}`, also a key opening
+# a continued line — when a value follows: not `${x:-y}`, not prose (`Usage: run …`).
+JQKEY = re.compile(r"""(?:(?<![\w$])\{|,|^)\s*([A-Za-z_]\w*)\s*:\s*(?=[$."'({\[\d]|true\b|false\b|null\b)""")
+
+
+def field_defs(text):
+    """→ [(name, value)] of one line: a JSON or object-constructor key with its text up to the next
+    key, a jq assignment with its right side; value None is a mention (a read)."""
+    out = []
+    keys = sorted(list(KEY_RE.finditer(text)) + list(JQKEY.finditer(text)), key=lambda m: m.start())
+    for i, m in enumerate(keys):
+        end = keys[i + 1].start() if i + 1 < len(keys) else len(text)
+        out.append((m.group(1), text[m.end():end].strip().rstrip(",}] ")))
+    for m, src in chains(text):
         names = m.group(1).split(".")[1:]
         a = ASSIGN.match(src, m.end())
         out.extend((n, None) for n in names[:-1])
@@ -436,10 +439,10 @@ class Side:
         self.at = {}
         for e in entries:
             for p in entry_paths(e):
-                self.at[p] = e.get("at") or tip
+                self.at[p] = e["at"]
 
     def blob(self, path):
-        return blob(self.repo["path"], self.at.get(path, self.tip), path, self.alt)
+        return blob(self.repo["path"], self.at[path], path, self.alt)
 
 
 def side_ref(s, path, line, text=None):
@@ -573,42 +576,22 @@ def candidate_of(repo, notes):
     return entries, landed["base"], m, line_parts, source
 
 
-def in_hunk(h, e):
-    return any(h[0] <= ln < h[0] + h[1] for ln, _ in e["removed"]) or \
-        any(h[2] <= ln < h[2] + h[3] for ln, _ in e["added"])
-
-
 def line_delta(path, parts, tgt, own):
-    """→ the line's delta over its parts. Two parts (before and after a landing) become the net
-    change: base..target on the paths the parts touched, minus the lines the landing itself
-    brought in (`own`, the candidate's delta) — so what the line added before the landing and
-    reverted after it is no change."""
+    """→ the line's delta over its parts. Two parts (before and after a landing): a path the
+    landing brought in (`own`, the candidate's delta) keeps the parts' entries as they are — a
+    later revert of the landed work stays a change, and a path only the part before the landing
+    touched keeps its blob where the check before the landing read it; every other path is the
+    net change base..target, so what the line added before the landing and reverted after it is
+    no change."""
     parts = [(a, b) for a, b in parts if a != b]
     if len(parts) < 2:
         return delta(path, *parts[0]) if parts else []
-    touched = set()
-    for a, b in parts:
-        touched |= side_paths(delta(path, a, b))
-    mine = {p: e for e in own for p in entry_paths(e)}
-    out = []
-    for e in delta(path, parts[0][0], tgt):
-        if not entry_paths(e) & touched:
-            continue
-        ce = next((mine[p] for p in sorted(entry_paths(e)) if p in mine), None)
-        if ce and not e["binary"]:
-            for k in ("added", "removed"):
-                left = collections.Counter(t for _, t in ce[k])
-                kept = []
-                for ln, t in e[k]:
-                    if left[t]:
-                        left[t] -= 1
-                    else:
-                        kept.append((ln, t))
-                e[k] = kept
-            e["hunks"] = [h for h in e["hunks"] if in_hunk(h, e)]
-            if e["status"] == "M" and not e["hunks"]:
-                continue
-        out.append(e)
+    deltas = [delta(path, a, b) for a, b in parts]
+    touched = set().union(*(side_paths(d) for d in deltas))
+    mine = side_paths(own)
+    out = [e for d in deltas for e in d if entry_paths(e) & mine]
+    out.extend(e for e in delta(path, parts[0][0], tgt)
+               if entry_paths(e) & touched and not entry_paths(e) & mine)
     return out
 
 

@@ -454,6 +454,74 @@ git -C "$ST" rm -q b.sh && git -C "$ST" commit -qm "revert b.sh" && put "$ST" c.
 chk; ok "line net change after landing" 0 && no "line net change after landing" "symbol: do_z" "b.sh" \
   && pass "line net change after landing"
 
+# 39 — a landed starter half, reviewed after the landing: a line move that touches no listed path
+# keeps the review (a path the line changed only before the landing is read where that part ended).
+fx c39 starter; clone alfa 394
+put "$(cl alfa)" x.txt 'x\n'
+WA="$D/AI_Coding_Starter-alfa-394"; sb="$(git -C "$ST" rev-parse main)"
+git -C "$ST" worktree add -q "$WA" -b feat/394-s --no-track main && put "$WA" s.md 's1 alfa\ns2\ns3\n'
+put "$ST" s.md 's1\ns2\ns3 pre\n'
+tip="$(git -C "$WA" rev-parse HEAD)"
+git -C "$ST" merge -q --no-ff -m "land alfa" "$tip" && git -C "$ST" push -q origin main || die "c39 land"
+mkdir -p "$M/.agents/team/overlap"
+jq -n --arg t "$tip" --arg b "$sb" --arg m "$(git -C "$ST" rev-parse HEAD)" \
+  '{team: "alfa", run: "alfa-run1", tip: $t, base: $b, M: $m}' > "$M/.agents/team/overlap/alfa-alfa-run1.starter.json"
+chk
+if ok "unrelated move after landing" 3 "file: s.md — starter:cand: s.md" "review due — 1 places"; then
+  rec --list "$(dig)" --by op --note "read s.md both"
+  ok "unrelated move after landing" 0 "recorded" || true
+  put "$ST" u.txt 'u\n' && git -C "$ST" push -q origin main || die "c39 move"
+  chk; ok "unrelated move after landing" 0 "overlap: reviewed — 1 places" && pass "unrelated move after landing"
+fi
+
+# 40 — an unquoted key of a jq object constructor, on a continued line, is a field producer; a
+# shell `${x:-y}` default is not.
+fx c40; line w.sh "jq -n --arg m x '{run: 1,\n  merge_sha: \$m}' > r.json\n"; clone alfa 394
+line w.sh "jq -n --arg m x '{run: 1,\n  merge_commit: \$m}' > r.json\n"
+put "$(cl alfa)" read.sh 'jq -r .merge_sha "$f"\n'
+fetch; chk; ok "unquoted jq key" 3 "contract: merge_sha" "project:line:main: w.sh:2" || true
+fx c40b; line d.sh 'echo "${merge_sha:-a}"\n'; clone alfa 394
+line d.sh 'echo "${merge_sha:-b}"\n'
+put "$(cl alfa)" read.sh 'jq -r .merge_sha "$f"\n'
+fetch; chk; ok "unquoted jq key" 0 "overlap: none" && pass "unquoted jq key"
+
+# 41 — a landed starter half whose file the line deletes after the landing, with an unrelated line
+# change before it: the deletion is a place.
+fx c41 starter; clone alfa 394
+put "$(cl alfa)" x.txt 'x\n'
+WA="$D/AI_Coding_Starter-alfa-394"; sb="$(git -C "$ST" rev-parse main)"
+git -C "$ST" worktree add -q "$WA" -b feat/394-s --no-track main && put "$WA" h.sh 'helper() {\n  :\n}\n'
+put "$ST" s.md 's1\ns2\ns3 pre\n'
+tip="$(git -C "$WA" rev-parse HEAD)"
+git -C "$ST" merge -q --no-ff -m "land alfa" "$tip" && git -C "$ST" push -q origin main || die "c41 land"
+mkdir -p "$M/.agents/team/overlap"
+jq -n --arg t "$tip" --arg b "$sb" --arg m "$(git -C "$ST" rev-parse HEAD)" \
+  '{team: "alfa", run: "alfa-run1", tip: $t, base: $b, M: $m}' > "$M/.agents/team/overlap/alfa-alfa-run1.starter.json"
+git -C "$ST" rm -q h.sh && git -C "$ST" commit -qm "drop h.sh" && git -C "$ST" push -q origin main || die "c41 drop"
+chk; ok "landed work deleted after landing" 3 "file: h.sh — starter:cand: h.sh" "starter:line:main: h.sh" \
+  && no "landed work deleted after landing" "s.md" && pass "landed work deleted after landing"
+
+# 42 — a landed starter half that renamed a file the line edited before the landing, reviewed after
+# the landing: an unrelated line move keeps the review.
+fx c42 starter; clone alfa 394
+put "$(cl alfa)" x.txt 'x\n'
+WA="$D/AI_Coding_Starter-alfa-394"; sb="$(git -C "$ST" rev-parse main)"
+git -C "$ST" worktree add -q "$WA" -b feat/394-s --no-track main \
+  && git -C "$WA" mv s.md n.md && git -C "$WA" commit -qm "rename s.md" || die "c42 rename"
+put "$ST" s.md 's1\ns2\ns3 pre\n'
+tip="$(git -C "$WA" rev-parse HEAD)"
+git -C "$ST" merge -q --no-ff -m "land alfa" "$tip" && git -C "$ST" push -q origin main || die "c42 land"
+mkdir -p "$M/.agents/team/overlap"
+jq -n --arg t "$tip" --arg b "$sb" --arg m "$(git -C "$ST" rev-parse HEAD)" \
+  '{team: "alfa", run: "alfa-run1", tip: $t, base: $b, M: $m}' > "$M/.agents/team/overlap/alfa-alfa-run1.starter.json"
+chk
+if ok "renamed landing, unrelated move" 3 "file: s.md" "review due — 1 places"; then
+  rec --list "$(dig)" --by op --note "read s.md and n.md"
+  ok "renamed landing, unrelated move" 0 "recorded" || true
+  put "$ST" u.txt 'u\n' && git -C "$ST" push -q origin main || die "c42 move"
+  chk; ok "renamed landing, unrelated move" 0 "overlap: reviewed — 1 places" && pass "renamed landing, unrelated move"
+fi
+
 echo "team-overlap-test: $checks checks"
 [ "$fail" = 0 ] || { echo "team-overlap-test: FAIL"; exit 1; }
 echo "team-overlap-test: all passed"

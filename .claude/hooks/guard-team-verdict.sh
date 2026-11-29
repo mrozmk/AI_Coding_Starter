@@ -39,7 +39,7 @@ PAYLOAD=$(cat)
 case "$PAYLOAD" in
   *team-verdict.sh*|*team-answer.sh*|*team-lead.sh*|*asks*|*decisions*|*relays*|*delegated*|*mandate*) ;;
   *team-merge-check.sh*|*team-integrate*|*team-automerge-check.sh*|*team-starter-land.sh*) ;;
-  *team-overlap*|*team_overlap*|*overlap/*) ;;
+  *team-overlap*|*team_overlap*|*team/overlap*) ;;
   *) exit 0 ;;
 esac
 refuse() { echo "$*" >&2; [ -f "$(dirname "$0")/../lib/touches.sh" ] && bash "$(dirname "$0")/../lib/touches.sh" block --source guard-team-verdict --what "$*" >/dev/null 2>&1; exit 2; }
