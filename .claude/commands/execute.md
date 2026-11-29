@@ -100,7 +100,7 @@ Claude stays the **supervisor**: it resolves the plan, guards the tree, spawns o
 
    1. **Forbidden-action check.** `bash .claude/lib/git-baseline.sh compare "$SCRATCH/baseline"` — exit `1` lists every deviation; new ignored files are `INFO` only (step 4's validation runs create caches). **Any `DEVIATION` line is 🔴 → STOP.** The check passes **only on exit `0` + `BASELINE OK`** — exit `2` (missing baseline, `shasum` absent) prints **no** `DEVIATION` line yet means the check **did not run**: treat it as 🔴 STOP too, never as a pass. Claude never restores a secret — the human does, from their own source.
    2. **Out-of-scope check.** Every path in `git status --porcelain` must be a plan file, a test file for a plan file, or a generated artifact the plan declares (a lockfile it names). Anything else is a 🔴 **blocking** deviation → STOP before the gates, list the paths; the human accepts or reverts — Claude does not revert.
-   3. **§2.5 browser validation** in Claude, when the plan requires it.
+   3. **§2.5 browser validation** in Claude, when the plan requires it and no runner-owned proof settles it.
    4. **Validation commands** — the plan's, then `CLAUDE.md → Validation`, one per Bash call; read the runner's counts, not the exit code.
    5. **`/gates:verify-implementation <plan>`.**
    6. All pass → continue with sections 6–7 below. Any fail / `BLOCK` → **one** corrective re-spawn (same spawn shape; prompt = the failing output / gate findings + "fix exactly these, re-run the validation, report") with a fresh baseline capture before it and the full step 5 after it. Still failing → STOP, plan not moved, findings in the report.
@@ -121,6 +121,8 @@ Claude stays the **supervisor**: it resolves the plan, guards the tree, spawns o
 ### 2. Execute Tasks in Order
 
 **Proof tests first — red before green.** Before the task loop, collect the tests the plan's `## ACCEPTANCE CRITERIA` names in `Proof: test — <test file> :: <test name literal>` lines (for an explicitly passed umbrella sub-step, read them from the umbrella's `## ACCEPTANCE CRITERIA` and apply those whose test this sub-step's tasks name). For each such test: write it first — or, for an existing case the plan names without a task that changes it, leave it unchanged — then run it before implementing the behaviour it proves, and see it fail; a test that cannot compile yet counts as failing. A test that passes without the change proves nothing about the change: unless that behaviour already holds (then `n/a`, below), rework a test this plan writes until it fails for the missing behaviour; an existing case the plan leaves unchanged is not rewritten — the mismatch is a material deviation, reported, not worked around. When the plan orders the test's task after the task that implements the behaviour, pull the test task forward and log it as a routine deviation. Record one line per such test under `### Tests Added`: `red before green: <test> — yes | n/a — <why>` (`n/a` only when the criterion describes behaviour that already holds and the test characterises it). **A bug fix** — the criterion corrects behaviour the base gets wrong: `yes` means the red run failed for the expected reason, the observed failure showing the defect itself (the wrong value, the refusal that should not happen, the exception on valid input), and the test passes after the fix; a compile, missing-symbol or setup failure does not count there, and the line names the observed failure (`yes — <failure>`). This holds for an existing case the plan leaves unchanged too. Elsewhere the rule above stands; running a new test against the old code — a temporary copy or one injected fault, restored afterwards — is your option when it is unclear whether the test can fail (`/gates:verify-implementation` §4 → New and changed tests). Team mode: §7 copies the same line to `## Unattended decisions` in the run notes — in `/execute codex` the supervisor does it, never Codex.
+
+**Entry-point proofs.** A behaviour criterion's proof goes through the user's entry point and is written with the change ([executable-proof.md](../../.agents/reference/executable-proof.md)). An E2E or API proof runs in the project's test runner, which starts the app on a free port and stops it, with external dependencies replaced by fixtures; never start the app from the session. A UI proof covers the main flow plus one edge and fails on new console errors, failed requests and unexpected responses ≥ 400.
 
 For EACH task in "Step by Step Tasks":
 
@@ -147,7 +149,9 @@ For EACH task in "Step by Step Tasks":
 
 If the plan requires browser validation (e.g. a task or acceptance criterion reading "E2E flow tested in the browser" or similar), validate the running app, not just the code:
 
-When `.claude/regression.json` exists (regression.md §16.3), no regression spec is written and no app is started during delivery: the catalog change is the deliverable, `Proof: scenario` criteria stay deferred until a run, and the browser fallback below does not run for them; otherwise this section applies unchanged.
+**A runner-owned proof settles this section.** When the plan's proof of a UI criterion is a named runner test, its result in the validation run is the check; steps 1–2 below run only for a separately requested live check and never count as the proof.
+
+When `.claude/regression.json` exists (regression.md §16.3), no regression spec is written and the session starts no app during delivery: the catalog change is the deliverable and a `Proof: scenario` stays deferred until a run, while the criterion's entry-point test proof is still written and run in the project's runner and decides the row; the browser fallback below does not run for scenarios; otherwise this section applies unchanged.
 
 1. **If the project has its own E2E-generation command**, run it to generate browser tests. It typically needs the dev server running in the background.
    - Use the flow name from the plan. If unsure, validate the full set.
@@ -162,7 +166,7 @@ When `.claude/regression.json` exists (regression.md §16.3), no regression spec
    - close the browser with the same server's `browser_close` — also when the validation stops early; never close a browser by process name.
 
 3. **If E2E infrastructure is missing** (no browser-test runner installed, no `tests/e2e/` directory):
-   - Record it as **evidence in your output report**: `E2E: validated manually via MCP; dedicated suite pending runner setup.`
+   - Record it as **evidence in your output report**: `E2E: validated manually via MCP; dedicated suite pending runner setup.` — this is not an executable proof: the criterion's row stays as the gate judges its declared proof.
    - Do NOT block plan completion on missing test infrastructure — the requirement refers to validation, not test-code generation.
 
 > **Never tick a task's `- [ ]` marker.** Those markers are **parse anchors** for `/gates:verify-implementation` §2; a completion signal written by the agent whose work is being judged measures its self-report rather than the filesystem, which is precisely what the gate exists to avoid. This forbids the *task* marker only — it says nothing about an umbrella's `## Execution Plan` **Status** cells, which §6 flips in-place for an explicitly passed sub-step.
