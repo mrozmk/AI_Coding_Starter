@@ -946,8 +946,9 @@ expect 0 "" "(H3) role start"
 hclr; STUB_HC_ADDR=t7r run "$MAIN" $SH alive Hrole; expect 0 "" "(H3) claude in front"; line "hc get t7r --json" "(H3) by handle"
 STUB_HC_FG=zsh run "$MAIN" $SH alive Hrole; expect 3 "" "(H3) a kept shell is gone"
 # A process named claude in this shell's process group (a symlink keeps the name; a copied system
-# binary would be killed by code signing).
-mkdir -p "$WORK/pg"; ln -s "$(command -v sleep)" "$WORK/pg/claude"; "$WORK/pg/claude" 30 & PGC=$!
+# binary would be killed by code signing; a multi-call coreutils refuses a renamed sleep, so as in (16b)
+# it is bash, kept from exec'ing away by `sleep 30; :`).
+mkdir -p "$WORK/pg"; ln -s "$(command -v bash)" "$WORK/pg/claude"; "$WORK/pg/claude" -c 'sleep 30; :' & PGC=$!
 PG="$(ps -o pgid= -p $$ | tr -d ' ')"
 STUB_HC_FG=/bin/sh STUB_HC_FG_NAME=sh STUB_HC_FG_PID="$PG" run "$MAIN" $SH alive Hrole
 expect 0 "" "(H3) claude in the foreground group (sh -c '…; read')"
