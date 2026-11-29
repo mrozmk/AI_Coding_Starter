@@ -22,9 +22,10 @@ Both must hold, or the step is `SKIPPED`:
    `src/components`, `app/lib/pages`). A change confined to pure logic has nothing to show here.
 2. An app is reachable — the running app (solo, as today: browser: Playwright MCP +
    `qa-env.json → local_url`; non-browser: an inspector connection — `qa-runtime-app.md.example`),
-   or a slot of the environment pool ([local-env-pool.md](local-env-pool.md) → Reserving for a
-   check); in team mode only a slot. With a slot, its URL is the base of every step below, `held`
-   is checked before the report and the slot is released on every exit — the procedure is there.
+   or a slot of the environment pool ([local-env-pool.md](local-env-pool.md) →
+   Reserving for a check); in team mode only a slot. With a slot, its URL is the base of every
+   step below, `held` is checked before the report and the slot is released on every exit — the
+   procedure is there.
 
 **A missing device or server is `SKIPPED`, never `FAIL`.** That is an environment gap, not a
 defect in the change. A gate that fails there makes Validation unpassable on a machine that

@@ -34,10 +34,11 @@ import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True  # local import below; python3 -I without -B would leave __pycache__/
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'lockq'))
 from lockq import (  # noqa: E402
-    SIGNALS, Cancelled, alive, control, live_tickets, on_signal, pid_exists, proc, read_kv,
-    ticket_name, utc_now, write_kv)
+    Cancelled, alive, control, hold_while, ignore_signals, live_tickets, pid_exists, proc, read_kv,
+    ticket_name, trap_signals, utc_now, write_kv)
 
 HOST = socket.gethostname()
 MAX_SLOTS = 9
@@ -60,6 +61,10 @@ class Fail(Exception):
     pass
 
 
+class HolderGone(Fail):
+    """The holder died while its environment started (exit 4, not a failed start)."""
+
+
 class Fenced(Exception):
     """The slot changed hands before a command could start."""
 
@@ -75,21 +80,11 @@ def env_float(name, default):
         return default
 
 
-def ignore_signals():
-    for s in SIGNALS:
-        signal.signal(s, signal.SIG_IGN)
-
-
 def pause(phase):
     """Test hook ENV_POOL_TEST_PAUSE=<phase>:<file>: hold here while <file> exists (30 s cap)."""
     ph, _, path = (os.environ.get('ENV_POOL_TEST_PAUSE') or '').partition(':')
-    if ph != phase or not path or not os.path.exists(path):
-        return
-    with open(path + '.reached', 'w', encoding='utf-8') as f:
-        f.write(str(os.getpid()))
-    deadline = time.monotonic() + 30
-    while os.path.exists(path) and time.monotonic() < deadline:
-        time.sleep(0.05)
+    if ph == phase and path and os.path.exists(path):
+        hold_while(path)
 
 
 def sha(text):
@@ -194,11 +189,11 @@ def runtime(main):
 def check_url(out):
     lines = [x for x in out.strip().splitlines() if x.strip()]
     url = lines[0].strip() if len(lines) == 1 else ''
-    p = urllib.parse.urlsplit(url)
     try:
+        p = urllib.parse.urlsplit(url)
         port = p.port
-    except ValueError:
-        port = None
+    except ValueError:  # a malformed authority ("http://[::1:80") is refused, never a traceback
+        p, port = urllib.parse.urlsplit(''), None
     if p.scheme not in ('http', 'https') or p.hostname not in ('localhost', '127.0.0.1', '::1') \
             or port is None or p.username or p.query or p.fragment:
         raise Refuse(f'the url command must print one loopback URL with a port, not {out.strip()[:120]!r}')
@@ -232,12 +227,22 @@ def ready(target):
 
 
 def answers(url):
+    """Still up after stop: any HTTP answer, or a port that still accepts a connection."""
     try:
         with OPENER.open(url, timeout=2):
             return True
     except urllib.error.HTTPError:
         return True
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 — no HTTP answer; a wedged listener still accepts
+        pass
+    try:
+        p = urllib.parse.urlsplit(url)
+        port = p.port or (443 if p.scheme == 'https' else 80)
+        with socket.create_connection((p.hostname, port), timeout=1):
+            return True
+    except socket.timeout:  # loopback: no listener refuses at once; a full accept queue times out
+        return True
+    except (OSError, ValueError):
         return False
 
 
@@ -284,6 +289,15 @@ def pool_ident(main):
     return os.path.realpath(common or main)
 
 
+def write_json(path, obj, mode=0o666):
+    """Atomic write: a per-pid temp file, then one rename. `mode` goes through the umask, as open()'s."""
+    tmp = f'{path}.tmp.{os.getpid()}'
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        json.dump(obj, f)
+    os.replace(tmp, path)
+
+
 class Pool:
     def __init__(self, main, clone):
         self.main = os.path.realpath(main)
@@ -317,14 +331,14 @@ class Pool:
                     'since': utc_now()}
         return rec
 
+    def own(self, n, token):
+        """The token fence: slot n's record while it still carries <token>, else None."""
+        rec = self.read(n)
+        return rec if rec is not None and rec.get('token') == token else None
+
     def write(self, n, rec):
-        d = os.path.dirname(self.path(n))
-        os.makedirs(d, mode=0o700, exist_ok=True)
-        tmp = f'{self.path(n)}.tmp.{os.getpid()}'
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            json.dump(rec, f)
-        os.replace(tmp, self.path(n))
+        os.makedirs(os.path.dirname(self.path(n)), mode=0o700, exist_ok=True)
+        write_json(self.path(n), rec, 0o600)
 
     def free(self, n):
         with contextlib.suppress(FileNotFoundError):
@@ -382,10 +396,7 @@ class Pool:
                 self.alert('bound-main-gone', slots, f'the bound main {bound} is gone with slots {slots} outstanding')
                 raise Skip(f'the bound main {bound} is gone with slots {slots} outstanding — restore it, then sweep')
             self.log('rebind', '-', f'from {bound} to {self.main}')
-        tmp = f'{pj}.tmp.{os.getpid()}'
-        with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump({'main': self.main, 'bound_at': utc_now()}, f)
-        os.replace(tmp, pj)
+        write_json(pj, {'main': self.main, 'bound_at': utc_now()})
 
 
 @contextlib.contextmanager
@@ -501,8 +512,8 @@ def run_cmd(pool, n, token, kind, cmd, timeout, env, capture=False):
         pause('spawned')
         ident = proc(p.pid)
         with control(pool.root):
-            rec = pool.read(n)
-            ours = rec is not None and rec.get('token') == token
+            rec = pool.own(n, token)
+            ours = rec is not None
             if ours:
                 rec['cmd'] = {'pid': p.pid, 'start': ident[0] if ident else '', 'pgid': p.pid,
                               'kind': kind, 'deadline': time.time() + timeout}
@@ -536,8 +547,8 @@ def run_cmd(pool, n, token, kind, cmd, timeout, env, capture=False):
             p.kill()
         p.wait(timeout=5)
     with control(pool.root):
-        rec = pool.read(n)
-        if rec is not None and rec.get('token') == token:
+        rec = pool.own(n, token)
+        if rec is not None:
             rec['cmd'] = None
             if not drained:
                 rec.update(state='blocked', reason=f'command group {p.pid} did not exit', since=utc_now())
@@ -553,8 +564,8 @@ def run_cmd(pool, n, token, kind, cmd, timeout, env, capture=False):
 def stop_slot(pool, n, token, why):
     """Run the bound main's current stop for slot n (marked `stopping` with <token>) → (ok, reason)."""
     pause('stopping')
-    rec = pool.read(n)
-    if rec is None or rec.get('token') != token:
+    rec = pool.own(n, token)
+    if rec is None:
         return True, ''
     rt = runtime(pool.main)
     reason = ''
@@ -583,8 +594,8 @@ def stop_slot(pool, n, token, why):
             if answers(rec['url']):
                 reason = f"{rec['url']} still answers after stop"
     with control(pool.root):
-        cur = pool.read(n)
-        if cur is None or cur.get('token') != token:
+        cur = pool.own(n, token)
+        if cur is None:
             return True, ''
         if not reason:
             pool.free(n)
@@ -596,17 +607,24 @@ def stop_slot(pool, n, token, why):
     return not reason, reason
 
 
-def takeover_reason(rec):
+def past_deadline(rec, now, unreadable=False):
+    """True once `now` reached the record's deadline; an unreadable deadline → `unreadable`."""
+    try:
+        return now >= float(rec.get('deadline') or 0)
+    except (TypeError, ValueError):
+        return unreadable
+
+
+def takeover_reason(rec, timer_only=False):
+    """Why a slot of this host may be taken over, or None. `timer_only` (the watchdog): no
+    dead-holder test, and an unreadable deadline is not a time limit."""
     if rec.get('host') != HOST:
         return None
     s = rec.get('state')
     if s == 'held':
-        if not rec_alive(rec.get('holder') or {}):
+        if not timer_only and not rec_alive(rec.get('holder') or {}):
             return 'dead holder'
-        try:
-            if time.time() >= float(rec.get('deadline') or 0):
-                return 'time limit'
-        except (TypeError, ValueError):
+        if past_deadline(rec, time.time(), unreadable=not timer_only):
             return 'time limit'
     elif s in TRANSIT and not rec_alive(rec.get('helper') or {}):
         return f'abandoned {s}'
@@ -661,10 +679,7 @@ def slot_line(n, rec, now):
     far = '' if rec.get('host') == HOST else f" on {rec.get('host')}"
     s = rec.get('state')
     if s == 'held':
-        late = ''
-        with contextlib.suppress(TypeError, ValueError):
-            if now >= float(rec.get('deadline') or 0):
-                late = ' past limit — awaiting sweep'
+        late = ' past limit — awaiting sweep' if past_deadline(rec, now) else ''
         return (f"slot {n}: held by {who(rec)} since {rec.get('since')} "
                 f"(pid {(rec.get('holder') or {}).get('pid')}){far}{late}")
     if s in TRANSIT:
@@ -727,9 +742,9 @@ def held(pool, args):
         recs = pool.records()
     now = time.time()
     for rec in recs.values():
-        with contextlib.suppress(TypeError, ValueError):
-            if rec.get('token') == args.rest[0] and rec.get('state') == 'held' and now < float(rec.get('deadline') or 0):
-                return 0
+        if rec.get('token') == args.rest[0] and rec.get('state') == 'held' \
+                and not past_deadline(rec, now, unreadable=True):
+            return 0
     return 1
 
 
@@ -784,26 +799,30 @@ def wait_ack(pool, n, token, secs):
     return False
 
 
+def new_record(pool, state, token, **fields):
+    """A slot record with every key present; `fields` set the ones that differ."""
+    rec = {'state': state, 'token': token, 'holder': None, 'host': HOST, 'clone': pool.clone,
+           'what': '', 'since': utc_now(), 'deadline': None, 'url': '', 'ready_ok': 0, 'helper': None,
+           'cmd': None, 'stop_sha': '', 'main': pool.main, 'reason': '', 'watchdog': None}
+    rec.update(fields)
+    return rec
+
+
+def drop_ticket(pool, st):
+    """Under the lock: remove the caller's queue ticket, once."""
+    if st['ticket']:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(os.path.join(pool.queue, st['ticket']))
+        st['ticket'] = None
+
+
 def step(pool, st, holder, helper):
     """One locked decision → ('claimed', n, token, cfg) | ('takeover', n, token, why, rec) |
-    ('wait', busy, N, pos) | ('exit', rc, message, stream)."""
-    def drop():
-        if st['ticket']:
-            with contextlib.suppress(FileNotFoundError):
-                os.remove(os.path.join(pool.queue, st['ticket']))
-            st['ticket'] = None
-
+    ('wait', busy, N, pos) | ('exit', rc, message, stream) with rc 4 or 5. Skip and Refuse from the
+    admission propagate: reserve()'s finally drops the ticket, main() prints exit 3 or 6."""
     if not alive(holder['pid'], holder['start']):
-        drop()
         return 'exit', 4, f"env-pool: holder gone (pid {holder['pid']}) — nothing started", sys.stderr
-    try:
-        cfg = admission(pool.main)
-    except Skip as e:
-        drop()
-        return 'exit', 3, f'SKIPPED — {e}', sys.stdout
-    except Refuse as e:
-        drop()
-        return 'exit', 6, f'env-pool: {e}', sys.stderr
+    cfg = admission(pool.main)
     tickets = live_tickets(pool.queue)
     if st['ticket'] not in tickets:
         return 'exit', 5, f"env-pool: own queue ticket {st['ticket']} vanished", sys.stderr
@@ -820,19 +839,17 @@ def step(pool, st, holder, helper):
     for i, rec in recs.items():
         if rec is None:
             token = secrets.token_hex(8)
-            pool.write(i, {'state': 'starting', 'token': token, 'holder': holder, 'host': HOST,
-                           'clone': pool.clone, 'what': st['what'], 'since': utc_now(), 'deadline': None,
-                           'url': '', 'ready_ok': 0, 'helper': helper, 'cmd': None,
-                           'stop_sha': sha(cfg['stop']), 'main': pool.main, 'reason': '', 'watchdog': None})
-            drop()
+            pool.write(i, new_record(pool, 'starting', token, holder=holder, clone=pool.clone,
+                                     what=st['what'], helper=helper, stop_sha=sha(cfg['stop'])))
+            drop_ticket(pool, st)
             return 'claimed', i, token, cfg
     return 'wait', busy, n_slots, 1
 
 
 def own_stopping(pool, n, token):
     with control(pool.root):
-        rec = pool.read(n)
-        if rec is None or rec.get('token') != token or rec.get('state') == 'blocked':
+        rec = pool.own(n, token)
+        if rec is None or rec.get('state') == 'blocked':
             return False
         rec.update(state='stopping', helper=me())
         pool.write(n, rec)
@@ -845,8 +862,7 @@ def start_slot(pool, n, token, cfg, holder, what, t0):
         wd = spawn_watchdog(pool, n, token)
         if not wait_ack(pool, n, token, 5):
             with control(pool.root):
-                cur = pool.read(n)
-                if cur is not None and cur.get('token') == token:
+                if pool.own(n, token) is not None:
                     pool.free(n)
             with contextlib.suppress(Exception):
                 wd.kill()
@@ -867,8 +883,8 @@ def start_slot(pool, n, token, cfg, holder, what, t0):
         url = check_url(out)
         target = ready_target(url, cfg['ready_path'])
         with control(pool.root):
-            cur = pool.read(n)
-            if cur is None or cur.get('token') != token:
+            cur = pool.own(n, token)
+            if cur is None:
                 raise Fenced()
             cur['url'] = url
             pool.write(n, cur)
@@ -877,15 +893,15 @@ def start_slot(pool, n, token, cfg, holder, what, t0):
                 raise Fail(f"{target} not ready (2xx) within {cfg['ready_timeout']}s")
             time.sleep(0.25)
         with control(pool.root):
-            cur = pool.read(n)
-            if cur is None or cur.get('token') != token:
+            cur = pool.own(n, token)
+            if cur is None:
                 raise Fenced()
             holder_ok = alive(holder['pid'], holder['start'])
             if holder_ok:
                 cur.update(state='held', ready_ok=1, deadline=time.time() + cfg['hold'], helper=None)
                 pool.write(n, cur)
         if not holder_ok:
-            raise Fail(f"holder gone (pid {holder['pid']}) — environment stopped")
+            raise HolderGone(f"holder gone (pid {holder['pid']}) — environment stopped")
         pool.log('reserved', n, f'{os.path.basename(pool.clone)} {what} url={url}')
         print(f'reserved slot={n} url={url} token={token} waited={int(time.monotonic() - t0)}', flush=True)
         return 0
@@ -898,7 +914,7 @@ def start_slot(pool, n, token, cfg, holder, what, t0):
     except (Fail, Refuse, Cancelled, OSError) as e:
         ignore_signals()
         rc = 130 if isinstance(e, Cancelled) else 6 if isinstance(e, Refuse) else \
-            4 if 'gone' in str(e) else 5
+            4 if isinstance(e, HolderGone) else 5
         if own_stopping(pool, n, token):
             ok, reason = stop_slot(pool, n, token, 'start failed' if rc != 130 else 'cancelled')
             if not ok:
@@ -918,8 +934,7 @@ def reserve(pool, args):
     helper = me()
     what = re.sub(r'\s+', '-', args.what or '').strip('-')[:60] or '-'
     pool.ensure()
-    for s in SIGNALS:
-        signal.signal(s, on_signal)
+    trap_signals()
     st = {'ticket': None, 'what': what}
     t0 = time.monotonic()
     poll = env_float('ENV_POOL_POLL', 1.0)
@@ -947,9 +962,7 @@ def reserve(pool, args):
             waited = time.monotonic() - t0
             if args.no_wait or waited >= args.wait:
                 with control(pool.root):
-                    with contextlib.suppress(FileNotFoundError):
-                        os.remove(os.path.join(pool.queue, st['ticket']))
-                    st['ticket'] = None
+                    drop_ticket(pool, st)
                 if args.no_wait:
                     print(f'busy — {busy}/{n_slots} environments busy')
                     print('\n'.join(status_lines(pool)[0]))
@@ -967,8 +980,7 @@ def reserve(pool, args):
         if st['ticket']:
             ignore_signals()
             with control(pool.root):
-                with contextlib.suppress(FileNotFoundError):
-                    os.remove(os.path.join(pool.queue, st['ticket']))
+                drop_ticket(pool, st)
 
 
 def sweep(pool, args):
@@ -1031,10 +1043,8 @@ def sweep_all(pool, helper):
         idle = not pool.records() and not live_tickets(pool.queue)
         if idle:
             for n in range(1, n_slots + 1):
-                pool.write(n, {'state': 'stopping', 'token': token, 'holder': None, 'host': HOST,
-                               'clone': pool.main, 'what': 'sweep-all', 'since': utc_now(), 'deadline': None,
-                               'url': '', 'ready_ok': 0, 'helper': helper, 'cmd': None, 'stop_sha': '',
-                               'main': pool.main, 'reason': 'sweep --all', 'watchdog': None})
+                pool.write(n, new_record(pool, 'stopping', token, clone=pool.main, what='sweep-all',
+                                         helper=helper, reason='sweep --all'))
     if not idle:
         print('sweep --all: skipped — pool not idle')
         return True
@@ -1053,8 +1063,8 @@ def expire(pool, args):
     """The watchdog of one claim: the time limit and an abandoned claim, with no further command."""
     n, token = args.slot, args.token
     with control(pool.root):
-        rec = pool.read(n)
-        if rec is None or rec.get('token') != token:
+        rec = pool.own(n, token)
+        if rec is None:
             return 0
         rec['watchdog'] = me()
         pool.write(n, rec)
@@ -1062,17 +1072,10 @@ def expire(pool, args):
     while True:
         time.sleep(poll)
         with control(pool.root):
-            rec = pool.read(n)
-            if rec is None or rec.get('token') != token:
-                return 0
-            why = None
-            if rec.get('host') == HOST:
-                if rec.get('state') == 'held':
-                    with contextlib.suppress(TypeError, ValueError):
-                        if time.time() >= float(rec.get('deadline') or 0):
-                            why = 'time limit'
-                elif rec.get('state') in TRANSIT and not rec_alive(rec.get('helper') or {}):
-                    why = f"abandoned {rec.get('state')}"
+            rec = pool.own(n, token)
+            if rec is None or rec.get('state') == 'blocked':
+                return 0  # a blocked slot has no deadline; the next sweep retries its stop
+            why = takeover_reason(rec, timer_only=True)
             if why:
                 snap = dict(rec)
                 new = mark_stopping(pool, n, rec, me(), why)

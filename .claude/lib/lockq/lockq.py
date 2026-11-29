@@ -1,6 +1,7 @@
 """Queue and lock primitives shared by gate_lock.py and env-pool; core.
 
-control(root) — the <root>/control.lock flock with signals masked; proc/pid_exists/alive —
+control(root) — the <root>/control.lock flock with signals masked; trap_signals/ignore_signals —
+the callers' two signal phases; hold_while — the test-pause hold; proc/pid_exists/alive —
 pid liveness by start time; read_kv/write_kv — key=value files; ticket_name/live_tickets —
 the FIFO queue of <queue>/<ns>-<pid> ticket files.
 """
@@ -25,6 +26,27 @@ class LockError(Exception):
 
 def on_signal(signum, frame):
     raise Cancelled()
+
+
+def trap_signals():
+    """SIGINT/TERM/HUP raise Cancelled (the waiting phase)."""
+    for s in SIGNALS:
+        signal.signal(s, on_signal)
+
+
+def ignore_signals():
+    """SIGINT/TERM/HUP ignored (cleanup must run to the end)."""
+    for s in SIGNALS:
+        signal.signal(s, signal.SIG_IGN)
+
+
+def hold_while(path, cap=30):
+    """Test hook: write <path>.reached (this pid), then hold while <path> exists, at most `cap` s."""
+    with open(path + '.reached', 'w', encoding='utf-8') as f:
+        f.write(str(os.getpid()))
+    deadline = time.monotonic() + cap
+    while os.path.exists(path) and time.monotonic() < deadline:
+        time.sleep(0.05)
 
 
 def utc_now():

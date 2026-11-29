@@ -84,7 +84,8 @@ case "$1" in
     if [ -f "url-override" ]; then cat url-override; else echo "http://127.0.0.1:$PORT"; fi ;;
   start)
     echo "start slot=$N cwd=$(pwd -P) clone=${ENV_POOL_CLONE:-} what=${ENV_POOL_WHAT:-}" >> run/stub.log
-    [ ! -f "fail-start-$N" ] || { echo "start failed by flag" >&2; exit 1; }
+    # "gone" in the last log line: a failed start stays exit 5, never the holder-gone exit 4.
+    [ ! -f "fail-start-$N" ] || { echo "start failed by flag: server has gone away" >&2; exit 1; }
     python3 -c 'import socket,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1])))' "$PORT" 2>/dev/null \
       || { echo "port $PORT taken" >&2; exit 1; }
     rm -rf "$D"; mkdir -p "$D"
@@ -116,6 +117,11 @@ case "$1" in
         [ -z "$pid" ] || [ "$(lst "$pid")" != "$rest" ] || kill -KILL "$pid" 2>/dev/null
       done < "$P"
       rm -f "$P"
+    fi
+    if [ -f "wedge-stop-$N" ]; then  # exit 0, but leave a listener that accepts and never answers
+      W="run/slot-$N.wedge"; rm -f "$W"
+      nohup python3 -c 'import os,socket,sys,time; os.setsid(); s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(8); open(sys.argv[2], "w").write(str(os.getpid())); time.sleep(600)' "$PORT" "$W" >/dev/null 2>&1 &
+      i=0; until [ -s "$W" ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
     fi ;;
 esac
 exit 0
@@ -260,6 +266,8 @@ parse r2; S2=$SLOT; U2=$URL; T2=$TOKEN
 check "$L" '[ -n "$S1" ] && [ -n "$S2" ] && [ "$S1" != "$S2" ]'
 check "$L" '[ "$(get "$U1")" = "slot-$S1 c1" ]'
 check "$L" '[ "$(get "$U2")" = "slot-$S2 c2" ]'
+# python3 -I still writes bytecode for imported modules: the kit must leave no __pycache__/ behind.
+check "$L (no bytecode)" '[ ! -e "$M/.claude/lib/lockq/__pycache__" ] && [ ! -e "$M/.claude/lib/env-pool/__pycache__" ]'
 wait_for "r1 exit" rc_is r1 0
 
 # ---- 2. order ------------------------------------------------------------------------------------
@@ -345,9 +353,13 @@ res_fg r9 "$M" "$C1"; T9=$TOKEN
 check "$L" '[ "$SLOT" = 1 ]'
 touch "$M/fail-stop-1"
 before="$(inbox_count "$M")"
+WD9="$(jq -r '.watchdog.pid // empty' "$R/slots/1/state.json")"
 ep rel9 "$M" "$C1" release "$T9"
 check "$L" '[ "$RC" = 5 ]'
 check "$L" 'status_of "$M" | grep -q "^slot 1: blocked"'
+# A blocked slot has no deadline: its watchdog ends instead of polling until the next sweep.
+check "$L (watchdog)" '[ -n "$WD9" ]'
+wait_for "watchdog of the blocked slot exits" dead "$WD9"
 res_fg r10 "$M" "$C2"; T10=$TOKEN
 check "$L" '[ "$RC" = 0 ] && [ "$SLOT" = 2 ]'
 res_fg r11 "$M" "$C3" --no-wait
@@ -467,6 +479,9 @@ set_qa "$M12" '.env_pool.ready_path = "/ready.html"'
 echo "http://example.com:80" > "$M12/url-override"
 res_fg r12c "$M12" "$M12"
 check "$L (non-loopback)" '[ "$RC" = 6 ] && slot_free 1 "$R12" && [ ! -f "$M12/run/slot-1.pids" ]'
+echo "http://[::1:8080" > "$M12/url-override"  # malformed authority: refused after stop, no traceback
+res_fg r12m "$M12" "$M12"
+check "$L (malformed)" '[ "$RC" = 6 ] && slot_free 1 "$R12" && [ ! -f "$M12/run/slot-1.pids" ] && ! has Traceback "$WORK/r12m.err"'
 RP="$(free_base)"; RP=$((RP + 1))
 cat > "$WORK/redirect.py" <<'EOF'
 import http.server, sys
@@ -688,6 +703,18 @@ ep rel22 "$M22" "$M22" release "$T22"
 set_qa "$M22" '.env_pool.ready_path = "/"'
 res_fg r22c "$M22" "$M22"; check "$L (refused)" '[ "$RC" = 6 ]'
 ep u22 "$M22" "$M22" no-such-verb; check "$L (usage)" '[ "$RC" = 2 ]'
+
+# ---- 23. listener left by stop ---------------------------------------------------------------------
+L="a stop that leaves a listener accepting keeps the slot blocked"
+res_fg r23 "$M" "$C1"; T23=$TOKEN; S23=$SLOT
+check "$L" '[ "$RC" = 0 ] && [ -n "$S23" ]'
+touch "$M/wedge-stop-$S23"
+ep rel23 "$M" "$C1" release "$T23"
+[ ! -s "$M/run/slot-$S23.wedge" ] || PIDS+=("$(cat "$M/run/slot-$S23.wedge")")
+check "$L" '[ -s "$M/run/slot-$S23.wedge" ] && [ "$RC" = 5 ] && state_is "$S23" blocked "$R"'
+kill -9 "$(cat "$M/run/slot-$S23.wedge")" 2>/dev/null; rm -f "$M/wedge-stop-$S23"
+ep sw23 "$M" "$M" sweep
+check "$L" '[ "$RC" = 0 ] && slot_free "$S23" "$R"'
 
 echo "env-pool-test: OK ($CHECKS checks)"
 exit 0

@@ -18,15 +18,15 @@ import os
 import re
 import secrets
 import shutil
-import signal
 import subprocess
 import sys
 import time
 
+sys.dont_write_bytecode = True  # local import below; python3 -I without -B would leave __pycache__/
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lockq'))
-from lockq import (  # noqa: E402  (re-exported: gate_lock.<name> keeps resolving)
-    SIGNALS, Cancelled, LockError, alive, control, live_tickets, on_signal, pid_exists, proc,
-    read_kv, ticket_name, utc_now, write_kv)
+from lockq import (  # noqa: E402
+    Cancelled, LockError, alive, control, hold_while, ignore_signals, live_tickets, pid_exists, proc,
+    read_kv, ticket_name, trap_signals, utc_now, write_kv)
 
 # A surviving member of the holder's process group still running a gate keeps the lock (no
 # reclaim). The engine knows its own scripts and the team suite (a batch-gate run's workload); a
@@ -151,12 +151,8 @@ class Gate:
 
 def test_pause():
     path = os.environ.get('TEAM_GATE_LOCK_TEST_PAUSE')
-    if not path or not os.path.exists(path):
-        return
-    open(path + '.reached', 'w').close()
-    deadline = time.monotonic() + 30
-    while os.path.exists(path) and time.monotonic() < deadline:
-        time.sleep(0.05)
+    if path and os.path.exists(path):
+        hold_while(path)
 
 
 def step(g):
@@ -228,13 +224,11 @@ def run_acquire(owner, clone, what):
     except OSError as e:
         print(f'gate lock: cannot prepare the lock root: {e}', file=sys.stderr)
         return 5
-    for s in SIGNALS:
-        signal.signal(s, on_signal)
+    trap_signals()
     try:
         return acquire(g)
     except (Cancelled, LockError, OSError) as e:
-        for s in SIGNALS:
-            signal.signal(s, signal.SIG_IGN)
+        ignore_signals()
         if g.published:
             return 0
         with control(g.root):
