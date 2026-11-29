@@ -39,7 +39,7 @@ import { buildPlan, buildWalkPlan, buildVerifyPlan, buildProbePlan, confirmation
 import { validateRouteList } from './walk.mjs';
 import { ownerLock, LockError, createLedger, groupAlive, scenarioId, guardedFetch } from './guard.mjs';
 import { GUARD_MODULE, OWN_ROUTE_CALLS, dropCommentLines, importsOf, resolveModule } from './speclint.mjs';
-import { runEvidence, stableEvidence } from './proof.mjs';
+import { runEvidence, stableEvidence, emptyEvidence } from './proof.mjs';
 import {
   SOURCES, assertDisjoint, verifyBaselines, treeDigest, readIndex, toleranceCheck, baselinesWatch, readEvidence, readVisualReport,
   classifyPass, classifyVisual, classifyUpdate, emptyPass, decideVisual, summaryLine, portabilityLine, hashCandidates,
@@ -614,14 +614,14 @@ function withholdUnattested(evidence, cls, plan, guard, events) {
 }
 
 /** The run record (regression.md §12): digests, devices, results and guard facts — never model output. */
-function buildRecord({ root, plan, runId, startedAt, command, confirmed, build, runner, cls, guard, v, visual = null, evidence = null }) {
+function buildRecord({ root, plan, runId, startedAt, command, confirmed, build, runner, cls, guard, v, visual = null, evidence = emptyEvidence() }) {
   const count = (r) => cls.cases.filter((c) => c.result === r).length;
   return {
     schema: 2, run_id: runId, env: plan.env, kind: plan.kind, base_url: plan.base_url, mode: plan.mode,
     started_at: startedAt, ended_at: new Date().toISOString(), head_sha: headSha(root),
     build_sha: build.before.sha, build_sha_after: build.after.sha, build_sha_source: build.before.source,
     runner_exit: runner.code, runner_signal: runner.signal ?? null, report_errors: cls.report_errors,
-    digests: plan.digests, evidence: evidence ?? { runner_config_sha256: null, scenarios: {} },
+    digests: plan.digests, evidence,
     devices: [...new Set(plan.cases.map((c) => c.project))], command,
     versions: { node: process.version, runner: cls.runner_version }, confirmed,
     cases: cls.cases.map(({ id, project, result, duration_ms }) => ({ id, project, result, duration_ms })),

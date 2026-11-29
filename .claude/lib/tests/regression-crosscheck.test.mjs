@@ -178,7 +178,8 @@ function greenRepo(o = {}) {
   commit(root, 'green');
   if (o.untracked?.length) { git(root, 'rm', '-q', '--cached', '--', ...o.untracked); git(root, 'commit', '-qm', 'untrack'); }
   // A broken fixture must fail here, not read as a deferred proof.
-  assert.equal(cli(root).status, 0, out(cli(root)));
+  const pre = cli(root);
+  assert.equal(pre.status, 0, out(pre));
   const cfg = cfgOf(root);
   assert.deepEqual(validateConfig(cfg), []);
   assert.equal(automationState(root, loadCatalog(root, cfg).blocks.find((b) => b.id === 'CART-004')).state, 'verified');

@@ -15,7 +15,10 @@ import { evidenceKey, changedPart, digestFiles, sha256, viewportProjects } from 
 
 // The producer's grammar of a build sha (run.mjs HEX_SHA): never `HEAD` or a branch name.
 const HEX_SHA = /^[0-9a-f]{7,40}$/;
-const emptyEvidence = () => ({ runner_config_sha256: null, scenarios: {} });
+/** The evidence of a record that binds no scenario (a visual run, a run with no case). */
+export const emptyEvidence = () => ({ runner_config_sha256: null, scenarios: {} });
+/** Two proof keys bind the same scenario: same spec path and the same three digests. */
+const sameKey = (a, b) => isObject(a) && isObject(b) && a.spec === b.spec && changedPart(a, b) === null;
 const norm = (p) => path.posix.normalize(String(p)).replace(/^\.\//, '');
 const attempt = (fn) => { try { return fn(); } catch { return null; } };
 
@@ -77,8 +80,7 @@ export function stableEvidence(before, after) {
   const rc = before?.runner_config_sha256;
   if (typeof rc === 'string' && rc === after?.runner_config_sha256) out.runner_config_sha256 = rc;
   for (const [id, a] of Object.entries(before?.scenarios ?? {})) {
-    const b = after?.scenarios?.[id];
-    if (isObject(a) && isObject(b) && a.spec === b.spec && changedPart(a, b) === null) out.scenarios[id] = a;
+    if (sameKey(a, after?.scenarios?.[id])) out.scenarios[id] = a;
   }
   return out;
 }
@@ -195,11 +197,7 @@ function decide(ctx, id, block) {
   // The scenario's spec, closure and block, and its catalog state.
   const recorded = isObject(rec.evidence?.scenarios) ? rec.evidence.scenarios : {};
   const current = (sid) => once(ctx, `evidence:${sid}`, () => scenarioEvidence(root, cfg, cat, sid));
-  const stillBound = (sid) => {
-    const was = recorded[sid];
-    const cur = current(sid);
-    return Boolean(isObject(was) && cur && was.spec === cur.key.spec && changedPart(was, cur.key) === null);
-  };
+  const stillBound = (sid) => sameKey(recorded[sid], current(sid)?.key);
   if (!stillBound(id)) return null;
   if (automationState(root, block).state !== 'verified') return null;
   if (unobservableOf(root, block).length) return null;
@@ -221,7 +219,7 @@ function decide(ctx, id, block) {
   const exempt = (p) => catalogSet.has(p) || p === configRel || p === runnerRel || p.startsWith('.agents/')
     || fixtures.has(p) || (specPrefix !== null && bound.has(p) && p.startsWith(specPrefix));
 
-  const head = commitOf(ctx, git(root, ['rev-parse', 'HEAD']).out.trim());
+  const head = commitOf(ctx, once(ctx, 'head', () => git(root, ['rev-parse', 'HEAD']).out.trim()));
   const build = commitOf(ctx, rec.build_sha);
   const from = commitOf(ctx, rec.head_sha);
   if (!head || !build || !from) return null;
@@ -237,7 +235,8 @@ function decide(ctx, id, block) {
   const status = uncommitted(ctx);
   if (status === null) return null;
   const report = typeof cfg.runner.report === 'string' ? norm(cfg.runner.report) : null;
-  const visualReport = isObject(cfg.visual) && typeof visualSettings(cfg).report === 'string' ? norm(visualSettings(cfg).report) : null;
+  const visualFile = isObject(cfg.visual) ? visualSettings(cfg).report : null;
+  const visualReport = typeof visualFile === 'string' ? norm(visualFile) : null;
   if (!status.every((p) => exempt(p) || p === report || p === visualReport)) return null;
   return typeof rec.run_id === 'string' ? rec.run_id : null;
 }
