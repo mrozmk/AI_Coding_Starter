@@ -21,7 +21,6 @@ MAIN="$(cd "$HOOK_DIR/../.." && pwd)"
 PROJECT="${CLAUDE_PROJECT_DIR:-$PWD}"
 HOST="${TEAM_CLEARANCE_HOST:-claude}"
 SEAL="${TEAM_CLEARANCE_SEAL:-off}"
-WAIT="${TEAM_CLEARANCE_WAIT:-285}"; [[ "$WAIT" =~ ^[0-9]+$ ]] || WAIT=285
 CHECKER="$MAIN/.claude/hooks/lib/guard_team_egress_clear.py"
 PAYLOAD="$(cat)"
 
@@ -60,6 +59,7 @@ case "$TOOL" in Bash|WebFetch|Edit|Write|MultiEdit|NotebookEdit) ;; *) exit 0 ;;
 LIB="$MAIN/.claude/lib"
 { . "$LIB/team-lib.sh" && . "$LIB/team-lead-lib.sh" && . "$LIB/team-evidence.sh" && . "$LIB/team-clearance.sh"; } \
   >/dev/null 2>&1 || exit 0
+[ "$(clearance_mode "$HOST" "$SEAL" "$MAIN")" != enforce ] || exit 0
 SID="$(jq -r '.session_id // ""' <<<"$PAYLOAD")"
 ROLE="${TEAM_SESSION_ROLE:-}"
 TL="$PROJECT/.agents/team/teamlead.json"
@@ -67,13 +67,10 @@ if [ -z "$ROLE" ] && [ -f "$TL" ] && [ -n "$SID" ] && [ "$(jq -r '.session_id //
   ROLE=TeamLead
 fi
 case "$ROLE" in Supervisor) CTX=supervisor ;; TeamLead) CTX=teamlead ;; *) CTX=advisor ;; esac
-TEAM=""; RUN=""; TICKET=""; RULES=""; LAUNCH=""
+RULES=""; LAUNCH=""
 if [ "$HOST" = claude ]; then
   if [ "$ROLE" = TeamLead ]; then
     RULES="$PROJECT/.agents/team/teamlead.settings.json"
-    TEAM="$(jq -r '.team // ""' "$PROJECT/.agents/team/team.json" 2>/dev/null)"
-    TICKET="$(jq -r '.ticket // ""' "$PROJECT/.agents/team/team.json" 2>/dev/null)"
-    RUN="$(jq -r '.run // ""' "$TL" 2>/dev/null)"
   else
     RULES="$MAIN/.agents/team/watch/profiles/${ROLE:-none}.settings.json"
   fi
@@ -83,17 +80,11 @@ TMPF="$(mktemp "${TMPDIR:-/tmp}/clearance-hook.XXXXXX")" || exit 0
 trap 'rm -f "$TMPF"' EXIT
 c="$(jq -r '.cwd // ""' <<<"$PAYLOAD")"; c="$( (cd "$c" 2>/dev/null && pwd -P) || printf '%s' "${c:-$PROJECT}")"
 jq -c --arg c "$c" '{tool_name, tool_input, cwd: $c}' <<<"$PAYLOAD" > "$TMPF" 2>/dev/null || exit 0
-WHO="$(jq -nc --arg ctx "$CTX" --arg p "$PROJECT" --arg r "$RULES" --arg lr "$LAUNCH" --arg role "$ROLE" --arg s "$SID" \
-  --arg t "$TEAM" --arg run "$RUN" --arg k "$TICKET" --arg h "$HOST" --argjson w "$WAIT" \
-  --arg aid "$(jq -r '.agent_id // ""' <<<"$PAYLOAD")" --arg aty "$(jq -r '.agent_type // ""' <<<"$PAYLOAD")" \
-  '{ctx: $ctx, project: $p, rules: $r, launch_rules: $lr, role: $role, session_id: $s, team: $t, run: $run,
-    attempt: "", ticket: $k, host: $h, wait: $w, agent_id: $aid, agent_type: $aty}')" || exit 0
+WHO="$(jq -nc --arg ctx "$CTX" --arg p "$PROJECT" --arg r "$RULES" --arg lr "$LAUNCH" --arg role "$ROLE" \
+  '{ctx: $ctx, project: $p, rules: $r, launch_rules: $lr, role: $role}')" || exit 0
 out="$(clearance_classify "$MAIN" "$TMPF" "$WHO")" || exit 0
 res="$(sed -n 's/^result: //p' <<<"$out")"; cls="$(sed -n 's/^class: //p' <<<"$out")"
 [ -n "$res" ] || exit 0
-MODE="$(clearance_mode "$HOST" "$SEAL" "$MAIN")"
-if [ "$MODE" != enforce ]; then
-  clearance_log "$MAIN" shadow "${ROLE:-session} $SID" "$(clearance_what "$TMPF")" "" \
-    "$(clearance_entry "$MAIN" "$res" "$cls" "$HOST" "" "")"
-fi
+clearance_log "$MAIN" shadow "${ROLE:-session} $SID" "$(clearance_what "$TMPF")" "" \
+  "$(clearance_entry "$MAIN" "$res" "$cls" "$HOST" "" "")"
 exit 0

@@ -99,43 +99,66 @@ def secret_names(found):
     return out
 
 
-def gh_hosts(args, env):
-    """Row 1: the hosts the repo selectors of a gh command name — a host-qualified -R / --repo /
-    GH_REPO (HOST/OWNER/REPO), and every http(s) URL among its arguments (a body URL only adds a
-    destination, which can only void the private exemption). Row 5 reads selectors on its own."""
-    hosts = set()
-    for repo in option_values(args, ("-R", "--repo")) + [e.split("=", 1)[1] for e in env if e.startswith("GH_REPO=")]:
+PROXY_VARS = {"http_proxy", "https_proxy", "all_proxy"}
+
+
+def env_values(found):
+    """Row 1: {"proxy": hosts, "GH_HOST": hosts, "GH_REPO": values} that any command of the text
+    sets — a prefix assignment, an export / declare / typeset, an assignment-only command — before
+    or after the request: such a value may only add a destination. An empty value sets no proxy."""
+    out = {"proxy": [], "GH_HOST": [], "GH_REPO": []}
+    for c in found:
+        words = c.prefix + (c.words[1:] if c.verb in ("export", "declare", "typeset") else []) + (
+            c.raw if not c.words else [])
+        for name, eq, val in (w.partition("=") for w in words):
+            if eq and val and name.lower() in PROXY_VARS:
+                out["proxy"].append(host_of(val))
+            elif eq and name in ("GH_HOST", "GH_REPO"):
+                out[name].append(host_of(val) if name == "GH_HOST" else val)
+    return out
+
+
+def gh_hosts(args, repos):
+    """Row 1: (selected, mentioned) — the hosts the repo selectors of a gh command name (a
+    host-qualified -R / --repo or <repos> value, HOST/OWNER/REPO), and the hosts of every http(s)
+    URL among its arguments. Only a selector may replace github.com: a mentioned URL (a body, a
+    title, an issue URL) only adds a destination. Row 5 reads selectors on its own."""
+    selected = set()
+    for repo in option_values(args, ("-R", "--repo")) + repos:
         parts = repo.strip("/").split("/")
-        hosts |= {host_of(parts[0])} if len(parts) >= 3 and "." in parts[0] else set()
-    return hosts | {host_of(u) for a in args for u in re.findall(r"https?://[^\s\"'<>]+", a)}
+        selected |= {host_of(parts[0])} if len(parts) >= 3 and "." in parts[0] else set()
+    return selected, {host_of(u) for a in args for u in re.findall(r"https?://[^\s\"'<>]+", a)}
 
 
 def destinations(c, proxies):
     """Row 1: every host this request may reach — its URLs, a proxy the command or its text sets,
     gh's host; None when the guard cannot know them (curl --resolve / --connect-to / a config
-    file, wget URLs from a file). An env value only adds a destination; only the request's own
-    prefix GH_HOST (or `gh api --hostname`) replaces github.com."""
+    file, wget URLs from a file or a config file). An env value only adds a destination; only the
+    request's own prefix GH_HOST / GH_REPO, its -R / --repo (or `gh api --hostname`) replace
+    github.com."""
     v, args, hosts = c.verb, c.words[1:], set(proxies.get("proxy", []))
     if v == "curl":
         opts = curl_options(args)
         if any(cls in ("override", "config") for cls, _ in opts):
             return None
-        hosts |= {host_of(val) for cls, val in opts if cls in ("url", "proxy")}
+        hosts |= {host_of(val) for cls, val in opts if cls == "url" or (cls == "proxy" and val)}
     elif v == "wget":
         execs = option_values(args, ("-e", "--execute"))
-        if option_values(args, ("-i", "--input-file")) or any(re.match(r"(?i)^\s*input\s*=", e) for e in execs):
+        if option_values(args, ("-i", "--input-file", "--config")) or any(
+                re.match(r"(?i)^\s*input\s*=", e) for e in execs):
             return None
         hosts |= {host_of(u) for u in positional(args, WGET_VALUE)}
         hosts |= {host_of(e.split("=", 1)[1]) for e in execs if re.match(r"(?i)^\s*(?:https?|ftp)_proxy\s*=", e)}
     elif v == "gh":
-        env = [w for w in c.prefix if w.startswith("GH_REPO=")] + ["GH_REPO=" + r for r in proxies.get("GH_REPO", [])]
+        repos = [w.split("=", 1)[1] for w in c.prefix if w.startswith("GH_REPO=")]
         own = {host_of(w.split("=", 1)[1]) for w in c.prefix if w.startswith("GH_HOST=")}
-        named, selected = set(option_values(args, ("--hostname",))), gh_hosts(args, env)
+        named, (selected, mentioned) = set(option_values(args, ("--hostname",))), gh_hosts(args, repos)
         group = "".join(positional(args, ("-R", "--repo"))[:1])
         # gh takes its repo from the checkout when no selector names one: GH_HOST is only the fallback.
         keep = not ((group == "api" and (named or own)) or (group in GH_REPO_SCOPED and selected))
-        hosts |= {host_of(h) for h in named} | own | selected | set(proxies.get("GH_HOST", [])) | (
-            {"github.com"} if keep else set())
+        exported = gh_hosts([], proxies.get("GH_REPO", []))[0]
+        hosts |= {host_of(h) for h in named} | own | selected | mentioned | exported | set(proxies.get("GH_HOST", []))
+        hosts |= {"github.com"} if keep else set()
     return hosts if hosts and all(h and not dynamic(h) for h in hosts) else None
 
 
@@ -143,7 +166,7 @@ def body_secret(c, tainted=(), proxies=None):
     """Row 1: the reason when this request carries a file, stdin, a credential or the content of a
     secret file out (`gh issue list --search "$(cat .env)"`, also through a variable assigned in
     the same command), or ''. <proxies>: the proxy / GH_HOST / GH_REPO values the command's text
-    sets anywhere (guard_team_egress.env_values). No row when every destination is private."""
+    sets anywhere (env_values). No row when every destination is private."""
     v, args, why = c.verb, c.words[1:], ""
     if v in FETCHERS and (any(n in tainted for w in args for n in VAR_NAME.findall(w)) or any(
             reads_secret(c.body_units[int(k)]) for w in args for k in MARK.findall(w) if int(k) < len(c.body_units))):

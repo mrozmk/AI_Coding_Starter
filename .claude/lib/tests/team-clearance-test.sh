@@ -359,7 +359,7 @@ hp() {  # hp <event> <tool> <tool_input json> → $T/hp.json, a hook payload of 
 HK() {  # HK <name> [env…] — the hook on $T/hp.json → $T/<name>.out, HRC, HOUT (the decision behavior or the PreToolUse decision)
   local nm="$1"; shift
   (cd "$MAIN" && env CLAUDE_PROJECT_DIR="$MAIN" TEAM_SESSION_ROLE="${HROLE:-Fable}" TEAM_CLEARANCE_SEAL="${HSEAL:-off}" \
-    TEAM_CLEARANCE_RULES="${HRULES:-$RDF}" TEAM_CLEARANCE_WAIT="${HWAIT:-30}" TEAM_CLEARANCE_POLL=1 "$@" \
+    TEAM_CLEARANCE_RULES="${HRULES:-$RDF}" "$@" \
     bash "$MAIN/.claude/hooks/team-clearance-hook.sh" < "$T/hp.json" > "$T/$nm.out" 2> "$T/$nm.err"); HRC=$?
   HOUT="$(jq -r '.hookSpecificOutput.decision.behavior // .hookSpecificOutput.permissionDecision // empty' "$T/$nm.out" 2>/dev/null)"
 }

@@ -48,10 +48,10 @@ sys.path.insert(0, HERE)  # python3 -I drops the script dir from sys.path
 # Re-exported for the tier, the batch and the clearance checker (team_prompt_check, team_batch,
 # guard_team_egress_clear): they import this module only.
 from guard_destructive_sql import SHELL_C, strip_wrappers  # noqa: E402,F401
-from guard_team_egress_read import _json, dynamic, host_of, plain, units  # noqa: E402,F401
+from guard_team_egress_read import _json, dynamic, plain, units  # noqa: E402,F401
 from guard_team_egress_deny import (  # noqa: E402,F401
-    body_secret, download_outputs, download_run, guard_layer, guard_write, inside, raw_socket, runs_download,
-    secret_names, target_class, write_targets)
+    body_secret, download_outputs, download_run, env_values, guard_layer, guard_write, inside, raw_socket,
+    runs_download, secret_names, target_class, write_targets)
 from guard_team_egress_ask import (  # noqa: E402,F401
     NPM_INSTALL, foreign_push, gh_effect, install, npm_sub_index, pip_form, remote_defs, remote_shell)
 
@@ -65,25 +65,6 @@ DENY_HELP = {
     3: "download to a file, read it, then run it as its own command",
     7: "change the guard layer with the Edit or Write tool, which the permission rules cover",
 }
-
-
-PROXY_VARS = {"http_proxy", "https_proxy", "all_proxy"}
-
-
-def env_values(found):
-    """Row 1: {"proxy": hosts, "GH_HOST": hosts, "GH_REPO": values} that any command of the text
-    sets — a prefix assignment, an export / declare / typeset, an assignment-only command — before
-    or after the request: such a value may only add a destination."""
-    out = {"proxy": [], "GH_HOST": [], "GH_REPO": []}
-    for c in found:
-        words = c.prefix + (c.words[1:] if c.verb in ("export", "declare", "typeset") else []) + (
-            c.raw if not c.words else [])
-        for name, eq, val in (w.partition("=") for w in words):
-            if eq and name.lower() in PROXY_VARS:
-                out["proxy"].append(host_of(val))
-            elif eq and name in ("GH_HOST", "GH_REPO"):
-                out[name].append(host_of(val) if name == "GH_HOST" else val)
-    return out
 
 
 def bash_effect(cmd, project, cwd=None):

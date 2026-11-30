@@ -59,16 +59,12 @@ def origin_urls(project):
 
 @functools.lru_cache(maxsize=16)
 def own_repos(project):
-    """(slugs, urls) of the project's own repos: the listed entries and origin's URLs."""
-    urls = set(origin_urls(project))
-    slugs = {repo_slug(u) for u in urls} - {""}
+    """The github.com `owner/repo` slugs of the project's own repos (row 5): the listed entries
+    and origin's URLs."""
+    slugs = {repo_slug(u) for u in origin_urls(project)}
     for entry in listed_repos(project):
-        if "://" in entry or "@" in entry or ":" in entry:
-            urls.add(entry)
-            slugs.add(repo_slug(entry))
-        else:
-            slugs.add(entry.lower())
-    return frozenset(slugs - {""}), frozenset(urls)
+        slugs.add(repo_slug(entry) if "://" in entry or "@" in entry or ":" in entry else entry.lower())
+    return frozenset(slugs - {""})
 
 
 UNREADABLE = ("?",)
@@ -212,7 +208,7 @@ def gh_effect(c, project, exported):
     group, action = "".join(pos[:1]), "".join(pos[1:2])
     if action in GH_HEAVY.get(group, ()):
         return "a heavy account operation (gh %s %s)" % (group, action)
-    slugs, _ = own_repos(project)
+    slugs = own_repos(project)
     if group == "api":
         method = "".join(option_values(args, ("-X", "--method"))[:1]).upper() or (
             "POST" if any(re.match(r"^(?:-[fF]|--field|--raw-field)", a) for a in args) else "GET")
