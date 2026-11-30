@@ -99,7 +99,9 @@ def secret_names(found):
     return out
 
 
-PROXY_VARS = {"http_proxy", "https_proxy", "all_proxy"}
+# A proxy variable: curl reads `<scheme>_proxy` for every scheme and `all_proxy`, wget
+# `http(s)_proxy` / `ftp_proxy`; `no_proxy` only removes a proxy.
+PROXY_VAR = re.compile(r"^[a-z0-9]+_proxy$")
 # The variables that move the config file a client reads (curl: .curlrc; wget: .wgetrc), which can
 # set a proxy the guard never sees — the same as curl -K / wget --config.
 CONFIG_VARS = {"curl": {"CURL_HOME", "XDG_CONFIG_HOME", "HOME"}, "wget": {"WGETRC", "SYSTEM_WGETRC", "HOME"}}
@@ -115,7 +117,7 @@ def env_values(found):
         words = c.prefix + (c.words[1:] if c.verb in ("export", "declare", "typeset") else []) + (
             c.raw if not c.words else [])
         for name, eq, val in (w.partition("=") for w in words):
-            if eq and val and name.lower() in PROXY_VARS:
+            if eq and val and PROXY_VAR.match(name.lower()) and name.lower() != "no_proxy":
                 out["proxy"].append(host_of(val))
             elif eq and name in ("GH_HOST", "GH_REPO"):
                 out[name].append(host_of(val) if name == "GH_HOST" else val)

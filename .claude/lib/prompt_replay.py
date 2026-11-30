@@ -47,7 +47,8 @@ LISTED = {"i-77a9b2dac868"}
 QUIET = ("pass", "lead", "supervisor-clearable")
 RULES = ("R1", "R3", "R4", "R5a", "R5b")
 # #320: a recorded session scratchpad (Claude Code's per-session temp dir) maps into the fixture's
-# scratch; a run's starter worktree `…/AI_Coding_Starter-<team>-<ticket>` into the fixture's.
+# scratch — at its temp-root-relative path, where a scratch cwd is placed (#387); a run's starter
+# worktree `…/AI_Coding_Starter-<team>-<ticket>` into the fixture's.
 SCRATCH_PATH = re.compile(r"(?:/private)?/tmp/claude-[0-9]+/[^\s'\"/]+/[^\s'\"/]+/scratchpad(?=/|$|[\s'\";:)|&])")
 STARTER_PATH = r"(?:/[^\s'\"/]+)*/AI_Coding_Starter-%s-%s(?=/|$|[\s'\";:)|&])"
 # #387: a recorded starter checkout (no `-<team>-<ticket>` suffix) and a temporary worktree under
@@ -341,12 +342,18 @@ class Evaluator:
         """#320: [(pattern, fixture dir)] shared by remap and remap_role: a recorded session
         scratchpad → the scratch fixture; the job's own run's starter worktree (job `starter`:
         {team, ticket}, jobs_of's ownership evidence) → the fixture's registered worktree."""
-        out = [(SCRATCH_PATH, self.fx["scratch"])]
+        out = [(SCRATCH_PATH, self.scratch_text)]
         own = job.get("starter") if isinstance(job.get("starter"), dict) else None
         if own and own.get("team") and own.get("ticket"):
             out.append((re.compile(STARTER_PATH % (re.escape(str(own["team"])), re.escape(str(own["ticket"])))),
                         self.fx["wt"]))
         return out + [(STARTER_TEXT, self.starter_text), (TEMP_WT_TEXT, self.fx["wtx"])]
+
+    def scratch_text(self, m):
+        """#387: a recorded scratchpad → the same temp-root-relative path in the scratch fixture
+        (prompt_replay_build.place gives a scratch cwd that path), so a `cd` or an absolute path into
+        a scratch checkout reaches the repository scratch_repos made there."""
+        return os.path.join(self.fx["scratch"], re.sub(r"^(?:/private)?/tmp/", "", m.group(0)))
 
     def starter_text(self, m):
         """#387: a recorded starter checkout → the fixture's starter; the implementation root (a
