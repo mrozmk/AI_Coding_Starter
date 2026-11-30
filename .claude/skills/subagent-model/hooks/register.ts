@@ -29,6 +29,11 @@ export type SpawnFacts = Pick<
 >
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const isFork = (e: SpawnFacts) => e.fork || e.subagentType === 'fork'
+function modelLever(env: Env): boolean {
+  const subagentModel = (env.subagentModel ?? '').trim().toLowerCase()
+  return !['', 'inherit', 'default'].includes(subagentModel) || (env.subagentModelForce ?? '') !== ''
+}
 
 /** `null` means off: unreadable JSON, no opt-in, or a table that is not an object. */
 export function parseConfig(text: string): Config {
@@ -57,11 +62,8 @@ export function family(model: string): Family | undefined {
 
 export function decide(e: SpawnFacts, config: Config, env: Env): Decision {
   if (config === null) return { pass: 'off' }
-  const subagentModel = (env.subagentModel ?? '').trim().toLowerCase()
-  if (!['', 'inherit', 'default'].includes(subagentModel) || (env.subagentModelForce ?? '') !== '') {
-    return { pass: 'env subagent model' }
-  }
-  if (e.fork || e.subagentType === 'fork') return { pass: 'fork' }
+  if (modelLever(env)) return { pass: 'env subagent model' }
+  if (isFork(e)) return { pass: 'fork' }
   if (e.resume) return { pass: 'resume' }
   if (e.isTeammate) return { pass: 'teammate' }
   if (e.workflow) return { pass: 'workflow' }
@@ -113,7 +115,6 @@ export const STEP_WAIT_MS = 2000
 const OVERRIDE_MARKER = '[operator-override]'
 const POLICY_DEFAULT: Policy = { model: 'opus', effort: 'medium' }
 const EFFORTS: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max']
-const CLAUDE_ALIASES: readonly string[] = ['haiku', 'sonnet', 'opus', 'fable']
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$/
 const LINE_PREFIX = 'subagent policy (workflow.subagent_policy)'
 const BOUND = 200
@@ -133,20 +134,15 @@ export function parsePolicy(text: string): Policy | { invalid: string } | null {
   const half = block.claude
   if (!isObject(half)) return { invalid: 'claude' }
   const model = 'model' in half ? half.model : POLICY_DEFAULT.model
-  if (typeof model !== 'string' || !(CLAUDE_ALIASES.includes(model) || MODEL_ID.test(model))) return { invalid: 'model' }
+  if (typeof model !== 'string' || !MODEL_ID.test(model)) return { invalid: 'model' }
   const effort = 'effort' in half ? half.effort : POLICY_DEFAULT.effort
   if (typeof effort !== 'string' || !EFFORTS.includes(effort)) return { invalid: 'effort' }
   return { model, effort: effort as Effort }
 }
 
 const sessionOff = (env: Env) => (env.policyOff ?? '').trim().toLowerCase() === 'off'
-const isFork = (e: PolicyFacts) => e.fork || e.subagentType === 'fork'
 const marked = (e: PolicyFacts) => !e.workflow && e.description.startsWith(OVERRIDE_MARKER)
 const effortLever = (env: Env) => (env.subagentEffort ?? '').trim() !== '' || (env.effortLevel ?? '').trim() !== ''
-function modelLever(env: Env): boolean {
-  const subagentModel = (env.subagentModel ?? '').trim().toLowerCase()
-  return !['', 'inherit', 'default'].includes(subagentModel) || (env.subagentModelForce ?? '') !== ''
-}
 
 /** Not an engine built-in, or a built-in that resolves its own model; a workflow default agent is not pinned. */
 export function pinned(e: PolicyFacts): boolean {
@@ -155,15 +151,23 @@ export function pinned(e: PolicyFacts): boolean {
   return !INHERIT_BUILTINS.includes(e.subagentType)
 }
 
-/** Whether a spawn (fresh or resumed) gets a policy effort entry. */
-export function eligible(e: PolicyFacts, env: Env): boolean {
-  return !sessionOff(env) && !isFork(e) && !e.isTeammate && !pinned(e) && !marked(e) && !effortLever(env)
+/** The pass reason a fresh spawn and a resume share ahead of the resume rule; `undefined` when none applies. */
+function exempt(e: PolicyFacts, env: Env): string | undefined {
+  if (sessionOff(env)) return 'session override'
+  if (isFork(e)) return 'fork'
+  if (e.isTeammate) return 'teammate'
+  return undefined
 }
 
+/** Whether a spawn (fresh or resumed) gets a policy effort entry. */
+export function eligible(e: PolicyFacts, env: Env): boolean {
+  return exempt(e, env) === undefined && !pinned(e) && !marked(e) && !effortLever(env)
+}
+
+/** A resume passes here; its effort entry is decided by `eligible` in `onSpawn`. */
 export function decidePolicy(e: PolicyFacts, policy: Policy, env: Env): PolicyDecision {
-  if (sessionOff(env)) return { pass: 'session override' }
-  if (isFork(e)) return { pass: 'fork' }
-  if (e.isTeammate) return { pass: 'teammate' }
+  const why = exempt(e, env)
+  if (why !== undefined) return { pass: why }
   if (e.resume) return { pass: 'resume' }
   if (pinned(e)) return { pass: 'pinned' }
   if (marked(e)) return { override: e.description.slice(OVERRIDE_MARKER.length).trim() }
@@ -298,29 +302,29 @@ async function legacySpawn(
   return result
 }
 
+/** A resume keeps its model; `effort` is set only when the resumed agent is still governed. */
+async function resumeSpawn(
+  deps: Deps,
+  e: AgentSpawnInput,
+  next: (e: AgentSpawnInput) => Promise<AgentSpawnResult>,
+  agentId: string,
+  effort: Effort | undefined,
+): Promise<AgentSpawnResult> {
+  if (effort === undefined) return next(e)
+  const level: Effort = effort
+  deps.efforts.set(agentId, level)
+  const result = await next(e)
+  if (applied(result)) notify(deps, e.tool_use_id, () => policyLine(deps, e.tool_use_id, 'resume', level))
+  return result
+}
+
 async function policySpawn(
   deps: Deps,
   e: AgentSpawnInput,
   next: (e: AgentSpawnInput) => Promise<AgentSpawnResult>,
-  policy: Policy,
-  env: Env,
+  d: PolicyDecision,
   root: string,
 ): Promise<AgentSpawnResult> {
-  // Any error before the dispatch passes the spawn untouched: exactly one `next`.
-  let d: PolicyDecision
-  let governed = false
-  try {
-    if (e.resume) governed = eligible(e, env)
-    d = e.resume ? { pass: 'resume' } : decidePolicy(e, policy, env)
-  } catch {
-    return next(e)
-  }
-  if (e.resume) {
-    if (governed) deps.efforts.set(e.resume.agentId, policy.effort)
-    const result = await next(e)
-    if (governed && applied(result)) notify(deps, e.tool_use_id, () => policyLine(deps, e.tool_use_id, 'resume', policy.effort))
-    return result
-  }
   if ('pass' in d) return next(e)
   if ('override' in d) {
     const result = await next({ ...e, description: d.override })
@@ -353,27 +357,33 @@ export async function onSpawn(
 ): Promise<AgentSpawnResult> {
   // A resume's entry is decided afresh, so a stale one never survives a changed profile.
   if (e.resume) deps.efforts.delete(e.resume.agentId)
+  // Any error before the dispatch passes the spawn untouched: exactly one `next`.
   let root = ''
-  let legacy: Decision | undefined
+  let legacy: Decision = { pass: 'error' }
   let invalid: string | undefined
-  let policy: Policy | undefined
-  let env: Env = {}
+  let plan: { resume: string; effort: Effort | undefined } | { decision: PolicyDecision } | undefined
   try {
     root = await deps.root()
     const text = await deps.read(`${root}/.claude/project-profile.json`)
-    env = await deps.env()
+    const env = await deps.env()
     const parsed = parsePolicy(text)
     if (parsed === null || 'invalid' in parsed) {
       invalid = parsed === null ? undefined : parsed.invalid
       legacy = decide(e, parseConfig(text), env)
+    } else if (e.resume) {
+      plan = { resume: e.resume.agentId, effort: eligible(e, env) ? parsed.effort : undefined }
     } else {
-      policy = parsed
+      plan = { decision: decidePolicy(e, parsed, env) }
     }
   } catch {
     legacy = { pass: 'error' }
   }
-  if (policy !== undefined) return policySpawn(deps, e, next, policy, env, root)
-  const result = await legacySpawn(deps, e, next, legacy ?? { pass: 'error' }, root)
+  if (plan !== undefined) {
+    return 'resume' in plan
+      ? resumeSpawn(deps, e, next, plan.resume, plan.effort)
+      : policySpawn(deps, e, next, plan.decision, root)
+  }
+  const result = await legacySpawn(deps, e, next, legacy, root)
   if (invalid !== undefined) notify(deps, e.tool_use_id, () => `subagent policy: invalid ${invalid} — off`)
   return result
 }

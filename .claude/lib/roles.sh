@@ -500,7 +500,7 @@ stop() {
 # here <Role> — this terminal's own handle goes into the record: Herdr's terminal id, the tmux
 # session, or (a plain terminal) this shell's pid and start time, which `exec` keeps for the CLI.
 here() {
-  local r="${1:-}" be h="" name="" hcm="" cli m e s c t sid="" ch="" w="" flags="${TEAM_SESSIONS_CLAUDE_FLAGS:-}"
+  local r="${1:-}" be h="" name="" hcm="" cli m e s c t sid="" ch="" w="" pa flags="${TEAM_SESSIONS_CLAUDE_FLAGS:-}"
   [ -n "$r" ] || usage
   if [ "${CLAUDECODE:-}" = 1 ]; then
     echo "refused: a running Claude session cannot take a role — open a new terminal and run: bash .claude/lib/roles.sh here $r" >&2

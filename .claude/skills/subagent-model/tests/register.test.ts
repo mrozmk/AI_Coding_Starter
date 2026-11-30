@@ -350,6 +350,10 @@ test('policy: override — SUBAGENT_POLICY=off, the [operator-override] marker a
 
 test('policy: resume re-decides its effort entry from the current policy', async () => {
   const resumed = (over: Partial<AgentSpawnInput> = {}) => spawn({ resume: { agentId: 'x' }, ...over })
+  expect(decidePolicy(resumed(), POLICY, {})).toEqual({ pass: 'resume' })
+  expect(decidePolicy(resumed({ subagentType: 'web-fetch' }), POLICY, {})).toEqual({ pass: 'resume' })
+  expect(decidePolicy(resumed({ isTeammate: true }), POLICY, {})).toEqual({ pass: 'teammate' })
+  expect(decidePolicy(resumed(), POLICY, { policyOff: 'off' })).toEqual({ pass: 'session override' })
   const on = harness({ read: policyOn })
   on.deps.efforts.set('x', 'high')
   const e = resumed()

@@ -167,7 +167,8 @@ mkdir -p "$T/home"
 out=$(HOME="$T/home" claude plugin test "$ROOT/.claude/skills/subagent-model" 2>&1) \
   || fail "mod tests failed: $(printf '%s\n' "$out" | grep -E '^\(fail\)| fail$' | head -5)"
 printf '%s\n' "$out" | grep -qE '^ *0 fail$' || fail "mod tests: no '0 fail' line"
-for name in 'policy: default —' 'policy: pinned agent —' 'policy: mismatch —' 'policy: override —'; do
-  printf '%s\n' "$out" | grep -qF "(pass) $name" || fail "mod tests: '(pass) $name' missing"
+for marker in '(pass) policy: default —' '(pass) policy: pinned agent —' '(pass) policy: mismatch —' \
+  '(pass) policy: override —'; do
+  printf '%s\n' "$out" | grep -qF "$marker" || fail "mod tests: '$marker' missing"
 done
 echo "subagent-policy-test: mod OK"

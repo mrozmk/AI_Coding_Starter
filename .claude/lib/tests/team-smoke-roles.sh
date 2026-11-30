@@ -523,13 +523,9 @@ clr; run "$MAIN" $RS here Astra; expect 0 "" "(13c) value: here Astra"
 grep -q "^codex .* ch=$CH\$" "$STUB_LOG" || { cp "$STUB_LOG" "$WORK/out"; fail "(13c) value: here Astra: no ch=$CH"; }
 # (5c) here argv: the policy flags as separate elements, started from a subdirectory by a relative
 # script path (here cds to the checkout before exec); a stub that records one element per line.
-relpath() {  # <from dir> <to path>, both physical
-  local from="$1" to="$2" up=""
-  while [ "$from" != / ] && [ "${to#"$from"/}" = "$to" ]; do from="$(dirname "$from")"; up="../$up"; done
-  if [ "$from" = / ]; then echo "${up}${to#/}"; else echo "${up}${to#"$from"/}"; fi
-}
 mkdir -p "$MAIN/sub"
-RREL="$(relpath "$(cd "$MAIN/sub" && pwd -P)" "$(cd "$SRC/.claude/lib" && pwd -P)/roles.sh")"
+RREL="$(python3 -I -c 'import os,sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' \
+  "$(cd "$SRC/.claude/lib" && pwd -P)/roles.sh" "$(cd "$MAIN/sub" && pwd -P)")"
 cp "$WORK/bin/codex" "$WORK/codex.bak"
 printf '%s\n' '#!/usr/bin/env bash' 'for a in "$@"; do printf "%s\n" "$a"; done > "$ARGV_OUT"' > "$WORK/bin/codex"
 export ARGV_OUT="$WORK/here-argv"; : > "$ARGV_OUT"
