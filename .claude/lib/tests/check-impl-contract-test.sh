@@ -14,7 +14,8 @@
 # It also pins the executable-proof ledger rows (#375): no executable proof blocks, declared manual warns.
 # It also pins the report of what ran (#376): the Runtime check and Design comparison lines, their
 # skip mapping and never-passed rule, the Step 3a record, and their copies in qa.md and team-mode §7.
-# It also pins the finder fixture rule (#422): Write in the finders' tools, confined to their own mktemp -d directory, no heredoc, one plain command per Bash call — and its line in qa.md.
+# It also pins the finder fixture rule (#422): Write in the finders' tools, confined to their own
+# mktemp -d directory, no heredoc, one plain command per Bash call — and its line in qa.md.
 # Text checks only — nothing is spawned.
 #
 # Usage: bash .claude/lib/tests/check-impl-contract-test.sh [root]   (default: this checkout)
@@ -113,7 +114,10 @@ for name, skill in (("correctness-reviewer", "code-review"), ("structure-reviewe
     check(all(s in nflat for s in ('mktemp -d "<scratchpad>/fx.XXXXXX"', "with the Write tool",
                                    "(`<<`, `<<<`)", "one plain command per Bash call",
                                    "python3 -I -B <dir>/<probe>.py", "never execute a specimen",
-                                   "Write anywhere but that `mktemp -d` directory")),
+                                   "Write anywhere but that `mktemp -d` directory",
+                                   "the syntax check below is the one named compound",
+                                   "hands the specimen's path to that code",
+                                   "never into a bash probe")),
           f"{name}: Never list lacks the #422 fixture how-to")
     check("Read-only on the checkout" in pm.get("description", ""),
           f"{name}: description does not say read-only on the checkout")

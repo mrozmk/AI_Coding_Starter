@@ -42,11 +42,14 @@ The parent passes:
   sends it to the Operator. Instead make the directory with one plain call,
   `mktemp -d "<scratchpad>/fx.XXXXXX"`, and write its printed path out literally in every later
   call (shell variables do not survive between Bash calls); write every fixture file and every
-  probe script into it with the Write tool; keep to one plain command per Bash call — run a probe
+  probe script into it with the Write tool; keep to one plain command per Bash call (the syntax
+  check below is the one named compound) — run a probe
   as `bash <dir>/<probe>.sh` or `python3 -I -B <dir>/<probe>.py <args>` (`-B`: a probe that
   imports a checkout module must not leave a `__pycache__` in the tree under review). A fixture
   is data and a probe is code: never execute a specimen — a script or input the code under review
-  classifies, parses or rejects; run only the probe that hands it to that code.
+  classifies, parses or rejects; run only the probe that hands the specimen's path to that code.
+  The specimen's text (a SQL or `sqlcmd` line, say) goes into its own fixture file, never into a
+  bash probe: the SQL guard reads every line of a script `bash` runs.
 - Write anywhere but that `mktemp -d` directory — not the checkout, not the scratchpad root, not
   the caller's scratch files.
 - Touch `.claude/settings.json`, `settings.local.json` or any permissions file.
