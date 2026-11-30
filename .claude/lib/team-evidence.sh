@@ -23,10 +23,12 @@
 #     entry under the same checks: one question → reply "<d-n> <answer>"; several → map keyed by the
 #     stage question texts, reply a display string only
 #   team_evidence_dialog_raised <transcript> <since> → the d-<n> ids any AskUserQuestion call named
-#   team_evidence_ask_hooks <main> <clone> <config dir> [lead-profile] → "clean <digest>" (rc 0) or
+#   team_evidence_ask_hooks <main> <clone> <config dir> [lead-profile] [<start rev>] → "clean <digest>" (rc 0) or
 #     "unclean <cause>" (rc 1): the effective AskUserQuestion hook registrations of a lead session,
 #     with the hooks of every enabled plugin (team_evidence_plugins) in the digest; `lead-profile`
-#     (team-lead.sh preflight only) takes the plugin directories materialize will write ("")
+#     (team-lead.sh preflight only) takes the plugin directories materialize will write (""); with
+#     <start rev> the clone's mods are judged as a switch to that commit leaves them (main's object
+#     store, plus the clone's ignored files), read through team_evidence_git
 #   team_evidence_fix <cause> → one line naming what makes that cause go away
 #   team_evidence_snapshot <ask hooks line> → {clean, digest, cause}: that line as a launch snapshot
 #   team_evidence_anchor <main> <clone> → the main checkout's anchor of that clone (by physical path)
@@ -311,7 +313,10 @@ team_evidence_fix() {
     "account-synced plugin content"*) echo "switch the synced plugin off for this profile, or run the lead on a profile without it" ;;
     "registrations changed since launch"|"no launch snapshot"*|"no anchor"*) echo "undo the change, or end and relaunch the lead (a launch takes a new snapshot)" ;;
     *"enabled plugin"*) echo "disable that plugin for the lead's profile (/plugin, or enabledPlugins → false in the settings file that enables it), or remove its hook" ;;
-    "user mod "*|"clone mod "*) echo "remove that mod's hooks directory (a clone mod: make it equal to the main checkout's)" ;;
+    "user mod "*) echo "remove that mod's hooks directory" ;;
+    "clone mod "*) echo "make the clone's mod equal to the main checkout's (restore it from the main checkout, or bring the run's branch up to the trunk)" ;;
+    "start tree mod "*) echo "the main checkout's mod differs from origin/<trunk>, the tree a new start runs on — bring the main checkout up to origin/<trunk> (pull it) or restore its mod" ;;
+    "start tree: "*) echo "check the main checkout's origin remote and the network" ;;
     *guard-team-question*) echo "restore .claude/hooks/guard-team-question.sh from the main checkout" ;;
     *team-status.sh*) echo "restore .claude/hooks/team-status.sh and its settings entry from the main checkout" ;;
     *) echo "remove that hook registration from the named settings file" ;;
@@ -347,8 +352,92 @@ team_evidence_inv() {
   printf '%s' "$out"
 }
 
+# Git on a checkout this script does not own: no clone-configured code (fsmonitor, hooks), no
+# replace refs, no index write.
+team_evidence_git() { GIT_NO_REPLACE_OBJECTS=1 git --no-replace-objects --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$1" "${@:2}"; }
+
+# team_evidence_inv_rev <main> <clone> <rev> <name> → team_evidence_inv's lines for
+# .claude/skills/<name>/ as a switch of <clone> to <rev> leaves it: the tracked files of <rev> from
+# main's object store, plus the ignored files the switch keeps on the clone's disk. rc 1 on a link,
+# a gitlink, a path in both sets, a path with a tab or newline, a read failure or an empty tree.
+team_evidence_inv_rev() {
+  local main="$1" clone="$2" rev="$3" pre=".claude/skills/$4/" t="${TEAM_EVIDENCE_TMP:-}" p meta mode x s out=""
+  [ -n "$t" ] && [ -d "$t" ] || return 1
+  team_evidence_git "$main" ls-tree -r -z --full-tree "$rev" -- "$pre" > "$t/inv.tracked" || return 1
+  team_evidence_git "$clone" ls-files -z --others --ignored --exclude-standard -- "$pre" > "$t/inv.ignored" || return 1
+  : > "$t/inv.map"
+  while IFS= read -r -d '' p; do
+    meta="${p%%$'\t'*}"; p="${p#*$'\t'}"; mode="${meta%% *}"
+    case "$mode" in 100644|100755) ;; *) return 1 ;; esac
+    case "$p" in "$pre"*) ;; *) return 1 ;; esac
+    case "$p" in *$'\n'*|*$'\t'*) return 1 ;; esac
+    printf './%s\tb %s\n' "${p#"$pre"}" "${meta##* }" >> "$t/inv.map"
+  done < "$t/inv.tracked"
+  while IFS= read -r -d '' p; do
+    case "$p" in "$pre"*) ;; *) return 1 ;; esac
+    case "$p" in *$'\n'*|*$'\t'*) return 1 ;; esac
+    [ -f "$clone/$p" ] && [ ! -L "$clone/$p" ] || return 1
+    printf './%s\tf %s\n' "${p#"$pre"}" "$p" >> "$t/inv.map"
+  done < "$t/inv.ignored"
+  [ -z "$(cut -f1 "$t/inv.map" | LC_ALL=C sort | uniq -d)" ] || return 1
+  while IFS=$'\t' read -r p x; do
+    [ -n "$p" ] || continue
+    case "$x" in
+      "b "*) team_evidence_git "$main" cat-file blob "${x#b }" > "$t/inv.blob" || return 1
+        s="$(team_evidence_sha < "$t/inv.blob")" ;;
+      *) s="$(team_evidence_sha < "$clone/${x#f }")" ;;
+    esac
+    [ -n "$s" ] || return 1
+    out="$out$p $s"$'\n'
+  done <<<"$(LC_ALL=C sort -t "$(printf '\t')" -k1,1 "$t/inv.map")"
+  [ -n "$out" ] || return 1
+  printf '%s' "$out"
+}
+
+# team_evidence_start_mods <main> <clone> <rev> → the mod names of .claude/skills/ after a switch of
+# <clone> to <rev>, one per line (a skill whose tree in <rev> has a `hooks` entry, any case), or
+# the cause (rc 1) for a tree whose mods cannot be named: no skills directory, a non-tree
+# entry, two `hooks` entries, two names that differ only in case, or an ignored file under a
+# skill's hooks/ the start tree has no hooks entry for.
+team_evidence_start_mods() {
+  local main="$1" clone="$2" rev="$3" t="${TEAM_EVIDENCE_TMP:-}" p meta name n names="" mods=""
+  [ -n "$t" ] && [ -d "$t" ] || { echo "no temporary directory"; return 1; }
+  [ "$(team_evidence_git "$main" cat-file -t "$rev:.claude" 2>/dev/null)" = tree ] \
+    && [ "$(team_evidence_git "$main" cat-file -t "$rev:.claude/skills" 2>/dev/null)" = tree ] \
+    || { echo "start tree: .claude/skills is not a directory in the start tree"; return 1; }
+  team_evidence_git "$main" ls-tree -z "$rev" -- .claude/skills/ > "$t/sm.skills" \
+    || { echo "start tree: .claude/skills cannot be listed in the start tree"; return 1; }
+  while IFS= read -r -d '' p; do
+    meta="${p%%$'\t'*}"; name="${p#*$'\t'.claude/skills/}"
+    case "$name" in */*|*$'\n'*|*$'\t'*|"") echo "start tree: an unreadable entry under .claude/skills"; return 1 ;; esac
+    case "$meta" in *" tree "*) ;; *) echo "start tree mod $name"; return 1 ;; esac
+    names="$names$name"$'\n'
+    team_evidence_git "$main" ls-tree -z "$rev" -- ".claude/skills/$name/" > "$t/sm.skill" \
+      || { echo "start tree mod $name"; return 1; }
+    n=0
+    while IFS= read -r -d '' p; do
+      meta="${p%%$'\t'*}"; p="${p##*/}"
+      [ "$(printf '%s' "$p" | tr '[:upper:]' '[:lower:]')" = hooks ] || continue
+      case "$meta" in *" tree "*) ;; *) echo "start tree mod $name"; return 1 ;; esac
+      n=$((n + 1))
+    done < "$t/sm.skill"
+    [ "$n" -le 1 ] || { echo "start tree mod $name"; return 1; }
+    [ "$n" = 0 ] || mods="$mods$name"$'\n'
+  done < "$t/sm.skills"
+  name="$(printf '%s' "$names" | tr '[:upper:]' '[:lower:]' | LC_ALL=C sort | uniq -d | sed -n 1p)"
+  [ -z "$name" ] || { echo "start tree mod $name"; return 1; }
+  team_evidence_git "$clone" ls-files -z --others --ignored --exclude-standard -- .claude/skills/ > "$t/sm.ignored" \
+    || { echo "start tree: the clone's ignored files cannot be listed"; return 1; }
+  while IFS= read -r -d '' p; do
+    p="${p#.claude/skills/}"; name="${p%%/*}"; p="${p#*/}"
+    [ "$(printf '%s' "${p%%/*}" | tr '[:upper:]' '[:lower:]')" = hooks ] && [ "$p" != "${p%%/*}" ] || continue
+    grep -qxF -- "$name" <<<"$mods" || { echo "start tree mod $name"; return 1; }
+  done < "$t/sm.ignored"
+  printf '%s' "$mods"
+}
+
 team_evidence_ask_hooks_in() {
-  local main="$1" clone="$2" cfg="${3:-}" proj="${4:-}" src f k name ents="" e x plugins m g="" st="" list="" d h plist="" pd="" dirs="" mods="" mset="" mval="" fset="" fval=""
+  local main="$1" clone="$2" cfg="${3:-}" proj="${4:-}" rev="${5:-}" src f k name ents="" e x plugins m g="" st="" list="" d h plist="" pd="" dirs="" mods="" mset="" mval="" fset="" fval=""
   [ -n "$cfg" ] || cfg="$HOME/.claude"
   # The process environment first: it reaches the lead through the runner's launch.
   [ -z "${CLAUDE_CODE_PLUGIN_CACHE_DIR:-}" ] \
@@ -490,6 +579,7 @@ team_evidence_ask_hooks_in() {
     [ -d "$d" ] || continue
     d="${d%/hooks}"; echo "unclean user mod ${d##*/}"; return 1
   done
+  if [ -z "$rev" ]; then
   for d in "$clone"/.claude/skills/*/hooks; do
     [ -d "$d" ] || continue
     d="${d%/hooks}"; d="${d##*/}"
@@ -499,6 +589,18 @@ team_evidence_ask_hooks_in() {
       && [ -n "$x" ] && [ "$x" = "$e" ] || { echo "unclean clone mod $d"; return 1; }
     mods="$mods$(awk -v p="$d/" '{ print p $0 }' <<<"$x")"$'\n'
   done
+  else
+  # A new start (team-lead.sh preflight --new): the clone's mods as the start's switch to <rev>
+  # will leave them, compared with main's the same way.
+  list="$(team_evidence_start_mods "$main" "$clone" "$rev")" || { echo "unclean $list"; return 1; }
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    x="$(team_evidence_inv "$main/.claude/skills/$d")" && e="$(team_evidence_inv_rev "$main" "$clone" "$rev" "$d")" \
+      && [ -n "$x" ] && [ "$x" = "$e" ] || { echo "unclean start tree mod $d"; return 1; }
+    mods="$mods$(awk -v p="$d/" '{ print p $0 }' <<<"$x")"$'\n'
+  done <<<"$list"
+  list=""
+  fi
   h="$( { printf '%s' "$ents" | jq -cS -s 'sort_by(.src, .event, .matcher)'
     [ -z "$m" ] || cat "$m"
     [ -z "$st" ] || cat "$st"

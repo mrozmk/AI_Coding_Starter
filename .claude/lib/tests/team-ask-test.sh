@@ -1966,5 +1966,76 @@ ok '[ ! -s "$T/w8.out" ] && [ ! -s "$T/w9.out" ]' "#322 stage write guard: a fix
 ok '[ "$(j "$T/w10.out" .hookSpecificOutput.permissionDecision)" = deny ] && [ "$(j "$T/w11.out" .hookSpecificOutput.permissionDecision)" = deny ]' "#322 stage write guard: another checkout's root settings and the Claude config dir are denied"
 
 echo "team-ask-test: #322 cases passed: $n322"
+
+# --- start tree: a NEW start on a finished, clean clone is judged on origin/<trunk>
+# Last in the file: it gives the main checkout an origin. A team of its own (gamma): its clone sits
+# on a finished branch whose mod is older than main's; origin/main carries main's mod.
+. "$MAIN/.claude/lib/team-evidence.sh"
+O3="$T/o3.git"; W3="$T/w3"; CL3="$T/cl3"; FM=".claude/skills/ask-fixture-mod"
+printf '[url "%s"]\n  insteadOf = https://github.com/acme/gadgets\n' "$O3" >> "$GIT_CONFIG_GLOBAL"
+git init -q --bare "$O3" || die "o3"
+mkdir -p "$W3" && git -C "$W3" init -q && cp -R "$MAIN/.claude" "$W3/.claude" || die "w3"
+printf '.agents/team/\n.claude/skills/*/.claude-plugin/types/\n' > "$W3/.gitignore"
+printf '{"hooks": {}, "stale": 1}\n' > "$W3/$FM/hooks/hooks.json"
+git -C "$W3" add -A >/dev/null && git -C "$W3" commit -qm A && git -C "$W3" remote add origin https://github.com/acme/gadgets \
+  && git -C "$W3" push -q origin main 2>/dev/null || die "w3 commit A"
+A3="$(git -C "$W3" rev-parse HEAD)"
+git clone -q https://github.com/acme/gadgets "$CL3" 2>/dev/null && git -C "$CL3" switch -q -c feat/old && mkdir -p "$CL3/.agents/team" || die "cl3"
+jq -n --arg b "$A3" '{team: "gamma", ticket: "9", branch: "feat/old", line: "main", base_sha: $b, mode: "brainstorm"}' > "$CL3/.agents/team/team.json"
+ln -s "$CL3" "$T/link-gamma" || die "gamma link"
+cp "$MAIN/$FM/hooks/hooks.json" "$W3/$FM/hooks/hooks.json"
+git -C "$W3" commit -qam B && git -C "$W3" push -q origin main 2>/dev/null || die "w3 commit B"
+git -C "$MAIN" remote add origin https://github.com/acme/gadgets || die "main origin"
+pg() { (cd "$MAIN" && bash .claude/lib/team-lead.sh preflight gamma "$@") > "$T/pg.out" 2>&1; PGRC=$?; }
+SUBF=""; pg
+sub '[ "$PGRC" = 3 ] && grep -q "^error: ask provenance unclean — clone mod ask-fixture-mod$" "$T/pg.out"' "refusal ($(cat "$T/pg.out"))"
+ok '[ -z "$SUBF" ]' "start tree (a) resume: a finished clone's stale mod still refuses (clone mod)$SUBF"
+SUBF=""; pg --new
+sub '[ "$PGRC" = 0 ] && grep -qx "ask provenance: clean" "$T/pg.out"' "preflight ($(cat "$T/pg.out"))"
+git -C "$CL3" fetch -q origin && git -C "$CL3" switch -q --no-track -c feat/new origin/main
+AH3="$(team_evidence_ask_hooks "$MAIN" "$CL3" "$T/cc")"
+sub '[ "${AH3%% *}" = clean ]' "launch check after the switch ($AH3)"
+sub '[ "$(team_evidence_inv "$MAIN/$FM")" = "$(team_evidence_inv "$CL3/$FM")" ]' "the clone's mod is main's after the switch"
+git -C "$CL3" switch -q feat/old && git -C "$CL3" branch -q -D feat/new
+ok '[ -z "$SUBF" ]' "start tree (b) new start: a finished, clean clone passes, and after the switch the launch check is clean with main's mod$SUBF"
+SUBF=""; mkdir -p "$MAIN/$FM/.claude-plugin/types" "$CL3/$FM/.claude-plugin/types"
+echo x > "$MAIN/$FM/.claude-plugin/types/t.d.ts"; echo x > "$CL3/$FM/.claude-plugin/types/t.d.ts"; pg --new
+sub '[ "$PGRC" = 0 ]' "identical stubs ($(cat "$T/pg.out"))"
+echo y > "$CL3/$FM/.claude-plugin/types/t.d.ts"; pg --new
+sub '[ "$PGRC" = 3 ] && grep -q "start tree mod ask-fixture-mod" "$T/pg.out"' "differing stubs ($(cat "$T/pg.out"))"
+rm -rf "$MAIN/$FM/.claude-plugin" "$CL3/$FM/.claude-plugin"
+ok '[ -z "$SUBF" ]' "start tree (c) new start: identical type stubs pass, differing stubs refuse (start tree mod)$SUBF"
+SUBF=""; echo x >> "$CL3/$FM/hooks/hooks.json"; pg --new
+sub '[ "$PGRC" = 3 ] && grep -q "clone mod ask-fixture-mod" "$T/pg.out" && grep -q "^fix: .*discard" "$T/pg.out" && grep -q "^fix: .*leave its finished branch at its tip" "$T/pg.out"' "dirty ($(cat "$T/pg.out"))"
+git -C "$CL3" checkout -q -- .
+ok '[ -z "$SUBF" ]' "start tree (d) new start: an uncommitted mod change keeps the strict check (clone mod), fix says discard$SUBF"
+SUBF=""; git -C "$CL3" update-index --skip-worktree "$FM/hooks/hooks.json"
+printf '{"hooks": {}, "hidden": 1}\n' > "$CL3/$FM/hooks/hooks.json"
+sub '[ -z "$(git -C "$CL3" status --porcelain)" ]' "the edit is hidden from status"
+pg --new
+sub '[ "$PGRC" = 3 ] && grep -q "clone mod ask-fixture-mod" "$T/pg.out"' "skip-worktree ($(cat "$T/pg.out"))"
+git -C "$CL3" update-index --no-skip-worktree "$FM/hooks/hooks.json" && git -C "$CL3" checkout -q -- .
+ok '[ -z "$SUBF" ]' "start tree (e) new start: a skip-worktree mod edit keeps the strict check (clone mod)$SUBF"
+SUBF=""; echo '{}' > "$CL3/.agents/team/session.json"; pg --new
+sub '[ "$PGRC" = 3 ] && grep -q "clone mod ask-fixture-mod" "$T/pg.out" && grep -q "^fix: .*finish or stop" "$T/pg.out"' "open run ($(cat "$T/pg.out"))"
+rm -f "$CL3/.agents/team/session.json"
+ok '[ -z "$SUBF" ]' "start tree (f) new start: an open run keeps the strict check, fix says finish or stop$SUBF"
+SUBF=""; cp "$MAIN/$FM/hooks/hooks.json" "$T/fm.keep"; echo x >> "$MAIN/$FM/hooks/hooks.json"; pg --new
+sub '[ "$PGRC" = 3 ] && grep -q "start tree mod ask-fixture-mod" "$T/pg.out" && grep -q "^fix: .*origin/main" "$T/pg.out"' "main off origin ($(cat "$T/pg.out"))"
+cp "$T/fm.keep" "$MAIN/$FM/hooks/hooks.json"
+ok '[ -z "$SUBF" ]' "start tree (g) new start: main's mod off origin/main refuses (start tree mod), fix names origin/main$SUBF"
+SUBF=""; printf '#!/bin/sh\ntouch "$0.ran"\nexit 1\n' > "$T/fsmon.sh"; chmod +x "$T/fsmon.sh"
+git -C "$CL3" config core.fsmonitor "$T/fsmon.sh"
+git -C "$CL3" status --porcelain >/dev/null 2>&1
+sub '[ -e "$T/fsmon.sh.ran" ]' "start tree (h) control: a plain status runs the clone's fsmonitor"
+rm -f "$T/fsmon.sh.ran"; pg --new
+sub '[ ! -e "$T/fsmon.sh.ran" ]' "the preflight ran it ($(cat "$T/pg.out"))"
+git -C "$CL3" config --unset core.fsmonitor
+ok '[ -z "$SUBF" ]' "start tree (h) new start: no clone-configured fsmonitor runs$SUBF"
+SUBF=""; RMH="remove that mod's hooks directory"; FX1="$(team_evidence_fix "clone mod x")"; FX2="$(team_evidence_fix "user mod x")"
+sub '[[ "$FX1" != *"$RMH"* ]] && [[ "$FX1" == *"main checkout"* ]]' "clone mod fix ($FX1)"
+sub '[ "$FX2" = "$RMH" ]' "user mod fix ($FX2)"
+ok '[ -z "$SUBF" ]' "start tree (i) fix lines: a clone mod names making it equal to main's, a user mod is unchanged$SUBF"
+
 [ "$fail" -eq 0 ] || exit 1
 echo "team-ask-test: OK ($n checks)"
