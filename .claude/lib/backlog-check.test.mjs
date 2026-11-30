@@ -1409,7 +1409,7 @@ test('--next-ids: the Epic file is the criteria source, with the Summary line', 
   assert.equal(t.summary, 'Sign in for the shop.');
   assert.deepEqual(t.current.map((a) => a.id), ['E1-1.AC1', 'E1-1.AC2']);
   assert.equal(t.nextAc, 'E1-1.AC3');
-  assert.deepEqual(Object.keys(t), ['current', 'source', 'nextAc', 'summary', 'missing']);
+  assert.deepEqual(Object.keys(t), ['current', 'source', 'nextAc', 'summary', 'missing', 'mockups']);
   const owned = runJson(withSpec('Approved'), '--next-ids', 'E1-2').tasks['E1-2'];
   assert.equal(owned.source, '.agents/specs/2026-11-02-place-order.md', 'an approved spec still owns the criteria');
   assert.equal(owned.summary, 'Place order for the shop.');
@@ -2275,4 +2275,174 @@ test('the header Last check line is the one read and written', () => {
   const lines = after.split('\n');
   assert.match(lines[lines.findIndex((l) => l.startsWith('**Date:**')) + 1], SKIP_FIELD);
   assert.ok(after.includes(example), 'the fenced example stays byte-identical');
+});
+
+// ---------------------------------------------------------------------------------------------
+// Mockups — the design set of /check-backlog K13 (`--mockups`) and the `**Mockups:**` tie line
+// ---------------------------------------------------------------------------------------------
+
+const READY = '.agents/specs/design/Ready';
+/** Put `**Mockups:** <line>` right under each named Task heading of an Epic-file set. */
+const tieFiles = (files, ties) => files.map((f) => ({
+  ...f,
+  text: Object.entries(ties).reduce((text, [id, line]) => text.replace(new RegExp(`^(## ${id} — [^\\n]*)$`, 'm'), `$1\n**Mockups:** ${line}`), f.text),
+}));
+const tied = (ties, md = backlogMd()) => project({ backlog: md, epicFiles: tieFiles(epicFilesFor(md), ties) });
+function touch(dir, rel, body = '<p>x</p>') {
+  fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+  fs.writeFileSync(path.join(dir, rel), body);
+}
+
+test('--mockups: lists the reference dir and tied paths with their live Tasks', () => {
+  const md = backlogMd({ rows: withRow('E2-2', '| E2-2 | E2 | Report export (withdrawn) | story | M | 4 | E0-1 | COULD | — | FL-2.A1 | TODO | — | — |') });
+  const dir = tied({
+    'E1-2': `\`${READY}/a/List.html\`, docs/extra/Flow.webp`,
+    'E1-3': `${READY}/a/List.html`,
+    'E2-2': `${READY}/a/shot.png`,
+  }, md);
+  touch(dir, `${READY}/a/List.html`);
+  touch(dir, `${READY}/a/shot.png`, 'png');
+  touch(dir, `${READY}/a/tokens.css`, 'a{}');
+  touch(dir, 'docs/extra/Flow.webp', 'webp');
+  assert.deepEqual(runJson(dir, '--mockups'), {
+    dir: READY,
+    mockups: [
+      { path: `${READY}/a/List.html`, tasks: ['E1-2', 'E1-3'] },
+      { path: `${READY}/a/shot.png`, tasks: [] },
+      { path: 'docs/extra/Flow.webp', tasks: ['E1-2'] },
+    ],
+    rejected: [],
+    skipped: [],
+  });
+  const other = runJson(dir, '--mockups', '--dir', 'docs/extra');
+  assert.equal(other.dir, 'docs/extra');
+  assert.deepEqual(other.mockups.map((m) => m.path), [`${READY}/a/List.html`, 'docs/extra/Flow.webp']);
+});
+
+test('--mockups: rejects a missing, escaping, directory or unsupported tied path with its reason and a warning', () => {
+  const dir = tied({ 'E1-2': `gone.html, ../outside.html, link.html, ${READY}/sub, docs/spec.pdf` });
+  fs.writeFileSync(path.join(path.dirname(dir), 'outside.html'), '<p>out</p>');
+  const away = fs.mkdtempSync(path.join(os.tmpdir(), 'mockup-outside-'));
+  fs.writeFileSync(path.join(away, 'target.html'), '<p>x</p>');
+  fs.symlinkSync(path.join(away, 'target.html'), path.join(dir, 'link.html'));
+  fs.mkdirSync(path.join(dir, READY, 'sub'), { recursive: true });
+  touch(dir, 'docs/spec.pdf', 'pdf');
+  const out = runJson(dir, '--mockups');
+  const rows = [
+    ['gone.html', 'not found'],
+    ['../outside.html', 'outside the repo'],
+    ['link.html', 'outside the repo'],
+    [`${READY}/sub`, 'not a regular file'],
+    ['docs/spec.pdf', 'not a mockup type'],
+  ];
+  assert.deepEqual(out.rejected, rows.map(([p, reason]) => ({ task: 'E1-2', path: p, reason })));
+  assert.deepEqual(out.mockups, []);
+  const plain = run(dir).out;
+  for (const [p, reason] of rows) assert.ok(plain.includes(`warning: Task E1-2: mockup ${p} ${reason}\n`), `${p}: ${plain}`);
+  const linked = project();
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'mockup-ready-'));
+  touch(elsewhere, 'List.html');
+  fs.mkdirSync(path.join(linked, '.agents', 'specs', 'design'), { recursive: true });
+  fs.symlinkSync(elsewhere, path.join(linked, READY));
+  assert.deepEqual(runJson(linked, '--mockups').mockups, [], 'a Ready/ symlinked out of the repo is never walked');
+});
+
+test('--mockups: containment holds when a path is typed in another letter case', (t) => {
+  const dir = tied({ 'E1-2': '.agents/specs/design/READY/a/LIST.html, ../OUTSIDE.html' });
+  const upper = path.join(path.dirname(dir), path.basename(dir).toUpperCase());
+  if (!fs.existsSync(upper)) { t.skip('case-sensitive volume'); return; }
+  touch(dir, `${READY}/a/List.html`);
+  fs.writeFileSync(path.join(path.dirname(dir), 'outside.html'), '<p>out</p>');
+  const out = runJson(upper, '--mockups');
+  assert.deepEqual(out.mockups, [{ path: `${READY}/a/List.html`, tasks: ['E1-2'] }]);
+  assert.deepEqual(out.rejected, [{ task: 'E1-2', path: '../OUTSIDE.html', reason: 'outside the repo' }]);
+});
+
+test('--mockups: no dir and no tie lines → an empty set, exit 0', () => {
+  const dir = project();
+  assert.deepEqual(runJson(dir, '--mockups'), { dir: READY, mockups: [], rejected: [], skipped: [] });
+  assert.doesNotMatch(run(dir).out, /mockup/);
+});
+
+test('--mockups --candidate: changed lists the mockups of Tasks the candidate changes', () => {
+  const ties = { 'E1-2': 'docs/m/A.html', 'E1-3': 'docs/m/C.html', 'E2-1': 'docs/m/F.html', 'E2-2': 'docs/m/B.html' };
+  const dir = tied(ties);
+  for (const n of ['A', 'B', 'C', 'D', 'F']) touch(dir, `docs/m/${n}.html`);
+  const snapshot = (d) => [fs.readFileSync(path.join(d, 'backlog.md'), 'utf8'), ...readBacklogFiles(path.join(d, 'backlog.md')).epicFiles.map((f) => f.text)];
+  const repoBefore = snapshot(path.join(dir, '.agents'));
+  const md = backlogMd();
+  const first = writeCandidate(dir, md, tieFiles(epicFilesFor(md), { ...ties, 'E1-1': 'docs/m/D.html' }));
+  assert.deepEqual(runJson(dir, '--mockups', '--candidate', first).changed, [{ path: 'docs/m/D.html', tasks: ['E1-1'] }], 'a first link');
+  const rows = TASK_ROWS.flatMap((r) => {
+    if (r.startsWith('| E1-2 |')) {
+      return [r.replace('Place order', 'Place order (withdrawn)'),
+        '| E1-4 | E1 | Cart order | story | M | 4 | E0-1 | MUST | orders | R-2, FL-1.A2 | TODO | — | — |',
+        '| E1-5 | E1 | Order confirm | story | M | 4 | E1-4 | MUST | orders | AD-5 | TODO | — | — |'];
+    }
+    return [r.startsWith('| E1-3 |') || r.startsWith('| E2-1 |') ? r.replace('| E1-2 |', '| E1-5 |') : r];
+  });
+  const splitMd = backlogMd({ rows });
+  const cand = writeCandidate(dir, splitMd, tieFiles(epicFilesFor(splitMd), { ...ties, 'E1-4': 'docs/m/A.html', 'E1-5': 'docs/m/A.html' }));
+  const candBefore = snapshot(cand);
+  assert.deepEqual(runJson(dir, '--mockups', '--candidate', cand).changed, [
+    { path: 'docs/m/A.html', tasks: ['E1-2', 'E1-4', 'E1-5'] },
+    { path: 'docs/m/C.html', tasks: ['E1-3'] },
+    { path: 'docs/m/F.html', tasks: ['E2-1'] },
+  ], 'a split and both rewired dependents; the untouched E2-2 stays out');
+  assert.deepEqual(snapshot(path.join(dir, '.agents')), repoBefore, '--mockups never writes the repo');
+  assert.deepEqual(snapshot(cand), candBefore, 'nor the candidate');
+  const staleFiles = tieFiles(epicFilesFor(md), ties).map((f) => (f.name === 'E1-ordering.md'
+    ? { ...f, text: f.text.replace('## E1-2 — Place order\n', '## E1-2 — Place order\n> Size M (4) · stale\n\n> Withdrawn · Size H (8) · second stale line\n') }
+    : f));
+  const stale = project({ backlog: md, epicFiles: staleFiles });
+  for (const n of ['A', 'B', 'C', 'F']) touch(stale, `docs/m/${n}.html`);
+  const rendered = writeCandidate(stale, md, staleFiles);
+  const w = run(stale, '--candidate', rendered, '--write');
+  assert.equal(w.code, 0, w.out);
+  assert.deepEqual(runJson(stale, '--mockups', '--candidate', rendered).changed, [], 'a --write re-render is no change');
+});
+
+test('--next-ids: each Task carries its mockups', () => {
+  const md = backlogMd();
+  const files = tieFiles(epicFilesFor(md), { 'E1-2': '`docs/m/B.html`, docs/m/A.html', 'E2-1': 'docs/m/C.html' })
+    .map((f) => (f.name === 'E2-reporting.md' ? { ...f, text: f.text.replace(/\n/g, '\r\n') } : f));
+  const out = runJson(project({ backlog: md, epicFiles: files }), '--next-ids');
+  assert.deepEqual(out.tasks['E1-2'].mockups, ['docs/m/B.html', 'docs/m/A.html']);
+  assert.deepEqual(out.tasks['E2-1'].mockups, ['docs/m/C.html'], 'a CRLF Epic file');
+  assert.deepEqual(out.tasks['E1-1'].mockups, []);
+});
+
+test('review gate: a **Last check:** line with a design field reads fresh', () => {
+  for (const design of ['ran (2 mockups)', 'skipped — no mockups']) {
+    const dir = project();
+    const { md, epicFiles: files } = readBacklogFiles(backlogFile(dir));
+    const next = withLine(md, `**Last check:** 2026-11-30 · mode: detail · scope: all · verdict: ship · design: ${design} · backlog sha256: ${reviewFingerprint(md, files)}`);
+    fs.writeFileSync(backlogFile(dir), next);
+    assert.equal(reviewState(next, files).state, 'fresh', design);
+    assert.equal(run(dir, '--review-gate', '/github-sync').code, 0, design);
+  }
+});
+
+test('--mockups and --dir: usage refusals exit 2', () => {
+  const dir = project();
+  assert.equal(run(dir, '--dir', 'x').code, 2, '--dir needs --mockups');
+  for (const flags of [['--fingerprint'], ['--next-ids'], ['--impact', 'R-1'], ['--write'], ['--chains'], ['--review-gate', '/github-sync']]) {
+    assert.equal(run(dir, '--mockups', ...flags).code, 2, flags.join(' '));
+  }
+});
+
+test('--next-ids: a Mockups line keeps its paths as written and takes no continuation', () => {
+  const md = backlogMd();
+  const dir = project({ backlog: md, epicFiles: tieFiles(epicFilesFor(md), { 'E1-2': 'docs/a*b.html\nThe list screen is the entry point.' }) });
+  touch(dir, 'docs/a*b.html');
+  assert.deepEqual(runJson(dir, '--next-ids', 'E1-2').tasks['E1-2'].mockups, ['docs/a*b.html']);
+  touch(dir, `${READY}/x\ny.png`, 'png');
+  touch(dir, `${READY}/Search, compact.png`, 'png');
+  const out = runJson(dir, '--mockups');
+  assert.deepEqual(out.mockups, [{ path: 'docs/a*b.html', tasks: ['E1-2'] }]);
+  assert.deepEqual(out.rejected, []);
+  assert.deepEqual(out.skipped, [
+    { path: `${READY}/Search, compact.png`, reason: 'unsupported name' },
+    { path: `${READY}/x\ny.png`, reason: 'unsupported name' },
+  ]);
 });

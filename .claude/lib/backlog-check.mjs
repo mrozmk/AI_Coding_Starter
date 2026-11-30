@@ -7,9 +7,10 @@
 // whose Status / Ref was never written back. `--candidate <dir>` validates `<dir>/PRD.md` +
 // `<dir>/backlog.md` + `<dir>/backlog/E*.md`; `--fingerprint` prints the review hash of the backlog
 // set; `--review-gate <command>` refuses a backlog whose review is missing or stale.
+// `--mockups` prints the design set /check-backlog K13 reviews (the mockup dir + `**Mockups:**` ties).
 // Node builtins only — ships to every downstream (umbrella D4).
 //
-//   node .claude/lib/backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--candidate <dir>] [--fingerprint] [--review-gate <command> [--unchecked]]
+//   node .claude/lib/backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--candidate <dir>] [--fingerprint] [--review-gate <command> [--unchecked]] [--mockups [--dir <path>]]
 //   exit 0 = no errors · 1 = errors · 2 = usage / missing backlog or system.yaml
 
 import { execFileSync } from 'node:child_process';
@@ -152,7 +153,7 @@ const EPIC_FILE = /^(E\d+)-.+\.md$/;
 const EPIC_HEADING = /^#\s+(E\d+)\b/;
 const TASK_HEADING = /^##\s+(E\d+-\d+)\b(.*)$/;
 const CRITERIA_HEADING = /^###\s+Acceptance criteria\b/i;
-const DETAIL_LABELS = { summary: 'Summary', goal: 'Goal', inScope: 'In scope', outOfScope: 'Out of scope' };
+const DETAIL_LABELS = { summary: 'Summary', goal: 'Goal', inScope: 'In scope', outOfScope: 'Out of scope', mockups: 'Mockups' };
 const LABEL_LINE = new RegExp(`^\\*\\*(${Object.values(DETAIL_LABELS).join('|')}):\\*\\*\\s*(.*)$`);
 const LABEL_KEY = Object.fromEntries(Object.entries(DETAIL_LABELS).map(([k, v]) => [v, k]));
 // The shape of a generated meta line (`renderMeta`): anything else under a Task heading is content.
@@ -301,6 +302,9 @@ function parseEpicFile({ name, text }) {
   const scan = fenceScanner();
   // An indented continuation line belongs to the criterion above it.
   const continues = (line) => last && /^\s+\S/.test(line);
+  // Each block's line span [from, to): up to the next `#` / `##` heading outside a fence.
+  const spans = new Map();
+  const close = (idx) => { if (block && spans.get(block)[1] === null) spans.get(block)[1] = idx; };
   lines.forEach((line, idx) => {
     const inFence = scan(line);
     if (idx === first && /^#\s/.test(line)) return;
@@ -312,12 +316,15 @@ function parseEpicFile({ name, text }) {
     const t = TASK_HEADING.exec(line);
     if (t) {
       if (tasks.some((x) => x.id === t[1])) problems.push(`Epic file ${name}: duplicate Task heading ${t[1]} (line ${idx + 1})`);
-      block = { id: t[1], title: t[2].replace(/^\s*[—-]\s*/, '').trim(), summary: '', goal: '', inScope: '', outOfScope: '' };
+      close(idx);
+      block = { id: t[1], title: t[2].replace(/^\s*[—-]\s*/, '').trim(), summary: '', goal: '', inScope: '', outOfScope: '', mockups: '' };
+      spans.set(block, [idx, null]);
       tasks.push(block);
       inCriteria = false; label = null; last = null;
       return;
     }
     if (/^#{1,2}\s/.test(line)) {
+      close(idx);
       problems.push(`Epic file ${name} line ${idx + 1}: unexpected heading \`${line.trim()}\` — only \`## <Task id> — …\` blocks`);
       block = null; inCriteria = false; label = null; last = null;
       return;
@@ -334,13 +341,31 @@ function parseEpicFile({ name, text }) {
     if (continues(line) && !/^\s*[-*]\s+\*\*/.test(line)) { last.text = `${last.text} ${line.trim()}`; return; }
     last = null;
     const l = LABEL_LINE.exec(line);
-    if (l && block) { label = LABEL_KEY[l[1]]; block[label] = l[2].trim(); return; }
+    if (l && block) {
+      label = LABEL_KEY[l[1]]; block[label] = l[2].trim();
+      // The Mockups line is one line of paths: never a paragraph.
+      if (label === 'mockups') label = null;
+      return;
+    }
     // A label paragraph runs on over non-blank lines that are no label, heading, list item or `>` line.
     if (label && line.trim() !== '' && !/^\s*([-*]|\d+\.)\s/.test(line) && !/^>/.test(line)) { block[label] = `${block[label]} ${line.trim()}`.trim(); return; }
     label = null;
   });
+  close(lines.length);
   if (scan.openedAt() !== null) problems.push(`Epic file ${name}: unclosed code fence opened on line ${scan.openedAt()}`);
+  // The block text `changedMockups` compares, normalised as `renderEpicFile` renders: the run of
+  // blank and meta lines right under the heading is dropped, so a `--write` re-render is no change.
+  for (const [b, [from, to]] of spans) {
+    let k = from + 1;
+    while (k < to && (lines[k].trim() === '' || META_LINE.test(lines[k]))) k += 1;
+    b.text = [lines[from], ...lines.slice(k, to ?? lines.length)].join('\n');
+  }
   return { name, epic, tasks, acs, problems };
+}
+
+/** The paths of a `**Mockups:**` line, as written: comma-split, one pair of backticks stripped. */
+function mockupPaths(value) {
+  return (value ?? '').split(',').map((s) => s.trim().replace(/^`(.*)`$/, '$1').trim()).filter((s) => s !== '' && s !== '—' && s !== '-');
 }
 
 /** Parse `.agents/backlog.md` (+ the Epic-file texts) into epics, tasks, criteria and header fields. Pure. */
@@ -399,7 +424,7 @@ export function parseBacklog(md, { epicFiles = [] } = {}) {
       // A Task with a block in its own Epic's file and another elsewhere resolves to its own file.
       const own = f.epic === (epicOf.get(t.id) ?? t.id.split('-')[0]);
       if (details.has(t.id) && !own) continue;
-      details.set(t.id, { file: f.name, summary: t.summary, goal: t.goal, inScope: t.inScope, outOfScope: t.outOfScope });
+      details.set(t.id, { file: f.name, summary: t.summary, goal: t.goal, inScope: t.inScope, outOfScope: t.outOfScope, mockups: mockupPaths(t.mockups), text: t.text });
     }
   }
   const files = parsedFiles.map((f, i) => ({ name: f.name, epic: f.epic, taskIds: f.tasks.map((t) => t.id), text: epicFiles[i].text }));
@@ -1457,6 +1482,7 @@ export function resolveTask(root, backlog, task) {
     nextAc: `${task.id}.AC${k + 1}`,
     summary: block?.summary ?? '',
     missing,
+    mockups: block?.mockups ?? [],
   };
 }
 
@@ -1469,6 +1495,92 @@ export function nextIds(root, backlog, inventory) {
   for (const e of backlog.epics) taskNext[e.id] = `${e.id}-${maxNum(backlog.tasks.filter((t) => t.epic === e.id).map((t) => t.id), /^E\d+-(\d+)$/) + 1}`;
   const tasks = Object.fromEntries(backlog.tasks.map((t) => [t.id, resolveTask(root, backlog, t)]));
   return { next, taskNext, tasks };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Mockups — the design set /check-backlog K13 reviews (.claude/skills/backlog/design-review.md)
+// ---------------------------------------------------------------------------------------------
+
+export const MOCKUP_DIR = '.agents/specs/design/Ready';
+export const MOCKUP_EXT = ['.html', '.htm', '.png', '.jpg', '.jpeg', '.webp'];
+// Mirrored from regression/crosscheck.mjs (module-private there).
+const exists = (p) => { try { fs.lstatSync(p); return true; } catch { return false; } };
+const within = (base, p) => { const rel = path.relative(base, p); return rel === '' || (rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel)); };
+// `.native`: the plain call keeps the caller's letter case on a case-insensitive volume, so a
+// containment check would compare two spellings of one path (domain/harness.md, #389).
+const realPath = (p) => { try { return fs.realpathSync.native(p); } catch { return null; } };
+// A newline would split the IMAGES handoff to Codex, a comma the `**Mockups:**` line.
+const UNSUPPORTED_NAME = /[\x00-\x1f,]/;
+const isMockupType = (p) => MOCKUP_EXT.includes(path.extname(p).toLowerCase());
+const byPath = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+
+/**
+ * The design set: every mockup-type regular file under `dir` (when it resolves inside `root`) and
+ * every path a live Task ties on its `**Mockups:**` line, each with the live Tasks tying it.
+ * `{ dir, mockups: [{ path, tasks }], rejected: [{ task, path, reason }], skipped: [{ path, reason }] }`
+ * — paths repo-relative POSIX in their on-disk spelling, sorted; never throws on a missing dir.
+ */
+export function mockupSet(root, parsed, { dir = MOCKUP_DIR } = {}) {
+  const out = { dir, mockups: [], rejected: [], skipped: [] };
+  const realRoot = realPath(root);
+  if (!realRoot) return out;
+  const set = new Map();
+  const rel = (real) => path.relative(realRoot, real).split(path.sep).join('/');
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const full = path.join(d, e.name);
+      if (e.isDirectory()) { walk(full); continue; }
+      if (!isMockupType(e.name)) continue;
+      const real = realPath(full);
+      if (!real || !within(realRoot, real) || !fs.statSync(real).isFile()) continue;
+      const p = rel(real);
+      if (UNSUPPORTED_NAME.test(p)) out.skipped.push({ path: p, reason: 'unsupported name' });
+      else if (!set.has(p)) set.set(p, new Set());
+    }
+  };
+  const base = realPath(path.resolve(root, dir));
+  if (base && within(realRoot, base) && fs.statSync(base).isDirectory()) walk(base);
+  for (const t of parsed.tasks ?? []) {
+    if (t.withdrawn) continue;
+    for (const p of parsed.details?.get(t.id)?.mockups ?? []) {
+      const reject = (reason) => out.rejected.push({ task: t.id, path: p, reason });
+      const abs = path.resolve(root, p);
+      const real = exists(abs) ? realPath(abs) : null;
+      if (!real) { reject('not found'); continue; }
+      if (!within(realRoot, real)) { reject('outside the repo'); continue; }
+      if (!fs.statSync(real).isFile()) { reject('not a regular file'); continue; }
+      const r = rel(real);
+      if (UNSUPPORTED_NAME.test(p) || UNSUPPORTED_NAME.test(r)) { reject('unsupported name'); continue; }
+      if (!isMockupType(r)) { reject('not a mockup type'); continue; }
+      if (!set.has(r)) set.set(r, new Set());
+      set.get(r).add(t.id);
+    }
+  }
+  out.mockups = [...set].map(([p, ids]) => ({ path: p, tasks: [...ids].sort(byIdAsc) })).sort(byPath);
+  out.skipped.sort(byPath);
+  return out;
+}
+
+/**
+ * The mockups a candidate's write touches: every admitted path (either side) tied to a Task the
+ * candidate changes — its Task-table row, its normalised Epic-file block, or its presence differs.
+ * `[{ path, tasks }]`, `tasks` = the changed Tasks tying it on either side.
+ */
+export function changedMockups(repoParsed, candParsed, repoSet, candSet) {
+  const shape = (parsed) => {
+    const lines = (parsed.raw ?? '').split(/\r?\n/);
+    return new Map((parsed.tasks ?? []).map((t) => [t.id, `${splitCells(lines[t.line - 1] ?? '').join('|')}\n${parsed.details?.get(t.id)?.text ?? ''}`]));
+  };
+  const a = shape(repoParsed);
+  const b = shape(candParsed);
+  const changed = new Set([...a.keys(), ...b.keys()].filter((id) => a.get(id) !== b.get(id)));
+  const tied = new Map();
+  for (const m of [...repoSet.mockups, ...candSet.mockups]) {
+    const ids = tied.get(m.path) ?? new Set();
+    for (const id of m.tasks) if (changed.has(id)) ids.add(id);
+    tied.set(m.path, ids);
+  }
+  return [...tied].filter(([, ids]) => ids.size).map(([p, ids]) => ({ path: p, tasks: [...ids].sort(byIdAsc) })).sort(byPath);
 }
 
 /** Why a Task is protected from in-place edits (`/update-backlog`); empty = unprotected. Jira status is not read here. */
@@ -1529,8 +1641,8 @@ export function impactOf(ids, backlog, prdMd) {
 // CLI
 // ---------------------------------------------------------------------------------------------
 
-const BOOL_FLAGS = new Set(['write', 'json', 'system-only', 'chains', 'next-ids', 'fingerprint', 'help', 'unchecked']);
-const VALUE_FLAGS = new Set(['root', 'prd', 'impact', 'candidate', 'review-gate']);
+const BOOL_FLAGS = new Set(['write', 'json', 'system-only', 'chains', 'next-ids', 'fingerprint', 'help', 'unchecked', 'mockups']);
+const VALUE_FLAGS = new Set(['root', 'prd', 'impact', 'candidate', 'review-gate', 'dir']);
 
 /** `{ _: positionals, <flag>: true | value }`, or `null` on an unknown flag / value flag without a value. */
 function parseArgs(argv) {
@@ -1547,18 +1659,19 @@ function parseArgs(argv) {
   return args;
 }
 
-const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--chains] [--next-ids] [--impact <ids>] [--candidate <dir>] [--fingerprint] [--review-gate <command> [--unchecked]]
+const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--chains] [--next-ids] [--impact <ids>] [--candidate <dir>] [--fingerprint] [--review-gate <command> [--unchecked]] [--mockups [--dir <path>]]
   --root         project root (default: cwd); reads .agents/backlog.md, .agents/backlog/E*.md, docs/PRD.md, docs/discovery.md, docs/architecture.md, docs/map/system.yaml, .claude/regression.json (existence) and .claude/project-profile.json (app_surface)
   --prd          PRD path override (default: the backlog header's **Source PRD:**, else docs/PRD.md)
   --write        regenerate the storymap marker region in .agents/backlog.md and the \`>\` meta line under every Task heading of the Epic files (only when there are no errors)
   --json         print { errors, warnings, notes, outsideCovered } instead of text
   --system-only  validate docs/map/system.yaml alone (used by /architect)
   --chains       print { chains: { <token>: { ids, members, problems } } } as JSON — the Depends-on order /jira sync numbers "k of n" by (read-only)
-  --next-ids     print { next, taskNext, tasks: { <id>: { current, source, nextAc, summary, missing } } } as JSON — next free ids + the AC resolver; optional Task ids as positionals filter tasks (read-only)
+  --next-ids     print { next, taskNext, tasks: { <id>: { current, source, nextAc, summary, missing, mockups } } } as JSON — next free ids + the AC resolver; optional Task ids as positionals filter tasks (read-only)
   --impact       print the impact of changing the comma-separated ids (R-/G-/NFR-/AD-/Task/X-) as JSON (read-only)
   --candidate    validate <dir>/PRD.md + <dir>/backlog.md + <dir>/backlog/E*.md instead of the repo's (also checks the storymap region and renders it in memory); with --write, renders inside <dir> only
   --fingerprint  print the review sha256 (12 hex) of .agents/backlog.md (minus its **Last check:** line, the Task table's Status/Jira/Ref and the Epic map's Jira cells) + the Epic files, then exit 0 — any backlog generation; refused with --candidate
   --review-gate <command> [--unchecked]  refuse (exit 1) a backlog whose **Last check:** is missing or stale, naming /check-backlog; fresh → exit 0; --unchecked proceeds and records " · unchecked: <date> by <who> via <command>" on that line; legacy / pre-Scope / pre-detail → their message, exit 1, never writes; <command> is one of ${REVIEW_CONSUMERS.join(', ')}; takes only --root and --unchecked
+  --mockups [--dir <path>]  print the design set { dir, mockups: [{ path, tasks }], rejected: [{ task, path, reason }], skipped } as JSON — every ${MOCKUP_EXT.join(' ')} regular file under <path> (default ${MOCKUP_DIR}) and every path a live Task ties on its **Mockups:** line, all inside the repo (read-only); with --candidate adds "changed" — the mockups of Tasks the candidate changes; refused with --next-ids, --impact, --write, --fingerprint, --chains, --review-gate
 a pre-Scope backlog (Wave / Slice columns) or one with criteria still in .agents/backlog.md exits 1 in every mode until it is migrated (backlog-migrate.mjs)
 exit 0 = no errors · 1 = errors · 2 = usage / missing input`;
 
@@ -1597,6 +1710,7 @@ export function checkAgainstRoot(root, parsed, inventory = loadInventory(root, p
       }
     }
     Object.assign(tags, regressionTagChecks(root, parsed, inventory, regression));
+    tags.warnings.push(...mockupSet(root, parsed).rejected.map((r) => `Task ${r.task}: mockup ${r.path} ${r.reason}`));
   }
   return { ...res, errors: [...errors, ...res.errors, ...criteria, ...tags.errors], warnings: [...res.warnings, ...tags.warnings], inventory };
 }
@@ -1625,6 +1739,9 @@ export function main(argv = process.argv.slice(2)) {
   if (!args || args.help || (args._.length && !args['next-ids'])) { console.error(USAGE); return 2; }
   const gate = args['review-gate'];
   if (args.unchecked && gate === undefined) { console.error(`backlog-check: --unchecked needs --review-gate\n${USAGE}`); return 2; }
+  if (args.dir !== undefined && !args.mockups) { console.error(`backlog-check: --dir needs --mockups\n${USAGE}`); return 2; }
+  const clash = ['next-ids', 'impact', 'write', 'fingerprint', 'chains', 'review-gate'].filter((k) => args.mockups && args[k] !== undefined);
+  if (clash.length) { console.error(`backlog-check: --mockups is refused with --${clash.join(', --')}\n${USAGE}`); return 2; }
   if (gate !== undefined) {
     if (Object.keys(args).some((k) => !['_', 'root', 'review-gate', 'unchecked'].includes(k))) { console.error('backlog-check: --review-gate takes only --root and --unchecked'); return 2; }
     if (!REVIEW_CONSUMERS.includes(gate)) { console.error(`backlog-check: --review-gate: unknown command ${JSON.stringify(gate)} (one of ${REVIEW_CONSUMERS.join(', ')})\n${USAGE}`); return 2; }
@@ -1663,6 +1780,17 @@ export function main(argv = process.argv.slice(2)) {
   if (parsed.preDetail) {
     if (json) console.log(JSON.stringify({ errors: [PRE_DETAIL_MESSAGE], warnings: [], preDetail: true })); else console.log(`backlog-check: ${PRE_DETAIL_MESSAGE}`);
     return 1;
+  }
+
+  if (args.mockups) {
+    // A candidate's ties resolve against the repo root, which holds the mockup files.
+    const set = mockupSet(root, parsed, { dir: args.dir });
+    if (!candidate) { console.log(JSON.stringify(set)); return 0; }
+    const repo = readBacklogFiles(path.join(root, '.agents', 'backlog.md'), path.join(root, EPIC_DIR));
+    const repoParsed = parseBacklog(repo.md ?? '', { epicFiles: repo.epicFiles });
+    const repoSet = mockupSet(root, repoParsed, { dir: args.dir });
+    console.log(JSON.stringify({ ...set, changed: changedMockups(repoParsed, parsed, repoSet, set) }));
+    return 0;
   }
 
   if (args.chains) {

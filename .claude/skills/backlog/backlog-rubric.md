@@ -15,7 +15,7 @@ outside row), a critical activity with no CORE / MUST Task, outside rows' ids, `
 `Starts after` (their ids, a withdrawn Task named there, a wait cycle through outside rows) and
 traces, no CORE Task, a CORE Task nothing outside CORE depends on, XH stories with more than 5 AC,
 a tech Task without a trace, a leaf without a Task, `Relates` / `Chain` validity, a live Task
-without its block or its Summary in its Epic file, a `full` backlog Task without criteria. Quality Tasks (`.claude/skills/backlog/quality-tasks.md`): their markers, type / size / scope, a closing audit not waiting for all product work, the occurrence count, an occurrence without prerequisites, a marker neither planned nor ruled out. Regression (`quality-tasks.md` → Regression): the tag form, a critical flow without a `[reg P0]` criterion, the `[regression:*]` markers planned / ruled out / missing.
+without its block or its Summary in its Epic file, a `full` backlog Task without criteria. Quality Tasks (`.claude/skills/backlog/quality-tasks.md`): their markers, type / size / scope, a closing audit not waiting for all product work, the occurrence count, an occurrence without prerequisites, a marker neither planned nor ruled out. Regression (`quality-tasks.md` → Regression): the tag form, a critical flow without a `[reg P0]` criterion, the `[regression:*]` markers planned / ruled out / missing. A tied mockup path the checker rejected (`--mockups` `rejected`).
 
 **Modes** (`MODE` in the spawn, from the backlog header's `**Detail:**`). **Structure**
 (`structure` — after `/setup:create-backlog`): Tasks carry a one-line `**Summary:**` and criteria
@@ -24,7 +24,9 @@ may be missing. The criteria-based rules are deferred — K5 and K12 entirely, a
 imply). A missing criterion is never a finding in this mode. The Summary is graded in their place
 for K1: does it name an outcome a user or system can observe (not a method, not a component list)?
 Criteria that already exist are still graded by every rule. **Detail** (`full` — after
-`/setup:delivery-plan` details the Epics): every rule, every part.
+`/setup:delivery-plan` details the Epics): every rule, every part. K13 grades the existing current
+criteria in both modes; under structure mode a Task without criteria is judged by its Summary and
+traces.
 
 **Trace contract** (decisions D-A15): a `story` traces an active `R-n` and/or `FL-n.Ak`; a `tech`
 Task traces an active `AD-n` and/or `NFR-n` (an `R-n` is allowed too). A story tracing only a flow
@@ -32,7 +34,7 @@ activity is valid. A **quality Task** (a marker of `.claude/skills/backlog/quali
 
 ---
 
-## K — the twelve rules
+## K — the thirteen rules
 
 | Rule | Checks |
 |---|---|
@@ -48,6 +50,10 @@ activity is valid. A **quality Task** (a marker of `.claude/skills/backlog/quali
 | **K10 Scope drift** | a Task whose traces do not justify it under the trace contract above; first-release requirements whose every Task sits in `COULD`; a Task whose `R-n` a later `D-n` touched while the Task did not change |
 | **K11 Developer work only** | a Task whose deliverable belongs to another team (pipeline, environment, monitoring setup, test plan / QA run, design) → move it to `Outside the dev backlog`; a **mixed** Task — part of its Summary, scope lines or criteria is developer work, part only another team can satisfy → split it: the developer part stays a Task, the rest becomes an outside row naming that Task under `Starts after` or `Needed by`; an outside row a developer must in fact build → a Task; an outside row that plainly waits for developer work (a test run, an audit, a rehearsal) with an empty `Starts after`; an audit the team runs with a workflow command is a quality Task, never an outside row or an external blocker; a `[regression:*]` Task is developer work |
 | **K12 Regression tags** (only when `.claude/regression.json` is among the SOURCES; *criteria-based*) | a tag on a criterion with no user-visible (browser-observable) outcome; a browser-observable outcome with no tag; a priority that contradicts quality-tasks.md → Regression (P0 off a critical flow, a critical-flow path not P0) |
+| **K13 Mockups against requirements** (only when the spawn carries a non-empty `MOCKUPS`; method: `.claude/skills/backlog/design-review.md`) | the four kinds — requirement with no screen, screen with no requirement, contradiction, missing state — and an untied mockup that matches a Task |
+
+K13 is swept only when the spawn carries a non-empty `MOCKUPS` — a call without it (every K1–K12
+call, `/setup:delivery-plan`'s critic and its Codex pass) never grades K13.
 
 Calibration from a previous BA engagement: a healthy Task was one UI component or one runtime
 primitive (one service, one integration step); Epics held 3–12 Tasks.
@@ -61,6 +67,9 @@ primitive (one service, one integration step); Epics held 3–12 Tasks.
 | K4 gap or K10 drift on the critical flow | `blocker` | `patchable` |
 | K1, K2, K3 or K11 broken | `major` | `fundamental` when the Epic cut itself is wrong, else `patchable` |
 | K12 broken | `major` | `patchable` |
+| K13 requirement with no screen on a critical flow (CORE / MUST Task, critical activity) | `major` | `patchable` |
+| K13 contradiction, a screen input or action no Task covers, or a missing state a current criterion names | `major` | `patchable` |
+| any other K13 finding (incl. an untied mockup) | `minor` | `patchable` |
 | two rules thin on one Task | `major` | `patchable` |
 | any other rule thin | `minor` | `patchable` |
 
