@@ -127,6 +127,12 @@ secret values: setting names only (`--query "[].name"`).
 Shell hygiene: write files and Codex prompts with the Write tool (in the scratchpad), never a
 heredoc in Bash — pass a prompt to `codex-bg.sh` as `PROMPT="$(cat <file>)"`. Keep each Bash call
 short, one action. Never `rm -rf`: write to a new output directory instead.
+The same fixture rule binds this session and the finder sub-agents `/check-implementation` spawns
+(they carry it in their own agent text): a fixture goes into a fresh `mktemp -d` directory under
+the scratchpad, made by its own plain call, its files written with the Write tool, one plain Bash
+command per call. A finder that still sends a heredoc or a multi-line compound is logged under
+`## Follow-ups` once its ask has resolved; `/check-implementation`'s failed-finder procedure
+stays as it is.
 Edit the run notes and every other file with the Edit tool, never with `python3 -`, `python3 -c`
 or `sed -i` through a here-doc: an edit made by the Edit tool is the one the permission rules and the reviewers see.
 Check syntax with `bash -n <file>`, `node --check <file>`, `jq empty <file>`, and for Python
