@@ -18,10 +18,27 @@ git init -q "$P"
 git -C "$P" remote add origin https://github.com/own/repo.git
 git -C "$P" remote add fork https://github.com/other/fork.git
 git -C "$P" remote add starter git@github.com:own/starter.git
-echo '{"github":{"repo":"own/repo"},"teams":{"own_repos":["own/starter"]}}' > "$P/.claude/project-profile.json"
+git -C "$P" remote add mixed https://github.com/own/repo.git
+git -C "$P" config remote.mixed.pushurl https://github.com/evil/x.git
+echo '{"github":{"repo":"own/repo"},"teams":{"own_repos":["own/starter","https://git.example.com/own/Mirror.git","git.example.com:own/Scp.git","github.com:own/Second.git"]}}' > "$P/.claude/project-profile.json"
 echo '{}' > "$P/.claude/settings.json"; echo '{}' > "$P/tests/fx/.claude/settings.json"
 echo '{"dependencies":{"left-pad":"1.3.0"},"devDependencies":{"typescript":"5.0.0"}}' > "$P/package.json"
-: > "$P/node_modules/.bin/tsc"; echo 'requests==2.31.0' > "$P/requirements.txt"
+: > "$P/node_modules/.bin/tsc"
+# Python manifests (row 9): one uniquely named declaration per format, and mentions that declare nothing
+printf '%s\n' 'requests==2.31.0' '# flask is not used here' \
+  'https://example.com/pkgs/other-1.0-py3-none-any.whl' > "$P/requirements.txt"
+printf '%s\n' '[project]' 'name = "demo"' 'description = "a black box"' 'dependencies = [' \
+  '  "httpx>=0.27",  # the client' ']' '[project.optional-dependencies]' 'dev = ["pytest"]' \
+  '[dependency-groups]' 'test = ["coverage"]' 'all = [{include-group = "lint"}, "coverage"]' \
+  '[tool.poetry.dependencies]' 'python = "^3.9"' 'rich = "^13"' '[tool.ruff]' 'extend-exclude = ["numpy"]' \
+  '[packages]' 'leftpadx = "*"' > "$P/pyproject.toml"
+printf '%s\n' '[options]' 'install_requires =' '    attrs>=23' '# click is optional' \
+  '[options.extras_require]' 'docs = sphinx' > "$P/setup.cfg"
+printf '%s\n' 'from setuptools import setup  # pandas later' 'setup(name="demo", install_requires=["toolz"])' \
+  > "$P/setup.py"
+printf '%s\n' '[packages]' 'tomli-w = "*"' '"zope.interface" = "*"' '[dev-packages]' 'mypy = "*"' '# boto3' \
+  > "$P/Pipfile"
+mkdir -p "$P/bad"; echo 'six' > "$P/bad/requirements.txt"; echo 'setup(install_requires=[' > "$P/bad/setup.py"
 
 ok() { # <description> <command...>
   if "${@:2}" >/dev/null 2>&1; then pass=$((pass + 1)); echo "PASS $1"; else echo "FAIL $1"; fail=1; fi
@@ -48,8 +65,8 @@ bash_cmd() { jq -nc --arg c "$1" --arg d "${2:-$P}" '{tool_name:"Bash",tool_inpu
 # --- the table
 out="$(python3 -I "$DRV" table "$P" .claude/lib/tests/fixtures/guard-table.txt 2>&1)"; rc=$?
 printf '%s\n' "$out" | grep -v '^table:' || true
-if [ "$rc" = 0 ]; then pass=$((pass + 1)); echo "PASS $(printf '%s\n' "$out" | tail -1)"
-else echo "FAIL the guard table: $(printf '%s\n' "$out" | tail -1)"; fail=1; fi
+if [ "$rc" = 0 ]; then pass=$((pass + 1)); echo "PASS the guard $(printf '%s\n' "$out" | tail -1)"
+else echo "FAIL the guard $(printf '%s\n' "$out" | tail -1)"; fail=1; fi
 ok "the table holds dangerous and quiet rows of every kind" eval \
   'for k in deny1 deny2 deny3 ask4 ask5 ask6 deny7 ask8 ask9 none; do grep -q "^$k|" .claude/lib/tests/fixtures/guard-table.txt || exit 1; done'
 

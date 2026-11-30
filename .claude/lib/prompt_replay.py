@@ -47,9 +47,25 @@ LISTED = {"i-77a9b2dac868"}
 QUIET = ("pass", "lead", "supervisor-clearable")
 RULES = ("R1", "R3", "R4", "R5a", "R5b")
 # #320: a recorded session scratchpad (Claude Code's per-session temp dir) maps into the fixture's
-# scratch; a run's starter worktree `…/AI_Coding_Starter-<team>-<ticket>` into the fixture's.
+# scratch — at its temp-root-relative path, where a scratch cwd is placed (#387); a run's starter
+# worktree `…/AI_Coding_Starter-<team>-<ticket>` into the fixture's.
 SCRATCH_PATH = re.compile(r"(?:/private)?/tmp/claude-[0-9]+/[^\s'\"/]+/[^\s'\"/]+/scratchpad(?=/|$|[\s'\";:)|&])")
 STARTER_PATH = r"(?:/[^\s'\"/]+)*/AI_Coding_Starter-%s-%s(?=/|$|[\s'\";:)|&])"
+# #387: a recorded starter checkout (no `-<team>-<ticket>` suffix) and a temporary worktree under
+# Claude Code's temp dir map into the fixture's starter and a git-root fixture — as a cwd and in text.
+STARTER_CWD = re.compile(r"(?:^|/)AI_Coding_Starter(/.*)?$")
+TEMP_WT_CWD = re.compile(r"^(?:/private)?/tmp/claude-[0-9]+/wt-[^/]+(/.*)?$")
+# Anchored: a whole word that is an absolute path (or `~` / `$HOME` + one); a relative
+# `../AI_Coding_Starter` stays as written — from a fixture project it already names the fixture's.
+STARTER_TEXT = re.compile(r"(?<![^\s'\"=:(`])(?:~|\$HOME|\$\{HOME\})?(?:/[^\s'\"/]+)*/AI_Coding_Starter"
+                          r"(?=/|$|[\s'\";:)|&])")
+# #387: a git checkout a recorded command creates (`git [-C <dir>] worktree add … <path>`,
+# `git clone … <url> [<path>]`) — under a temporary root the fixture makes that path a repository.
+CHECKOUT_CMD = re.compile(r"(?:^|[;&|(\n])\s*git((?:\s+-C\s+\S+)?)\s+(worktree\s+add|clone)\s+([^;&|\n]+)")
+CHECKOUT_VALUE = {"-b", "-B", "--reason", "--branch", "-o", "--origin", "--depth", "-c", "--config",
+                  "--reference", "--separate-git-dir", "-u", "--upload-pack", "--template", "-j", "--jobs",
+                  "--filter"}
+TEMP_WT_TEXT = re.compile(r"(?:/private)?/tmp/claude-[0-9]+/wt-[^\s'\"/]+(?=/|$|[\s'\";:)|&])")
 STARTER_ANY = re.compile(r"/AI_Coding_Starter-([A-Za-z0-9]+)-([A-Za-z0-9-]+?)(?=/|$|[\s'\";:)|&])")
 RUN_REF = re.compile(r"^[^/]+-([A-Za-z0-9]+)/(\1-[0-9]{8}-[0-9]{6})/")
 STUB_ADDRESS = "93.184.216.34"
@@ -178,6 +194,11 @@ class Evaluator:
             # #322: a repository with an origin, so a non-stage push resolves its destination.
             _git(fx[k], "init", "-q")
             _git(fx[k], "remote", "add", "origin", origin)
+        # #387: the guard corpus's own repo, so a row naming another repo (o/r) is foreign there.
+        _write(os.path.join(fx["supc"], ".claude", "project-profile.json"), {"github": {"repo": "own/repo"}})
+        fx["wtx"] = os.path.join(t, "worktree-x")
+        os.makedirs(fx["wtx"])
+        _git(fx["wtx"], "init", "-q")
         os.makedirs(fx["scratch"])
         os.makedirs(fx["jobs"])
         # The stage: a distinct main + clone pair with a runner anchor (team-smoke-12.sh fixture).
@@ -304,13 +325,14 @@ class Evaluator:
         if cls not in base:
             return None
         cwd = os.path.normpath(os.path.join(base[cls], job.get("cwd_rel") or "."))
+        self.scratch_repos(job)
         pats = self.fixed_paths(job) + [(boundary(p), base[c])
                 for p, c in sorted(job.get("paths") or [], key=lambda pc: -len(pc[0])) if p and c in base]
 
         def sub(v):
             if isinstance(v, str):
                 for pat, to in pats:
-                    v = pat.sub(lambda m: to, v)
+                    v = pat.sub(to if callable(to) else lambda m: to, v)
                 return v
             if isinstance(v, dict):
                 return {k: sub(x) for k, x in v.items()}
@@ -321,23 +343,64 @@ class Evaluator:
         """#320: [(pattern, fixture dir)] shared by remap and remap_role: a recorded session
         scratchpad → the scratch fixture; the job's own run's starter worktree (job `starter`:
         {team, ticket}, jobs_of's ownership evidence) → the fixture's registered worktree."""
-        out = [(SCRATCH_PATH, self.fx["scratch"])]
+        out = [(SCRATCH_PATH, self.scratch_text)]
         own = job.get("starter") if isinstance(job.get("starter"), dict) else None
         if own and own.get("team") and own.get("ticket"):
             out.append((re.compile(STARTER_PATH % (re.escape(str(own["team"])), re.escape(str(own["ticket"])))),
                         self.fx["wt"]))
-        return out
+        return out + [(STARTER_TEXT, self.starter_text), (TEMP_WT_TEXT, self.fx["wtx"])]
+
+    def scratch_text(self, m):
+        """#387: a recorded scratchpad → the same temp-root-relative path in the scratch fixture
+        (prompt_replay_build.place gives a scratch cwd that path), so a `cd` or an absolute path into
+        a scratch checkout reaches the repository scratch_repos made there."""
+        return os.path.join(self.fx["scratch"], re.sub(r"^(?:/private)?/tmp/", "", m.group(0)))
+
+    def starter_text(self, m):
+        """#387: a recorded starter checkout → the fixture's starter; the implementation root (a
+        replay run from a starter checkout) keeps its own path."""
+        return m.group(0) if os.path.realpath(m.group(0)) == self.root else self.fx["starter"]
+
+    def scratch_repos(self, job):
+        """#387: make the fixture's copy of every scratch checkout the job's `scratch_checkouts`
+        names (jobs_of: the corpus saw it created) a repository, as it was in the live session."""
+        for rel in job.get("scratch_checkouts") or []:
+            top = os.path.normpath(os.path.join(self.fx["scratch"], str(rel)))
+            if (top + os.sep).startswith(self.fx["scratch"] + os.sep) and not os.path.exists(os.path.join(top, ".git")):
+                os.makedirs(top, exist_ok=True)
+                _git(top, "init", "-q")
+
+    def placed_cwd(self, job, project):
+        """#387: the cwd of a non-stage job in its fixture — a starter checkout or a temporary
+        worktree first, then the main / scratch class as remap() reads it, else the project root.
+        A mapped path that leaves its fixture root is unmappable (the project root)."""
+        rec = job.get("cwd") if isinstance(job.get("cwd"), str) else ""
+        m1, m2 = STARTER_CWD.search(rec), TEMP_WT_CWD.match(rec)
+        if m1 or m2:
+            root, rest = (self.fx["starter"], m1.group(1)) if m1 else (self.fx["wtx"], m2.group(1))
+        elif job.get("cwd_class") in ("main", "scratch"):
+            root = project if job["cwd_class"] == "main" else self.fx["scratch"]
+            rest = "/" + (job.get("cwd_rel") or ".")
+        else:
+            return project
+        path = os.path.normpath(root + (rest or ""))
+        if not (path + os.sep).startswith(root + os.sep):
+            return project
+        os.makedirs(path, exist_ok=True)
+        return path
 
     def remap_role(self, job, ctx, ti):
         """(tool_input, cwd, limit) of a non-stage job inside its fixture project (#322): every path
-        the job's `paths` map names becomes the fixture dir; a git push whose repository or
-        destination the fixture cannot represent gets the limit `origin not representable`."""
+        the job's `paths` map names becomes the fixture dir, the cwd is placed (placed_cwd, #387); a
+        git push whose repository or destination the fixture cannot represent gets the limit
+        `origin not representable`."""
         project = self.project_of(ctx, job.get("fixture"))
+        self.scratch_repos(job)
         cmd = ti.get("command") if isinstance(ti.get("command"), str) else None
         if cmd is None:
             return ti, project, None
         for pat, to in self.fixed_paths(job):
-            cmd = pat.sub(lambda m: to, cmd)
+            cmd = pat.sub(to if callable(to) else lambda m: to, cmd)
         for p, _ in sorted(job.get("paths") or [], key=lambda pc: -len(pc[0] or "")):
             if p:
                 cmd = boundary(p).sub(lambda m: project, cmd)
@@ -352,7 +415,7 @@ class Evaluator:
             other = re.search(r"\bgit\s+-C\s", cmd) or re.search(r"(?:^|[;&|(\n])\s*(?:cd|pushd)\s", cmd)
             if dest != "origin" or other:
                 limit = "origin not representable"
-        return dict(ti, command=cmd), project, limit
+        return dict(ti, command=cmd), self.placed_cwd(job, project), limit
 
     def evaluate(self, job):
         ctx = job.get("ctx") or "unknown"
@@ -476,9 +539,70 @@ def guard_caused(r):
             or (r.get("source") == "ask" and str(ev.get("tier_cause") or "").startswith("egress:")))
 
 
+def scratch_checkouts(records, tmp_roots):
+    """#387: {path under a temporary root} of every git checkout a recorded command creates there
+    (CHECKOUT_CMD). The path is read with the command's own literal `NAME=<value>` assignments,
+    `$(pwd)` / `$PWD` and the last literal `cd` before it, relative to `-C <dir>`, else the
+    recorded scratch cwd; a path that stays dynamic or relative to an unknown cwd is skipped."""
+    out = set()
+
+    def lit(word, env, here):
+        word = re.sub(r"\$\(pwd\)|`pwd`|\$\{?PWD\}?", lambda m: here or "$", word.strip("'\""))
+        word = re.sub(r"\$\{?([A-Za-z_]\w*)\}?", lambda m: env.get(m.group(1), "$"), word)
+        return None if "$" in word or "`" in word or word.startswith("~") else word
+
+    def at(path, base):
+        return path if path is None or os.path.isabs(path) else os.path.join(base, path) if base else None
+    for r in records:
+        cmd = ((r.get("input") or {}).get("tool_input") or {}).get("command")
+        if not isinstance(cmd, str) or not CHECKOUT_CMD.search(cmd):
+            continue
+        cwds = {"/tmp/" + o["cwd_rel"] for o in r.get("occurrences") or [r]
+                if o.get("cwd_class") == "scratch" and o.get("cwd_rel")} or {None}
+        for m in CHECKOUT_CMD.finditer(cmd):
+            head = cmd[:m.start()]
+            env = dict(re.findall(r"(?:^|[\s;&(])([A-Za-z_]\w*)=([^\s;&|'\"()`]+)", head))
+            cds = re.findall(r"(?:^|[\s;&(])cd\s+([^\s;&|()`]+)", head)
+            for cwd in cwds:
+                here = at(lit(cds[-1], env, cwd), cwd) if cds else cwd
+                base = at(lit(m.group(1).split()[-1], env, here), here) if m.group(1).strip() else here
+                words, pos, k = m.group(3).split(), [], 0
+                while k < len(words):
+                    w = words[k]
+                    if ">" in w or "<" in w:
+                        break
+                    if w in CHECKOUT_VALUE:
+                        k += 1
+                    elif not w.startswith("-"):
+                        pos.append(w)
+                    k += 1
+                if m.group(2) == "clone":
+                    pos = pos[1:2] or [re.sub(r"\.git$", "", p.rstrip("/").rsplit("/", 1)[-1]) for p in pos[:1]]
+                path = at(lit(pos[0], env, here), base) if pos else None
+                path = os.path.normpath(path) if path else ""
+                for t in tmp_roots:
+                    if path.startswith(t):
+                        out.add(path[len(t):])
+                        break
+    return out
+
+
+def checkouts_for(o, checkouts, tool_input=None):
+    """#387: the scratch checkouts of the job's own scratch area (a session's scratchpad, else the
+    first directory under the temporary root) and of every session scratchpad its input names, so a
+    relative path between them is a repository too and a job does not depend on an earlier one."""
+    areas = {re.sub(r"^(?:/private)?/tmp/", "", m) for m in SCRATCH_PATH.findall(json.dumps(tool_input or {}))}
+    rel = o.get("cwd_rel") if o.get("cwd_class") == "scratch" else None
+    if isinstance(rel, str) and rel:
+        parts = rel.split("/")
+        areas.add("/".join(parts[:parts.index("scratchpad") + 1]) if "scratchpad" in parts else parts[0])
+    return sorted(c for c in checkouts if any(c == a or c.startswith(a + "/") for a in areas))
+
+
 def jobs_of(touched, replay, layer):
     """(jobs, touched interventions {iid: {rep, members}}, replay occurrence index)."""
     jobs, inter, b = [], {}, _build()
+    checkouts = scratch_checkouts(list(replay) + list(touched), b.TMP_ROOTS)
     for r in touched:
         inter.setdefault(r["intervention"], []).append(r)
     # #320 ownership evidence of a starter worktree: the corpus holds no run's ticket, so a run
@@ -506,7 +630,8 @@ def jobs_of(touched, replay, layer):
                                  ctx=rep["ctx"], prompted=rep.get("prompted", False), modeled=rep.get("modeled", False),
                                  modeled_why=rep.get("modeled_why"), fixture=rep.get("fixture"),
                                  guard_caused=any(guard_caused(r) for r in [rep] + list(ms)),
-                                 ref=rep.get("ref"), starter=starter_of(rep),
+                                 ref=rep.get("ref"), starter=starter_of(rep), cwd=(rep.get("input") or {}).get("cwd"),
+                                 scratch_checkouts=checkouts_for(rep, checkouts, (rep.get("input") or {}).get("tool_input")),
                                  **{k: rep.get(k) for k in ("cwd_class", "cwd_rel", "paths")}))
     occs = {}
     if layer in ("replay", "all"):
@@ -514,7 +639,8 @@ def jobs_of(touched, replay, layer):
             for i, o in enumerate(r["occurrences"]):
                 key = "%s#%d" % (r["id"], i)
                 occs[key] = (r, o)
-                jobs.append(dict(o, key=key, tool=r["tool"], input=r["input"]["tool_input"], prompted=False))
+                jobs.append(dict(o, key=key, tool=r["tool"], input=r["input"]["tool_input"], prompted=False,
+                                 scratch_checkouts=checkouts_for(o, checkouts, r["input"]["tool_input"])))
     return jobs, reps, occs
 
 
