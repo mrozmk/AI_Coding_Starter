@@ -221,6 +221,8 @@ sup_call() {  # sup_call <command> [error] — the Supervisor's own Bash call an
     message: {role: "user", content: [{type: "tool_result", tool_use_id: $i, content: "ok", is_error: $e}]}, toolUseResult: {stdout: "ok"}}' >> "$SUPT"
 }
 CL() { (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor bash "$MAIN/.claude/lib/team-clearance.sh" "$@") > "$T/cl.out" 2>&1; CLRC=$?; }
+MF="$MAIN/.agents/team/mandate.json"
+TM() { (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor bash "$MAIN/.claude/lib/team-mandate.sh" "$@") > "$T/tm.out" 2>&1 < /dev/null; TMRC=$?; }
 SANS() {  # SANS <id> <verdict> — the Supervisor answers through the script, and the call is in its transcript
   CL answer "$1" "$2"; [ "$CLRC" != 0 ] || sup_call "bash .claude/lib/team-clearance.sh answer $1 $2"
 }
@@ -536,8 +538,7 @@ fi
 # switch section, because the cleared case drives carrier B (sp, SH, suploop above).
 if want standing; then
   rm -f "$MAIN"/.agents/touches/*.jsonl; shadow_line; touch "$MAIN/.sup-alive"
-  MF="$MAIN/.agents/team/mandate.json"; CJ="$MAIN/.agents/team/clearance.json"; CLS="$MAIN/.claude/hooks/lib/clearance-classes.json"
-  TM() { (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor bash "$MAIN/.claude/lib/team-mandate.sh" "$@") > "$T/tm.out" 2>&1 < /dev/null; TMRC=$?; }
+  CJ="$MAIN/.agents/team/clearance.json"; CLS="$MAIN/.claude/hooks/lib/clearance-classes.json"
   cp "$CLS" "$T/std.keep"
   say_sup "delegate standing clearance" 1; CL grant
   ok '[ "$CLRC" = 0 ] && [ "$(j "$CJ" .standing)" = true ] && [ "$(j "$CJ" .expires_at)" = null ] && [ "$(mode)" = enforce ]' \
@@ -567,10 +568,10 @@ if want standing; then
   m8="$(mode)"; TM covers no-rule beta "$RUN"; r8="$TMRC"; CL show
   ok '[ "$m8" = shadow ] && [ "$r8" = 1 ] && head -n 1 "$T/cl.out" | grep -q "^clearance: shadow"' \
     "#421 standing clearance: revoke delegation ends both switches ($m8/$r8; $(cat "$T/cl.out"))"
-  say_sup "delegate standing clearance" 2; CL grant; g9="$CLRC"; printf '\n' >> "$CLS"
-  CL pause; m9a="$(mode)"; p9="$(j "$CJ" .paused)"; CL grant; r9="$CLRC"; m9b="$(mode "$(seal)")"; cp "$T/std.keep" "$CLS"
-  ok '[ "$g9" = 0 ] && [ "$m9a" = shadow ] && [ "$p9" = true ] && [ "$r9" = 0 ] && [ "$m9b" = enforce ]' \
-    "#421 standing clearance: pause and grant resume the standing record after a re-verification ($g9 $m9a $p9 $r9 $m9b; $(cat "$T/cl.out"))"
+  say_sup "delegate standing clearance" 2; CL grant; g9="$CLRC"; s9="$(seal)"; printf '\n' >> "$CLS"
+  CL pause; m9a="$(mode)"; p9="$(j "$CJ" .paused)"; CL grant; r9="$CLRC"; m9b="$(mode "$(seal)")"; m9c="$(mode "$s9")"; cp "$T/std.keep" "$CLS"
+  ok '[ "$g9" = 0 ] && [ "$m9a" = shadow ] && [ "$p9" = true ] && [ "$r9" = 0 ] && [ "$m9b" = enforce ] && [ "$m9c" = shadow ]' \
+    "#421 standing clearance: pause and grant resume the standing record after a re-verification ($g9 $m9a $p9 $r9 $m9b $m9c; $(cat "$T/cl.out"))"
   rm -f "$MAIN"/.agents/touches/*.jsonl; shadow_line; say_sup "delegate standing clearance" 2; CL grant; SID10="$(j "$CJ" .id)"
   SSEAL="$(seal)"; echo allow > "$T/sup-verdict"; rm -f "$T"/seen.*; suploop & SUPLOOP=$!
   sp Edit "$(jq -nc --arg f "$WT/README.md" '{file_path: $f, old_string: "starter", new_string: "starter (standing)"}')"; STO=90 SH s421
@@ -583,8 +584,6 @@ fi
 
 if want T3; then
   CL pause; STAGE_ON; CL pause   # shadow: the ask path, a switch record that is not in force
-  MF="$MAIN/.agents/team/mandate.json"
-  TM() { (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor bash "$MAIN/.claude/lib/team-mandate.sh" "$@") > "$T/tm.out" 2>&1 < /dev/null; TMRC=$?; }
   dig() { jq -cS .payload "$AD/$1.json" | shasum -a 256 | cut -d' ' -f1; }
   MID() { jq -r .id "$MF"; }
   say_call() { jq -nc --arg u "$1" --arg c "$2" --arg w "$MAIN" --arg ts "$(utc 1)" '{type: "assistant", uuid: $u, timestamp: $ts, cwd: $w,

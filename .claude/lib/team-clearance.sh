@@ -83,7 +83,7 @@ clearance_parse() {
 }
 
 clearance_libs() {
-  command -v mandate_history >/dev/null 2>&1 || . "$CLEARANCE_LIB/team-mandate.sh" 2>/dev/null || return 3
+  command -v mandate_governing >/dev/null 2>&1 || . "$CLEARANCE_LIB/team-mandate.sh" 2>/dev/null || return 3
   command -v team_role_transcript >/dev/null 2>&1 || { . "$CLEARANCE_LIB/team-lib.sh" && . "$CLEARANCE_LIB/team-lead-lib.sh"; } >/dev/null 2>&1 || return 3
   command -v team_evidence_machine_line >/dev/null 2>&1 || . "$CLEARANCE_LIB/team-evidence.sh" 2>/dev/null || return 3
 }
@@ -355,7 +355,6 @@ MAIN="$(git rev-parse --show-toplevel 2>/dev/null)" || die 2 "not inside a git c
 clearance_libs || die 4 "team-lib.sh, team-lead-lib.sh, team-evidence.sh or team-mandate.sh missing"
 F="$(clearance_file "$MAIN")"; D="$(clearance_dir "$MAIN")"
 NEED="the Operator types, as a whole message in the Supervisor window: clearance enforce <host>[,<host>] for <N>h|<N>d (hosts: $CLEARANCE_HOSTS; at most $(( CLEARANCE_MAX_HOURS / 24 )) days), or delegate standing <scope>[,<scope>…] naming clearance"
-STANDING_LINE='"clearance \(.id): enforce claude standing — until revoked or this Supervisor session ends"'
 
 cmd="$1"; shift
 case "$cmd" in
@@ -367,11 +366,12 @@ case "$cmd" in
     rm -f "${TMPDIR:-/tmp}/clearance-why.$$"
     lv="$(clearance_list_version "$MAIN")" && [ -n "$lv" ] || die 4 "the list version cannot be computed"
     # A paused standing record of this very message resumes as recorded: its re-verification on
-    # the live list version needs no new shadow floor (#421).
+    # the live list version needs no new shadow floor (#421). resumed_at changes the bytes, so a
+    # launch sealed before the pause stays shadow.
     if jq -e '.standing == true' <<<"$d" >/dev/null 2>&1 && [ -f "$F" ] && [ ! -L "$F" ] \
         && [ "$(jq -r '.id // ""' "$F" 2>/dev/null)" = "$(jq -r .id <<<"$d")" ] && jq -e '.paused == true' "$F" >/dev/null 2>&1; then
-      ( umask 077; jq 'del(.paused)' "$F" > "$F.tmp.$$" && mv "$F.tmp.$$" "$F" )
-      jq -r --arg lv "$lv" "$STANDING_LINE"'+ " (list \($lv), resumed)\nwords: \(.words)"' "$F"
+      ( umask 077; jq --arg at "$(team_utc)" 'del(.paused) + {resumed_at: $at}' "$F" > "$F.tmp.$$" && mv "$F.tmp.$$" "$F" )
+      jq -r --arg lv "$lv" '"clearance \(.id): enforce claude standing — until revoked or this Supervisor session ends (list \($lv), resumed)\nwords: \(.words)"' "$F"
       exit 0
     fi
     for h in $(jq -r '.hosts[]' <<<"$d"); do
@@ -384,20 +384,18 @@ case "$cmd" in
       jq --arg lv "$lv" --arg at "$(team_utc)" '{id, words, hosts, granted_at, expires_at, list_version: $lv, recorded_at: $at}
         + (if .standing == true then {standing: true, session_id} else {} end)' \
         <<<"$d" > "$F.tmp.$$" && mv "$F.tmp.$$" "$F" )
-    if jq -e '.standing == true' "$F" >/dev/null 2>&1; then
-      jq -r "$STANDING_LINE"'+ " (list \(.list_version))\nwords: \(.words)"' "$F"
-    else
-      jq -r '"clearance \(.id): enforce \(.hosts | join(",")) until \(.expires_at) (list \(.list_version))\nwords: \(.words)"' "$F"
-    fi ;;
+    jq -r '"clearance \(.id): enforce "
+      + (if .standing == true then "claude standing — until revoked or this Supervisor session ends"
+         else "\(.hosts | join(",")) until \(.expires_at)" end)
+      + " (list \(.list_version))\nwords: \(.words)"' "$F" ;;
   show)
     [ $# -eq 0 ] || usage
     lv="$(clearance_list_version "$MAIN" || echo unknown)"
     if v="$(clearance_verified "$MAIN" 2> "${TMPDIR:-/tmp}/clearance-why.$$")"; then
-      if jq -e '.standing == true' <<<"$v" >/dev/null 2>&1; then
-        jq -r '"clearance: enforcing claude standing — switch \(.id), list \(.list_version) (granted under \(.recorded_list_version))\nwords: \(.words)"' <<<"$v"
-      else
-        jq -r '"clearance: enforcing \(.hosts | join(",")) until \(.expires_at) — switch \(.id), list \(.list_version)\nwords: \(.words)"' <<<"$v"
-      fi
+      jq -r 'if .standing == true
+        then "clearance: enforcing claude standing — switch \(.id), list \(.list_version) (granted under \(.recorded_list_version))"
+        else "clearance: enforcing \(.hosts | join(",")) until \(.expires_at) — switch \(.id), list \(.list_version)" end
+        + "\nwords: \(.words)"' <<<"$v"
     else
       sid="$(jq -r '.session_id // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null || true)"
       old="$(jq -r 'select(.standing == true) | .session_id // empty' "$F" 2>/dev/null || true)"

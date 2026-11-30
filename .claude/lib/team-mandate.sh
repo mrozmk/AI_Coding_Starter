@@ -49,7 +49,7 @@
 # Exit 0 ok · 1 no mandate / not covered · 2 usage · 4 state · 7 the Operator's binding is missing
 # Limit: the same-account model (.agents/reference/roles/supervisor.md → Mandate).
 MANDATE_CLASSES="no-rule lead-unsure"
-DELEGATE_SCOPES="no-rule lead-unsure clearance"
+DELEGATE_SCOPES="$MANDATE_CLASSES clearance"
 MANDATE_MAX_HOURS=168
 MANDATE_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -91,19 +91,13 @@ delegate_parse() {
   printf '%s\n' "$(printf '%s\n' ${list//,/ } | sort -u | paste -sd, -)"
 }
 
-# mandate_instruction <message> [<word>…] → 0 when the message is an instruction about the mandate
-# (or a <word> family: `clearance`, `delegat`) at all — it starts with `<word>` or `revoke <word>`
-# (`delegat`: `delegate…` or `revoke delegat…`) —, whether or not it is a valid grant.
+# mandate_instruction <message> [<word>] → 0 when the message is an instruction about the mandate
+# (or the <word> switch, e.g. `clearance`) at all — it starts with `<word>` or `revoke <word>` —,
+# whether or not it is a valid grant.
 mandate_instruction() {
-  local lt m="$1" w; shift
-  [ $# -gt 0 ] || set -- mandate
-  lt="$(printf '%s' "$m" | tr '[:upper:]' '[:lower:]')"; lt="${lt#"${lt%%[![:space:]]*}"}"
-  for w in "$@"; do
-    case "$w" in
-      delegat) case "$lt" in delegate*|"revoke delegat"*) return 0 ;; esac ;;
-      *) case "$lt" in "$w"|"$w"[[:space:]]*|"revoke $w"*) return 0 ;; esac ;;
-    esac
-  done
+  local lt w="${2:-mandate}"
+  lt="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"; lt="${lt#"${lt%%[![:space:]]*}"}"
+  case "$lt" in "$w"|"$w"[[:space:]]*|"revoke $w"*) return 0 ;; esac
   return 1
 }
 
@@ -117,7 +111,8 @@ mandate_switches() {
     "revoke delegat"*) echo "mandate clearance" ;;
     delegate*)
       if p="$(delegate_parse "$1")"; then
-        case ",$p," in *,no-rule,*|*,lead-unsure,*) out=mandate ;; esac
+        # Scopes are known and unique: anything beside `clearance` is a mandate class.
+        [ "$p" = clearance ] || out=mandate
         case ",$p," in *,clearance,*) out="${out:+$out }clearance" ;; esac
         [ -z "$out" ] || echo "$out"
       else echo "mandate clearance"; fi ;;
@@ -186,8 +181,8 @@ mandate_session_start() {
 }
 
 # mandate_instructions <main> [<transcript>] → every instruction of the three families (mandate,
-# clearance, delegat — mandate_instruction) the Operator typed in the registered
-# Supervisor session, one compact JSON row {uuid, ts, m} per line, in transcript order. The
+# clearance, delegat — a message mandate_switches names a switch for) the Operator typed in the
+# registered Supervisor session, one compact JSON row {uuid, ts, m} per line, in transcript order. The
 # transcript comes from the registration (<main>/.agents/team/registry/Supervisor.json) and the
 # declared Claude profile — never from mandate.json. Typed user messages only (no machine line: a
 # doorbell, runner, [peer] or <hc from=…> line). rc 1 (reason on stderr): no registered session
@@ -210,21 +205,10 @@ mandate_instructions() {
     [ -n "$row" ] || continue
     m="$(jq -r .m <<<"$row")"
     ! team_evidence_machine_line "$m" || continue
-    mandate_instruction "$m" mandate clearance delegat || continue
+    [ -n "$(mandate_switches "$m")" ] || continue
     jq -e '.uuid != "" and (.ts | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))' <<<"$row" >/dev/null 2>&1 \
       || { echo "$bad" >&2; return 3; }
     printf '%s\n' "$row"
-  done <<<"$rows"
-}
-
-# mandate_history <main> [<transcript>] [<word>] → the rows of mandate_instructions of one family
-# (default `mandate`), same rc rules.
-mandate_history() {
-  local rows row w="${3:-mandate}"
-  rows="$(mandate_instructions "$1" "${2:-}")" || return
-  while IFS= read -r row; do
-    [ -n "$row" ] || continue
-    ! mandate_instruction "$(jq -r .m <<<"$row")" "$w" || printf '%s\n' "$row"
   done <<<"$rows"
 }
 
@@ -253,7 +237,7 @@ mandate_derive() {
   m="$(jq -r .m <<<"$last")"
   if p="$(delegate_parse "$m")"; then
     jq -cn --argjson r "$last" --arg s "$sid" --arg c "$p" '{id: ("m-" + $r.uuid), uuid: $r.uuid, session_id: $s,
-      standing: true, classes: ($c | split(",") | map(select(. == "no-rule" or . == "lead-unsure"))),
+      standing: true, classes: ($c | split(",") | map(select(. != "clearance"))),
       teams: [], granted_at: $r.ts, expires_at: null, words: $r.m}'
     return
   fi
@@ -426,7 +410,16 @@ MAIN="$(git rev-parse --show-toplevel 2>/dev/null)" || die 2 "not inside a git c
   || die 4 "team-lib.sh, team-lead-lib.sh or team-evidence.sh missing"
 F="$(mandate_file "$MAIN")"
 NEED="the Operator types, as a whole message in the Supervisor window: mandate <class>[,<class>…] for <N>h|<N>d team <name>[,<name>…] (classes: $MANDATE_CLASSES; at most $(( MANDATE_MAX_HOURS / 24 )) days), or delegate standing <scope>[,<scope>…] (scopes: $DELEGATE_SCOPES)"
-STANDING_LINE='"mandate \(.id): \(.classes | join(",")) standing — every team'"'"'s active run on this machine, until revoked or this Supervisor session ends"'
+
+# mandate_line < <mandate json> → the human lines of a mandate (grant and show).
+mandate_line() {
+  jq -r --arg s "standing — every team's active run on this machine, until revoked or this Supervisor session ends" '
+    "mandate \(.id): \(.classes | join(",")) "
+    + (if .standing == true then $s
+       else "until \(.expires_at)\n"
+         + ((.runs // {}) | to_entries | map("  team \(.key) → run \(.value) (this run only)") | join("\n")) end)
+    + "\nwords: \(.words)"'
+}
 
 cmd="$1"; shift
 case "$cmd" in
@@ -439,7 +432,7 @@ case "$cmd" in
     if jq -e '.standing == true' <<<"$d" >/dev/null 2>&1; then
       ( umask 077; mkdir -p "$(dirname "$F")"
         jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '. + {recorded_at: $at}' <<<"$d" > "$F.tmp.$$" && mv "$F.tmp.$$" "$F" )
-      jq -r "$STANDING_LINE"' + "\nwords: \(.words)"' "$F"
+      mandate_line < "$F"
       exit 0
     fi
     # Each team is bound to the run it is on now, which must have started before the message.
@@ -455,18 +448,15 @@ case "$cmd" in
       for t in $(jq -r 'keys[]' <<<"$runs"); do : > "$MAIN/.agents/team/delegated/$t-$(jq -r --arg t "$t" '.[$t]' <<<"$runs").mandated"; done
       jq --argjson runs "$runs" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '. + {runs: $runs, recorded_at: $at}' \
         <<<"$d" > "$F.tmp.$$" && mv "$F.tmp.$$" "$F" )
-    jq -r '"mandate \(.id): \(.classes | join(",")) until \(.expires_at)\n"
-      + (.runs | to_entries | map("  team \(.key) → run \(.value) (this run only)") | join("\n"))
-      + "\nwords: \(.words)"' "$F" ;;
+    mandate_line < "$F" ;;
   show)
     [ $# -eq 0 ] || usage
     if m="$(mandate_verified "$MAIN" 2> "${TMPDIR:-/tmp}/mandate-why.$$")"; then
-      if jq -e '.standing == true' <<<"$m" >/dev/null 2>&1; then
-        jq -r "$STANDING_LINE"' + "\nwords: \(.words)"' <<<"$m"
+      # A standing mandate covers nothing while its Supervisor session is not alive (mandate_bound).
+      if jq -e '.standing == true' <<<"$m" >/dev/null 2>&1 && ! mandate_supervisor_live "$MAIN"; then
+        echo "no mandate in force — the standing delegation $(jq -r .id <<<"$m") is recorded, but covers nothing while the registered Supervisor session is not alive"
       else
-        jq -r --slurpfile f "$F" '"mandate \(.id): \(.classes | join(",")) until \(.expires_at)\n"
-          + (($f[0].runs // {}) | to_entries | map("  team \(.key) → run \(.value) (this run only)") | join("\n"))
-          + "\nwords: \(.words)"' <<<"$m"
+        mandate_line <<<"$m"
       fi
     else
       sid="$(jq -r '.session_id // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null || true)"

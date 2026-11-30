@@ -861,7 +861,7 @@ decision in plain text and the Operator types the reply.
   `mandate.json`): typed user entries only, no machine line, in transcript order, and the latest
   instruction governs — a later grant replaces, the typed `revoke mandate` cancels, any other
   message starting with `mandate` or `revoke mandate` cancels too; a replaced Supervisor session
-  means no mandate, and so does a history that does not read whole (`mandate_history`, rc 3: a
+  means no mandate, and so does a history that does not read whole (`mandate_instructions`, rc 3: a
   read error, any record of the transcript that does not parse — every record is validated
   before a message is looked at, so a tail cut before its content counts — a last record with no
   line end, an instruction with no uuid or time; a record still being written is retried
