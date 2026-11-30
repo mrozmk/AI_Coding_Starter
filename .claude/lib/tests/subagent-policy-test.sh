@@ -5,6 +5,8 @@
 #       them in LOG, reading the wrapper's own checkout's profile, never REPO's;
 #   (C) the subagent-model mod's tests, through `claude plugin test` (the Claude half).
 set -euo pipefail
+# A session override would turn every default case off; the off cases set it themselves.
+unset SUBAGENT_POLICY
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 HELPER="$ROOT/.claude/lib/subagent-policy.sh"
 WRAPPER="$ROOT/.claude/lib/codex-bg.sh"
