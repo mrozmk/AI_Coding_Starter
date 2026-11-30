@@ -169,6 +169,7 @@ test('a page result with a console error after the action or on entry load is a 
   assert.match(r.stdout, /^Runtime smoke: PASS$/m, r.out);
   assert.doesNotMatch(r.stdout, /FINDING/, r.out);
   assert.match(r.stdout, /^Walk: errors — .*; ignored 1 \(runtime_walk\.ignore_errors\)$/m, r.out);
+  assert.match(r.stdout, /^Walk: ignored — Download the React DevTools$/m, r.out);
 });
 
 test('a page result whose entry navigation failed after readiness is a finding, a launch failure is not run', async () => {
@@ -266,6 +267,27 @@ test('a command flow runs in a disposable copy with a minimal env', async () => 
   assert.equal(ledgerState(root), before);
   const r = await verdict(side, walk, results);
   assert.match(r.stdout, /^Runtime smoke: PASS$/m, r.out);
+});
+
+test('a command flow runs in a git work tree copy, and only in the run without a slot url', async () => {
+  const root = repo();
+  fs.writeFileSync(path.join(root, 'tool.sh'), 'git rev-parse --is-inside-work-tree\ngit status --porcelain | wc -l | tr -d " "\n');
+  git(root, 'add', 'tool.sh');
+  git(root, 'commit', '-q', '-m', 'init');
+  const side = tmp('runtime-walk-side-');
+  const { walk } = await parsed(side, [
+    '- F3 — command `tool` — action: `sh tool.sh` → expect: exit 0, stdout contains "true" — edge: `sh tool.sh` → expect: exit 0, stdout contains "0"',
+  ]);
+  const results = path.join(side, 'results');
+  let run = await cli(['run', '--walk', walk, '--results', results, '--root', root, '--url', 'http://127.0.0.1:1'], { cwd: root });
+  assert.equal(run.status, 0, run.out);
+  assert.equal(run.stdout.trim(), 'run: 0 observations');
+  assert.ok(!fs.existsSync(path.join(results, 'F3.action.json')), 'a slot run leaves the commands to their own call');
+  run = await cli(['run', '--walk', walk, '--results', results, '--root', root], { cwd: root });
+  assert.equal(run.status, 0, run.out);
+  const action = JSON.parse(fs.readFileSync(path.join(results, 'F3.action.json'), 'utf8'));
+  assert.equal(action.ok, true, JSON.stringify(action));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(results, 'F3.edge.json'), 'utf8')).ok, true);
 });
 
 test('server-log lines matching the pattern are findings; unset is not watched', async () => {

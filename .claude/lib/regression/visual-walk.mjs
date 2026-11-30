@@ -20,13 +20,13 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, visualSettings, runnerDevices } from './config.mjs';
 import { classifyPass, readEvidence, readVisualReport, fingerprintDiff } from './visual.mjs';
 import { createLedger } from './guard.mjs';
-import { canonicalJson } from './policy.mjs';
+import { canonicalJson, digestJson } from './policy.mjs';
 import { runPass, acquireLock, checkoutLockName } from './run.mjs';
 
 class UsageError extends Error {}
@@ -67,7 +67,7 @@ function cmdKey(a) {
     screens: screensOf(walk).map((e) => ({ id: e.id, path: e.path, changed: e.changed ?? null })),
     lane: Object.fromEntries(pick.map((k) => [k, s[k] ?? null])),
   };
-  out(createHash('sha256').update(canonicalJson(doc)).digest('hex').slice(0, 16));
+  out(digestJson(doc).slice(0, 16));
   return 0;
 }
 
@@ -153,6 +153,10 @@ async function cmdPass(a) {
       out(`capture: ${complete ? 'complete' : 'incomplete'} — ${cases.length} cases on slot ${slot}`);
       return 0;
     }
+    // A pixel outcome counts only from a sound pass — the same reasons the capture's `complete` checks.
+    const unsound = r.runner.signal ? `visual runner ended by ${r.runner.signal}`
+      : !classified.report_valid ? 'visual report missing or unparseable'
+        : classified.interrupted ? 'visual pass interrupted' : null;
     for (const e of screensOf(walk)) {
       const devicesOut = {};
       for (const c of cases.filter((x) => x.id === targetId(e))) {
@@ -161,7 +165,10 @@ async function cmdPass(a) {
         const before = capture.boxes?.[caseKey(c)] ?? null;
         const now = boxes[caseKey(c)] ?? null;
         let d;
-        if (rep.outcome === 'error' || rep.outcome === 'missing') d = { outcome: rep.outcome, reason: rep.reason ?? rep.outcome };
+        if (unsound) d = { outcome: 'not-comparable', reason: unsound };
+        else if (classified.renderer_conflicts.includes(c.project)) d = { outcome: 'not-comparable', reason: `renderer differs between workers of ${c.project}` };
+        else if (rep.outcome === 'error' || rep.outcome === 'missing') d = { outcome: rep.outcome, reason: rep.reason ?? rep.outcome };
+        else if (!rep.attested) d = { outcome: 'not-comparable', reason: 'guard not attested' };
         else if (fp.length) d = { outcome: 'not-comparable', reason: `renderer differs: ${fp.join(', ')}` };
         else if (e.changed && (!before || !now || canonicalJson(before) !== canonicalJson(now))) d = { outcome: 'not-comparable', reason: 'planned-change container moved' };
         else d = { outcome: rep.outcome, reason: rep.reason ?? null, diff: rep.diff ?? null, diff_pixels: rep.diff_pixels ?? null };

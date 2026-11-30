@@ -111,8 +111,10 @@ Steps (one gate pass; `W` = the walk file, `A` = the artifacts directory, `RES` 
    `walk.mjs skip … --keys app --reason "<the pool's reason>"`.
 5. **Commands.** `node .claude/lib/runtime-walk/walk.mjs run --walk A/walk.json --results RES` (no
    `--url`, no reservation): each command runs in a disposable copy of the tree under review
-   (tracked and untracked, not ignored, uncommitted changes included) with only `PATH`, `LANG`, a
-   fresh `HOME` and `TMPDIR` — no state override reaches it, and the checkout stays untouched.
+   (tracked and untracked, not ignored, uncommitted changes included; a fresh git work tree with
+   every copied file in one commit — no history, no remote) with only `PATH`, `LANG`, a fresh
+   `HOME` and `TMPDIR` — no state override reaches it, and the checkout stays untouched. The
+   step-4 run with `--url` runs the endpoints only; this run, without it, runs the commands only.
 6. **Repros.** Before the verdict, write each repro's "before" — see [Repro](#repro).
 7. **Verdict.** `node .claude/lib/runtime-walk/walk.mjs verdict --walk A/walk.json --results RES
    --qa-env .claude/qa-env.json --started "<head slot <n> <url> from <checkout> @ <sha> (+
@@ -182,6 +184,7 @@ Walk: F2 endpoint POST /api/orders — action → not run — no result file
 Walk: R1 repro AC-3 — before: <red failure> · after: total "12.50" — ok
 Walk: errors — console 1 new, failed requests 0, responses ≥400 1 unexpected, server log not watched — runtime_walk.server_log not set; ignored 2 (runtime_walk.ignore_errors)
 Walk: error — <verbatim message, one per counted error>
+Walk: ignored — <verbatim message, one per message runtime_walk.ignore_errors matched>
 Walk: S1 /orders — desktop-chrome same · mobile-safari same
 Walk: S2 /orders/new — desktop-chrome differs outside form .summary-card (<n> px, diff <path>) · mobile-safari same — FINDING
 Walk: summary — walked <f> flows · <s> screens · <k> findings[ — <first finding>]

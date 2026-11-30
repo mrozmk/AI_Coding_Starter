@@ -3,10 +3,12 @@
 // copy of the tree under review, records skipped parts, and reconciles every expected observation
 // with the result files (its own, the page scripts', the screen outcomes of visual-walk.mjs) into
 // the gate's `Runtime smoke:` verdict and the `Walk:` evidence block. It never starts the app.
-// Node builtins only — ships to every downstream. Contract: .agents/reference/runtime-smoke.md → The walk.
+// Node builtins, `../regression/guard.mjs` (ownerLock, ownerAlive) and `../qa-ledger.sh state` only —
+// ships to every downstream. Contract: .agents/reference/runtime-smoke.md → The walk.
 //
 //   node .claude/lib/runtime-walk/walk.mjs parse --plan <file> --out <walk.json>
 //   node .claude/lib/runtime-walk/walk.mjs run --walk <w> --results <dir> [--url <slot url>] [--root <checkout>]
+//     (with --url: the endpoint observations; without: the command observations)
 //   node .claude/lib/runtime-walk/walk.mjs skip --walk <w> --results <dir> --keys <app|look|K1,K2…> --reason <text>
 //   node .claude/lib/runtime-walk/walk.mjs delta --base <sha> [--root <dir>]
 //   node .claude/lib/runtime-walk/walk.mjs base --sha <sha> [--root <dir>]
@@ -24,7 +26,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ownerLock } from '../regression/guard.mjs';
+import { ownerLock, ownerAlive } from '../regression/guard.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LEDGER = path.join(HERE, '../qa-ledger.sh');
@@ -126,7 +128,6 @@ export function parseSection(section) {
   }
   const malformed = (line) => new Stop(3, `SKIPPED — RUNTIME WALK section malformed: ${line}`);
   const entries = [];
-  const expected = [];
   for (const line of lines) {
     const head = /^- ([FRS])(\d+) — (.+)$/.exec(line);
     if (!head) throw malformed(line);
@@ -141,21 +142,31 @@ export function parseSection(section) {
       const edge = observation(surface, entry, ed, ee);
       if (!target || !action || !edge) throw malformed(line);
       entries.push({ id, kind: 'flow', surface, entry, ...target, action, edge });
-      expected.push(`${id}.action`, `${id}.edge`);
     } else if (head[1] === 'R' && (m = REPRO.exec(rest))) {
       const [, criterion, surface, entry, ad, ae] = m;
       const target = entryOf(surface, entry);
       const action = observation(surface, entry, ad, ae);
       if (!target || !action) throw malformed(line);
       entries.push({ id, kind: 'repro', criterion, surface, entry, ...target, action });
-      expected.push(`${id}.action`);
     } else if (head[1] === 'S' && (m = SCREEN.exec(rest))) {
       entries.push({ id, kind: 'screen', surface: 'screen', entry: m[1], path: m[1], changed: m[3] ?? null });
-      expected.push(id);
     } else throw malformed(line);
   }
   if (!entries.length) throw malformed('(empty)');
-  return { entries, expected };
+  return { entries, expected: keysOf({ entries }).map((o) => o.key) };
+}
+
+/** Every expected observation of the walk, in entry order: `{key, entry, obs, phase}` (`obs` null for a screen). */
+function keysOf(walk) {
+  const list = [];
+  for (const e of walk.entries) {
+    if (e.kind === 'flow') {
+      list.push({ key: `${e.id}.action`, entry: e, obs: e.action, phase: 'action' });
+      list.push({ key: `${e.id}.edge`, entry: e, obs: e.edge, phase: 'edge' });
+    } else if (e.kind === 'repro') list.push({ key: `${e.id}.action`, entry: e, obs: e.action, phase: 'action' });
+    else list.push({ key: e.id, entry: e, obs: null, phase: null });
+  }
+  return list;
 }
 
 function cmdParse(a) {
@@ -182,17 +193,8 @@ function loadWalk(file) {
   return w;
 }
 
-/** Every observation of the walk: `{key, entry, obs, phase}`. */
-function observations(walk) {
-  const list = [];
-  for (const e of walk.entries) {
-    if (e.kind === 'flow') {
-      list.push({ key: `${e.id}.action`, entry: e, obs: e.action, phase: 'action' });
-      list.push({ key: `${e.id}.edge`, entry: e, obs: e.edge, phase: 'edge' });
-    } else if (e.kind === 'repro') list.push({ key: `${e.id}.action`, entry: e, obs: e.action, phase: 'action' });
-  }
-  return list;
-}
+/** The flow and repro observations of the walk (no screens). */
+const observations = (walk) => keysOf(walk).filter((o) => o.obs);
 
 const containsOk = (clauses, streams) => clauses.contains.every((c) => String(streams[c.stream] ?? '').includes(c.text));
 
@@ -239,6 +241,12 @@ function runCommand(walk, o, root) {
     for (const d of ['tree', 'home', 'tmp']) fs.mkdirSync(path.join(work, d));
     copyTree(root, tree);
     const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: process.env.LANG ?? 'C', HOME: path.join(work, 'home'), TMPDIR: path.join(work, 'tmp') };
+    // The copy is a git work tree with every copied file committed (no history, no remote): the
+    // scripts under review mostly start with `git rev-parse` and would fail on a bare directory.
+    for (const args of [['init', '-q'], ['add', '-A', '-f'], ['-c', 'user.name=walk', '-c', 'user.email=walk@localhost', '-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '--allow-empty', '-m', 'walk']]) {
+      const g = spawnSync('git', args, { cwd: tree, env: { ...env, GIT_CONFIG_NOSYSTEM: '1' }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      if (g.status !== 0) throw new Stop(3, `SKIPPED — cannot make the command copy a git work tree: ${snip(g.stderr)}`);
+    }
     const r = spawnSync('sh', ['-c', o.obs.command], { cwd: tree, env, encoding: 'utf8', timeout: 120000, maxBuffer: 64 * 1024 * 1024 });
     const code = r.status ?? (r.signal ? `signal ${r.signal}` : 'none');
     const exitOk = o.obs.clauses.exit === null ? r.status === 0 : r.status === o.obs.clauses.exit;
@@ -262,8 +270,9 @@ async function cmdRun(a) {
   let ran = 0;
   for (const o of observations(walk)) {
     let result = null;
+    // With a slot URL only the endpoints run (inside the reservation); the commands run in their own call.
     if (o.entry.surface === 'endpoint' && a.url) result = await runEndpoint(walk, o, a.url);
-    else if (o.entry.surface === 'command') result = runCommand(walk, o, root);
+    else if (o.entry.surface === 'command' && !a.url) result = runCommand(walk, o, root);
     if (!result) continue;
     writeJson(path.join(a.results, `${o.key}.json`), result);
     ran += 1;
@@ -275,9 +284,9 @@ async function cmdRun(a) {
 function cmdSkip(a) {
   need(a, 'walk', 'results', 'keys', 'reason');
   const walk = loadWalk(a.walk);
-  const app = (e) => e.surface === 'page' || e.surface === 'endpoint' || e.kind === 'screen';
-  const keys = a.keys === 'app' ? walk.expected.filter((k) => app(walk.entries.find((e) => e.id === k.split('.')[0])))
-    : a.keys === 'look' ? walk.entries.filter((e) => e.kind === 'screen').map((e) => e.id)
+  const pick = (fn) => keysOf(walk).filter((o) => fn(o.entry)).map((o) => o.key);
+  const keys = a.keys === 'app' ? pick((e) => e.surface !== 'command')
+    : a.keys === 'look' ? pick((e) => e.kind === 'screen')
       : a.keys.split(',').map((k) => k.trim()).filter(Boolean);
   let written = 0;
   for (const key of keys) {
@@ -347,11 +356,7 @@ function cmdBaseRelease(a) {
   const root = path.resolve(a.root ?? process.cwd());
   const home = path.join(gitDirOf(root), 'runtime-walk');
   const owner = readJson(path.join(home, 'base.lock', 'owner.json'));
-  if (owner && owner.pid !== process.ppid) {
-    let alive = true;
-    try { process.kill(owner.pid, 0); } catch (err) { alive = err.code === 'EPERM'; }
-    if (alive) throw new Stop(5, 'SKIPPED — base worktree held by another caller');
-  }
+  if (owner && owner.pid !== process.ppid && ownerAlive(owner)) throw new Stop(5, 'SKIPPED — base worktree held by another caller');
   out(releaseBase(home) ? 'base: released' : 'base: not held');
   return 0;
 }
@@ -388,14 +393,22 @@ function cmdLogRead(a) {
 
 const LAUNCH = /^launch|not resolvable from|^browserType\.launch/;
 
-/** `{state: 'ok'|'finding'|'not-run', reason?, actual?, errors, expected_statuses}` for one key. */
-function judge(walk, results, key) {
+/** `{r}` — the result file of one key — or the not-run verdict when there is none to judge. */
+function loadResult(walk, results, key) {
   const file = path.join(results, `${key}.json`);
   if (!fs.existsSync(file)) return { state: 'not-run', reason: 'no result file' };
   const r = readJson(file);
   if (!r || typeof r !== 'object') return { state: 'not-run', reason: 'result unreadable' };
   if (r.walk !== undefined && r.walk !== walk.id) return { state: 'not-run', reason: 'result belongs to another walk' };
   if (r.skipped) return { state: 'not-run', reason: String(r.skipped), skipped: true };
+  return { r };
+}
+
+/** `{state: 'ok'|'finding'|'not-run', reason?, actual?, errors, expected_statuses}` for one key. */
+function judge(walk, results, key) {
+  const loaded = loadResult(walk, results, key);
+  if (!loaded.r) return loaded;
+  const { r } = loaded;
   const errors = Array.isArray(r.errors) ? r.errors : [];
   const base = { errors, expected_statuses: Array.isArray(r.expected_statuses) ? r.expected_statuses : [] };
   if (r.status === 'hard-limit') return { state: 'not-run', reason: `hard limit at ${r.step ?? 'unknown step'}` };
@@ -419,56 +432,47 @@ function cmdVerdict(a) {
   need(a, 'walk', 'results');
   const walk = loadWalk(a.walk);
   const ignore = (walkCfg(a['qa-env']).ignore_errors ?? []).map((s) => new RegExp(s));
-  const rows = [];
+  const flowRows = [];
+  const screenRows = [];
   const counted = [];
   const warnings = [];
-  let ignored = 0;
+  const ignored = [];
   const notRun = [];
   const walked = new Set();
   let findings = 0;
   let firstFinding = null;
-  const row = (text, finding) => {
+  const row = (rows, text, finding) => {
     rows.push(`Walk: ${text}`);
     if (finding) { findings += 1; firstFinding ??= text; }
   };
 
-  for (const e of walk.entries) {
-    if (e.kind === 'screen') {
-      const j = judgeScreen(walk, a.results, e);
-      if (j.state === 'not-run') { notRun.push(j); row(`${e.id} ${e.entry} — not run — ${j.reason}`, false); continue; }
+  for (const { key, entry: e, phase } of observations(walk)) {
+    const j = judge(walk, a.results, key);
+    let finding = j.state === 'finding';
+    if (j.state !== 'not-run') {
       walked.add(e.id);
-      row(`${e.id} ${e.entry} — ${j.text}${j.finding ? ' — FINDING' : ''}`, j.finding);
-      if (j.partial) notRun.push({ reason: 'a device was not comparable' });
-      continue;
-    }
-    const keys = e.kind === 'flow' ? ['action', 'edge'] : ['action'];
-    for (const phase of keys) {
-      const key = `${e.id}.${phase}`;
-      const j = judge(walk, a.results, key);
-      let finding = j.state === 'finding';
-      if (j.state !== 'not-run') {
-        walked.add(e.id);
-        for (const err of j.errors) {
-          if (err.kind === 'warning') { warnings.push(err); continue; }
-          if (err.kind === 'response' && j.expected_statuses.includes(statusOf(err.text))) continue;
-          if (ignore.some((rx) => rx.test(String(err.text)))) { ignored += 1; continue; }
-          counted.push(err);
-          finding = true;
-        }
-      } else notRun.push(j);
-      const expected = e[phase].expect;
-      const result = j.state === 'not-run' ? `not run — ${j.reason}` : `expected ${expected} · actual ${j.actual ?? ''}`;
-      const verdictWord = finding ? 'FINDING' : 'ok';
-      if (e.kind === 'repro') {
-        const before = firstLine(path.join(a.results, `${e.id}.before.txt`)) ?? 'not recorded';
-        row(j.state === 'not-run' ? `${e.id} repro ${e.criterion} — before: ${before} · after: not run — ${j.reason}`
-          : `${e.id} repro ${e.criterion} — before: ${before} · after: ${j.actual ?? ''} — ${verdictWord}`, finding);
-      } else if (phase === 'action') {
-        row(`${e.id} ${e.surface} ${e.entry} — action → ${result}${j.state === 'not-run' ? '' : ` — ${verdictWord}`}`, finding);
-      } else {
-        row(`${e.id} edge — ${result}${j.state === 'not-run' ? '' : ` — ${verdictWord}`}`, finding);
+      for (const err of j.errors) {
+        if (err.kind === 'warning') { warnings.push(err); continue; }
+        if (err.kind === 'response' && j.expected_statuses.includes(statusOf(err.text))) continue;
+        if (ignore.some((rx) => rx.test(String(err.text)))) { ignored.push(err); continue; }
+        counted.push(err);
+        finding = true;
       }
-    }
+    } else notRun.push(j);
+    const result = j.state === 'not-run' ? `not run — ${j.reason}` : `expected ${e[phase].expect} · actual ${j.actual ?? ''}`;
+    const verdictWord = j.state === 'not-run' ? '' : ` — ${finding ? 'FINDING' : 'ok'}`;
+    if (e.kind === 'repro') {
+      const before = firstLine(path.join(a.results, `${e.id}.before.txt`)) ?? 'not recorded';
+      row(flowRows, `${e.id} repro ${e.criterion} — before: ${before} · after: ${j.state === 'not-run' ? result : `${j.actual ?? ''}${verdictWord}`}`, finding);
+    } else if (phase === 'action') row(flowRows, `${e.id} ${e.surface} ${e.entry} — action → ${result}${verdictWord}`, finding);
+    else row(flowRows, `${e.id} edge — ${result}${verdictWord}`, finding);
+  }
+  for (const e of walk.entries.filter((x) => x.kind === 'screen')) {
+    const j = judgeScreen(walk, a.results, e);
+    if (j.state === 'not-run') { notRun.push(j); row(screenRows, `${e.id} ${e.entry} — not run — ${j.reason}`, false); continue; }
+    walked.add(e.id);
+    row(screenRows, `${e.id} ${e.entry} — ${j.text}${j.finding ? ' — FINDING' : ''}`, j.finding);
+    if (j.partial) notRun.push({ reason: 'a device was not comparable' });
   }
 
   const log = readJson(path.join(a.results, 'server-log.json'));
@@ -481,10 +485,11 @@ function cmdVerdict(a) {
     firstFinding ??= `server log: ${err.text}`;
   }
   for (const w of warnings) errorRows.push(`Walk: warning — ${w.text}`);
+  for (const i of ignored) errorRows.push(`Walk: ignored — ${i.text}`);
   const n = (kinds) => counted.filter((x) => kinds.includes(x.kind)).length;
   const stderr = n(['stderr']);
   const logPart = logErrors ? `server log ${logErrors.length} error${logErrors.length === 1 ? '' : 's'}` : 'server log not watched — runtime_walk.server_log not set';
-  const errorsLine = `Walk: errors — console ${n(['console', 'pageerror'])} new, failed requests ${n(['requestfailed'])}, responses ≥400 ${n(['response'])} unexpected${stderr ? `, stderr ${stderr}` : ''}, ${logPart}${ignored ? `; ignored ${ignored} (runtime_walk.ignore_errors)` : ''}`;
+  const errorsLine = `Walk: errors — console ${n(['console', 'pageerror'])} new, failed requests ${n(['requestfailed'])}, responses ≥400 ${n(['response'])} unexpected${stderr ? `, stderr ${stderr}` : ''}, ${logPart}${ignored.length ? `; ignored ${ignored.length} (runtime_walk.ignore_errors)` : ''}`;
 
   const total = walk.expected.length;
   const allNotRun = walked.size === 0 && !logErrors?.length;
@@ -501,10 +506,10 @@ function cmdVerdict(a) {
   if (!verdict.startsWith('SKIPPED')) out(`Screen: ${walk.entries.filter((e) => walked.has(e.id)).map((e) => e.entry).join(', ')}`);
   if (a.environment) out(`Environment: ${a.environment}`);
   out(`Walk: started — ${a.started || 'commands only'}`);
-  for (const r of rows.filter((x) => !/^Walk: S\d+ /.test(x))) out(r);
+  for (const r of flowRows) out(r);
   out(errorsLine);
   for (const r of errorRows) out(r);
-  for (const r of rows.filter((x) => /^Walk: S\d+ /.test(x))) out(r);
+  for (const r of screenRows) out(r);
   const flows = walk.entries.filter((e) => e.kind !== 'screen' && walked.has(e.id)).length;
   const screens = walk.entries.filter((e) => e.kind === 'screen' && walked.has(e.id)).length;
   out(`Walk: summary — walked ${flows} flows · ${screens} screens · ${findings} findings${firstFinding ? ` — ${firstFinding}` : ''}`);
@@ -517,10 +522,10 @@ function firstLine(file) {
 
 /** A screen from `<results>/S<n>.json` (visual-walk.mjs compare): `{state, text, finding, partial}`. */
 function judgeScreen(walk, results, e) {
-  const j = judge(walk, results, e.id);
-  if (j.state === 'not-run' && j.reason !== 'result unreadable') return j;
-  const r = readJson(path.join(results, `${e.id}.json`));
-  const devices = r && typeof r.devices === 'object' && r.devices ? Object.entries(r.devices) : [];
+  const loaded = loadResult(walk, results, e.id);
+  if (!loaded.r) return loaded;
+  const { r } = loaded;
+  const devices = typeof r.devices === 'object' && r.devices ? Object.entries(r.devices) : [];
   if (!devices.length) return { state: 'not-run', reason: 'no device outcome' };
   let finding = false;
   let comparable = 0;

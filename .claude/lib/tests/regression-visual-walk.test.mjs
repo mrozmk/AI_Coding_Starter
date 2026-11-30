@@ -8,9 +8,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { treeDigest } from '../regression/visual.mjs';
 
 const HERE = path.dirname(fs.realpathSync(fileURLToPath(import.meta.url)));
 const VW = path.join(HERE, '../regression/visual-walk.mjs');
@@ -63,15 +63,6 @@ const capture = (root, walk, outDir, slot, locks, url = URL_1) => cli(VW, ['capt
 const compare = (root, walk, outDir, results, slot, locks, url = URL_1) => cli(VW, ['compare', '--url', url, '--walk', walk, '--out', outDir, '--results', results, '--slot', String(slot), '--root', root], { locks });
 const screen = (results, id) => JSON.parse(fs.readFileSync(path.join(results, `${id}.json`), 'utf8'));
 
-function treeDigest(dir) {
-  if (!fs.existsSync(dir)) return 'absent';
-  const h = createHash('sha256');
-  for (const f of fs.readdirSync(dir, { recursive: true }).map(String).sort()) {
-    const p = path.join(dir, f);
-    if (fs.statSync(p).isFile()) h.update(`${f}\0`).update(fs.readFileSync(p));
-  }
-  return h.digest('hex');
-}
 
 // ---------------------------------------------------------------------------------------------
 
@@ -124,6 +115,29 @@ test('a moved planned-change container, a blocked request or a renderer change i
   const v = await cli(WALK, ['verdict', '--walk', walk, '--results', results]);
   assert.doesNotMatch(v.stdout, /FINDING/, v.out);
   assert.doesNotMatch(v.stdout, /^Runtime smoke: PASS$/m, v.out);
+});
+
+test('a compare pass without a report or a guard attestation is not comparable, never same', async () => {
+  const root = copyRoot('same');
+  const walk = await walkFile();
+  const outDir = tmp('visual-walk-out-');
+  const locks = tmp('visual-walk-locks-');
+  assert.equal((await capture(root, walk, outDir, 1, locks)).status, 0);
+  useVisual(root, 'no-report@compare');
+  let results = tmp('visual-walk-results-');
+  let r = await compare(root, walk, outDir, results, 1, locks);
+  assert.equal(r.status, 0, r.out);
+  for (const id of ['S1', 'S2']) {
+    for (const d of Object.values(screen(results, id).devices)) assert.deepEqual([d.outcome, d.reason], ['not-comparable', 'visual report missing or unparseable']);
+  }
+  const v = await cli(WALK, ['verdict', '--walk', walk, '--results', results]);
+  assert.match(v.stdout, /^Runtime smoke: SKIPPED — nothing ran$/m, v.out);
+  useVisual(root, 'no-attest:walk-s1@compare');
+  results = tmp('visual-walk-results-');
+  r = await compare(root, walk, outDir, results, 1, locks);
+  assert.equal(r.status, 0, r.out);
+  for (const d of Object.values(screen(results, 'S1').devices)) assert.deepEqual([d.outcome, d.reason], ['not-comparable', 'guard not attested']);
+  for (const d of Object.values(screen(results, 'S2').devices)) assert.equal(d.outcome, 'same');
 });
 
 test('compare on another slot than the capture skips the look naming both slots', async () => {
