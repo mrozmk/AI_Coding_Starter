@@ -877,6 +877,19 @@ decision in plain text and the Operator types the reply.
   started when the message was typed — an earlier or a later run of the team is never covered.
   `grant` also leaves `<main>/.agents/team/delegated/<team>-<run>.mandated` per bound run (see
   Attribution).
+  **The standing form (#421)** beside the timed one: the whole message `delegate standing
+  <scope>[,<scope>…]` (`delegate_parse`; scopes `no-rule`, `lead-unsure`, `clearance`). The
+  derivations read one ordered pass over all three instruction families (`mandate_instructions`:
+  `mandate`, `clearance`, `delegat`) and each switch takes the last row that governs it
+  (`mandate_switches`, `mandate_governing`): `revoke delegat…` and a `delegate…` message that is
+  no valid grant govern both switches; a valid standing grant governs the mandate when its scopes
+  hold a mandate class and the clearance switch when they hold `clearance`. A standing mandate
+  (`standing: true`, `teams: []`, `expires_at: null`, the deriving `session_id`) binds no run and
+  leaves no marker: `mandate_bound` takes the team's active run in the anchor, refuses one the
+  anchor records closed (`.closed.run`) or the clone marks finalized
+  (`<clone>/.agents/team/runs/<run>/finalized`), a run id with no start time, a registered
+  Supervisor that is not alive (`mandate_supervisor_live`), and a registration whose bytes or
+  session changed since `mandate_verified` read it (one snapshot). No `runs`, no markers.
   **Class** (`mandate_ask_class`): only a lead-tier ask, by the decision's `touch_reason`
   (`no-rule`, `lead-unsure`): a question, a plan, or a permission the main checkout's checker, run
   then on the request, tiers `lead`. An operator-tier permission is never delegable (#323 T3; its
@@ -890,7 +903,9 @@ decision in plain text and the Operator types the reply.
   `delegate_mandate`, an inbox message `delegated` to the Supervisor (§3) that prints the whole
   answer command, and the line `delegated: d-<n> — …` instead of `ask-operator: …`; the inbox
   write failing sets `delegate: lapsed`. A decision bound to no ask (a gate, an abandon decision,
-  an attention line) and an ask the Supervisor handed back (`no_delegate`) are never routed. While
+  an attention line) and an ask the Supervisor handed back (`no_delegate`) are never routed; a
+  decision with `gate` or `notify: abandon_decision` is never routed even when opened on an ask,
+  and a delegated answer to one is refused (7). While
   `delegate: supervisor` stands and that same mandate still covers class, team and run, the
   runner sends no `human_decision` and no `unasked` reminder; when it no longer does, the runner
   sets `delegate: lapsed` and both go out as for any decision.
@@ -958,9 +973,11 @@ decision in plain text and the Operator types the reply.
   (before delivery). Any one makes the run such: the marker `grant` left
   (`delegated/<team>-<run>.mandated`), a ledger entry of the run, a mandate bound to it now, or a
   grant in the registered Supervisor session's history that names the team and was typed once
-  the run had started (recorded or not). An uncertain lineage counts the same: no registered
+  the run had started (recorded or not), or a standing grant in that history — unless the next
+  instruction governing the mandate ended it strictly before the run's start. An uncertain
+  lineage counts the same: no registered
   Supervisor session, no transcript, a history that does not read whole, or a registered session
-  whose first record is later than the run's start (a rotation — the earlier session's history
+  whose first record is in the run's start second or later (a rotation — the earlier session's history
   is not read, and markers may be gone), or a registration that changes while the check runs
   (the check reads the registration once — its bytes and the transcript it names — takes the
   start time and the history from that one transcript, and requires the registration to read

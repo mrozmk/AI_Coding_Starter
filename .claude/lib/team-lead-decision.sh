@@ -383,9 +383,11 @@ ask_kind: $kind"
     [ "$kind" != question ] || rec="$(jq -rn --arg r "$rec" "$ASK_LABEL_JQ"'$r | unrec')"
     dialog="$(d_dialog "d-$n" "$ask" "$kind" "$dq" "$opts" "$rec" "$gate" "$notify" "$qgiven")" || exit $?
   fi
-  # A class the Operator's mandate covers goes to the Supervisor first (never a gate or an
-  # abandon decision: those have no ask to bind the answer to).
-  if dl="$(d_route "$ask" "$reason")"; then dcls="${dl%%$'\t'*}"; dman="${dl#*$'\t'}"; fi
+  # A class the Operator's mandate covers goes to the Supervisor first — never a gate or an
+  # abandon decision, even one opened on an ask: those stay human-only.
+  if [ -z "$gate" ] && [ "$notify" != abandon_decision ] && dl="$(d_route "$ask" "$reason")"; then
+    dcls="${dl%%$'\t'*}"; dman="${dl#*$'\t'}"
+  fi
   { echo "---"; echo "id: d-$n"; echo "status: pending"
     echo "stage: $(jq -r '.role // "-"' "$TD/session.json" 2>/dev/null || echo -)"
     echo "attempt: $(jq -r '.attempt // "-"' "$TD/session.json" 2>/dev/null || echo -)"
@@ -834,6 +836,8 @@ decision_delegated() {
   # The request the answer is for: the digest the call names is the filed request's.
   [ "$areq" = "$(d_request_digest "$ASK_D/$ask.json")" ] \
     || d_bad 7 "--request is not the digest of ask $ask's request — nothing applied"
+  [ -z "$(dfm "$f" gate)" ] && [ "$(dfm "$f" notify)" != abandon_decision ] \
+    || d_bad 7 "$id is a gate or abandon decision — never delegated; hand it back"
   # The class (the main checkout's checker, now) and the mandate: the very one the decision was
   # routed under, derived again from the Operator's message, naming the class, the team and this run.
   cls="$(mandate_ask_class "$MAIN" "${TD%/.agents/team}" "$ASK_D/$ask.json" "$(d_touch_reason "$f")")"

@@ -8,7 +8,7 @@
 # Supervisor whose transcript the test appends typed messages and tool calls to and `gh` a stub.
 # No screen, no session, no network.
 # Usage: bash team-clearance-test.sh [--section <name>]…   (checker classes pass rules shadow enforce
-#   refusals switch seal ledger stage write-guard T3 log profiles; default: all)
+#   refusals switch seal ledger stage standing write-guard T3 log profiles; default: all)
 # Exit 1 on any FAIL, on a fixture setup error, or when the selected sections ran no PASS (R1-12).
 set -u
 SRC="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -529,6 +529,56 @@ if want stage; then
   ok '[ "$SHOUT" = deny ] && grep -q "clearance ledger" "$T/s6.out"' "#323 write guard: stage clearance ledger denied"
   jq '.tool_name = "MultiEdit" | .tool_input = {file_path: "'"$MAIN"'/.agents/team/clearance.json", edits: []}' "$T/sp.json" > "$T/sp2.json" && mv "$T/sp2.json" "$T/sp.json"; SH s7
   ok '[ "$SHOUT" = deny ]' "#323 write guard: a stage MultiEdit of the switch record is denied"
+fi
+
+# #421: the standing switch (`delegate standing …,clearance`) — re-verified on the live list version,
+# never from the touch log; pause keeps a standing record and grant resumes it. Here, not beside the
+# switch section, because the cleared case drives carrier B (sp, SH, suploop above).
+if want standing; then
+  rm -f "$MAIN"/.agents/touches/*.jsonl; shadow_line; touch "$MAIN/.sup-alive"
+  MF="$MAIN/.agents/team/mandate.json"; CJ="$MAIN/.agents/team/clearance.json"; CLS="$MAIN/.claude/hooks/lib/clearance-classes.json"
+  TM() { (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor bash "$MAIN/.claude/lib/team-mandate.sh" "$@") > "$T/tm.out" 2>&1 < /dev/null; TMRC=$?; }
+  cp "$CLS" "$T/std.keep"
+  say_sup "delegate standing clearance" 1; CL grant
+  ok '[ "$CLRC" = 0 ] && [ "$(j "$CJ" .standing)" = true ] && [ "$(j "$CJ" .expires_at)" = null ] && [ "$(mode)" = enforce ]' \
+    "#421 standing clearance: delegate standing with clearance enforces ($(cat "$T/cl.out"))"
+  mkst; RID1="$RID"; s0="$(seal)"; lv0="$(LV)"
+  printf '\n' >> "$CLS"; lv1="$(LV)"; m2="$(mode "$s0")"; CL show
+  ok '[ -n "$lv1" ] && [ "$lv0" != "$lv1" ] && [ "$m2" = enforce ] && grep -q "list $lv1" "$T/cl.out"' \
+    "#421 standing clearance: a trusted-code change keeps enforce under the new list version without a new grant ($m2; $(cat "$T/cl.out"))"
+  CL answer "$RID1" allow
+  ok '[ -n "$RID1" ] && [ "$CLRC" = 1 ] && grep -q "another switch or list version" "$T/cl.out"' \
+    "#421 standing clearance: a request filed under the old list version is refused after the change ($RID1: $(cat "$T/cl.out"))"
+  jq '.trusted_code -= [".claude/lib/team_transcript.py"]' "$T/std.keep" > "$CLS"; m4="$(mode "$s0")"
+  ok '[ "$m4" = shadow ]' "#421 standing clearance: a module missing from trusted_code gives shadow ($m4)"
+  jq -nc --arg v "$lv0" --arg at "$(utc)" '{at: $at, kind: "shadow", who: "Fable", what: "hand-written", clearance: {result: "would-clear", host: "claude", list_version: $v}}' \
+    >> "$MAIN/.agents/touches/$(date -u +%Y-%m).jsonl"
+  m5a="$(mode "$s0")"; cp "$T/std.keep" "$CLS"; CL pause; shadow_line; m5b="$(mode)"
+  ok '[ "$m5a" = shadow ] && [ "$m5b" = shadow ]' "#421 standing clearance: a hand-written touch-log row never turns shadow into enforce ($m5a/$m5b)"
+  say_sup "delegate standing no-rule,clearance" 1; CL grant; c6="$CLRC"; TM grant; t6="$TMRC"
+  say_sup "revoke mandate" 1; m6a="$(mode)"; TM covers no-rule beta "$RUN"; r6a="$TMRC"
+  say_sup "delegate standing no-rule,clearance" 2; CL grant; TM grant
+  say_sup "revoke clearance" 2; m6b="$(mode)"; TM covers no-rule beta "$RUN"; r6b="$TMRC"
+  ok '[ "$c6" = 0 ] && [ "$t6" = 0 ] && [ "$m6a" = enforce ] && [ "$r6a" = 1 ] && [ "$m6b" = shadow ] && [ "$r6b" = 0 ]' \
+    "#421 standing clearance: revoke mandate and revoke clearance end only their own part ($c6/$t6 $m6a/$r6a $m6b/$r6b)"
+  grant_now; say_sup "delegate standing no-rule" 2; m7="$(mode)"
+  ok '[ "$m7" = enforce ]' "#421 standing clearance: a standing mandate grant leaves an earlier clearance switch in force ($m7)"
+  say_sup "delegate standing no-rule,clearance" 2; CL grant; TM grant; say_sup "revoke delegation" 2
+  m8="$(mode)"; TM covers no-rule beta "$RUN"; r8="$TMRC"; CL show
+  ok '[ "$m8" = shadow ] && [ "$r8" = 1 ] && head -n 1 "$T/cl.out" | grep -q "^clearance: shadow"' \
+    "#421 standing clearance: revoke delegation ends both switches ($m8/$r8; $(cat "$T/cl.out"))"
+  say_sup "delegate standing clearance" 2; CL grant; g9="$CLRC"; printf '\n' >> "$CLS"
+  CL pause; m9a="$(mode)"; p9="$(j "$CJ" .paused)"; CL grant; r9="$CLRC"; m9b="$(mode "$(seal)")"; cp "$T/std.keep" "$CLS"
+  ok '[ "$g9" = 0 ] && [ "$m9a" = shadow ] && [ "$p9" = true ] && [ "$r9" = 0 ] && [ "$m9b" = enforce ]' \
+    "#421 standing clearance: pause and grant resume the standing record after a re-verification ($g9 $m9a $p9 $r9 $m9b; $(cat "$T/cl.out"))"
+  rm -f "$MAIN"/.agents/touches/*.jsonl; shadow_line; say_sup "delegate standing clearance" 2; CL grant; SID10="$(j "$CJ" .id)"
+  SSEAL="$(seal)"; echo allow > "$T/sup-verdict"; rm -f "$T"/seen.*; suploop & SUPLOOP=$!
+  sp Edit "$(jq -nc --arg f "$WT/README.md" '{file_path: $f, old_string: "starter", new_string: "starter (standing)"}')"; STO=90 SH s421
+  kill "$SUPLOOP" 2>/dev/null; wait "$SUPLOOP" 2>/dev/null; SUPLOOP=""
+  CID="$(cat "$MAIN"/.agents/touches/*.jsonl 2>/dev/null | jq -r 'select(.kind == "cleared" and .clearance.authority == "supervisor (cleared)") | .clearance.id' | tail -n 1)"
+  ok '[ "$SHOUT" = allow ] && [[ "$SID10" == s-* ]] && [ -n "$CID" ] && [ "$(j "$MAIN/.agents/team/clearance/requests/$CID.json" .switch_id)" = "$SID10" ]' \
+    "#421 standing clearance: a cleared request writes the cleared line with authority supervisor (cleared) ($SID10 / $CID; $(cat "$T/s421.out" | head -c 200))"
+  say_sup "revoke delegation" 2; rm -f "$MF"; CL pause
 fi
 
 if want T3; then

@@ -11,14 +11,25 @@
 #   latest instruction governs: `revoke clearance` cancels for good, any other message starting
 #   with `clearance` or `revoke clearance` that is no grant cancels too; a history that cannot be
 #   read whole grants nothing.
+#   The standing form (#421): `delegate standing <scope>[,<scope>…]` naming `clearance` (the
+#   whole message, team-mandate.sh) switches host claude on with no expiry while the Supervisor
+#   session that holds it is the registered one; `revoke delegation` or `revoke clearance` ends
+#   it, and so does any later instruction governing the clearance switch (one ordered pass over
+#   the mandate, clearance and delegat instructions — a standing grant naming only mandate classes
+#   leaves the clearance switch as it was). A standing switch re-verifies on the live list version:
+#   after a change of the class list or the trusted code it stays in force with no new typed line
+#   while the version computes (a trusted module missing from the list fails closed — shadow); the
+#   touch log is never evidence. Its pause keeps the record, marked paused; grant resumes it with
+#   no new shadow floor.
 #   grant: the Operator runs it after typing the switch. It reads that message and writes
 #   <main>/.agents/team/clearance.json (mode 600, never in a clone) with the list version
 #   (clearance-classes.json version + the policy digest of the trusted clearance code); refused
 #   for a host with no shadow line under the current list version, and for a message older than
-#   that version's first shadow line (#323 R1-7). show: the mode and the switch. pause: removes
-#   the record (grant records the same message again). Every launch seals the record's sha256
+#   that version's first shadow line (#323 R1-7). show: the mode and the switch (a standing record
+#   of an ended Supervisor session is named). pause: removes a timed record (grant records the same
+#   message again). Every launch seals the record's sha256
 #   into its hook command ({{SEAL}}): a switch typed after a launch enforces from the next launch;
-#   a revoke, an expiry, a list change or a pause takes effect at once (shadow).
+#   a revoke, an expiry, a timed switch's list change or a pause takes effect at once (shadow).
 #   pending: every open request, rendered from the script's fields (masked). answer: the
 #   Supervisor only, from the main checkout; it re-derives the class and the request hash from the
 #   stored payload on the current tree and refuses a hard, none or changed class, a changed pin,
@@ -82,15 +93,20 @@ clearance_libs() {
 clearance_list_version() { python3 -I "$(clearance_checker "$1")" digest --main "$1" 2>/dev/null; }
 
 # clearance_derive <main> → the governing switch instruction as compact JSON {id, uuid,
-# session_id, hosts, granted_at, expires_at, words}; rc 1 (reason on stderr) when there is none.
+# session_id, hosts, granted_at, expires_at, words} (a standing switch: standing true, hosts
+# [claude], expires_at null); rc 1 (reason on stderr) when there is none.
 clearance_derive() {
-  local rows last m p sid
+  local last m p sid
   clearance_libs || { echo "team-lib.sh, team-lead-lib.sh, team-evidence.sh or team-mandate.sh missing" >&2; return 1; }
-  rows="$(mandate_history "$1" "" clearance)" || return 1
+  last="$(mandate_governing "$1" clearance)" || return 1
   sid="$(jq -r '.session_id // empty' "$1/.agents/team/registry/Supervisor.json" 2>/dev/null || true)"
-  last="$(tail -n 1 <<<"$rows")"
   [ -n "$last" ] && [ -n "$sid" ] || { echo "no clearance message in the Supervisor window" >&2; return 1; }
   m="$(jq -r .m <<<"$last")"
+  if p="$(delegate_parse "$m")"; then
+    jq -cn --argjson r "$last" --arg s "$sid" '{id: ("s-" + $r.uuid), uuid: $r.uuid, session_id: $s, standing: true,
+      hosts: ["claude"], granted_at: $r.ts, expires_at: null, words: $r.m}'
+    return
+  fi
   p="$(clearance_parse "$m")" || { echo "the Operator's latest clearance instruction is no grant: $(printf '%s' "$m" | head -n 1 | cut -c1-120)" >&2; return 1; }
   jq -cen --argjson r "$last" --arg s "$sid" --arg h "$(cut -f1 <<<"$p")" --argjson n "$(cut -f2 <<<"$p")" '
     (($r.ts | fromdateiso8601) + $n * 3600) as $e | select($e > now)
@@ -100,16 +116,20 @@ clearance_derive() {
 }
 
 # clearance_verified <main> → the switch in force: the governing instruction, the local record
-# naming that very message, and the record's list version the current one.
+# naming that very message and not paused, and the list version the current one — a timed
+# switch's record must hold it; a standing switch re-verifies on the live version (it must
+# compute: a trusted module missing from the list fails closed). The touch log is never read here.
 clearance_verified() {
   local d f lv; f="$(clearance_file "$1")"
   d="$(clearance_derive "$1")" || return 1
   lv="$(clearance_list_version "$1")" && [ -n "$lv" ] || { echo "the list version cannot be computed" >&2; return 1; }
   [ -f "$f" ] && [ ! -L "$f" ] && [ "$(jq -r '.id // ""' "$f" 2>/dev/null)" = "$(jq -r .id <<<"$d")" ] \
+    && jq -e '(.paused // false) != true' "$f" >/dev/null 2>&1 \
     || { echo "the switch is not recorded (bash .claude/lib/team-clearance.sh grant) or is paused" >&2; return 1; }
-  [ "$(jq -r '.list_version // ""' "$f" 2>/dev/null)" = "$lv" ] \
+  jq -e '.standing == true' <<<"$d" >/dev/null 2>&1 || [ "$(jq -r '.list_version // ""' "$f" 2>/dev/null)" = "$lv" ] \
     || { echo "the class list or the trusted clearance code changed since the grant (list $lv)" >&2; return 1; }
-  jq -c --arg lv "$lv" '. + {list_version: $lv}' <<<"$d"
+  jq -c --arg lv "$lv" --slurpfile f "$f" '. + {list_version: $lv}
+    + (if .standing == true then {recorded_list_version: ($f[0].list_version // "")} else {} end)' <<<"$d"
 }
 
 # clearance_mode <host> <seal> <main> → enforce | shadow. Enforce only for host claude, a switch
@@ -303,8 +323,7 @@ clearance_what() {
 # clearance_supervisor_live <main> → 0 when a Supervisor session is registered and alive (no
 # request is filed for an absent one: the normal path goes on at once).
 clearance_supervisor_live() {
-  [ -f "$1/.agents/team/registry/Supervisor.json" ] \
-    && bash "$CLEARANCE_LIB/session-host.sh" alive Supervisor --main "$1" >/dev/null 2>&1
+  clearance_libs >/dev/null 2>&1 && mandate_supervisor_live "$1"
 }
 
 # clearance_entry <main> <result> <class> <host> [<id>] [<authority>] → the touch line's
@@ -328,14 +347,15 @@ clearance_log() {
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 set -euo pipefail
 
-usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
 [ $# -ge 1 ] || usage
 MAIN="$(git rev-parse --show-toplevel 2>/dev/null)" || die 2 "not inside a git checkout"
 [ ! -f "$MAIN/.agents/team/team.json" ] || die 1 "team clone — the clearance ledger lives in the main checkout"
 clearance_libs || die 4 "team-lib.sh, team-lead-lib.sh, team-evidence.sh or team-mandate.sh missing"
 F="$(clearance_file "$MAIN")"; D="$(clearance_dir "$MAIN")"
-NEED="the Operator types, as a whole message in the Supervisor window: clearance enforce <host>[,<host>] for <N>h|<N>d (hosts: $CLEARANCE_HOSTS; at most $(( CLEARANCE_MAX_HOURS / 24 )) days)"
+NEED="the Operator types, as a whole message in the Supervisor window: clearance enforce <host>[,<host>] for <N>h|<N>d (hosts: $CLEARANCE_HOSTS; at most $(( CLEARANCE_MAX_HOURS / 24 )) days), or delegate standing <scope>[,<scope>…] naming clearance"
+STANDING_LINE='"clearance \(.id): enforce claude standing — until revoked or this Supervisor session ends"'
 
 cmd="$1"; shift
 case "$cmd" in
@@ -346,6 +366,14 @@ case "$cmd" in
       die 7 "no switch written — $why. $NEED"; }
     rm -f "${TMPDIR:-/tmp}/clearance-why.$$"
     lv="$(clearance_list_version "$MAIN")" && [ -n "$lv" ] || die 4 "the list version cannot be computed"
+    # A paused standing record of this very message resumes as recorded: its re-verification on
+    # the live list version needs no new shadow floor (#421).
+    if jq -e '.standing == true' <<<"$d" >/dev/null 2>&1 && [ -f "$F" ] && [ ! -L "$F" ] \
+        && [ "$(jq -r '.id // ""' "$F" 2>/dev/null)" = "$(jq -r .id <<<"$d")" ] && jq -e '.paused == true' "$F" >/dev/null 2>&1; then
+      ( umask 077; jq 'del(.paused)' "$F" > "$F.tmp.$$" && mv "$F.tmp.$$" "$F" )
+      jq -r --arg lv "$lv" "$STANDING_LINE"'+ " (list \($lv), resumed)\nwords: \(.words)"' "$F"
+      exit 0
+    fi
     for h in $(jq -r '.hosts[]' <<<"$d"); do
       first="$(clearance_shadow_first "$MAIN" "$h" "$lv")"
       [ -n "$first" ] || die 1 "no switch written — no shadow line of host $h under list version $lv yet: a real session must log in shadow first"
@@ -353,22 +381,42 @@ case "$cmd" in
         || die 1 "no switch written — the message predates the first shadow line of list version $lv ($first): the Operator types the switch again"
     done
     ( umask 077; mkdir -p "$(dirname "$F")"
-      jq --arg lv "$lv" --arg at "$(team_utc)" '{id, words, hosts, granted_at, expires_at, list_version: $lv, recorded_at: $at}' \
+      jq --arg lv "$lv" --arg at "$(team_utc)" '{id, words, hosts, granted_at, expires_at, list_version: $lv, recorded_at: $at}
+        + (if .standing == true then {standing: true, session_id} else {} end)' \
         <<<"$d" > "$F.tmp.$$" && mv "$F.tmp.$$" "$F" )
-    jq -r '"clearance \(.id): enforce \(.hosts | join(",")) until \(.expires_at) (list \(.list_version))\nwords: \(.words)"' "$F" ;;
+    if jq -e '.standing == true' "$F" >/dev/null 2>&1; then
+      jq -r "$STANDING_LINE"'+ " (list \(.list_version))\nwords: \(.words)"' "$F"
+    else
+      jq -r '"clearance \(.id): enforce \(.hosts | join(",")) until \(.expires_at) (list \(.list_version))\nwords: \(.words)"' "$F"
+    fi ;;
   show)
     [ $# -eq 0 ] || usage
     lv="$(clearance_list_version "$MAIN" || echo unknown)"
     if v="$(clearance_verified "$MAIN" 2> "${TMPDIR:-/tmp}/clearance-why.$$")"; then
-      jq -r '"clearance: enforcing \(.hosts | join(",")) until \(.expires_at) — switch \(.id), list \(.list_version)\nwords: \(.words)"' <<<"$v"
+      if jq -e '.standing == true' <<<"$v" >/dev/null 2>&1; then
+        jq -r '"clearance: enforcing claude standing — switch \(.id), list \(.list_version) (granted under \(.recorded_list_version))\nwords: \(.words)"' <<<"$v"
+      else
+        jq -r '"clearance: enforcing \(.hosts | join(",")) until \(.expires_at) — switch \(.id), list \(.list_version)\nwords: \(.words)"' <<<"$v"
+      fi
     else
-      echo "clearance: shadow — $(cat "${TMPDIR:-/tmp}/clearance-why.$$" 2>/dev/null | head -n 1) (list $lv)"
+      sid="$(jq -r '.session_id // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null || true)"
+      old="$(jq -r 'select(.standing == true) | .session_id // empty' "$F" 2>/dev/null || true)"
+      if [ -n "$old" ] && [ "$old" != "$sid" ]; then
+        echo "clearance: shadow — the standing delegation of Supervisor session $old ended with that session — the Operator types it again (list $lv)"
+      else
+        echo "clearance: shadow — $(cat "${TMPDIR:-/tmp}/clearance-why.$$" 2>/dev/null | head -n 1) (list $lv)"
+      fi
     fi
     rm -f "${TMPDIR:-/tmp}/clearance-why.$$" ;;
   pause)
     [ $# -eq 0 ] || usage
-    rm -f "$F"
-    echo "clearance paused — the local record is removed; grant records the Operator's message again. Only the Operator's typed \"revoke clearance\" cancels it for good." ;;
+    if jq -e '.standing == true' "$F" >/dev/null 2>&1 && [ ! -L "$F" ]; then
+      ( umask 077; jq '. + {paused: true}' "$F" > "$F.tmp.$$" && mv "$F.tmp.$$" "$F" )
+      echo "clearance paused — the standing record is kept and marked paused; grant resumes it. Only the Operator's typed \"revoke clearance\" or \"revoke delegation\" cancels it for good."
+    else
+      rm -f "$F"
+      echo "clearance paused — the local record is removed; grant records the Operator's message again. Only the Operator's typed \"revoke clearance\" cancels it for good."
+    fi ;;
   pending)
     [ $# -eq 0 ] || usage
     now="$(date +%s)"; any=""
