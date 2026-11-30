@@ -14,6 +14,8 @@
 # It also pins the executable-proof ledger rows (#375): no executable proof blocks, declared manual warns.
 # It also pins the report of what ran (#376): the Runtime check and Design comparison lines, their
 # skip mapping and never-passed rule, the Step 3a record, and their copies in qa.md and team-mode §7.
+# It also pins the finder fixture rule (#422): Write in the finders' tools, confined to their own
+# mktemp -d directory, no heredoc, one plain command per Bash call — and its line in qa.md.
 # Text checks only — nothing is spawned.
 #
 # Usage: bash .claude/lib/tests/check-impl-contract-test.sh [root]   (default: this checkout)
@@ -101,9 +103,30 @@ for name, skill in (("correctness-reviewer", "code-review"), ("structure-reviewe
     check(fm.get("skills") == [skill] == pm.get("skills"), f"{name}-fallback: skills differ")
     check(fm.get("tools") == pm.get("tools"), f"{name}-fallback: tools differ")
     check(f".claude/agents/{name}.md" in body, f"{name}-fallback: does not take {name}'s contract")
-    never = read(f".claude/agents/{name}.md").split("## Never", 1)[-1].split("\n## ", 1)[0]
+    never = read(f".claude/agents/{name}.md").split("\n## Never\n", 1)[-1].split("\n## ", 1)[0]
     check("`rm -rf`" in never and "mktemp -d" in never and "never cleaned up" in never,
           f"{name}: Never list lacks the no-rm-rf / fresh-mktemp fixture rule")
+    ftools = [t.strip() for t in str(pm.get("tools", "")).split(",")]
+    check("Write" in ftools, f"{name}: tools lack Write (#422)")
+    head = read(f".claude/agents/{name}.md").split("\n---\n", 1)[0]
+    check("# `Write` serves fixtures only" in head, f"{name}: frontmatter lacks the Write comment (#422)")
+    nflat = " ".join(never.split())
+    check(all(s in nflat for s in ('mktemp -d "<scratchpad>/fx.XXXXXX"', "with the Write tool",
+                                   "(`<<`, `<<<`)", "one plain command per Bash call",
+                                   "python3 -I -B <dir>/<probe>.py", "never execute a specimen",
+                                   "Write anywhere but that `mktemp -d` directory",
+                                   "the syntax check below is the one named compound",
+                                   "hands the specimen's path to that code",
+                                   "never into a bash probe")),
+          f"{name}: Never list lacks the #422 fixture how-to")
+    check("Read-only on the checkout" in pm.get("description", ""),
+          f"{name}: description does not say read-only on the checkout")
+    check("You stay read-only on the checkout" in body, f"{name}-fallback: does not say read-only on the checkout")
+
+qf = " ".join(read(".claude/team/prompts/qa.md").split())
+check(all(s in qf for s in ("finder sub-agents `/check-implementation` spawns", "fresh `mktemp -d` directory",
+                            "one plain Bash command per call", "once its ask has resolved")),
+      ".claude/team/prompts/qa.md: Shell hygiene lacks the #422 finder fixture rule")
 
 # The sanctioned syntax check (#238): role prompts and finders name it and warn off inline interpreters.
 PYC = 'd="$(mktemp -d)" && python3 -I -X pycache_prefix="$d" -m py_compile'
@@ -114,7 +137,7 @@ for rel in (".claude/team/prompts/coder.md", ".claude/team/prompts/qa.md", ".cla
     check(PYC in flat and all(f in flat for f in FORMS) and "never `python3 -c` or `node -e`" in flat
           and "protected file" in flat, f"{rel}: lacks the sanctioned syntax-check form")
 for name in ("correctness-reviewer", "structure-reviewer"):
-    nv = read(f".claude/agents/{name}.md").split("## Never", 1)[-1].split("\n## ", 1)[0]
+    nv = read(f".claude/agents/{name}.md").split("\n## Never\n", 1)[-1].split("\n## ", 1)[0]
     nv = " ".join(nv.split())
     check(PYC in nv and all(f in nv for f in FORMS) and "`python3 -c` or `node -e`" in nv
           and "protected file" in nv and "the one exception" in nv,
