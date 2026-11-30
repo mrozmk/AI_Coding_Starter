@@ -305,11 +305,16 @@ a spec.
    `**Detail:** structure` back, rerun `--write` and say so — never leave `full` on a red checker.
 2. The step's own writes change the fingerprint. Record a review only when all of these hold: the
    step 0 check was fresh, its scope `all` and its verdict `ship` (so no structural finding is
-   open), and every Epic with a live Task was judged by the critic in this run. Then rewrite the
-   `**Last check:**` line in place:
+   open), and every Epic with a live Task was judged by the critic in this run. Before rewriting,
+   run `node .claude/lib/backlog-check.mjs --mockups` (with `--dir <path>` when `CLAUDE.md` or
+   `.agents/memory/architecture.md` names the project's mockup directory, as `/check-backlog` step
+   2a does). A **non-empty** set → leave the line untouched: the criteria just written were never
+   compared with the mockups (this step's critic and Codex never sweep K13), so the report names
+   the design step (K13) — run /check-backlog — next to the review it says is missing. An **empty**
+   set → rewrite the `**Last check:**` line in place:
 
    ```
-   **Last check:** YYYY-MM-DD · mode: detail · scope: all · verdict: ship | revise · backlog sha256: <12 hex>
+   **Last check:** YYYY-MM-DD · mode: detail · scope: all · verdict: ship | revise · design: skipped — no mockups · backlog sha256: <12 hex>
    ```
 
    — today's date, verdict `ship` when no kept finding stays open, else `revise`, and the hash from

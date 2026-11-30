@@ -1,5 +1,5 @@
 ---
-description: Independent critic + grill for .agents/backlog.md and its Epic files (structure or detail mode, from the Detail header) — @start-critic grades them against the backlog rubric, one Codex cross-model review attacks the cut and the order, the main thread judges, the user decides, accepted fixes go through /update-backlog's apply phase
+description: Independent critic + grill for .agents/backlog.md and its Epic files (structure or detail mode, from the Detail header) — @start-critic grades them against the backlog rubric and, when the project has mockups, a design step (K13) compares them with the requirements, one Codex cross-model review attacks the cut and the order, the main thread judges, the user decides, accepted fixes go through /update-backlog's apply phase
 argument-hint: "[--epic E<n>] [--since D-k]"
 allowed-tools: Bash(node .claude/lib/regression/catalog.mjs:*)
 ---
@@ -11,7 +11,7 @@ allowed-tools: Bash(node .claude/lib/regression/catalog.mjs:*)
 `/setup:create-backlog` ends with the mechanical checker; the judgement calls — is CORE sufficient
 and minimal, is this `H` really an `XH`, are the criteria testable outcomes, is the scope
 developer-only, is a dependency really a soft relation — need an independent reader. This command
-adds one (plus one cross-model Codex review), and routes every accepted fix through `/update-backlog` (the backlog's only structural writer).
+adds one (plus one cross-model Codex review), and, when the project has mockups, a design step (K13) compares them with the requirements; it routes every accepted fix through `/update-backlog` (the backlog's only structural writer).
 
 **This command writes nothing itself** except the `**Last check:**` header line (step 10) and an upkeep decline (`upkeep.sh decline`, step 5a) in the item's home record.
 Every structural change goes through `/update-backlog`'s apply phases.
@@ -52,6 +52,26 @@ spec in `Ref`, else its Epic file `.agents/backlog/E<n>-<slug>.md`) to
 repo); a Task with no criteria yet is listed with `criteria: none yet`. These are the criteria the
 critic grades — they may come from an approved spec, not the Epic file.
 
+## 2a. Design set
+
+`node .claude/lib/backlog-check.mjs --mockups` — with `--dir <path>` when the project keeps its
+mockups elsewhere (the directory `/design-ui` Phase 0 uses, named in `CLAUDE.md` or
+`.agents/memory/architecture.md`). Its `mockups[].path` list is the **design set**: every admitted
+mockup, in every scope — the scope selects what is judged, never the evidence (a screen tied to
+nothing, or to a Task outside the scope, still shows a requirement). Its `rejected` rows are checker
+context (the step 1 warnings already name them).
+
+- **Empty set** → one report line `Design: skipped — no mockups`; no K13 call, no warning, no
+  question; everything else runs as without this step.
+- **Non-empty set** → from the step 2 `--next-ids` output, also write the current view of every
+  live Task (every scope, same shape) to `$SCRATCH/check-backlog-current-all.md`, and resolve the
+  PRD once: the backlog header's **Source PRD:** when present, else `docs/PRD.md` (the checker's
+  rule). That path stands for `docs/PRD.md` in the K13 call's `SOURCES` (both rounds) and in the
+  step 8 prompt.
+
+Keep the `--dir` used here and the set round 1 reviews: step 7 re-reads with the same flag, and
+step 9 reports round 1's count.
+
 ## 3. Critic
 
 Spawn `@start-critic` (read-only) with:
@@ -72,7 +92,7 @@ RULES:    (see below)
 METHOD:   .claude/commands/setup/create-backlog.md   (Phase 3 split patterns and developer-only scope, Phase 4 CORE rules — K2 / K3 / K9 / K11 cite)
 ```
 
-- ≤ ~25 live Tasks, or a narrow `--epic` / `--since`: **one call, all rules** (K12 only with
+- ≤ ~25 live Tasks, or a narrow `--epic` / `--since`: **one call, RULES: K1–K12** (K12 only with
   `.claude/regression.json`).
 - Otherwise: one call per in-scope Epic with `RULES: K1,K2,K5,K7,K11,K12` (K12 only when
   `.claude/regression.json` exists; it is criteria-based, so `MODE: structure` grades only existing
@@ -85,8 +105,38 @@ METHOD:   .claude/commands/setup/create-backlog.md   (Phase 3 split patterns and
   with `.claude/regression.json`); every call
   carries the same `MODE`.
 
-Deduplicate findings by (rule, id). A spawn failure → `Critic: not-reviewed — <reason>`; the
-verdict cannot be `ship`.
+**Design call (K13)** — `RULES: K13`, only when the step 2a design set is non-empty; **one call for the whole
+set** (partitioning would let one call report a "requirement with no screen" whose screen sits in
+another call's share):
+
+```
+ARTIFACT: .agents/backlog.md .agents/backlog/E*.md $SCRATCH/check-backlog-current-all.md
+RUBRIC:   .claude/skills/backlog/backlog-rubric.md
+MODE:     structure | detail   (as above)
+SOURCES:  <the step 2a PRD> docs/discovery.md docs/architecture.md docs/map/system.yaml (those that exist)
+          + every approved spec named in the Ref cell of a live Task
+ROUND:    1
+PRIOR:    (the --mockups rejected rows + the checker warnings, verbatim, as known context)
+SCOPE:    (as above)
+RULES:    K13
+MOCKUPS:  (the design set — every path, one per line)
+METHOD:   .claude/skills/backlog/design-review.md
+```
+
+Its `ARTIFACT` carries the current view of every live Task and its `SOURCES` every approved spec
+named in the Ref cell of a live Task, in every scope — `SCOPE` still decides what is reported;
+without that view a scoped run would report a "screen with no requirement" that an out-of-scope
+Task's spec-owned criterion covers. Above 12 mockups the report adds
+`Design: large set (<n> mockups) — one call`.
+
+Deduplicate findings by (rule, id); for K13 by (`K13`, `where`, the kind label) — the label that
+starts its `problem` (`requirement with no screen:` · `screen with no requirement:` ·
+`contradiction:` · `missing state:` · `untied mockup:`), so two K13 defects on one Task both reach
+the judge. A spawn failure → `Critic: not-reviewed — <reason>`; the verdict cannot be `ship`. The
+K13 call is a critic call: its failure, or a K13 finding whose `problem` starts
+`unreadable mockup:`, is `Critic: not-reviewed — <reason>` — an
+unreadable mockup: … is an incomplete review; no absence finding of that call is judged and step
+10 records nothing.
 
 ## 4. Judge
 
@@ -109,9 +159,17 @@ answers become **intents** in `/update-backlog`'s model:
 | a retag (quality-tasks.md → Regression: add, replace or remove a valid leading `[reg P0|P1|P2]` tag — the fingerprint stays) — **backlog-owned** | `retag` — the AC keeps its id and wording; allowed on a protected Task too. A malformed, misplaced or duplicate token changes the fingerprint: it is a "rewrite a criterion" row below |
 | rewrite a criterion — **backlog-owned** (the current view's `source` starts with `.agents/backlog` — an Epic file) | withdraw the AC id + a new id |
 | rewrite or retag a criterion — **spec-owned** (`source` is anything else — an approved spec) | no backlog intent: report "revise `<spec>` — `/brainstorm <Task id>` (new AC id in the spec; a tag is written in the spec too)"; a backlog rewrite would not change the criteria QA verifies |
+| tie a mockup to a Task | `link` — the Task's `**Mockups:**` line, also on a protected Task |
 
 A split or merge whose dependent is protected, or whose redirect is ambiguous, becomes a question —
 never a silent rewire.
+
+**K13 fixes.** A kept K13 fix that changes only a mockup is no intent: it is reported as a design
+action, `/design-ui <screen>` (fixing mockups is `/design-ui`'s). **Tie proposals** — kept K13
+findings whose `fix` starts `tie to <Task id>` — go to **one** `AskUserQuestion` call, one question
+per mockup (at most four; the rest are listed as open), outside the cap of 8: *"`<mockup path>`
+shows `<Task id>`'s behaviour. Tie it to `<Task id>`?"* — **Tie (Recommended)** / **Not now**. Tie
+→ a `link` intent for step 6.
 
 ## 5a. Upkeep due
 
@@ -140,8 +198,13 @@ The step 5a upkeep intents are part of this input (`/update-backlog` leaves one 
 After a structural write: regenerate the current view (step 2) for the round-2 `SCOPE` below — Tasks outside the run's `--epic` / `--since` scope included, so a Task the run added elsewhere (an upkeep reminder in `Quality & upkeep`) reaches the critic with its Summary and criteria — then **one** more critic call —
 `SCOPE` = the changed and new **live** Task ids (a Task withdrawn by the fix is history, not
 re-graded) plus the outside rows the run changed or whose `Needed by` / `Starts after` / `Traces` touch those Tasks,
-all rules, `ROUND: 2`, `PRIOR` = the applied findings, `SOURCES` as in step 3, with `.claude/skills/backlog/quality-tasks.md` when the round-2 scope holds a quality Task. Unresolved findings are
+`RULES: K1–K12` (K12 under its step 3 condition), `ROUND: 2`, `PRIOR` = the applied findings, `SOURCES` as in step 3, with `.claude/skills/backlog/quality-tasks.md` when the round-2 scope holds a quality Task. Unresolved findings are
 reported; never a third round.
+
+When step 3 ran a K13 call and step 6 wrote anything, re-read the design set with `--mockups` and
+the same --dir as step 2a. An empty refreshed set → no K13 call, and the report says so. Otherwise one more K13 call — `ROUND: 2`, the round-2 `SCOPE` above,
+`MOCKUPS` = the refreshed set, the all-Task view `$SCRATCH/check-backlog-current-all.md`
+regenerated, the rest as the step 3 design call. Its failure is a failed step 7 call.
 
 ## 8. Cross-model review (Codex) — once
 
@@ -154,17 +217,26 @@ written backlog. Write `$SCRATCH/check-backlog.schema.json` — the JSON Schema 
 output: top level `additionalProperties: false`, required `verdict`, `summary`, `findings`; each
 finding `additionalProperties: false` with all seven keys required (`rule`, `severity`, `kind`,
 `where`, `problem`, `evidence`, `fix`) and the enums as written in `.claude/agents/start-critic.md`.
-Then spawn through the wrapper (`run_in_background: true`, never a trailing `&`):
+Write the prompt below with the Write tool to `$SCRATCH/check-backlog-prompt.md`. Then spawn
+through the wrapper (`run_in_background: true`, never a trailing `&`):
 
 ```bash
 CODEX_EFFORT=high \
 SCHEMA="$SCRATCH/check-backlog.schema.json" \
-PROMPT="<prompt below>" \
+PROMPT="$(cat $SCRATCH/check-backlog-prompt.md)" \
 OUT="$SCRATCH/check-backlog-codex.json" \
 LOG="$SCRATCH/check-backlog-codex.log" \
 REPO="<repo-root>" \
 bash .claude/lib/codex-bg.sh
 ```
+
+**With a non-empty design set (step 2a):** paths travel as data. Write the raster mockups of the set
+(`.png .jpg .jpeg .webp`), one per line, with the Write tool to `$SCRATCH/check-backlog-images.txt`,
+and add `IMAGES="$(cat $SCRATCH/check-backlog-images.txt)" \` to the spawn block (only when there
+are any; the wrapper passes each line as `-i`, as `/design-ui` Phase 3 does). A path is never pasted into the command line, so `$`,
+quotes or spaces in a name are never expanded; one line per path is safe, since `--mockups` never
+admits a name with a control character or a comma. The HTML mockups are read as files. An image
+Codex reports it could not inspect is named in the report as `unreviewed by Codex`.
 
 **Prompt** (fill the `<…>` slots with the same values the step 3 critic call got):
 
@@ -195,6 +267,16 @@ bash .claude/lib/codex-bg.sh
 > stated requirement. You are read-only: do not edit, create or reformat any file and do not run
 > mutating commands. Output only the JSON.
 
+With an empty design set the prompt is exactly the one above (it names `K1–K12` and no mockup).
+With a non-empty one, four changes: the rubric span reads `K1–K13; K13 applies to the mockups
+listed` (K12's condition unchanged); the PRD in the sources is the step 2a PRD; the specs in the
+sources are every approved spec named in the Ref cell of a live Task, as in the K13 critic call
+(`SCOPE` still decides what is reported); and this paragraph
+is appended — *"The design set: `<every path of the set, one per line>`. Sweep K13 over it with the
+method `.claude/skills/backlog/design-review.md`: the images are attached, read the HTML files
+whole. For K13 the current view of every live Task is `$SCRATCH/check-backlog-current-all.md`.
+Name any attached image you could not inspect."*
+
 **Poll** per [`.agents/reference/codex-spawn.md`](../../.agents/reference/codex-spawn.md) → polling
 loop: `FIRST_CHECK = 4 min`, `POLL_INTERVAL = 3 min`, `HARD_KILL = 30 min`; cancel the wakeup on
 every exit path. Empty or unparseable output after one retry, or a hard kill → the report line
@@ -212,6 +294,7 @@ re-enter step 7. The step never changes the critic's verdict by itself: an accep
 
 `Mode: structure | detail`; per rule: kept / dropped; fixes applied (with the `D-n`); open findings; checker warnings verbatim;
 `Codex: <n> raised · <a> accepted · <d> dropped | not reviewed — <reason>`;
+`Design: ran — <n> mockups · <k> K13 kept · <t> ties proposed` (round 1's count, and round 2's when step 7 ran a K13 call or skipped it on an empty refreshed set) | `Design: skipped — no mockups`, plus `Design: large set (<n> mockups) — one call` and `<path> unreviewed by Codex` when they apply, and the design actions (`/design-ui <screen>`) the user accepted;
 `Upkeep:` one line per item step 5a reported or asked about (`added as <Task id> (D-n)` · `already planned as <Task id>` · `due, no live Task left — asked next run` · `declined` · `not added — <reason>` · `write pending recovery — rerun /update-backlog` · `decline not recorded — <message>`), or `Upkeep: not checked — <reason>`; nothing when nothing was due;
 `Last check: recorded` | `Last check: not recorded — critic not reviewed` | `Last check: not recorded — write pending recovery, rerun /update-backlog` (step 10); the verdict
 `ship | revise | rethink`.
@@ -237,8 +320,11 @@ Otherwise write the backlog header line — **its own line**, directly under the
 own line first):
 
 ```
-**Last check:** YYYY-MM-DD · mode: structure | detail · scope: all | E2 | since D-4 · verdict: ship | revise | rethink · backlog sha256: <12 hex>
+**Last check:** YYYY-MM-DD · mode: structure | detail · scope: all | E2 | since D-4 · verdict: ship | revise | rethink · design: ran (<n> mockups) | skipped — no mockups · backlog sha256: <12 hex>
 ```
+
+`design:` states whether the step 2a design step ran (`<n>` = round 1's set). The review gate reads
+the hash after any field, so the longer line gates as before.
 
 The hash is **canonical** — `backlog.md` without its own `**Last check:**` line and with its tracking cells blanked (the Task table's `Status`, `Jira`, `Ref` and the Epic map's `Jira` — the cells the pipeline writes), plus every Epic file (never `delivery-plan.md`), computed after every write of this run, so writing the line does
 not invalidate it:

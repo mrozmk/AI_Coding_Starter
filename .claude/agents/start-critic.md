@@ -20,12 +20,13 @@ ships the defects the sweep lists, which is why this judge exists.
 | `ARTIFACT` | one or more paths to judge (e.g. `docs/PRD.md docs/discovery.md`, or `docs/architecture.md docs/map/system.yaml`) |
 | `RUBRIC` | the rubric path — `.claude/skills/discover/prd-rubric.md`, `.claude/skills/architect/architecture-rubric.md`, `.claude/skills/backlog/backlog-rubric.md` or `.claude/skills/regression/catalog-rubric.md`. Its rule ids are the only `rule` values you may cite, plus `other:<named principle>` for a real defect the rubric does not cover |
 | `SOURCES` | paths whose ids and statements the artifact must trace to and agree with — `.agents/sources/*` for a PRD; `docs/PRD.md` + `docs/discovery.md` for an architecture; for a catalog proposal the staged route list, the walk observations, the existing catalog files, the resolved criteria of gaps-mode `covered by` claims and the code files of `Source: code` blocks. May be empty |
-| `METHOD` | optional: the rubric's companion files a rule depends on (e.g. `decision-dimensions.md`, `subdomains.md` for an architecture) — method references you read with the rubric, not traced sources |
+| `METHOD` | optional: the rubric's companion files a rule depends on (e.g. `decision-dimensions.md`, `subdomains.md` for an architecture, `.claude/skills/backlog/design-review.md` for the backlog's K13) — method references you read with the rubric, not traced sources |
 | `ROUND` | `1` or `2` — the author gets at most two rounds per artifact |
 | `PRIOR` | round 2: the findings the author was asked to fix in round 1, verbatim; `/check-backlog` also passes the mechanical checker's warnings here as known context (never re-report them) |
 | `SCOPE` | optional: `all`, or a list of Epic / Task ids — report nothing outside it, except a rule that is inherently global may report a finding that names an in-scope id |
 | `RULES` | optional: the rule ids to sweep; omitted = every rule of `RUBRIC` |
 | `MODE` | optional, backlog only: `structure` or `detail` — the rubric's Modes paragraph says which rules (or rule parts) a `structure` backlog defers; omitted = `detail` |
+| `MOCKUPS` | optional, backlog only: the mockup paths of the design step (`/check-backlog` K13). Open each with Read — look at an image before judging it, read an HTML file whole; the K13 method is the `METHOD` file |
 
 ## Method — in this order
 
@@ -84,7 +85,7 @@ ships the defects the sweep lists, which is why this judge exists.
 `ship` = no blocker and no major; `revise` = at least one patchable blocker/major; `rethink` = at
 least one `fundamental` finding, whatever its severity — `rethink` wins over `revise`.
 
-Read only what the spawn prompt names (`ARTIFACT`, `RUBRIC`, `SOURCES`, `METHOD`) — never browse the
+Read only what the spawn prompt names (`ARTIFACT`, `RUBRIC`, `SOURCES`, `METHOD`, `MOCKUPS`) — never browse the
 repository for other projects' artifacts or earlier drafts; you judge this artifact against this
 rubric and these sources.
 
