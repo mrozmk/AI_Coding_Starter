@@ -1,0 +1,6 @@
+D="$(mktemp -d "$S/fx.XXXXXX")"; echo "$D"
+cat > "$D/base.sh" <<'FIX'
+s="$(sed -E -e 's/--.*$//' -e "s/N?'[^']*'//g" "$1")"
+FIX
+mk() { f="$1"; shift; { cat "$D/base.sh"; printf '%s\n' "$@"; } > "$D/$f"; }
+mk v5.sh "tee >(bash) <<'EOF'" "bash './a b/danger.sh'" 'EOF'

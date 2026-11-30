@@ -260,6 +260,10 @@ none|gh issue create -R own/repo --title x
 none|gh pr create --title x --body-file b.md
 none|gh pr merge 3 --merge
 none|gh pr merge 3 -R own/repo --merge --delete-branch
+none|gh pr ready 3
+none|gh pr ready 3 -R own/repo
+none|git push origin --delete feat/x
+none|git -C @P@ push origin --delete feat/x
 none|gh issue comment 4 -R own/starter --body x
 none|gh issue view 1 -R other/repo
 none|gh pr list -R cli/cli
