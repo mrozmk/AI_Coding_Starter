@@ -124,6 +124,18 @@ def gh_hosts(repos):
     return {host_of(p[0]) for p in (r.strip("/").split("/") for r in repos) if len(p) >= 3 and "." in p[0]}
 
 
+def selector_values(args, names):
+    """The values of the options <names> that no option before them can have taken as its own
+    value: gh's flag parser gives `-f --hostname x` the value `--hostname`, so an option word right
+    after another option word written without `=` is not trusted as a selector."""
+    out = []
+    for k, a in enumerate(args):
+        if k and args[k - 1].startswith("-") and "=" not in args[k - 1]:
+            continue
+        out += [args[k + 1]] if a in names and k + 1 < len(args) else option_values([a], names)
+    return out
+
+
 def wgetrc(execs):
     """[(key, value)] of wget's `-e` commands, the key as wget reads it: case, `_` and `-` ignored."""
     return [(re.sub(r"[-_\s]", "", k).lower(), v) for k, _, v in (e.partition("=") for e in execs)]
@@ -152,7 +164,8 @@ def destinations(c, proxies):
         # title, an issue URL) and an exported GH_REPO / GH_HOST only add a destination.
         repos = [w.split("=", 1)[1] for w in c.prefix if w.startswith("GH_REPO=")]
         own = {host_of(w.split("=", 1)[1]) for w in c.prefix if w.startswith("GH_HOST=")}
-        named, selected = set(option_values(args, ("--hostname",))), gh_hosts(option_values(args, ("-R", "--repo")) + repos)
+        named = set(selector_values(args, ("--hostname",)))
+        selected = gh_hosts(selector_values(args, ("-R", "--repo")) + repos)
         mentioned = {host_of(u) for a in args for u in re.findall(r"https?://[^\s\"'<>]+", a)}
         group = "".join(positional(args, ("-R", "--repo"))[:1])
         # gh takes its repo from the checkout when no selector names one: GH_HOST is only the fallback.
