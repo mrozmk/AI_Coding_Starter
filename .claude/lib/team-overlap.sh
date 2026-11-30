@@ -6,25 +6,34 @@
 # Usage: bash .claude/lib/team-overlap.sh check <team> [<pins>] [--save-list]
 #        bash .claude/lib/team-overlap.sh record <team> [<pins>] --list <digest> --by <who>
 #                                         --note "<text>" [--order <id,…>]
+#            [--reader <json> | --reader-failed "<why>"] [--codex <json> | --codex-absent "<why>"]
+#            [--goal <side id>=<file>]…
+#        bash .claude/lib/team-overlap.sh pack <team> [<pins>] --list <digest> --out <new dir>
+#                                         [--order <id,…>] [--goal <side id>=<file>]…
 #   <pins> = [--source <sha> --target <sha>] [--starter <path>] [--worktree <path>]
 #            [--starter-source <sha> | --starter-merge <sha>] [--starter-target <sha>]
 #   e.g. bash .claude/lib/team-overlap.sh check alfa
 #   Without pins: the clone's local branch tip against its origin/<line> (no fetch), the starter
 #   half from the landing receipt, else the worktree <starter>-<team>-<ticket>, else none.
-#   record takes the same pins as the check it clears; --list is that check's `list:` digest.
+#   record and pack take the same pins as the check; --list is that check's `list:` digest.
+#   pack writes the cross-run reader's input; record --reader validates the reader's verdict
+#   (roles/supervisor.md → Cross-run reader).
 #
 # Run from the main checkout. Read-only except `record`, which writes only .agents/team/overlap/
-# (and `--save-list`, a snapshot of the list there). Contract: .agents/reference/team-pipeline.md §6
+# (and `--save-list`, a snapshot of the list there), and `pack`, which writes only its --out
+# directory. Contract: .agents/reference/team-pipeline.md §6
 # Exit: 0 none / not applicable / reviewed (record: written) · 2 usage · 3 review due (record:
 #   refused) · 4 unresolved
+#   pack: 0 written · 2 usage, --out exists · 3 refused (digest, nothing due) · 4 git failure
+#   record with a reader: 0 clean · 3 findings or refused · 4 unresolved · 2 usage, Codex required
 set -euo pipefail
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
 
 [ $# -ge 2 ] || usage
 VERB="$1"; TEAM="$2"; shift 2
-case "$VERB" in check|record) ;; *) usage ;; esac
+case "$VERB" in check|record|pack) ;; *) usage ;; esac
 SRC=""; TGT=""; ST_OPT=""; WT_OPT=""; SSRC=""; SMERGE=""; STGT=""; PASS=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -36,8 +45,12 @@ while [ $# -gt 0 ]; do
     --starter-merge)  SMERGE="${2:-}"; shift 2 || usage ;;
     --starter-target) STGT="${2:-}"; shift 2 || usage ;;
     --save-list)      [ "$VERB" = check ] || usage; PASS+=("$1"); shift ;;
-    --list|--by|--note|--order)
+    --list|--order|--goal)
+      [ "$VERB" != check ] && [ $# -ge 2 ] || usage; PASS+=("$1" "$2"); shift 2 ;;
+    --by|--note|--reader|--reader-failed|--codex|--codex-absent)
       [ "$VERB" = record ] && [ $# -ge 2 ] || usage; PASS+=("$1" "$2"); shift 2 ;;
+    --out)
+      [ "$VERB" = pack ] && [ $# -ge 2 ] || usage; PASS+=("$1" "$2"); shift 2 ;;
     *) usage ;;
   esac
 done
@@ -175,8 +188,8 @@ while IFS= read -r d; do
     [ -z "$w" ] || sth="$(jq -n --arg t "${w%% *}" --arg r "${w#* }" '{tip: $t, ref: $r}')"
   fi
   add_peer "$(jq -n --arg t "$t" --arg k "$k" --arg r "$pr" --argjson cl "$closed" \
-    --argjson p "$proj" --argjson s "$sth" \
-    '{team: $t, ticket: $k, run: $r, closed: $cl, project: $p, starter: $s, problem: null}')"
+    --argjson p "$proj" --argjson s "$sth" --arg c "$c" \
+    '{team: $t, ticket: $k, run: $r, closed: $cl, project: $p, starter: $s, problem: null, clone: $c}')"
 done <<EOF
 $(team_clone_dirs "$root" 2>/dev/null || true)
 EOF

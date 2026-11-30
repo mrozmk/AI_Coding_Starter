@@ -308,6 +308,23 @@ plan gate is the first lead check.
 - **Collision.** `team-verdict.sh event collision --ref <file> --message "<line>"` writes the
   Supervisor event; the lead then either sends the plan back (`revise`) or holds the gate until the
   Supervisor answers through `inbox/<team>/`.
+- **Overlap finding.** An `overlap-finding` inbox item (from the Supervisor, `ref` = the overlap
+  ledger, the message naming the entry `r<n>`; that entry's `reader.findings` name this run's
+  ticket — read the `reviews[]` item whose `id` is `r<n>`, never just the newest) is a finding of
+  the cross-run reader ([roles/supervisor.md](roles/supervisor.md) → Cross-run reader). First
+  record the item in `runs/<run>/teamlead-notes.md` (the one free-form file your write guard
+  allows there): the ledger path, the entry id `r<n>`, each finding, your reading. Then decide it
+  like an open item (#392):
+  - **adapt** while the run is in progress: a plan `revise` at the plan gate, or an item of the
+    next rework order at acceptance; the run is then accepted again;
+  - **escalate** when the run is ready (reopening a ready run is not supported):
+    `bash .claude/lib/team-lead.sh decision open <team> --source teamlead-notes.md --question
+    "Overlap finding r<n> on a ready run — close and restart, or merge with a follow-up?"
+    --options "close|merge-with-follow-up" --recommend "<one>"`;
+  - **dispute** a finding you can show is wrong: write the reason into `teamlead-notes.md` and run
+    `bash .claude/lib/team-verdict.sh event collision --ref <that file> --message "overlap finding disputed — <why>"`.
+
+  Clear the item with `team-inbox.sh … done` once acted on.
 
 ## 5. Project context
 

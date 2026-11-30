@@ -3,10 +3,16 @@
 Usage: python3 -I team_overlap.py check <inputs.json> [--save-list]
        python3 -I team_overlap.py record <inputs.json> --list <digest> --by <who> --note <text>
                                   [--order <id,…>]
+                                  [--reader <json> | --reader-failed <why>]
+                                  [--codex <json> | --codex-absent <why>] [--goal <side>=<file>]…
+       python3 -I team_overlap.py pack <inputs.json> --list <digest> --out <new dir> [--order <id,…>]
+                                  [--goal <side>=<file>]…
 The inputs JSON is written by team-overlap.sh (the CLI); every revision in it is a pinned sha.
 Exit: 0 none / not applicable / reviewed (record: written) · 2 usage · 3 review due (record:
-refused) · 4 unresolved. Read-only except `record` (the ledger) and `check --save-list` (a snapshot
-of the list), both under the ledger dir of the main checkout.
+refused) · 4 unresolved. `pack`: 0 written · 2 usage, --out exists · 3 refused (digest, nothing
+due) · 4 git failure. `record --reader`: 0 clean · 3 findings or refused · 4 unresolved · 2 usage
+or Codex required. Read-only except `record` (the ledger), `check --save-list` (a snapshot of the
+list), both under the ledger dir of the main checkout, and `pack` (its --out directory only).
 """
 import argparse
 import collections
@@ -36,9 +42,10 @@ class GitFail(Exception):
     pass
 
 
-def git(repo, *args, alt=None, ok=(0,), env_add=None):
-    """→ (rc, stdout). A read that cannot run clone-configured code, honour replace refs or grafts,
-    or read a commit-graph (team-lib.sh: a split graph plus alternates fails to parse commits)."""
+def git_bytes(repo, *args, alt=None, ok=(0,), env_add=None):
+    """→ (rc, raw stdout). A read that cannot run clone-configured code, honour replace refs or
+    grafts, or read a commit-graph (team-lib.sh: a split graph plus alternates fails to parse
+    commits)."""
     env = dict(_ENV)
     if alt:
         env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = alt
@@ -48,11 +55,16 @@ def git(repo, *args, alt=None, ok=(0,), env_add=None):
                         "-c", "core.attributesFile=/dev/null", "-c", "core.quotePath=false",
                         "-C", repo, *args],
                        capture_output=True, check=False, env=env)
-    out = r.stdout.decode("utf-8", "replace")
     if r.returncode not in ok:
         err = r.stderr.decode("utf-8", "replace").strip().splitlines()
         raise GitFail(err[0] if err else "git %s exit %d" % (args[0], r.returncode))
-    return r.returncode, out
+    return r.returncode, r.stdout
+
+
+def git(repo, *args, alt=None, ok=(0,), env_add=None):
+    """→ (rc, stdout decoded); see git_bytes."""
+    rc, out = git_bytes(repo, *args, alt=alt, ok=ok, env_add=env_add)
+    return rc, out.decode("utf-8", "replace")
 
 
 def rev(repo, spec, alt=None):
@@ -88,6 +100,43 @@ def hand_resolved(repo, a, b, m):
             raise GitFail("merge-tree of %s and %s wrote no tree" % (a[:12], b[:12]))
         names = git(repo, "diff-tree", "-r", "--no-renames", "--name-only", "-z", tree, m, env_add=env)[1]
     return {p for p in names.split("\0") if p}
+
+
+PACK_IDENT = {"GIT_AUTHOR_NAME": "overlap-pack", "GIT_AUTHOR_EMAIL": "overlap-pack@invalid",
+              "GIT_AUTHOR_DATE": "@946684800 +0000", "GIT_COMMITTER_NAME": "overlap-pack",
+              "GIT_COMMITTER_EMAIL": "overlap-pack@invalid", "GIT_COMMITTER_DATE": "@946684800 +0000"}
+
+
+def composed(path, target, chain, alts, tmp):
+    """→ the states of merging each (side id, tip) of `chain` in turn onto `target`, as the real
+    merges would: the receiving tree's attributes, git's built-in merge. Runs in an isolated bare
+    repository `tmp` whose alternates are the repo's objects and the peers' — the clone's config
+    (a custom merge driver) is never read and no object lands outside `tmp`."""
+    objs = git(path, "rev-parse", "--path-format=absolute", "--git-path", "objects")[1].strip()
+    git(tmp, "init", "--bare", "-q", "--template=", tmp)
+    os.makedirs(os.path.join(tmp, "objects", "info"), exist_ok=True)
+    with open(os.path.join(tmp, "objects", "info", "alternates"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join([objs] + [a for a in alts if a]) + "\n")
+    gd = "--git-dir=" + tmp
+    states, prev = [], target
+    for sid, tip in chain:
+        rc, out = git(tmp, gd, "--attr-source", prev, "merge-tree", "--write-tree", prev, tip, ok=(0, 1))
+        lines = out.split("\n")
+        tree = lines[0].strip()
+        if not tree:
+            raise GitFail("merge-tree of %s and %s wrote no tree" % (prev[:12], tip[:12]))
+        conflicted = set()
+        for l in lines[1:]:
+            if not l:
+                break
+            if "\t" in l:
+                conflicted.add(l.split("\t", 1)[1])
+        commit = git(tmp, gd, "commit-tree", tree, "-p", prev, "-p", tip, "-m", "overlap-pack",
+                     env_add=PACK_IDENT)[1].strip()
+        states.append({"after": sid, "base": prev, "tip": tip, "commit": commit, "conflict": rc == 1,
+                       "conflicted": conflicted})
+        prev = commit
+    return states
 
 
 # ---- diff parsing ---------------------------------------------------------------------------------
@@ -431,9 +480,12 @@ class SideFail(Exception):
 
 
 class Side:
-    def __init__(self, repo, sid, label, tip, entries, alt=None):
+    def __init__(self, repo, sid, label, tip, entries, alt=None, parts=(), clone=None, ticket=None):
         self.repo, self.id, self.label, self.tip, self.alt = repo, sid, label, tip, alt
         self.entries = entries
+        # The revision ranges the delta was computed over (diffs, line history); blobs stay at `at`.
+        self.parts = [(a, b) for a, b in parts if a != b]
+        self.clone, self.ticket = clone, ticket
         # Each path's blob is read where its entry ends; a later part of the line wins, so a
         # review clears a place only while neither side changed it again.
         self.at = {}
@@ -535,8 +587,8 @@ def unresolved_fp(u):
 
 
 def candidate_of(repo, notes):
-    """→ (entries, symbol base, tip, line parts, source line) of the repo's candidate; a git
-    failure raises GitFail."""
+    """→ (entries, symbol base, tip, line parts, source line, candidate parts) of the repo's
+    candidate; a git failure raises GitFail."""
     rn, path, tgt = repo["name"], repo["path"], repo["target"]
     landed = repo.get("landed")
     if not landed:
@@ -547,14 +599,16 @@ def candidate_of(repo, notes):
         if not lb or git(path, "cat-file", "-e", lb + "^{commit}", ok=(0, 1, 128))[0] != 0:
             lb = cbase
             notes.append("%s base fallback merge-base" % rn)
-        return entries, cbase, ctip, [(lb, tgt)], "%s cand %s base %s" % (rn, ctip[:12], cbase[:12])
+        return (entries, cbase, ctip, [(lb, tgt)], "%s cand %s base %s" % (rn, ctip[:12], cbase[:12]),
+                [(cbase, ctip)])
     tip = landed.get("tip") or ""
     if not landed.get("base"):
         raise GitFail("starter receipt has no base")
     source = "%s cand landed %s base %s%s" % (
         rn, tip[:12], landed["base"][:12], " M %s" % landed["M"][:12] if landed.get("M") else "")
     if not landed.get("M"):
-        return delta(path, landed["base"], tip), landed["base"], tip, [(tip, tgt)], source
+        return (delta(path, landed["base"], tip), landed["base"], tip, [(tip, tgt)], source,
+                [(landed["base"], tip)])
     m = landed["M"]
     if not tip:
         raise GitFail("starter receipt has no tip")
@@ -573,7 +627,7 @@ def candidate_of(repo, notes):
         line_parts.append((m, tgt))
     elif not is_ancestor(path, tgt, m):
         line_parts.append((merge_base(path, m, tgt), tgt))
-    return entries, landed["base"], m, line_parts, source
+    return entries, landed["base"], m, line_parts, source, [(m1, m)]
 
 
 def line_delta(path, parts, tgt, own):
@@ -607,9 +661,11 @@ def peer_side(repo, p, half):
         raise GitFail("tip %s not readable" % ptip[:12])
     if is_ancestor(path, ptip, tgt, alt=alt):
         return None
-    pe = delta(path, merge_base(path, ptip, tgt, alt=alt), ptip, alt=alt)
+    mb = merge_base(path, ptip, tgt, alt=alt)
+    pe = delta(path, mb, ptip, alt=alt)
     sid = "peer:%s" % p["team"]
-    return Side(repo, "%s:%s" % (rn, sid), sid, ptip, drop_union(path, tgt, pe), alt)
+    return Side(repo, "%s:%s" % (rn, sid), sid, ptip, drop_union(path, tgt, pe), alt,
+                parts=[(mb, ptip)], clone=p.get("clone"), ticket=p.get("ticket"))
 
 
 def dedupe(items):
@@ -625,6 +681,7 @@ def dedupe(items):
 def compute(inp):
     """→ dict(places, unresolved, sources, sides, targets, applicable, notes)."""
     places, unresolved, sources, sides_meta, targets, notes = [], [], [], [], [], []
+    side_objs = {}
     other_sides = 0
     for p in inp.get("peers", []):
         if p.get("problem"):
@@ -638,13 +695,15 @@ def compute(inp):
                 notes.append("starter: none")
             continue
         try:
-            cand_entries, cbase, ctip, line_parts, source = candidate_of(repo, notes)
+            cand_entries, cbase, ctip, line_parts, source, cparts = candidate_of(repo, notes)
             sources.append(source)
         except GitFail as e:
             unresolved.append({"repo": rn, "side": "cand", "reason": "%s candidate: %s" % (rn, e)})
             continue
-        cand = Side(repo, "%s:cand" % rn, "cand", ctip, drop_union(path, tgt, cand_entries))
+        cand = Side(repo, "%s:cand" % rn, "cand", ctip, drop_union(path, tgt, cand_entries),
+                    parts=cparts, clone=inp["repos"][0]["path"], ticket=inp["ticket"])
         sides_meta.append({"id": cand.id, "repo": rn, "sha": ctip})
+        side_objs[cand.id] = cand
         others = []
         try:
             m = (repo.get("landed") or {}).get("M")
@@ -653,7 +712,8 @@ def compute(inp):
             sources.append("%s line %s@%s from %s" % (rn, line, tgt[:12], line_parts[0][0][:12]))
             if le:
                 other_sides += 1
-                others.append(Side(repo, "%s:line:%s" % (rn, line), "line", tgt, drop_union(path, tgt, le)))
+                others.append(Side(repo, "%s:line:%s" % (rn, line), "line", tgt, drop_union(path, tgt, le),
+                                   parts=line_parts))
         except GitFail as e:
             unresolved.append({"repo": rn, "side": "line:%s" % line, "reason": "%s line %s: %s" % (rn, line, e)})
         for p in inp.get("peers", []):
@@ -676,6 +736,7 @@ def compute(inp):
             others.append(ps)
         cache = {}
         for o in others:
+            side_objs[o.id] = o
             if o.label == "line":
                 sides_meta.append({"id": o.id, "repo": rn, "sha": tgt})
             try:
@@ -691,7 +752,7 @@ def compute(inp):
         u["fingerprint"] = unresolved_fp(u)
     unresolved = dedupe(unresolved)
     return {"places": dedupe(places), "unresolved": unresolved, "sources": sources, "sides": sides_meta,
-            "targets": targets, "notes": notes,
+            "targets": targets, "notes": notes, "side_objs": side_objs,
             "applicable": other_sides > 0 or bool(unresolved)}
 
 
@@ -730,6 +791,91 @@ def reviewed_fps(inp):
     return s
 
 
+def dispositions(inp):
+    """→ {fingerprint: (state, index, entry)}: the newest entry of this run that judged a place
+    decides it — a manual entry its `fingerprints`, a reader entry its `judged`. State: `cleared`
+    (manual, reader clean), `findings` or `unresolved`. Manual-only ledgers yield reviewed_fps()."""
+    out = {}
+    for i, r in enumerate(read_ledger(inp)["reviews"]):
+        if not (isinstance(r, dict) and all(r.get(k) == inp[k] for k in ("team", "ticket", "run"))):
+            continue
+        rd = r.get("reader")
+        if isinstance(rd, dict):
+            fps = r.get("judged")
+            st = {"clean": "cleared", "findings": "findings"}.get(rd.get("outcome"), "unresolved")
+        else:
+            fps, st = r.get("fingerprints"), "cleared"
+        for fp in fps if isinstance(fps, list) else []:
+            if isinstance(fp, str):
+                out[fp] = (st, i, r)
+    return out
+
+
+def due_places(inp, res, order, disp=None):
+    """→ the current places not cleared — a place a clean read cleared under another merge order is
+    due again; a manual record's clearing stands."""
+    disp = dispositions(inp) if disp is None else disp
+    due = []
+    for p in res["places"]:
+        d = disp.get(p["fingerprint"])
+        if d is None or d[0] != "cleared" or (isinstance(d[2].get("reader"), dict) and d[2].get("order") != order):
+            due.append(p)
+    return due
+
+
+def default_order(res):
+    """→ the side ids in the planned merge order by default: the line sides (merged) first, then the
+    candidates, then the peers."""
+    ids = []
+    for s in res["sides"]:
+        if s["id"] not in ids:
+            ids.append(s["id"])
+    lines = [i for i in ids if ":line:" in i]
+    cands = [i for i in ids if i.endswith(":cand")]
+    return lines + cands + [i for i in ids if i not in lines and i not in cands]
+
+
+def parse_order(spec, res):
+    """→ the order `--order` names, the default without one, or None when it is not a permutation
+    of the sides with every line side first."""
+    ids = default_order(res)
+    if not spec:
+        return ids
+    order = [s.strip() for s in spec.split(",") if s.strip()]
+    nl = sum(1 for i in ids if ":line:" in i)
+    if sorted(order) != sorted(ids) or any(":line:" not in i for i in order[:nl]):
+        return None
+    return order
+
+
+CODE = re.compile(r"\.(sh|py|mjs|js|ts|tsx|bash)$")
+REGRESSION_RUN = re.compile(r"(^|/)\.claude/lib/regression/run(-[^/]*)?\.mjs$")
+
+
+def codex_kind(path):
+    """→ 'hook' | 'guard' | 'runner' | 'settings' | None — the four kinds of shared place the
+    Operator gave a Codex second reader (#395); a Markdown file is never one."""
+    base = os.path.basename(path or "")
+    if ("settings" in base and (base.endswith(".json") or base.endswith(".json.tmpl"))) \
+            or base in ("hooks.json", "stage-hooks.json"):
+        return "settings"
+    if not CODE.search(base):
+        return None
+    if re.search(r"(^|/)hooks/", path):
+        return "hook"
+    if "guard" in base:
+        return "guard"
+    if base.startswith("team-run") or "runner" in base or re.search(r"(^|/)runner/", path) \
+            or REGRESSION_RUN.search(path):
+        return "runner"
+    return None
+
+
+def codex_paths(places):
+    return sorted({"%s (%s)" % (s["path"], codex_kind(s["path"]))
+                   for p in places for s in p["sides"] if codex_kind(s["path"])})
+
+
 def write_atomic(path, obj):
     d = os.path.dirname(path)
     os.makedirs(d, mode=0o700, exist_ok=True)
@@ -758,16 +904,19 @@ def place_line(p):
 
 # ---- verbs ----------------------------------------------------------------------------------------
 
-def report(inp, res, reviewed):
+def report(inp, res):
     print("sources: " + ("; ".join(res["sources"]) if res["sources"] else "none"))
     nv = "another machine's runs — compared when they land on the line"
     print("not visible: " + "; ".join([nv] + res["notes"]))
-    due_p = [p for p in res["places"] if p["fingerprint"] not in reviewed]
-    due_u = [u for u in res["unresolved"] if u["fingerprint"] not in reviewed]
+    disp = dispositions(inp)
+    due_p = due_places(inp, res, default_order(res), disp)
+    due_fp = {p["fingerprint"] for p in due_p}
+    cleared = {fp for fp, d in disp.items() if d[0] == "cleared"}
+    due_u = [u for u in res["unresolved"] if u["fingerprint"] not in cleared]
     for p in res["places"]:
-        print(place_line(p) + (" [reviewed]" if p["fingerprint"] in reviewed else ""))
+        print(place_line(p) + ("" if p["fingerprint"] in due_fp else " [reviewed]"))
     for u in res["unresolved"]:
-        print("unresolved: %s%s" % (u["reason"], " [reviewed]" if u["fingerprint"] in reviewed else ""))
+        print("unresolved: %s%s" % (u["reason"], " [reviewed]" if u["fingerprint"] in cleared else ""))
     n = len(res["places"])
     if n or res["unresolved"]:
         print("list: " + digest(res))
@@ -776,11 +925,22 @@ def report(inp, res, reviewed):
         more = " (+%d more)" % (len(due_u) - 1) if len(due_u) > 1 else ""
         print("overlap: unresolved — %s%s" % (due_u[0]["reason"], more))
         return 4
+    decided = [disp[fp] for fp in due_fp if fp in disp]
+    unres = [d for d in decided if d[0] == "unresolved"]
+    if unres:
+        newest = max(unres, key=lambda d: d[1])
+        print("overlap: unresolved — reader: %s" % newest[2]["reader"].get("why", ""))
+        return 4
+    fnd = {d[1]: d[2] for d in decided if d[0] == "findings"}
+    if fnd:
+        k = sum(len(e["reader"].get("findings") or []) for e in fnd.values())
+        print("overlap: review due — %d places · reader findings %d" % (len(due_p), k))
+        return 3
     if due_p:
         print("overlap: review due — %d places" % len(due_p))
         return 3
     if n or res["unresolved"]:
-        print("overlap: reviewed — %d places (%s)" % (n, rel))
+        print("overlap: reviewed — %d places (%s)%s" % (n, rel, codex_absent_suffix(inp, res)))
         return 0
     print("overlap: none" if res["applicable"] else "overlap: not applicable")
     return 0
@@ -798,7 +958,7 @@ def cmd_check(inp, a):
     res = compute(inp)
     if a.save_list:
         save_list(inp, res)
-    return report(inp, res, reviewed_fps(inp))
+    return report(inp, res)
 
 
 def describe(x):
@@ -831,9 +991,18 @@ def explain_mismatch(inp, res, wanted):
 
 
 def cmd_record(inp, a):
+    reader = a.reader is not None or a.reader_failed is not None
+    if (a.reader is not None and a.reader_failed is not None) \
+            or (a.codex is not None and a.codex_absent is not None) \
+            or ((a.codex is not None or a.codex_absent is not None) and not reader):
+        print("error: --reader / --reader-failed and --codex / --codex-absent each exclude the other; "
+              "--codex* needs a reader option", file=sys.stderr)
+        return 2
     if not (a.by or "").strip() or not (a.note or "").strip():
         print("error: --by and --note must not be empty", file=sys.stderr)
         return 2
+    if reader:
+        return record_reader(inp, a)
     res = compute(inp)
     if not (res["places"] or res["unresolved"]):
         print("overlap: nothing to review — refused, no record written")
@@ -859,6 +1028,468 @@ def cmd_record(inp, a):
     return 0
 
 
+# ---- the cross-run reader (#395): pack, validation, reader records ------------------------------
+
+def sane(s):
+    return re.sub(r"[^A-Za-z0-9._-]", "_", s)
+
+
+def safe_path(p):
+    return bool(p) and not os.path.isabs(p) and ".." not in p.split("/")
+
+
+def norm_ticket(t):
+    return t.strip().lstrip("#").lower()
+
+
+class Pack:
+    """Writes files under `out` and remembers them (relative path → bytes) for the evidence hash."""
+
+    def __init__(self, out):
+        self.out, self.files, self.msgs, self.notes = out, {}, [], []
+
+    def write(self, rel, data):
+        if rel not in self.files:
+            full = os.path.join(self.out, rel)
+            os.makedirs(os.path.dirname(full), mode=0o700, exist_ok=True)
+            with open(full, "wb") as fh:
+                fh.write(data)
+            self.files[rel] = data
+        return rel
+
+
+def read_file(path):
+    try:
+        with open(path, "rb") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def brief_goal(clone, ticket):
+    """→ the `## Ticket` section of the clone's order brief when its `ticket:` header names
+    `ticket`, else None (a jira run has no ticket.md; its brief holds the ticket text)."""
+    raw = read_file(os.path.join(clone, ".agents", "team", "order-brief.md"))
+    if raw is None or ticket is None:
+        return None
+    lines = raw.decode("utf-8", "replace").split("\n")
+    head = next((l for l in lines if l.startswith("ticket:")), None)
+    if head is None or norm_ticket(head[len("ticket:"):]) != norm_ticket(ticket):
+        return None
+    out, inside = [], False
+    for l in lines:
+        if l.strip() == "## Ticket":
+            inside = True
+            continue
+        if inside and l.strip() in ("## Not ordered", "## In-flight work"):
+            break
+        if inside:
+            out.append(l)
+    text = "\n".join(out).strip()
+    return (text + "\n").encode("utf-8") if text else None
+
+
+def side_goal(pk, side, paths, goals):
+    rel = "goals/%s.md" % sane(side.id)
+    if side.id in goals:
+        return pk.write(rel, goals[side.id])
+    if side.label == "line":
+        chunks = []
+        for a, b in side.parts:
+            chunks.append(git_bytes(side.repo["path"], "log", "--format=commit %h%n%B", "%s..%s" % (a, b),
+                                    "--", *sorted(paths), alt=side.alt)[1])
+        return pk.write(rel, b"".join(chunks))
+    clone = side.clone or ""
+    text = read_file(os.path.join(clone, ".agents", "team", "ticket.md")) if clone else None
+    if text is None and clone:
+        text = brief_goal(clone, side.ticket)
+    if text is None:
+        pk.msgs.append("goal: missing — %s" % side.id)
+        text = ("no ticket goal in %s\n" % (clone or "(no clone)")).encode("utf-8")
+    return pk.write(rel, text)
+
+
+def side_diff(pk, side, path):
+    paths = next((sorted(entry_paths(e)) for e in side.entries if path in entry_paths(e)), [path])
+    out = []
+    for a, b in side.parts:
+        out.append(("# part %s..%s\n" % (a[:12], b[:12])).encode("utf-8"))
+        out.append(git_bytes(side.repo["path"], *DIFF, a, b, "--", *paths, alt=side.alt)[1])
+    return pk.write("diffs/%s/%s.diff" % (sane(side.id), path), b"".join(out))
+
+
+def endpoints(place):
+    """→ candidate path lists: a file place is one logical file (its name, else a side's renamed
+    path); a symbol or contract place has one endpoint per side path."""
+    if place["kind"] == "file":
+        cands = [place["name"]]
+        for s in place["sides"]:
+            if s["path"] not in cands:
+                cands.append(s["path"])
+        return [cands]
+    seen = []
+    for s in place["sides"]:
+        if s["path"] not in seen:
+            seen.append(s["path"])
+    return [[p] for p in seen]
+
+
+def place_states(pk, tmp, place, states, pos):
+    """→ the place's composed states, from the first state that holds either side to the last."""
+    gd = "--git-dir=" + tmp
+
+    def has(rev, p):
+        return git(tmp, gd, "cat-file", "-e", "%s:%s" % (rev, p), ok=(0, 1, 128))[0] == 0
+
+    start = max(1, min(pos.get(s["id"], 0) for s in place["sides"]))
+    out = []
+    for k in range(start, len(states) + 1):
+        st = states[k - 1]
+        files = []
+        for cands in endpoints(place):
+            p = next((c for c in cands if has(st["commit"], c)), None)
+            f = {"path": p or cands[0], "conflict": False, "file": None}
+            if p:
+                f["state"] = "present"
+                f["conflict"] = p in st["conflicted"]
+                data = git_bytes(tmp, gd, "cat-file", "blob", "%s:%s" % (st["commit"], p))[1]
+                f["file"] = pk.write("composed/%d-%s/%s" % (k, sane(st["after"]), p), data)
+            else:
+                was = any(has(st["base"], c) or has(st["tip"], c) for c in cands)
+                f["state"] = "deleted" if was else "absent"
+            attr = git(tmp, gd, "check-attr", "--source", st["base"], "merge", "--", f["path"])[1].strip()
+            f["merge_attr"] = attr.rsplit(": merge: ", 1)[-1] if attr else ""
+            files.append(f)
+        out.append({"after": st["after"], "files": files})
+    return out
+
+
+def build_pack(inp, res, order, due, out, goals):
+    """→ (pack object, evidence, messages): writes the side files, diffs, composed states and goals
+    of the due places under `out` (an existing directory); pack.json is the caller's to write."""
+    pk = Pack(out)
+    so = res["side_objs"]
+    repos = {r["name"]: r for r in inp["repos"]}
+    places, line_paths = [], {}
+    for p in due:
+        if not all(safe_path(s["path"]) for s in p["sides"]) or not safe_path(p["name"]):
+            pk.notes.append("skipped place %s: unsafe path" % p["fingerprint"][:12])
+            continue
+        sides = []
+        for s in p["sides"]:
+            side = so[s["id"]]
+            f = None
+            if s["blob"] != "-":
+                data = git_bytes(side.repo["path"], "cat-file", "blob", s["blob"], alt=side.alt)[1]
+                f = pk.write("files/%s/%s" % (sane(s["id"]), s["path"]), data)
+            sides.append({"id": s["id"], "path": s["path"], "loc": s["loc"], "blob": s["blob"], "file": f,
+                          "diff": side_diff(pk, side, s["path"])})
+            if side.label == "line":
+                line_paths.setdefault(s["id"], set()).add(s["path"])
+        places.append({"fingerprint": p["fingerprint"], "kind": p["kind"], "name": p["name"],
+                       "test": p["test"], "sides": sides, "states": []})
+    for rn in sorted({pl["sides"][0]["id"].split(":", 1)[0] for pl in places}):
+        repo = repos[rn]
+        chain = [(sid, so[sid].tip) for sid in order
+                 if sid in so and sid.split(":", 1)[0] == rn and so[sid].label != "line"]
+        pos = {sid: k + 1 for k, (sid, _t) in enumerate(chain)}
+        with tempfile.TemporaryDirectory() as tmp:
+            states = composed(repo["path"], repo["target"], chain, [so[sid].alt for sid, _t in chain], tmp)
+            for pl in places:
+                if pl["sides"][0]["id"].split(":", 1)[0] == rn:
+                    pl["states"] = place_states(pk, tmp, pl, states, pos)
+    sides_out = []
+    for sid in order:
+        side = so.get(sid)
+        if side is None:
+            continue
+        sides_out.append({"id": sid, "repo": side.repo["name"], "tip": side.tip, "ticket": side.ticket,
+                          "goal": side_goal(pk, side, line_paths.get(sid, set()), goals)})
+    h = hashlib.sha256()
+    for rel in sorted(pk.files):
+        data = pk.files[rel]
+        if rel.endswith(".diff"):  # the part headers name revisions, not content
+            data = b"\n".join(l for l in data.split(b"\n") if not l.startswith(b"# part "))
+        h.update(("%s\0%s\n" % (rel, hashlib.sha256(data).hexdigest())).encode("utf-8"))
+    h.update(json.dumps({"order": order, "due": sorted(p["fingerprint"] for p in places),
+                         "states": [pl["states"] for pl in places]}, sort_keys=True).encode("utf-8"))
+    evidence = h.hexdigest()
+    cp = codex_paths(places)
+    obj = {"team": inp["team"], "ticket": inp["ticket"], "run": inp["run"], "digest": digest(res),
+           "evidence": evidence, "order": order, "codex": {"required": bool(cp), "paths": cp},
+           "sides": sides_out, "places": places, "unresolved": public_unresolved(res), "notes": pk.notes}
+    return obj, evidence, pk.msgs
+
+
+def parse_goals(specs):
+    """→ ({side id: bytes}, error)."""
+    goals = {}
+    for g in specs or []:
+        sid, sep, f = g.partition("=")
+        if not sep or not sid or not f:
+            return None, "--goal wants <side id>=<file>, got %s" % g
+        data = read_file(os.path.abspath(f))
+        if data is None:
+            return None, "--goal file %s unreadable" % f
+        goals[sid] = data
+    return goals, ""
+
+
+def pack_prelude(inp, a, res, verb):
+    """→ (order, due, goals, rc): the checks `pack` and `record --reader` share; rc None = go on."""
+    d = digest(res)
+    if a.list != d:
+        print("refused: digest %s is not the current list %s" % (a.list, d))
+        explain_mismatch(inp, res, a.list)
+        return None, None, None, 3
+    order = parse_order(a.order, res)
+    if order is None:
+        print("error: --order must list each side once, the merged line first (sides: %s)"
+              % ",".join(default_order(res)), file=sys.stderr)
+        return None, None, None, 2
+    goals, err = parse_goals(a.goal)
+    if goals is None:
+        print("error: %s" % err, file=sys.stderr)
+        return None, None, None, 2
+    due = due_places(inp, res, order)
+    if not due:
+        print("pack: nothing due — refused" if verb == "pack"
+              else "overlap: nothing due — refused, no record written")
+        return None, None, None, 3
+    return order, due, goals, None
+
+
+def cmd_pack(inp, a):
+    res = compute(inp)
+    order, due, goals, rc = pack_prelude(inp, a, res, "pack")
+    if rc is not None:
+        return rc
+    out = os.path.abspath(a.out)
+    if os.path.lexists(out):
+        print("error: --out %s exists" % out, file=sys.stderr)
+        return 2
+    os.makedirs(out, 0o700)
+    try:
+        obj, _ev, msgs = build_pack(inp, res, order, due, out, goals)
+    except GitFail as e:
+        print("error: pack: %s" % e, file=sys.stderr)
+        return 4
+    write_atomic(os.path.join(out, "pack.json"), obj)
+    for m in msgs:
+        print(m)
+    print("pack: %d places → %s" % (len(obj["places"]), out))
+    cp = obj["codex"]["paths"]
+    print("codex: required — %s" % ", ".join(cp) if cp else "codex: not required")
+    return 0
+
+
+READER_KEYS = {"digest", "evidence", "order", "verdict", "findings", "notes"}
+
+
+def load_reader(path):
+    """→ (object, error): one JSON object, one surrounding Markdown fence tolerated."""
+    raw = read_file(path)
+    if raw is None:
+        return None, "cannot read %s" % path
+    text = raw.decode("utf-8", "replace").strip()
+    m = re.match(r"^```[A-Za-z]*\n(.*)\n```$", text, re.S)
+    if m:
+        text = m.group(1)
+    try:
+        return json.loads(text), ""
+    except ValueError as e:
+        return None, "not JSON (%s)" % e
+
+
+def pair_paths(res, pair, side):
+    return {s["path"] for p in res["places"] if {x["id"] for x in p["sides"]} == pair
+            for s in p["sides"] if s["id"] == side}
+
+
+def finding_problem(f, res, tickets):
+    """→ why a finding is rejected, or '' when it names a listed place, its two sides, two tickets,
+    a condition and an effect."""
+    if not isinstance(f, dict):
+        return "not an object"
+    q = f.get("question")
+    if isinstance(q, bool) or not isinstance(q, int) or not 1 <= q <= 4:
+        return "question %r is not 1..4" % (q,)
+    pl = next((p for p in res["places"] if p["fingerprint"] == f.get("fingerprint")), None)
+    if pl is None:
+        return "fingerprint %r is not a listed place" % (f.get("fingerprint"),)
+    t = f.get("tickets")
+    if not (isinstance(t, list) and len(t) == 2 and all(isinstance(x, str) and x.strip() for x in t)):
+        return "a finding names two tickets"
+    if norm_ticket(t[0]) == norm_ticket(t[1]):
+        return "the two tickets are the same (%s)" % t[0]
+    ps = f.get("places")
+    if not (isinstance(ps, list) and len(ps) == 2 and all(
+            isinstance(x, dict) and isinstance(x.get("side"), str) and x["side"]
+            and isinstance(x.get("loc"), str) and x["loc"] for x in ps)):
+        return "a finding names two places"
+    if ps[0]["side"] == ps[1]["side"]:
+        return "both places are on %s" % ps[0]["side"]
+    pair = {s["id"] for s in pl["sides"]}
+    if {ps[0]["side"], ps[1]["side"]} != pair:
+        return "not the place's pair (%s)" % " · ".join(sorted(pair))
+    for x in ps:
+        p = re.sub(r":\d+$", "", x["loc"])
+        if p not in pair_paths(res, pair, x["side"]):
+            return "path %s is not listed for %s" % (p, x["side"])
+    for i, x in enumerate(ps):
+        want = tickets.get(x["side"])
+        if want is not None and norm_ticket(t[i]) != norm_ticket(want):
+            return "ticket %s is not %s's" % (t[i], x["side"])
+    for k in ("condition", "effect"):
+        if not (isinstance(f.get(k), str) and f[k].strip()):
+            return "no %s" % k
+    return ""
+
+
+def validate_reader(obj, res, who, order, evidence):
+    """→ (verdict or None, why, valid findings, rejected findings)."""
+    if not isinstance(obj, dict) or set(obj) != READER_KEYS:
+        keys = sorted(obj) if isinstance(obj, dict) else type(obj).__name__
+        return None, "reader output unreadable: keys %s, wanted %s" % (keys, sorted(READER_KEYS)), [], []
+    if not (isinstance(obj["digest"], str) and isinstance(obj["evidence"], str)
+            and isinstance(obj["verdict"], str) and isinstance(obj["findings"], list)
+            and isinstance(obj["order"], list) and all(isinstance(x, str) for x in obj["order"])
+            and isinstance(obj["notes"], list) and all(isinstance(x, str) for x in obj["notes"])):
+        return None, "reader output unreadable: a field has the wrong type", [], []
+    if obj["digest"] != digest(res):
+        return None, "reader digest %s is not the current list" % obj["digest"], [], []
+    if obj["order"] != order:
+        return None, "reader order %s is not the planned order %s" % (
+            ",".join(obj["order"]), ",".join(order)), [], []
+    if obj["evidence"] != evidence():
+        return None, "reader evidence is stale — pack again", [], []
+    v, fs, notes = obj["verdict"], obj["findings"], obj["notes"]
+    if v not in ("clean", "findings", "incomplete"):
+        return None, "reader output unreadable: verdict %s" % v, [], []
+    if (v == "clean" and fs) or (v == "findings" and not fs) or (v == "incomplete" and not notes):
+        return None, "reader output contradicts itself", [], []
+    if v == "incomplete":
+        return None, "reader incomplete: %s" % "; ".join(notes), [], []
+    tickets = {sid: s.ticket for sid, s in res["side_objs"].items()}
+    valid, rejected = [], []
+    for i, f in enumerate(fs, 1):
+        why = finding_problem(f, res, tickets)
+        if why:
+            rejected.append({"reader": who, "index": i, "why": why, "finding": f})
+        else:
+            valid.append(dict(f, reader=who))
+    return v, "", valid, rejected
+
+
+def record_reader(inp, a):
+    res = compute(inp)
+    if not (res["places"] or res["unresolved"]):
+        print("overlap: nothing to review — refused, no record written")
+        return 3
+    order, due, goals, rc = pack_prelude(inp, a, res, "record")
+    if rc is not None:
+        return rc
+    cp = codex_paths(due)
+    if a.reader is not None and cp and a.codex is None and a.codex_absent is None:
+        print('refused: codex reader required (%s) — pass --codex <file> or --codex-absent "<why>"'
+              % ", ".join(cp))
+        return 2
+    cache = {}
+
+    def evidence():
+        if "v" not in cache:
+            with tempfile.TemporaryDirectory() as tmp:
+                cache["v"] = build_pack(inp, res, order, due, tmp, goals)[1]
+        return cache["v"]
+
+    try:
+        notes = []
+        if a.reader_failed is not None:
+            cv, cwhy, valid, rejected = None, a.reader_failed.strip() or "reader failed", [], []
+        else:
+            obj, err = load_reader(a.reader)
+            cv, cwhy, valid, rejected = (None, "reader output unreadable: %s" % err, [], []) if err \
+                else validate_reader(obj, res, "claude", order, evidence)
+            if not err and isinstance(obj, dict) and isinstance(obj.get("notes"), list):
+                notes += [n for n in obj["notes"] if isinstance(n, str)]
+        cstat = cv or "none — %s" % cwhy
+        xv, xincomplete = None, ""
+        if a.codex_absent is not None:
+            xstat = "absent — %s" % (a.codex_absent.strip() or "no reason given")
+        elif a.codex is not None:
+            obj, err = load_reader(a.codex)
+            xv, xwhy, xvalid, xrej = (None, "reader output unreadable: %s" % err, [], []) if err \
+                else validate_reader(obj, res, "codex", order, evidence)
+            if xv is None and xwhy.startswith("reader incomplete: "):
+                xincomplete = xwhy[len("reader incomplete: "):]
+                xstat = "incomplete — %s" % xincomplete
+            elif xv is None:
+                xstat = "absent — codex output invalid: %s" % xwhy
+            else:
+                xstat = xv
+                valid += xvalid
+                rejected += xrej
+                notes += ["codex: %s" % n for n in obj["notes"]]
+        else:
+            xstat = "not-required"
+    except GitFail as e:
+        print("error: record: %s" % e, file=sys.stderr)
+        return 4
+    if cv is None:
+        outcome, why = "unresolved", cwhy
+    elif xincomplete:
+        outcome, why = "unresolved", "codex incomplete: %s" % xincomplete
+    elif valid:
+        outcome, why = "findings", ""
+    elif cv == "findings" or xv == "findings":
+        outcome, why = "unresolved", "every finding rejected"
+    else:
+        outcome, why = "clean", ""
+    judged = sorted(p["fingerprint"] for p in due)
+    led = read_ledger(inp)
+    rid = "r%d" % (len(led["reviews"]) + 1)
+    led["reviews"].append({
+        "id": rid, "team": inp["team"], "ticket": inp["ticket"], "run": inp["run"], "sides": res["sides"],
+        "sources": res["sources"], "targets": res["targets"], "order": order,
+        "places": public_places(res), "unresolved": public_unresolved(res), "digest": digest(res),
+        "fingerprints": judged if outcome == "clean" else [], "judged": judged,
+        "listed": fingerprints(res), "by": a.by.strip(), "note": a.note.strip(),
+        "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "reader": {"outcome": outcome, "why": why, "claude": cstat, "codex": xstat,
+                   "findings": valid, "rejected": rejected, "notes": notes}})
+    write_atomic(ledger_path(inp), led)
+    for r in rejected:
+        print("rejected: %s finding %d — %s" % (r["reader"], r["index"], r["why"]))
+    for f in valid:
+        t, ps = f["tickets"], f["places"]
+        print("finding: %s × %s — %s: %s · %s: %s — %s → %s (%s)" % (
+            t[0], t[1], ps[0]["side"], ps[0]["loc"], ps[1]["side"], ps[1]["loc"],
+            f["condition"], f["effect"], f["reader"]))
+    line = "recorded: reader %s %s" % (outcome, rid)
+    if why:
+        line += " — " + why
+    if xstat.startswith("absent"):
+        line += ", codex " + xstat
+    print(line + " → " + os.path.relpath(ledger_path(inp), inp["main_root"]))
+    disp = dispositions(inp)
+    left = [u for u in res["unresolved"] if disp.get(u["fingerprint"], ("",))[0] != "cleared"]
+    if outcome == "clean" and left:
+        print("unresolved entries remain: %d — a manual record accounts for them" % len(left))
+    return {"clean": 0, "findings": 3}.get(outcome, 4)
+
+
+def codex_absent_suffix(inp, res):
+    """→ ` · codex absent — <why>` when the newest reader entry for the current list is clean and
+    ran without its Codex reader."""
+    d = digest(res)
+    for r in reversed(read_ledger(inp)["reviews"]):
+        if isinstance(r, dict) and r.get("digest") == d and isinstance(r.get("reader"), dict) \
+                and all(r.get(k) == inp[k] for k in ("team", "ticket", "run")):
+            st = str(r["reader"].get("codex", ""))
+            return " · codex " + st if r["reader"].get("outcome") == "clean" and st.startswith("absent") else ""
+    return ""
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         print("error: %s" % message, file=sys.stderr)
@@ -877,6 +1508,17 @@ def main(argv):
     r.add_argument("--by", required=True)
     r.add_argument("--note", required=True)
     r.add_argument("--order")
+    r.add_argument("--reader")
+    r.add_argument("--reader-failed")
+    r.add_argument("--codex")
+    r.add_argument("--codex-absent")
+    r.add_argument("--goal", action="append")
+    pk = sub.add_parser("pack")
+    pk.add_argument("inputs")
+    pk.add_argument("--list", required=True)
+    pk.add_argument("--out", required=True)
+    pk.add_argument("--order")
+    pk.add_argument("--goal", action="append")
     a = ap.parse_args(argv[1:])
     try:
         with open(a.inputs, encoding="utf-8") as fh:
@@ -886,7 +1528,7 @@ def main(argv):
     except (OSError, ValueError, KeyError, TypeError) as e:
         print("error: inputs unreadable: %s" % e, file=sys.stderr)
         return 2
-    return cmd_check(inp, a) if a.verb == "check" else cmd_record(inp, a)
+    return {"check": cmd_check, "record": cmd_record, "pack": cmd_pack}[a.verb](inp, a)
 
 
 if __name__ == "__main__":

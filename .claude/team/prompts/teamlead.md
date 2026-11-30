@@ -57,6 +57,12 @@ its effect (after a crash the same message comes back), then clear it with
 `bash .claude/lib/team-inbox.sh --main <main> done {{TEAM}} <file>`, where `<main>` is the part
 of `<file>` before `/.agents/team/inbox/`. `pending` then no longer lists it.
 
+An `overlap-finding` item is a cross-run reader finding on this run: read the ledger entry `r<n>`
+its message names (`reviews[]` item with that `id`), note it in `teamlead-notes.md`, then adapt
+(plan `revise` or a rework item) while the run is in progress, escalate with `decision open` (close
+and restart, or merge with a follow-up) when it is ready, or dispute it:
+`bash .claude/lib/team-verdict.sh event collision --ref <teamlead-notes.md> --message "overlap finding disputed — <why>"`.
+
 ## Constraint digest
 
 Once per run, at the plan gate, before the verdict: in brainstorm always; in quick only when a path

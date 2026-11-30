@@ -79,6 +79,24 @@ fetch() { git -C "$(cl "${1:-alfa}")" fetch -q origin || die "fetch"; }
 chk() { OUT="$(cd "$M" && bash "$CLI" check alfa "$@" 2>&1)"; RC=$?; checks=$((checks + 1)); }
 rec() { OUT="$(cd "$M" && bash "$CLI" record alfa "$@" 2>&1)"; RC=$?; checks=$((checks + 1)); }
 dig() { printf '%s\n' "$OUT" | sed -n 's/^list: //p'; }
+pk() { OUT="$(cd "$M" && bash "$CLI" pack alfa "$@" 2>&1)"; RC=$?; checks=$((checks + 1)); }
+# rj <file> [jq options…] <filter> → a reader JSON fixture; the filter comes last.
+rj() { local f="$1"; shift; jq -n "$@" > "$f" || die "reader fixture $f"; }
+# rdr <file> [<update>] → a reader output over the pack at $P: clean by default, then <update>
+# ($p is pack.json). FIND/FIND0 are findings on the first listed place.
+BASE='{digest: $p.digest, evidence: $p.evidence, order: $p.order, verdict: "clean", findings: [], notes: []}'
+rdr() { rj "$1" --slurpfile pk "$P/pack.json" "\$pk[0] as \$p | $BASE | ${2:-.}"; }
+FIND='{question: 1, fingerprint: $p.places[0].fingerprint, tickets: ["394", "PR #9"], places: [{side: "project:cand", loc: "cmd.md:4"}, {side: "project:line:main", loc: "cmd.md:8"}], condition: "A says always", effect: "B says never"}'
+FIND0='{question: 2, fingerprint: $p.places[0].fingerprint, tickets: [$p.places[0].sides[] | .id as $i | ($p.sides[] | select(.id == $i) | .ticket) // "PR #1"], places: [$p.places[0].sides[] | {side: .id, loc: .path}], condition: "c", effect: "e"}'
+jt() { jq -e "$1" "${2:-$P/pack.json}" >/dev/null 2>&1; }
+led() { echo "$M/.agents/team/overlap/alfa-alfa-run1.json"; }
+# c1s <name> → case 1's tree: alfa and the line edit different sections of cmd.md.
+c1s() {
+  fx "$1"; clone alfa 394
+  put "$(cl alfa)" cmd.md '# Cmd\n\n## A\na1 always\na2\n\n## B\nb1\nb2\n'
+  line cmd.md '# Cmd\n\n## A\na1\na2\n\n## B\nb1 never\nb2\n'
+  fetch
+}
 # ok <case> <rc> [fragment…] · no <case> <fragment…> (absent)
 ok() {
   local l="$1" want="$2" f; shift 2
@@ -521,6 +539,387 @@ if ok "renamed landing, unrelated move" 3 "file: s.md" "review due — 1 places"
   put "$ST" u.txt 'u\n' && git -C "$ST" push -q origin main || die "c42 move"
   chk; ok "renamed landing, unrelated move" 0 "overlap: reviewed — 1 places" && pass "renamed landing, unrelated move"
 fi
+
+# 43 — the pack: places, sides with tickets, the merge order, the composed state, goals.
+c1s c43; chk; d="$(dig)"; P="$D/pack"
+pk --list "$d" --out "$P"
+if ok "reader pack" 0 "pack: 1 places" "codex: not required"; then
+  why=""
+  jt ".digest == \"$d\"" || why="$why digest;"
+  jt '.places | length == 1' || why="$why place count;"
+  jt '.places[0].sides | map(.id) | (index("project:cand") != null and index("project:line:main") != null)' \
+    || why="$why place sides;"
+  jt '(.sides[] | select(.id == "project:cand") | .ticket) == "394"' || why="$why cand ticket;"
+  jt '(.sides[] | select(.id == "project:line:main") | .ticket) == null' || why="$why line ticket;"
+  jt '.order == ["project:line:main", "project:cand"]' || why="$why order;"
+  jt '.places[0].states | (length == 1 and .[0].after == "project:cand")' || why="$why states;"
+  sf="$P/$(jq -r '.places[0].states[0].files[0].file' "$P/pack.json")"
+  grep -q 'a1 always' "$sf" 2>/dev/null && grep -q 'b1 never' "$sf" || why="$why composed file;"
+  [ -f "$P/$(jq -r '.places[0].sides[] | select(.id == "project:cand") | .file' "$P/pack.json")" ] \
+    || why="$why cand file;"
+  grep -q 'line cmd.md' "$P/$(jq -r '.sides[] | select(.id == "project:line:main") | .goal' "$P/pack.json")" \
+    2>/dev/null || why="$why line goal;"
+  [ -z "$why" ] || bad "reader pack" "$why"
+  pk --list "$d" --out "$P"; ok "reader pack" 2 "exists" || why=x
+  pk --list wrong --out "$D/p2"; ok "reader pack" 3 "digest" || why=x
+  [ -n "$why" ] || pass "reader pack"
+fi
+
+# 44 — a clean read clears the listed places; a second read of the same list is refused.
+c1s c44; chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"
+rdr "$D/r.json"
+rec --list "$d" --by op --note reader --reader "$D/r.json"
+if ok "reader clean clears" 0 "recorded: reader clean r1"; then
+  jt '.reviews[-1].reader.outcome == "clean" and (.reviews[-1].fingerprints | length == 1)' "$(led)" \
+    || bad "reader clean clears" "ledger: $(cat "$(led)")"
+  chk; ok "reader clean clears" 0 "overlap: reviewed — 1 places" || true
+  rec --list "$d" --by op --note reader --reader "$D/r.json"
+  ok "reader clean clears" 3 "nothing due" && pass "reader clean clears"
+fi
+
+# 45 — a valid finding is recorded, clears nothing, and the check names it.
+c1s c45; chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"
+rdr "$D/r.json" ".verdict = \"findings\" | .findings = [$FIND]"
+rec --list "$d" --by op --note reader --reader "$D/r.json"
+if ok "reader findings" 3 "finding: 394 × PR #9" "recorded: reader findings r1"; then
+  jt '.reviews[-1].reader.outcome == "findings" and .reviews[-1].fingerprints == []' "$(led)" \
+    || bad "reader findings" "ledger: $(cat "$(led)")"
+  chk; ok "reader findings" 3 "reader findings 1" "review due — 1 places" && pass "reader findings"
+fi
+
+# 46 — a finding without two tickets and two places of the listed pair is rejected, kept, not routed.
+c1s c46; chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"
+rdr "$D/r.json" ".verdict = \"findings\" | .findings = [$FIND, ($FIND | .tickets = [\"394\"]),
+  ($FIND | .tickets = [\"394\", \"#394\"]), ($FIND | .places = [.places[0]]),
+  ($FIND | .places[1].side = \"project:cand\"), ($FIND | .tickets[0] = \"999\"),
+  ($FIND | .places[0].loc = \"other.md:1\")]"
+rec --list "$d" --by op --note reader --reader "$D/r.json"
+if ok "finding without two tickets rejected" 3 "rejected: claude finding 2 — " "rejected: claude finding 3 — " \
+  "rejected: claude finding 4 — " "rejected: claude finding 5 — " "rejected: claude finding 6 — " \
+  "rejected: claude finding 7 — " "finding: 394 × PR #9"; then
+  jt '(.reviews[-1].reader.findings | length == 1) and (.reviews[-1].reader.rejected | length == 6)' "$(led)" \
+    && pass "finding without two tickets rejected" \
+    || bad "finding without two tickets rejected" "ledger: $(cat "$(led)")"
+fi
+
+# 47 — a findings verdict whose every finding is rejected is no verdict.
+c1s c47; chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"
+rdr "$D/r.json" ".verdict = \"findings\" | .findings = [($FIND | .tickets = [\"394\"])]"
+rec --list "$d" --by op --note reader --reader "$D/r.json"
+if ok "every finding rejected" 4 "every finding rejected"; then
+  chk; ok "every finding rejected" 4 "overlap: unresolved — reader: every finding rejected" \
+    && pass "every finding rejected"
+fi
+
+# 48 — two places that are not the side pair of the place the finding names are rejected.
+fx c48; clone alfa 394; clone beta 395; clone gamma 396
+put "$(cl alfa)" x.txt 'a\n'; put "$(cl beta)" x.txt 'b\n'; put "$(cl gamma)" x.txt 'g\n'
+chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"
+rdr "$D/r.json" '.verdict = "findings" | .findings = [{question: 1,
+  fingerprint: ($p.places[] | select(.sides | map(.id) | index("project:peer:beta") != null) | .fingerprint),
+  tickets: ["395", "396"], places: [{side: "project:peer:beta", loc: "x.txt:1"},
+  {side: "project:peer:gamma", loc: "x.txt:1"}], condition: "c", effect: "e"}]'
+rec --list "$d" --by op --note reader --reader "$D/r.json"
+ok "finding pair check" 4 "rejected: claude finding 1 — " "not the place's pair" "every finding rejected" \
+  && pass "finding pair check"
+
+# 49 — no verdict (a failed reader, unreadable output, a stale digest or order, an incomplete read)
+# is recorded unresolved and keeps the merge refused; a valid clean read then clears.
+c1s c49; chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"
+r49=0
+rec --list "$d" --by op --note reader --reader-failed "rate limit"
+ok "reader failed unresolved" 4 "recorded: reader unresolved r1 — rate limit" || r49=1
+chk; ok "reader failed unresolved" 4 "overlap: unresolved — reader: rate limit" || r49=1
+printf 'not json\n' > "$D/r.json"
+rec --list "$d" --by op --note reader --reader "$D/r.json"; ok "reader failed unresolved" 4 "unreadable" || r49=1
+rdr "$D/r.json" '.digest = "x"'
+rec --list "$d" --by op --note reader --reader "$D/r.json"; ok "reader failed unresolved" 4 "digest" || r49=1
+rdr "$D/r.json" 'del(.notes)'
+rec --list "$d" --by op --note reader --reader "$D/r.json"; ok "reader failed unresolved" 4 "unreadable" || r49=1
+rdr "$D/r.json" '.order |= reverse'
+rec --list "$d" --by op --note reader --reader "$D/r.json"; ok "reader failed unresolved" 4 "order" || r49=1
+rdr "$D/r.json" '.verdict = "incomplete" | .notes = ["question 4: no ticket.md for project:cand"]'
+rec --list "$d" --by op --note reader --reader "$D/r.json"
+ok "reader failed unresolved" 4 "reader incomplete: question 4" || r49=1
+chk; ok "reader failed unresolved" 4 "overlap: unresolved — reader: reader incomplete" || r49=1
+rdr "$D/r.json"
+rec --list "$d" --by op --note reader --reader "$D/r.json"; ok "reader failed unresolved" 0 || r49=1
+chk; ok "reader failed unresolved" 0 || r49=1
+[ "$r49" = 1 ] || pass "reader failed unresolved"
+
+# c50t <name> → alfa and the line both edit a hook, a settings template, the regression runner, a
+# plugin hook module and the wcag runner; packed at $P with digest $d.
+C50="$(printf '%s\n' .claude/hooks/guard-x.sh .claude/team/sessions/x.settings.json.tmpl \
+  .claude/lib/regression/run.mjs .claude/skills/x/hooks/register.tsx .claude/skills/wcag-audit/runner/audit.mjs)"
+c50t() {
+  local f
+  fx "$1"; clone alfa 394
+  for f in $C50; do put "$(cl alfa)" "$f" 'alfa\n'; line "$f" 'line\n'; done
+  fetch; chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"
+}
+
+# 50 — a shared hook, settings file or runner requires the Codex reader; a shared document does not.
+c50t c50
+# shellcheck disable=SC2086
+if ok "codex trigger" 0 "codex: required — " $C50; then
+  rdr "$D/r.json"
+  rec --list "$d" --by op --note reader --reader "$D/r.json"
+  if ok "codex trigger" 2 "codex reader required" && [ ! -f "$(led)" ]; then
+    fx c50b; clone alfa 394
+    put "$(cl alfa)" docs/guarded-writes.md 'alfa\n'; line docs/guarded-writes.md 'line\n'
+    fetch; chk; P="$D/pack"; pk --list "$(dig)" --out "$P"
+    ok "codex trigger" 0 "codex: not required" && pass "codex trigger"
+  else
+    bad "codex trigger" "refusal wrote a ledger"
+  fi
+fi
+
+# 51 — the Codex reader's absence is recorded and shown; its finding counts; its gap is unresolved.
+c50t c51; r51=0
+rdr "$D/r.json"
+rec --list "$d" --by op --note reader --reader "$D/r.json" --codex-absent "codex not on PATH"
+ok "codex absent recorded" 0 "codex absent — codex not on PATH" || r51=1
+chk; ok "codex absent recorded" 0 "overlap: reviewed — " "· codex absent — codex not on PATH" || r51=1
+c50t c51b
+rdr "$D/r.json"; rdr "$D/cx.json" ".verdict = \"findings\" | .findings = [$FIND0]"
+rec --list "$d" --by op --note reader --reader "$D/r.json" --codex "$D/cx.json"
+ok "codex absent recorded" 3 "finding: " "(codex)" || r51=1
+printf '{}\n' > "$D/cx.json"
+rec --list "$d" --by op --note reader --reader "$D/r.json" --codex "$D/cx.json"
+ok "codex absent recorded" 0 "codex absent — codex output invalid" || r51=1
+c50t c51c
+rdr "$D/r.json"; rdr "$D/cx.json" '.verdict = "incomplete" | .notes = ["question 3: no merge order for the hook"]'
+rec --list "$d" --by op --note reader --reader "$D/r.json" --codex "$D/cx.json"
+ok "codex absent recorded" 4 "codex incomplete: question 3" || r51=1
+chk; ok "codex absent recorded" 4 || r51=1
+[ "$r51" = 1 ] || pass "codex absent recorded"
+
+# 53 — a clean read clears only the places: the list's unreadable side keeps the check unresolved.
+fx c53; clone alfa 394; clone beta 395; clone gamma 396
+rm "$M/.agents/team/anchors/gamma.json"
+jq -n --arg c "$D/main-delta" '{team: "delta", ticket: "397", branch: "feat/397-x", line: "main", clone: $c}' \
+  > "$M/.agents/team/anchors/delta.json"
+put "$(cl alfa)" x.txt 'x\n'; put "$(cl beta)" x.txt 'b\n'
+chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"
+if ok "unresolved side kept" 0 && jt '.unresolved | length == 2'; then
+  rdr "$D/r.json"
+  rec --list "$d" --by op --note reader --reader "$D/r.json"
+  if ok "unresolved side kept" 0 "unresolved entries remain: 2"; then
+    chk
+    ok "unresolved side kept" 4 "overlap: unresolved — peer" \
+      && { printf '%s\n' "$OUT" | grep -q '^file: x\.txt.*\[reviewed\]$' \
+      || bad "unresolved side kept" "x.txt not reviewed; out: $OUT"; } && pass "unresolved side kept"
+  fi
+else
+  bad "unresolved side kept" "pack unresolved; out: $OUT"
+fi
+
+# 54 — a landed starter half before the push: the pack reads M (the hand resolution), its delta
+# M^1..M, and the composed state starts from M.
+fx c54 starter; clone alfa 394
+put "$(cl alfa)" x.txt 'x\n'
+WA="$D/AI_Coding_Starter-alfa-394"
+git -C "$ST" worktree add -q "$WA" -b feat/394-s --no-track main && put "$WA" s.md 's1 alfa\ns2\ns3\n'
+put "$ST" s.md 's1\ns2\ns3 line\n' && git -C "$ST" push -q origin main || die "c54 line"
+git -C "$ST" merge -q --no-ff --no-commit "$(git -C "$WA" rev-parse HEAD)" >/dev/null 2>&1
+printf 's1 alfa\ns2 resolved\ns3 line\n' > "$ST/s.md"
+git -C "$ST" add s.md && git -C "$ST" commit -qm "land alfa" || die "c54 land"
+MS="$(git -C "$ST" rev-parse HEAD)"; TS="$(git -C "$ST" rev-parse origin/main)"
+chk --starter-merge "$MS" --starter-target "$TS"; d="$(dig)"; P="$D/pack"
+if ok "landed starter pack" 3 "file: s.md — starter:cand: s.md" && [ -n "$d" ]; then
+  pk --starter-merge "$MS" --starter-target "$TS" --list "$d" --out "$P"
+  q='.places[] | select(.name == "s.md")'
+  if ok "landed starter pack" 0; then
+    why=""
+    grep -q resolved "$P/$(jq -r "$q | .sides[] | select(.id == \"starter:cand\") | .file" "$P/pack.json")" \
+      2>/dev/null || why="$why cand file;"
+    grep -q resolved "$P/$(jq -r "$q | .states[0].files[0].file" "$P/pack.json")" 2>/dev/null \
+      || why="$why composed state;"
+    df="$P/$(jq -r "$q | .sides[] | select(.id == \"starter:cand\") | .diff" "$P/pack.json")"
+    grep -q '^+s2 resolved' "$df" 2>/dev/null && ! grep -q '^-s3 line' "$df" || why="$why cand diff;"
+    [ -z "$why" ] && pass "landed starter pack" || bad "landed starter pack" "$why"
+  fi
+fi
+
+# 56 — composed states follow a rename and a deletion, side files are byte-exact, and the pack
+# writes no object or ref into any repository.
+snapobj() {
+  local r
+  for r in "$O" "$LW/.git" "$(cl alfa)/.git" "$M/.git"; do
+    find "$r/objects" -type f | sort; git --git-dir="$r" for-each-ref
+  done
+}
+r56=0
+fx c56; clone alfa 394
+git -C "$LW" mv cmd.md cmd2.md && git -C "$LW" commit -qm rename && git -C "$LW" push -q origin main || die "c56"
+put "$(cl alfa)" cmd.md '# Cmd\n\n## A\na1 always\na2\n\n## B\nb1\nb2\n'
+fetch; chk; d="$(dig)"; P="$D/pack"
+before="$(snapobj)"
+pk --list "$d" --out "$P"; ok "composed rename and delete" 0 || r56=1
+[ "$before" = "$(snapobj)" ] || { r56=1; bad "composed rename and delete" "pack wrote an object or ref"; }
+jt '.places[0].states[-1].files[0].path == "cmd2.md"' || { r56=1; bad "composed rename and delete" "rename state"; }
+df="$P/$(jq -r '.places[0].sides[] | select(.id == "project:line:main") | .diff' "$P/pack.json")"
+grep -q '^rename from cmd.md' "$df" 2>/dev/null && grep -q '^rename to cmd2.md' "$df" && ! grep -q '^+# Cmd' "$df" \
+  || { r56=1; bad "composed rename and delete" "rename diff: $(cat "$df" 2>&1)"; }
+fx c56b starter; clone alfa 394
+put "$(cl alfa)" x.txt 'x\n'
+WA="$D/AI_Coding_Starter-alfa-394"; sb="$(git -C "$ST" rev-parse main)"
+git -C "$ST" worktree add -q "$WA" -b feat/394-s --no-track main && put "$WA" h.sh 'helper() {\n  :\n}\n'
+put "$ST" s.md 's1\ns2\ns3 pre\n'
+tip="$(git -C "$WA" rev-parse HEAD)"
+git -C "$ST" merge -q --no-ff -m "land alfa" "$tip" && git -C "$ST" push -q origin main || die "c56b land"
+mkdir -p "$M/.agents/team/overlap"
+jq -n --arg t "$tip" --arg b "$sb" --arg m "$(git -C "$ST" rev-parse HEAD)" \
+  '{team: "alfa", run: "alfa-run1", tip: $t, base: $b, M: $m}' > "$M/.agents/team/overlap/alfa-alfa-run1.starter.json"
+git -C "$ST" rm -q h.sh && git -C "$ST" commit -qm "drop h.sh" && git -C "$ST" push -q origin main || die "c56b drop"
+chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"; ok "composed rename and delete" 0 || r56=1
+jt '.places[] | select(.name == "h.sh") | .states[-1].files[0] | (.state == "deleted" and .file == null)' \
+  || { r56=1; bad "composed rename and delete" "deleted state: $(cat "$P/pack.json" 2>&1)"; }
+fx c56c; clone alfa 394
+put "$(cl alfa)" bin.dat '\xff\xfealfa\n'; line bin.dat '\xff\xfeline\n'
+fetch; chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"; ok "composed rename and delete" 0 || r56=1
+for i in 0 1; do
+  b="$(jq -r ".places[0].sides[$i].blob" "$P/pack.json")"; f="$(jq -r ".places[0].sides[$i].file" "$P/pack.json")"
+  git -C "$(cl alfa)" cat-file blob "$b" > "$D/blob.$i" 2>/dev/null
+  cmp -s "$D/blob.$i" "$P/$f" || { r56=1; bad "composed rename and delete" "side $i bytes differ"; }
+done
+[ "$r56" = 1 ] || pass "composed rename and delete"
+
+# 57 — the newest read of a place decides it; a changed order rereads; a manual ruling clears.
+r57=0
+fx c57; clone alfa 394; clone beta 395
+put "$(cl alfa)" x.txt 'a\n'; put "$(cl beta)" x.txt 'b\n'
+chk; d="$(dig)"; P="$D/pack"
+pk --order project:cand,project:peer:beta --list "$d" --out "$P"; rdr "$D/r.json"
+rec --order project:cand,project:peer:beta --list "$d" --by op --note reader --reader "$D/r.json"
+ok "changed order rereads" 0 || r57=1
+chk; ok "changed order rereads" 0 || r57=1
+P="$D/pack2"; pk --order project:peer:beta,project:cand --list "$d" --out "$P"; ok "changed order rereads" 0 || r57=1
+rdr "$D/r.json" ".verdict = \"findings\" | .findings = [$FIND0]"
+rec --order project:peer:beta,project:cand --list "$d" --by op --note reader --reader "$D/r.json"
+ok "changed order rereads" 3 || r57=1
+chk; ok "changed order rereads" 3 "reader findings 1" || r57=1
+put "$(cl alfa)" y.txt 'a\n'; put "$(cl beta)" y.txt 'b\n'
+chk; ok "changed order rereads" 3 "reader findings 1" || r57=1
+! printf '%s\n' "$OUT" | grep -q '^file: x\.txt.*\[reviewed\]' || { r57=1; bad "changed order rereads" "x.txt reviewed"; }
+P="$D/pack3"; pk --list "$(dig)" --out "$P"; jt '.places | length == 2' || { r57=1; bad "changed order rereads" "pack3"; }
+chk; rec --list "$(dig)" --by Advisor --note ruling; ok "changed order rereads" 0 || r57=1
+chk; ok "changed order rereads" 0 || r57=1
+pk --order project:cand --list "$(dig)" --out "$D/pack4"
+ok "changed order rereads" 2 "--order must list each side once" || r57=1
+line x.txt 'l\n'; fetch; chk
+pk --order project:cand,project:line:main,project:peer:beta --list "$(dig)" --out "$D/pack5"
+ok "changed order rereads" 2 "--order must list each side once" || r57=1
+[ "$r57" = 1 ] || pass "changed order rereads"
+
+# 58 — composed states follow the merge order with the receiving tree's attributes.
+r58=0
+fx c58; line x.txt 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\n'; clone alfa 394; clone beta 395
+line x.txt 'L1 line\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\n'
+put "$(cl alfa)" x.txt 'l1\nl2\nl3\nl4\nL5 alfa\nl6\nl7\nl8\nl9\n'
+put "$(cl alfa)" .gitattributes '.agents/memory/errors.md merge=union\nx.txt merge=union\n'
+put "$(cl beta)" x.txt 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nL9 beta\n'
+fetch; chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"
+q='.places[] | select(.kind == "file" and (.sides | map(.id) | index("project:peer:beta") != null))'
+if ok "composed in merge order" 0 && jt "$q | .states | (length == 2 and .[0].after == \"project:cand\" and .[1].after == \"project:peer:beta\")"; then
+  s1="$P/$(jq -r "$q | .states[0].files[0].file" "$P/pack.json")"
+  s2="$P/$(jq -r "$q | .states[1].files[0].file" "$P/pack.json")"
+  grep -q 'L1 line' "$s1" && grep -q 'L5 alfa' "$s1" && ! grep -q 'L9 beta' "$s1" || { r58=1; bad "composed in merge order" "state 1"; }
+  grep -q 'L1 line' "$s2" && grep -q 'L5 alfa' "$s2" && grep -q 'L9 beta' "$s2" || { r58=1; bad "composed in merge order" "state 2"; }
+else
+  r58=1; bad "composed in merge order" "states: $(cat "$P/pack.json" 2>&1)"
+fi
+fx c58b; line f.txt 'f\n'; clone alfa 394
+line f.txt 'line\n'
+put "$(cl alfa)" f.txt 'alfa\n'
+put "$(cl alfa)" .gitattributes '.agents/memory/errors.md merge=union\nf.txt merge=union\n'
+fetch; chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"
+jt '.places[] | select(.name == "f.txt") | .states[0].files[0].conflict == true' \
+  || { r58=1; bad "composed in merge order" "no conflict under the target's attributes"; }
+[ "$r58" = 1 ] || pass "composed in merge order"
+
+# 59 — a run's goal: ticket.md, else the order brief's ## Ticket for that ticket, else --goal.
+r59=0
+c1s c59; chk; d="$(dig)"
+printf 'ticket: 394\nwritten_at: x\n\n## Ticket\n\n# T\n## Problem\ncrit-xyz\n\n## Not ordered\nnone\n' \
+  > "$(cl alfa)/.agents/team/order-brief.md"
+P="$D/pack"; pk --list "$d" --out "$P"
+grep -q crit-xyz "$P/$(jq -r '.sides[] | select(.id == "project:cand") | .goal' "$P/pack.json")" 2>/dev/null \
+  || { r59=1; bad "jira goal from brief" "brief goal; out: $OUT"; }
+printf 'ticket: 999\n\n## Ticket\ncrit-xyz\n' > "$(cl alfa)/.agents/team/order-brief.md"
+P="$D/pack2"; pk --list "$d" --out "$P"; ok "jira goal from brief" 0 "goal: missing — project:cand" || r59=1
+grep -q 'no ticket goal' "$P/$(jq -r '.sides[] | select(.id == "project:cand") | .goal' "$P/pack.json")" 2>/dev/null \
+  || { r59=1; bad "jira goal from brief" "missing goal text"; }
+rm "$(cl alfa)/.agents/team/order-brief.md"; printf 'crit-abc\n' > "$D/goal.md"
+P="$D/pack3"; pk --goal "project:cand=$D/goal.md" --list "$d" --out "$P"
+grep -q crit-abc "$P/$(jq -r '.sides[] | select(.id == "project:cand") | .goal' "$P/pack.json")" 2>/dev/null \
+  || { r59=1; bad "jira goal from brief" "--goal; out: $OUT"; }
+[ "$r59" = 1 ] || pass "jira goal from brief"
+
+# 60 — a read of other composition inputs is stale; the composition never runs a clone's merge driver.
+r60=0
+c1s c60; chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"
+rdr "$D/old.json"; rdr "$D/r.json" '.evidence = "x"'
+rec --list "$d" --by op --note reader --reader "$D/r.json"; ok "evidence and isolation" 4 "reader evidence is stale" || r60=1
+# A glob, not the file's name: a line naming cmd.md would be a contract place of its own.
+line .gitattributes '.agents/memory/errors.md merge=union\n*.md merge=union\n'; fetch; chk
+[ "$(dig)" = "$d" ] || { r60=1; bad "evidence and isolation" "attribute commit changed the list"; }
+rec --list "$d" --by op --note reader --reader "$D/old.json"; ok "evidence and isolation" 4 "stale" || r60=1
+P="$D/pack2"; pk --list "$d" --out "$P"; rdr "$D/r.json"
+line z.txt 'z\n'; fetch
+rec --list "$d" --by op --note reader --reader "$D/r.json"; ok "evidence and isolation" 0 "recorded: reader clean" || r60=1
+c1s c60b
+git -C "$(cl alfa)" config merge.mark.driver "touch $D/driver-ran"
+line .gitattributes '.agents/memory/errors.md merge=union\n*.md merge=mark\n'; fetch
+chk; P="$D/pack"; pk --list "$(dig)" --out "$P"; ok "evidence and isolation" 0 || r60=1
+[ ! -e "$D/driver-ran" ] || { r60=1; bad "evidence and isolation" "a clone merge driver ran"; }
+[ "$r60" = 1 ] || pass "evidence and isolation"
+
+# 61 — a contract place lists both endpoints in every composed state, in either merge order.
+r61=0
+fx c61; clone alfa 394; clone beta 395
+put "$(cl beta)" lib/producer.sh 'do_thing() {\n  echo v2\n}\n'
+put "$(cl alfa)" consumer.sh 'bash lib/producer.sh\n'
+chk; d="$(dig)"
+for o in project:cand,project:peer:beta project:peer:beta,project:cand; do
+  P="$D/pack-$o"; pk --order "$o" --list "$d" --out "$P"; ok "contract endpoints per state" 0 || r61=1
+  q='[.places[] | select(.kind == "contract") | .states[]]'
+  jt "$q | length > 0 and all(.[]; (.files | map(.path) | index(\"lib/producer.sh\") != null and index(\"consumer.sh\") != null))" \
+    && jt "$q | .[-1].files | all(.[]; .file != null)" || { r61=1; bad "contract endpoints per state" "$o: $(cat "$P/pack.json" 2>&1)"; }
+  for f in $(jq -r "$q | .[].files[].file | select(. != null)" "$P/pack.json"); do
+    [ -f "$P/$f" ] || { r61=1; bad "contract endpoints per state" "$o: missing $f"; }
+  done
+done
+[ "$r61" = 1 ] || pass "contract endpoints per state"
+
+# 55 — the contract text carries the reader step, its routing and the lead's reactions.
+checks=$((checks + 1)); why=""
+for l in '### Cross-run reader' 'team-overlap.sh pack' 'subagent_type: overlap-reader' '--reader-failed' \
+  '--codex-absent' 'overlap-finding' 'nierozstrzygnięte — <why>' 'SANDBOX=read-only' 'recorded: reader findings r<n>'; do
+  grep -qF -- "$l" "$SRC/.agents/reference/roles/supervisor.md" || why="$why supervisor.md lacks '$l';"
+done
+grep -qF 'Cross-run reader' "$SRC/.agents/reference/supervisor-sessions.md" || why="$why supervisor-sessions.md;"
+grep -qF 'roles/supervisor.md → Cross-run reader' "$SRC/.agents/reference/team-pipeline.md" \
+  && ! grep -qF 'by hand until then' "$SRC/.agents/reference/team-pipeline.md" || why="$why team-pipeline.md;"
+for f in .agents/reference/team-lead.md .claude/team/prompts/teamlead.md; do
+  grep -qF 'overlap-finding' "$SRC/$f" && grep -qF 'overlap finding disputed' "$SRC/$f" || why="$why $f;"
+done
+[ -z "$why" ] && pass "reader contract text" || bad "reader contract text" "$why"
+
+# 52 — the reader agent is pinned, read-only, its schema closed, both files team-owned.
+A="$SRC/.claude/agents/overlap-reader.md"; SCH="$SRC/.claude/team/overlap-reader.schema.json"
+MF="$SRC/.claude/team/manifest.txt"
+checks=$((checks + 1)); why=""
+for l in 'name: overlap-reader' 'model: claude-opus-5-5' 'effort: high' 'tools: Read, Glob, Grep'; do
+  grep -qx -- "$l" "$A" 2>/dev/null || why="$why missing '$l';"
+done
+! grep -q '^tools:.*Bash' "$A" 2>/dev/null || why="$why Bash on the tools line;"
+jq -e '.required | index("findings") and index("digest") and index("order")' "$SCH" >/dev/null 2>&1 \
+  || why="$why schema required keys;"
+for l in 'own .claude/agents/overlap-reader.md' 'own .claude/team/overlap-reader.schema.json'; do
+  grep -qx -- "$l" "$MF" || why="$why manifest lacks '$l';"
+done
+[ -z "$why" ] && pass "reader agent pin" || bad "reader agent pin" "$why"
 
 echo "team-overlap-test: $checks checks"
 [ "$fail" = 0 ] || { echo "team-overlap-test: FAIL"; exit 1; }
