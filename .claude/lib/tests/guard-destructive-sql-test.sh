@@ -295,6 +295,9 @@ run ask  "syntax check with a combined redirect keeps the scan" 'bash -n del.sh 
 run ask  "syntax check in the background keeps the scan" 'bash -n del.sh 2>&1 &'
 run ask  "word after the redirect keeps the scan" 'bash -n del.sh 2>&1 -i'
 run ask  "quoted redirect after the script keeps the scan" 'bash -n del.sh "2>&1"'
+run deny "verbose syntax check piped to a shell" 'bash -nv other/del.sh 2>&1 | bash'
+run deny "verbose syntax check in a subshell piped to a shell" '(bash -nv other/del.sh) 2>&1 | bash'
+run deny "verbose syntax check output evaluated" 'eval "$(bash -nv other/del.sh 2>&1)"'
 run ask  "redirect between options keeps the scan" 'bash -n >/dev/null -i del.sh'
 run ask  "interactive flag keeps the scan"  'bash -in del.sh'
 run ask  "named option keeps the scan"      'zsh -n -o exec del.sh'
@@ -312,7 +315,7 @@ for bad in 'not json' '[1,2]'; do
   if [ "$got" = ask ]; then echo "PASS unreadable payload $bad asks"
   else echo "FAIL unreadable payload $bad (got $got, expected ask)"; fail=1; fi
 done
-# --- Unparsable scripts ask only when they name SQL or an unresolvable script
+# --- Unparsable scripts ask only where a line shows SQL or names a script that does not parse
 run none "unparsable script without SQL"        "bash unparsable.sh"
 run ask  "unparsable + read-only sqlcmd"        "bash unparsable-select.sh"
 run ask  "unparsable + sqlcmd DELETE"           "bash unparsable-delete.sh"
@@ -423,6 +426,10 @@ twin tests/tt-echobash2.sh "echo \"sqlcmd -Q 'DROP TABLE dbo.X'\" |" 'bash'
 twin tt-pipecomment.sh '# sqlcmd output | bash is never used here'
 twin tt-lookups.sh 'command -v az sqlcmd >/dev/null || exit 1'
 twin sp/tt-escdoc.sh "cat \\<<'EOF'" "bash './with space/danger.sh'" 'EOF'
+twin tt-vardef.sh 'SQLCMD="${SQLCMD:-/opt/mssql-tools18/bin/sqlcmd}"' '"$SQLCMD" -S h -Q "UPDATE dbo.X SET A=1"'
+twin tt-herestr.sh "bash <<< \"sqlcmd -Q 'UPDATE dbo.X SET A=1'\""
+twin tt-procin.sh "bash <(echo \"sqlcmd -Q 'UPDATE dbo.X SET A=1'\")"
+twin tt-iflookup.sh 'if command -v sqlcmd >/dev/null 2>&1; then echo ok; fi'
 twin tests/tt-doc.sh "tee notes.md <<'EOF'" "$DRP" 'EOF'
 twin tests/tt-docdrop.sh "tee notes.md <<'EOF'" "$DRP" 'EOF' "$DRP"
 twin tests/tt-seldrop.sh "$SEL" "$DRP"
@@ -467,6 +474,10 @@ run ask  "stub-test + sqlcmd text piped to a shell on the next line" "bash ./tes
 run_none "stub-test + pipe to a shell inside a comment" "bash tt-pipecomment.sh"
 run_none "stub-test + lookup of several tools" "bash tt-lookups.sh"
 run deny "stub-test + escaped heredoc opener" "bash tt-escdoc.sh" "$D/sp"
+run ask  "stub-test + variable defaulting to sqlcmd" "bash tt-vardef.sh"
+run ask  "stub-test + sqlcmd text in a here-string to a shell" "bash tt-herestr.sh"
+run ask  "stub-test + sqlcmd text in a process substitution to a shell" "bash tt-procin.sh"
+run_none "stub-test + lookup inside an if" "bash tt-iflookup.sh"
 run_none "unresolvable script name in an unparsable script" "bash tt-unres.sh"
 # --- The repo's own TeamLead Bash guard parses cleanly: checking or running it never asks
 R="${H%/.claude/hooks/guard-destructive-sql.sh}"

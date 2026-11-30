@@ -5,15 +5,17 @@ Verdicts: DROP/TRUNCATE of a table, database or schema -> deny (never by an agen
 Covered inputs: sqlcmd -Q/-q/--query, -i/--input-file, `< file`, `cat file |`, here-docs, scripts run by
 bash/sh/zsh/source/./x.sh, and the same forms nested in bash -c / tmux new-session / tmux send-keys
 / `$(…)` / backticks. A sqlcmd long option this file does not parse -> ask. A direct `sqlcmd` call
-with only --version / --help / -? (and /dev/null or 2>&1 redirects) runs no query -> no verdict.
-`bash|sh|zsh -n <script>` (only n/v/x option clusters, no redirection) does not run the script, so
+with only --version / --help / -? (and /dev/null or 2>&1 redirects) runs no query: its options are
+not parsed (the command's heredocs are still scanned).
+`bash|sh|zsh -n <script>` (only n/v/x option clusters, then only /dev/null or 2>&1 redirects; with
+-v, which echoes the script, no stderr merge anywhere in the command) does not run the script, so
 it is not scanned.
 A command that mentions sqlcmd or a .sql file but cannot be parsed -> ask (fail-closed). A script
 that cannot be parsed is retried once with the quotes of its documentation heredocs blanked, then
 classified line by line: a line that mentions sqlcmd/.sql asks when it sits in a heredoc body, does
-not parse alone, is joined inside a word, pipes into a shell or is read at the depth limit; a line
-asks when it runs sqlcmd (not info-only) or passes `sqlcmd` to a verb that may run it (a variable
-holding it, a lookup whose output is substituted); any mention asks when a line
+not parse alone, is joined inside a word, pipes or feeds text into a shell or is read at the depth
+limit; a line asks when it runs sqlcmd (not info-only) or passes `sqlcmd` to a verb that may run it
+(a variable holding it, a lookup whose output is substituted); any mention asks when a line
 declares two heredocs or an opener has no closing line; a line naming a script that does not parse
 asks; a script name that cannot be found is skipped. After an unparsable script the
 scan continues from the start dir with every dir a read `cd` may have left it in as a candidate,
@@ -155,6 +157,8 @@ NON_EXEC = {"echo", "printf", "cat", "tee", "chmod", "chown", "ln", "cp", "mv", 
             "local", "declare", "readonly", "unset", ":", "true", "false"}
 LOOKUP_VERBS = {"which", "type", "hash"}  # data verbs that print a path to the name they get
 PIPE_TO_SHELL = re.compile(r"\|\s*(?:\S*/)?(?:bash|sh|zsh|eval|source|xargs)\b")
+# A shell or source fed a here-string or a process substitution runs that text.
+TEXT_TO_SHELL = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:bash|sh|zsh|source|\.)\s+(?:<<<|<\s*<?\()")
 RANK = {"deny": 2, "ask": 1}
 MAX_CWDS = 8
 
@@ -165,10 +169,10 @@ def worth_scanning(text):
 
 
 def starts_sqlcmd(word):
-    """True when the first shell word of <word> is sqlcmd (`sqlcmd`, `$B/sqlcmd`, `sqlcmd -S h`):
-    a verb handed it, or a variable holding it, may run it."""
+    """True when the first shell word of <word> is sqlcmd (`sqlcmd`, `$B/sqlcmd`, `sqlcmd -S h`, a
+    default `${S:-sqlcmd}`): a verb handed it, or a variable holding it, may run it."""
     parts = word.split(None, 1)
-    return bool(parts) and os.path.basename(parts[0]) == "sqlcmd"
+    return bool(parts) and os.path.basename(re.sub(r"^\$\{\w+:?[-=]|\}$", "", parts[0])) == "sqlcmd"
 
 
 def shell_line_verdict(line):
@@ -522,6 +526,9 @@ def _syntax_check_span(tokens, i):
         i += 1
     if not any("n" in w for w in tokens[n:i]) or i == len(tokens):
         return False
+    # `-v` echoes the script to stderr: merged into a pipe or a substitution, its text can run.
+    if any("v" in w for w in tokens[n:i]) and re.search(r"[>|]\s*&|&\s*>", " ".join(tokens)):
+        return False
     script = tokens[i]
     return (not script.startswith(("-", "+")) and not re.search(r"[<>]", script)
             and not (script and set(script) <= SEPARATORS | {"<"})
@@ -718,7 +725,7 @@ class Scan:
                 if code.rstrip().endswith("|") and i + 1 < len(chunks):
                     code += " " + chunks[i + 1].replace("\x01", " ")
                 if mention and (body or re.search(r"\S\x01", chunk) or depth + 1 >= 3
-                                or PIPE_TO_SHELL.search(code)):
+                                or PIPE_TO_SHELL.search(code) or TEXT_TO_SHELL.search(code)):
                     ask()
                 data = body is not None and data_only_opener(joined, body)
                 runs, words, cut = self.sqlcmd_runs, self.sqlcmd_words, self.truncated
@@ -842,7 +849,10 @@ class Scan:
                 continue
             verb = os.path.basename(words[0].lstrip("`"))
             # A literal `command -v sqlcmd` only looks it up — unless its output is substituted.
-            lookup = raw[0] == "command" and raw[1:2] in (["-v"], ["-V"]) and not substituted
+            # `if command -v sqlcmd …`: the lookup may follow keywords.
+            k = next((j for j, w in enumerate(raw) if w not in KEYWORDS), len(raw))
+            lookup = (raw[k:k + 1] == ["command"] and raw[k + 1:k + 2] in (["-v"], ["-V"])
+                      and not substituted)
             # A data verb's word is data, except a lookup's whose output a substitution may run.
             data = words[0] in NON_EXEC and not (substituted and words[0] in LOOKUP_VERBS)
             if (verb != "sqlcmd" and not data and not lookup
