@@ -13,6 +13,7 @@
 # `/setup:map-codebase`, the map-codebase workflow's standards prompt and the seed agree on the four
 # section names, and that the renderer hard-codes none. It also asserts that the planning commands
 # carry no `/orchestrate` pipeline mode, umbrella producer or `Execution effort` marker.
+# The per-criterion pin follows #375: every behaviour criterion takes an entry-point test.
 #
 # Usage: bash .claude/lib/tests/coding-standards-contract-test.sh [root]   (default: this checkout)
 set -u
@@ -71,7 +72,7 @@ check(heading_slice("see `## A`\n## A\ny\n## B\n", "## A", "## B") == (True, "\n
 
 GRAMMAR = ("Proof: static — <path>[ :: <literal>]",
            "Proof: test — <test file> :: <test name literal>",
-           "Proof: manual — <what a human observes, and where>",
+           "Proof: manual — <what a human observes, and where> — reason: <why no executable proof exists>",
            "Proof: none — <why>")
 
 seed = read(SEED)
@@ -150,7 +151,7 @@ for needle in GRAMMAR + ("**Proof lines — every active criterion.**",
 ts = strict_between(pf, "## TESTING STRATEGY", "### Core Functions to Test (if applicable)",
                     "plan template TESTING STRATEGY")
 for needle in ("**Per criterion (every project size):**", "**unit** test", "**integration** test",
-               "`manual` at task level", "`static` for structure and text"):
+               "an **entry-point** test for every behaviour criterion", "`static` for structure and text"):
     check(needle in ts, f"plan template TESTING STRATEGY lacks {needle!r}")
 gate = strict_between(pf, "### Step 5.1f — AC proof gate (MANDATORY for every plan with `## ACCEPTANCE CRITERIA`)",
                       "### Step 5.2 — Raw critique pass (4 categories)", "grill step 5.1f")

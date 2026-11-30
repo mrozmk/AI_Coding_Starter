@@ -1,0 +1,27 @@
+{
+  "id": "https://www.example.test/kontakt/",
+  "analysisUTCTimestamp": "2026-11-22T09:00:00.000Z",
+  "loadingExperience": {
+    "id": "https://www.example.test",
+    "origin_fallback": true,
+    "initial_url": "https://www.example.test/kontakt/",
+    "overall_category": "AVERAGE",
+    "metrics": {
+      "LARGEST_CONTENTFUL_PAINT_MS": { "percentile": 2900, "category": "AVERAGE" }
+    }
+  },
+  "lighthouseResult": {
+    "requestedUrl": "https://www.example.test/kontakt/",
+    "finalDisplayedUrl": "https://www.example.test/kontakt/",
+    "fetchTime": "2026-11-22T09:00:00.000Z",
+    "configSettings": { "formFactor": "mobile" },
+    "categories": { "performance": { "score": 0.91 } },
+    "audits": {
+      "first-contentful-paint": { "id": "first-contentful-paint", "numericValue": 1100, "displayValue": "1.1 s" },
+      "largest-contentful-paint": { "id": "largest-contentful-paint", "numericValue": 1900, "displayValue": "1.9 s" },
+      "total-blocking-time": { "id": "total-blocking-time", "numericValue": 40, "displayValue": "40 ms" },
+      "cumulative-layout-shift": { "id": "cumulative-layout-shift", "numericValue": 0, "displayValue": "0" },
+      "speed-index": { "id": "speed-index", "numericValue": 1500, "displayValue": "1.5 s" }
+    }
+  }
+}

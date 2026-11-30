@@ -1,0 +1,18 @@
+url,status,indexable,canonical,title,description,meta_robots,redirect_url
+https://www.example.test/,200,true,https://www.example.test/,Example — Strona główna,Opis strony głównej,,
+https://www.example.test/oferta/,200,true,https://www.example.test/oferta/,"Oferta, cennik — Example",Opis oferty,,
+https://www.example.test/uslugi/audyt/,200,true,https://www.example.test/uslugi/audyt/,Audyt — Example,Opis audytu,,
+https://www.example.test/blog/,200,true,https://www.example.test/blog/,Blog — lista wpisów,Opis bloga,,
+https://www.example.test/blog/post-1/,200,true,https://www.example.test/blog/post-1/,Blog — Example,Opis wpisu 1,,
+https://www.example.test/blog/post-2/,200,true,https://www.example.test/blog/post-2/,Blog — Example,Opis wpisu 2,,
+https://www.example.test/blog/post-3/,200,true,https://www.example.test/blog/post-3/,Wpis 3 — Example,Opis wpisu 3,,
+https://www.example.test/kontakt/,200,true,https://www.example.test/kontakt/,Kontakt — Example,Opis kontaktu,,
+https://www.example.test/polityka-prywatnosci/,200,false,https://www.example.test/polityka-prywatnosci/,Polityka prywatności — Example,Opis polityki,"noindex, follow",
+https://www.example.test/stara-oferta/,301,false,,,,,https://www.example.test/oferta/
+https://www.example.test/usunieta/,404,false,,,,,
+https://www.example.test/blog/?utm_source=x,200,true,https://www.example.test/blog/,Blog — lista wpisów,Opis bloga,,
+https://www.example.test/sklep/?page=2,200,true,https://www.example.test/sklep/?page=2,Sklep — strona 2,Opis sklepu 2,,
+https://www.example.test/sklep/?page=3,200,true,https://www.example.test/sklep/?page=3,Sklep — strona 3,Opis sklepu 3,,
+https://www.example.test/a,200,true,https://www.example.test/a,A bez ukośnika,Opis A,,
+https://www.example.test/a/,200,true,https://www.example.test/a/,A z ukośnikiem,Opis A z ukośnikiem,,
+https://other.example.test/x,200,true,https://other.example.test/x,Inny serwis,Opis innego serwisu,,

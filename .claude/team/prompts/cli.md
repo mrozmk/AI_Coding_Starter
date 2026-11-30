@@ -27,19 +27,26 @@ base revision `{{BASE_SHA}}`, run `{{RUN}}`, attempt `{{ATTEMPT}}`, {{PR_HOST_KI
    `bash .claude/lib/team-record.sh --verdict blocked --message "not a cli change: <check> — <reason>"`
    and wait. If the developer answers "continue anyway", proceed and log the override under
    `## Unattended decisions`.
-4. Make the change. Material decisions (team-mode.md §4): stop, run
+4. A behaviour change gets an entry-point test written with it, and a bug fix its
+   repro test first — red for the defect before the fix, green after (`.agents/reference/executable-proof.md`);
+   the test runner starts the app, never this session. Make the change. Material decisions (team-mode.md §4): stop, run
    `bash .claude/lib/team-record.sh --verdict blocked --message "<question>"` and wait for the
    answer in this session. Routine decisions: decide and log them under `## Unattended decisions`
    in `{{RUN_DIR}}/notes.md` (`- <decision> — <reason> — <file>`).
 5. Run the gates from `CLAUDE.md → Validation`: `{{BUILD_CHECK}}` and
    {{TEST_GATE}} (Bash `run_in_background: true` — it may queue behind another clone's gate),
    plus `bash .claude/lib/tests/team-smoke.sh` when `.claude/lib/team-*.sh` changed. Fix until green.
+   Then check that each such proof case ran and passed in that run (run its invocation when the
+   gate command does not), and record one line per case in `{{RUN_DIR}}/cli-{{ATTEMPT}}.md`:
+   `proof: <test file> :: <case> — passed[ — red before: <failure>]`.
 6. **`/codex-review` on your diff — at least once before the PR**, when you judge it right (after
    the change and its gates, before `/commit`; again after a material fix). Apply what you accept;
    note what you dropped under `## Unattended decisions`. `codex` not on PATH → skip and say so in
    the PR.
 7. Write `{{RUN_DIR}}/cli-{{ATTEMPT}}.md` in plain Polish: `## Co zmieniono`
-   (2–3 sentences, no file names) and `## Co to daje` (1–2 sentences). The Supervisor reads this file.
+   (2–3 sentences, no file names) and `## Co to daje` (1–2 sentences), keeping the step-5 `proof:`
+   lines below them — rerun those cases and rewrite their lines first when step 6 changed the code.
+   The Supervisor reads this file.
 8. **Tracker comments (opt-in, as at step 2):** before `/commit`, run the freshness check
    (tracker-comments.md §5) against `{{RUN_DIR}}/ticket.json`. Exit 3 → `bash
    .claude/lib/team-record.sh --verdict blocked --message "new tracker input: <ids>"`; exit 4 or a

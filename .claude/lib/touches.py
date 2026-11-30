@@ -379,8 +379,8 @@ def report(a, main):
         res = collections.Counter((e.get("clearance") or {}).get("result", "?") for e in shadow)
         cls = collections.Counter((e.get("clearance") or {}).get("class", "?") for e in shadow
                                   if (e.get("clearance") or {}).get("result") == "would-clear")
-        print("Shadow — would pass %d · would clear %d%s · own %d · hard %d · none %d" % (
-            res["would-pass"], res["would-clear"],
+        print("Shadow — would clear %d%s · own %d · hard %d · none %d" % (
+            res["would-clear"],
             " (%s)" % ", ".join("%s %d" % kv for kv in sorted(cls.items())) if cls else "",
             res["own"], res["hard"], res["none"]))
     return 0

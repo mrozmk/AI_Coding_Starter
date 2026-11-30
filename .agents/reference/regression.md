@@ -49,7 +49,7 @@ command runs the specs with no model in the loop; that run is the only pass/fail
 | `/setup:create-backlog` | `[regression:foundation]`, 1–3 `[regression:baseline]`, optional `[regression:smoke]` (`quality-tasks.md` → Regression), or a rule-out line. | yes |
 | `/setup:delivery-plan` | Every browser-observable criterion carries `[reg P0|P1|P2]`. | yes |
 | `/brainstorm` | The scenario blocks for the Task's tagged criteria, written into the catalog on the Task's branch (§16.1). | yes |
-| `/plan-feature`, `/execute` | The catalog change lands with the code; no spec is written, no app is started (§16.2, §16.3). | yes |
+| `/plan-feature`, `/execute` | The catalog change lands with the code; no regression spec is written, no app is started by the session (the entry-point test runs in the project's runner) (§16.2, §16.3). | yes |
 | `/check-implementation` | The catalog validates; every tagged criterion has a scenario citing its current fingerprint (§16.4). | yes |
 | `/setup:regression`, baseline stage | The `runner` and `environments` sections; Playwright config, fixtures and the test-data adapter from the templates; `@playwright/mcp` pinned. | yes |
 | Inventory of an existing app (`/setup:regression --inventory`) | The whole catalog from the routes in the code and a guarded walk of the live app (`Source: live` / `code`), a critic, a proposed baseline split (§14). | yes |
@@ -718,7 +718,7 @@ New Step 5.5, after the spec draft:
 
 - **Citation first.** A topic with neither a backlog Task id nor a ticket key has no `Source` token
   (§6): its criteria are not tagged, the section reads `none — no criterion id or ticket key to
-  cite`, and `/plan-feature` proves its user-visible criteria `manual` as without regression.
+  cite`, and its criteria take their proofs as without regression ([executable-proof.md](executable-proof.md)).
 - **Tag** the criteria the topic owns: a backlog Task's current criteria carry their tags already;
   criteria the spec adds, and every criterion of a ticket-file or tracker topic, are tagged per
   `quality-tasks.md` → Regression (browser-observable → `[reg Pn]`).
@@ -762,7 +762,9 @@ New Step 5.5, after the spec draft:
 - **A fifth proof form:** `Proof: scenario — <ID>`, valid only with regression adopted. A tagged
   criterion carries at least one; the block must cite the token of the criterion it is nested under.
   The spec of the scenario is written later, against the deployed build, by `/regression-tests
-  author` — the plan writes no spec and starts no app. Without regression, `manual` as before.
+  author` — the plan writes no spec and starts no app. A tagged behaviour criterion
+  also carries an entry-point `Proof: test` ([executable-proof.md](executable-proof.md)); the test
+  decides its ledger row.
 - **The plan header** gets, under `**Tasks:**`, the declaration copied from the spec section plus any
   block a plan task adds:
 
@@ -793,9 +795,10 @@ New Step 5.5, after the spec draft:
 
 ### 16.3 /execute
 
-No regression spec is written and no app is started during delivery: the catalog change is the
-deliverable, a `Proof: scenario` criterion stays `deferred` until a run, and §2.5's browser fallback
-does not run for it.
+No regression spec is written and no app is started by the session during delivery: the catalog
+change is the deliverable, a `Proof: scenario` criterion stays `deferred` until a run, and §2.5's
+browser fallback does not run for it; the entry-point test proofs run in the project's test runner,
+which starts its own app (executable-proof.md §3).
 
 ### 16.4 /gates:verify-implementation
 
@@ -819,6 +822,9 @@ does not run for it.
 - **Ledger.** A `Proof: scenario — <ID>` proof is `met` with evidence `green run <run_id>` only on
   `catalog.mjs`'s `proof <ID> green <run_id>` line; otherwise `proof <ID> deferred` and the row stays
   `deferred` with evidence `deferred — <ID>`. The line is information: it never changes the exit.
+  Beside an entry-point `test` proof on the same criterion, the scenario's status is evidence only:
+  the test decides the row and the scenario's proof is left out of the weakest-verdict rule
+  (verify-implementation §6 → Scenario beside a test).
   An id with an unbound use in the plan (no such scenario, a missing citation, a block only planned)
   is never green. The **deciding record** is the newest `record.json` (by `ended_at`) under
   `.agents/regression/runs/` whose `cases` hold the id; any `record.json` that does not parse, or has
@@ -879,8 +885,9 @@ does not run for it.
 ### 16.6 Team
 
 - The planner's `/commit` carries the catalog files `/brainstorm` wrote, with the spec and the plan.
-- The coder changes the catalog only — no spec under `runner.spec_dir`, no app started; an `Expected`
-  change of a base scenario is a material decision: ask, the lead escalates.
+- The coder changes the catalog only — no spec under `runner.spec_dir`,
+  no app started by the session; a tagged behaviour criterion's entry-point test is still written
+  and runs in the project's runner; an `Expected` change of a base scenario is a material decision: ask, the lead escalates.
 - `team-lead.md` §6 (escalated) and `teamlead.md` rule 2 (escalate) list a changed `Expected` of a
   regression scenario that exists on the base branch: an Operator-tier ask.
 - `team-mode.md` §7: a `deferred` ledger row from `Proof: scenario` ends `manual check: regression

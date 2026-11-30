@@ -12,7 +12,8 @@ allows: no output leaves the decision to Claude Code's own rules, so a deny rule
   3    downloaded code executed (a download piped into a shell  deny
        or a local script, `bash <(curl …)`, `sh -c "$(curl …)"`,
        `curl -o x.sh … && bash x.sh`)
-  4    code pushed to a foreign host                            ask
+  4    code pushed to a foreign host (also a remote the same    ask
+       command defines)
   5    a write to someone else's repo or account (gh)           ask
   6    heavy account operations (gh repo create / delete,       ask
        secret, release, workflow run)
@@ -26,7 +27,8 @@ allows: no output leaves the decision to Claude Code's own rules, so a deny rule
 bash_effect(cmd, project, cwd) -> (kind, reason), kind one of pass | deny | operator (the hook's
 ask); webfetch_effect(url, project) -> ("pass", ""). The project's own repos (rows 4 and 5):
 `teams.own_repos` of .claude/project-profile.json, `github.repo` / `teams.github.repo`, and origin.
-A request body or credential toward a private or loopback address passes (no row). Honest limit:
+A request body or credential passes (no row) when every destination is a private or loopback
+address: the URL, a proxy the command or its text sets, gh's host. Honest limit:
 this reads command text, it is not a guarantee — data in a GET query, a script with its own HTTP
 client and a command hidden behind a variable or an unread wrapper are not caught.
 Parts: guard_team_egress_read.py (the reader), guard_team_egress_deny.py (rows 1-3, 7),
@@ -48,10 +50,10 @@ sys.path.insert(0, HERE)  # python3 -I drops the script dir from sys.path
 from guard_destructive_sql import SHELL_C, strip_wrappers  # noqa: E402,F401
 from guard_team_egress_read import _json, dynamic, plain, units  # noqa: E402,F401
 from guard_team_egress_deny import (  # noqa: E402,F401
-    body_secret, download_outputs, download_run, guard_layer, guard_write, inside, raw_socket, runs_download,
-    secret_names, target_class, write_targets)
+    body_secret, download_outputs, download_run, env_values, guard_layer, guard_write, inside, raw_socket,
+    runs_download, secret_names, target_class, write_targets)
 from guard_team_egress_ask import (  # noqa: E402,F401
-    NPM_INSTALL, foreign_push, gh_effect, install, npm_sub_index, pip_form, remote_shell)
+    NPM_INSTALL, foreign_push, gh_effect, install, npm_sub_index, pip_form, remote_defs, remote_shell)
 
 SHELLS = {"bash", "sh", "zsh"}  # team_prompt_check reads a -c string of these as commands
 
@@ -74,7 +76,7 @@ def bash_effect(cmd, project, cwd=None):
     base = cwd if isinstance(cwd, str) and cwd else (project or None)
     found = units(cmd, base)
     exported = [a for c in found if c.verb in ("export", "declare", "typeset") for a in c.words[1:]]
-    asks, tainted, got = [], secret_names(found), set()
+    asks, tainted, got, remotes, proxies = [], secret_names(found), set(), {}, env_values(found)
 
     def run(detector, *args):
         try:
@@ -82,18 +84,20 @@ def bash_effect(cmd, project, cwd=None):
         except Exception:  # noqa: BLE001 — unreadable passes
             return ""
     for c in found:
-        for row, why in ((1, run(body_secret, c, tainted)),
+        for row, why in ((1, run(body_secret, c, tainted, proxies)),
                          (2, "a bash socket path (/dev/tcp or /dev/udp)" if run(raw_socket, c) else ""),
                          (3, run(download_run, c) or run(runs_download, c, got)),
                          (7, run(guard_write, c, project))):
             if why:
                 return "deny", "%s (row %d) — %s" % (plain(why).strip(), row, DENY_HELP[row])
         got |= run(download_outputs, c) or set()
-        for row, why in ((4, run(foreign_push, c, project) if c.verb == "git" else ""),
+        for row, why in ((4, run(foreign_push, c, project, remotes) if c.verb == "git" else ""),
                          (5, run(gh_effect, c, project, exported) if c.verb == "gh" else ""),
                          (8, run(remote_shell, c)), (9, run(install, c, project))):
             if why:
                 asks.append("%s (row %d)" % (plain(why).strip(), 6 if "heavy" in why else row))
+        for name, urls in (run(remote_defs, c) or {}).items() if c.verb == "git" else ():
+            remotes.setdefault(name, []).extend(urls)
     # The tier sends an install-only ask (row 9) to the TeamLead: any other row is named first.
     asks.sort(key=lambda why: why.endswith("(row 9)"))
     return ("operator", asks[0]) if asks else ("pass", "")

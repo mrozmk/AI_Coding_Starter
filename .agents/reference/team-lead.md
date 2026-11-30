@@ -851,16 +851,12 @@ decision in plain text and the Operator types the reply.
   Attribution).
   **Class** (`mandate_ask_class`): only a lead-tier ask, by the decision's `touch_reason`
   (`no-rule`, `lead-unsure`): a question, a plan, or a permission the main checkout's checker, run
-  then on the request, tiers `lead` — or (#323 T3) tiers `operator — egress: …` with `batch:
-  eligible` (the egress is its only cause) and a `clearance:` line of `pass`, `none` or
-  `clearable <class>` (never `hard`, never `undecided` — a guard or plugin hook the checker does
-  not reproduce). Since #382 every egress verdict is a row of the guard's table and its `clearance:`
-  line is `hard`, so no egress ask is delegable; the rule stays for the checker's line. For such an ask the lead's
-  `decision open … --reason no-rule|lead-unsure` is accepted only when the main checkout's checker
-  verifies it at open (exit 2 otherwise: "an operator-tier ask stays human-only unless its only cause
-  is a non-hard egress"); without a reason an operator-tier ask keeps `human-only`, and an explicit
-  `human-only` is never overridden. Every other operator-tier request, a stop (`text`) ask — it has
-  no live input to verify at delivery — and any other reason have no class. No class, no delegation.
+  then on the request, tiers `lead`. An operator-tier permission is never delegable (#323 T3; its
+  egress exception went with #382 / #387 — every egress verdict is now a row of the guard's table):
+  the lead's `decision open … --reason no-rule|lead-unsure` on one is refused (exit 2: "an
+  operator-tier ask stays human-only"); without a reason an operator-tier ask keeps `human-only`,
+  and an explicit `human-only` is never overridden. A stop (`text`) ask — it has no live input to
+  verify at delivery — and any other reason have no class. No class, no delegation.
   **Routing.** `decision open --ask` (a lead whose prompt carries the delegation rule) asks the
   main checkout: covered → the decision gets `delegate: supervisor`, `delegate_class`,
   `delegate_mandate`, an inbox message `delegated` to the Supervisor (§3) that prints the whole

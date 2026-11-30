@@ -10,6 +10,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import * as probe from '../../skills/seo-geo-audit/fetch-site.mjs';
+import * as sampler from '../../skills/seo-geo-audit/sitemap-sample.mjs';
+import * as psi from '../../skills/seo-geo-audit/pagespeed-api.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../..');
@@ -562,4 +564,328 @@ test('report template ends with the closing block', () => {
   assert.ok(fence, 'Step 5 template fence');
   const headings = fence[1].split('\n').filter((l) => l.startsWith('## '));
   assert.equal(headings.at(-1), '## Co rozstrzygnie otwarte punkty');
+});
+
+// ---------- request options, the sitemap sample and the PageSpeed API caller ----------
+
+const xml = (body) => text(`<?xml version="1.0"?>${body}`, 200, 'application/xml');
+const urlset = (locs) => xml(`<urlset>${locs.map((l) => `<url><loc>${l}</loc></url>`).join('')}</urlset>`);
+const sitemapIndex = (locs) => xml(`<sitemapindex>${locs.map((l) => `<sitemap><loc>${l}</loc></sitemap>`).join('')}</sitemapindex>`);
+const homeFor = (base, maps = [`${base}/sitemap.xml`]) => ({
+  input: `${base}/`,
+  robots: { sitemapsDeclared: maps },
+  sitemaps: maps.map((url) => ({ url, status: 200, valid: true })),
+});
+const pageGets = (log) => log.filter((l) => !/\.xml$/.test(new URL(l.url, 'http://x').pathname));
+
+test('request honours a caller timeoutMs', async (t) => {
+  const s = await startServer({ '/hang': () => {} });
+  t.after(s.close);
+  const started = Date.now();
+  const r = await probe.request(s.base + '/hang', { hosts: probe.allowedHosts(s.base + '/'), timeoutMs: 200 });
+  assert.equal(r.status, 0);
+  assert.equal(r.error, 'timeout');
+  assert.ok(Date.now() - started < 1000);
+});
+
+test('request stops reading at maxBytes', async (t) => {
+  const s = await startServer({ '/big': html('x'.repeat(2 * 1024 * 1024)) });
+  t.after(s.close);
+  const r = await probe.request(s.base + '/big', { hosts: probe.allowedHosts(s.base + '/'), maxBytes: 65536 });
+  assert.equal(r.status, 200);
+  assert.equal(r.bodyTruncated, true);
+  assert.equal(r.truncated, undefined);
+  assert.ok(r.text.length <= 65536 && r.text.length > 0, String(r.text.length));
+});
+
+test('sample stays within the page, request and time caps', async (t) => {
+  const s = await startServer((base) => {
+    const routes = { '/sitemap.xml': urlset(Array.from({ length: 100 }, (_, i) => `${base}/p${i}`)) };
+    for (let i = 0; i < 100; i++) routes[`/p${i}`] = html(page(`<p>${i}</p>`));
+    return routes;
+  });
+  t.after(s.close);
+  const r = await sampler.sample(homeFor(s.base), { caps: { pages: 5 } });
+  assert.equal(r.N, 5);
+  assert.equal(r.M, 100);
+  assert.equal(pageGets(s.log).length, 5);
+  assert.equal(r.capHit, 'pages');
+  assert.ok(s.log.length <= 40);
+  assert.equal(r.requests, s.log.length);
+  assert.deepEqual(pageGets(s.log).map((l) => l.url), ['/p0', '/p20', '/p40', '/p60', '/p80']);
+});
+
+test('sample follows a redirecting sitemap hop by hop within the request budget', async (t) => {
+  const s = await startServer((base) => ({
+    '/sitemap.xml': redirect(301, '/s2.xml'),
+    '/s2.xml': redirect(301, '/s3.xml'),
+    '/s3.xml': urlset([`${base}/a`, `${base}/b`, `${base}/c`]),
+    '/a': html(page('a')),
+    '/b': html(page('b')),
+    '/c': html(page('c')),
+  }));
+  t.after(s.close);
+  const from = attempts.length;
+  const r = await sampler.sample(homeFor(s.base), { caps: { requests: 4, mapRequests: 3 } });
+  assert.deepEqual(s.log.filter((l) => l.url.endsWith('.xml')).map((l) => l.url), ['/sitemap.xml', '/s2.xml', '/s3.xml']);
+  assert.equal(pageGets(s.log).length, 1);
+  assert.equal(r.capHit, 'requests');
+  assert.equal(r.requests, 4);
+  assert.equal(attempts.length - from, s.log.length);
+});
+
+test('sample reserves requests for pages under a large sitemap index', async (t) => {
+  const s = await startServer((base) => {
+    const routes = { '/sitemap.xml': sitemapIndex(Array.from({ length: 30 }, (_, i) => `${base}/m${i}.xml`)) };
+    for (let i = 0; i < 30; i++) routes[`/m${i}.xml`] = urlset([`${base}/m${i}/a`, `${base}/m${i}/b`, `${base}/m${i}/c`]);
+    return routes;
+  });
+  t.after(s.close);
+  const r = await sampler.sample(homeFor(s.base), { caps: { requests: 20, mapRequests: 6 } });
+  assert.ok(s.log.filter((l) => l.url.endsWith('.xml')).length <= 6);
+  assert.ok(r.N >= 1);
+  assert.equal(r.mLowerBound, true);
+  assert.ok(s.log.length <= 20);
+});
+
+test('sample stops at the wall-clock cap on a slow server', async (t) => {
+  const slow = (req, res) => setTimeout(() => html(page('wolno'))(req, res), 300);
+  const s = await startServer((base) => {
+    const routes = { '/sitemap.xml': urlset(Array.from({ length: 10 }, (_, i) => `${base}/w${i}`)) };
+    for (let i = 0; i < 10; i++) routes[`/w${i}`] = slow;
+    return routes;
+  });
+  t.after(s.close);
+  const started = Date.now();
+  const r = await sampler.sample(homeFor(s.base), { caps: { timeMs: 700 } });
+  assert.equal(r.capHit, 'time');
+  assert.ok(r.N < 10);
+  assert.ok(Date.now() - started < 2000);
+  const cut = r.pages.filter((p) => p.unread);
+  assert.ok(cut.length >= 1);
+  assert.equal(cut[0].reason, 'timeout');
+  assert.equal(r.aggregates.unread, cut.length);
+  assert.equal(r.aggregates.failing, 0);
+});
+
+test('sample decodes XML entities in loc values', async (t) => {
+  const s = await startServer((base) => ({
+    '/sitemap.xml': urlset([`${base}/szukaj?a=1&amp;b=2`]),
+    '/szukaj': html(page('szukaj')),
+  }));
+  t.after(s.close);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'seogeo-sample-'));
+  await sampler.sample(homeFor(s.base), { out: path.join(dir, 'sample.json') });
+  assert.ok(s.log.some((l) => l.url === '/szukaj?a=1&b=2'));
+  assert.equal(fs.readFileSync(path.join(dir, 'sitemap-urls.txt'), 'utf8').trim(), `${s.base}/szukaj?a=1&b=2`);
+});
+
+test('sample bounds a large fast sitemap', async (t) => {
+  const s = await startServer((base) => {
+    const parts = [];
+    for (let i = 0; i < 120000; i++) parts.push(`<url><loc>${base}/p${i}</loc></url>`);
+    return { '/sitemap.xml': xml(`<urlset>${parts.join('')}</urlset>`), '/p0': html(page('p0')) };
+  });
+  t.after(s.close);
+  const started = Date.now();
+  const r = await sampler.sample(homeFor(s.base), { caps: { mapBytes: 1048576, timeMs: 3000, locs: 5000, pages: 3 } });
+  assert.equal(r.mLowerBound, true);
+  assert.ok(r.M <= 5000, String(r.M));
+  assert.ok(r.N >= 1);
+  assert.ok(Date.now() - started < 3000);
+});
+
+test('sample sends only GET on the agreed host', async (t) => {
+  const other = await startServer({ '/x': html(page('x')), '/m2.xml': urlset([]) });
+  t.after(other.close);
+  const s = await startServer((base) => ({
+    '/sitemap.xml': sitemapIndex([`${base}/m1.xml`, `${other.base}/m2.xml`]),
+    '/m1.xml': urlset([`${base}/a`, `${other.base}/x`, `${base}/b`]),
+    '/a': html(page('a')),
+    '/b': html(page('b')),
+  }));
+  t.after(s.close);
+  const from = attempts.length;
+  const r = await sampler.sample(homeFor(s.base), {});
+  assert.equal(other.log.length, 0);
+  assert.equal(attempts.slice(from).filter((a) => a.url.startsWith(other.base)).length, 0);
+  assert.ok(r.offHost >= 2);
+  assert.equal(r.M, 2);
+  assert.ok(s.log.every((l) => l.method === 'GET'));
+});
+
+test('sample reports N of M and duplicate titles', async (t) => {
+  const late = `<!doctype html><html><head><title>Późno</title><style>${'a'.repeat(210000)}</style><meta name="robots" content="noindex"></head><body>x</body></html>`;
+  const s = await startServer((base) => ({
+    '/sitemap.xml': urlset(['/t1', '/t2', '/r', '/gone', '/ni', '/late'].map((p) => base + p)),
+    '/t1': html('<html><head><title>Ten sam</title></head><body>1</body></html>'),
+    '/t2': html('<html><head><title>Ten sam</title></head><body>2</body></html>'),
+    '/r': redirect(301, '/t1'),
+    '/ni': html('<html><head><title>Ukryta</title><meta name="robots" content="noindex"></head><body>n</body></html>'),
+    '/late': html(late),
+  }));
+  t.after(s.close);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'seogeo-sample-'));
+  const r = await sampler.sample(homeFor(s.base), { out: path.join(dir, 'sample.json') });
+  assert.equal(r.N, 6);
+  assert.equal(r.M, 6);
+  assert.equal(r.capHit, null);
+  const a = r.aggregates;
+  assert.deepEqual(
+    { redirecting: a.redirecting, failing: a.failing, unread: a.unread, noindex: a.noindex, headIncomplete: a.headIncomplete, canonicalElsewhere: a.canonicalElsewhere },
+    { redirecting: 1, failing: 1, unread: 0, noindex: 1, headIncomplete: 1, canonicalElsewhere: 0 },
+  );
+  assert.deepEqual(a.duplicateTitles, [{ text: 'Ten sam', urls: [`${s.base}/t1`, `${s.base}/t2`], count: 2 }]);
+  const lateRec = r.pages.find((p) => p.url.endsWith('/late'));
+  assert.equal(lateRec.headComplete, false);
+  assert.equal(lateRec.noindex, null);
+  assert.equal(r.pages.find((p) => p.url.endsWith('/r')).location, `${s.base}/t1`);
+  assert.equal(fs.readFileSync(path.join(dir, 'sitemap-urls.txt'), 'utf8').trim().split('\n').length, 6);
+});
+
+test('sample reads a loc without its trailing slash as a self canonical', async (t) => {
+  const s = await startServer((base) => ({
+    '/sitemap.xml': urlset([base]),
+    '/': html(`<html><head><title>Start</title><link rel="canonical" href="${base}/"></head><body>s</body></html>`),
+  }));
+  t.after(s.close);
+  const r = await sampler.sample(homeFor(s.base), {});
+  assert.equal(r.N, 1);
+  assert.equal(r.aggregates.canonicalElsewhere, 0);
+});
+
+test('sample marks M as a lower bound when a sitemap cannot be read', async (t) => {
+  const s = await startServer((base) => ({
+    '/sitemap.xml': urlset([`${base}/a`]),
+    '/broken.xml': text('down', 503),
+    '/a': html(page('a')),
+  }));
+  t.after(s.close);
+  const r = await sampler.sample(homeFor(s.base, [`${s.base}/sitemap.xml`, `${s.base}/broken.xml`]), {});
+  assert.equal(r.M, 1);
+  assert.equal(r.mapsRead, 1);
+  assert.equal(r.mLowerBound, true);
+});
+
+test('sample keeps going past a malformed Location header', async (t) => {
+  const bad = (req, res) => {
+    res.writeHead(301, { location: 'http://[' });
+    res.end();
+  };
+  const s = await startServer((base) => ({
+    '/sitemap.xml': urlset([`${base}/bad`, `${base}/a`]),
+    '/bad': bad,
+    '/a': html(page('a')),
+  }));
+  t.after(s.close);
+  const r = await sampler.sample(homeFor(s.base), {});
+  assert.equal(r.N, 2);
+  const rec = r.pages.find((p) => p.url.endsWith('/bad'));
+  assert.equal(rec.status, 301);
+  assert.equal(rec.location, null);
+  assert.equal(rec.locationInvalid, 'http://[');
+  assert.equal(r.pages.find((p) => p.url.endsWith('/a')).status, 200);
+});
+
+test('sample leaves a page canonicalised elsewhere out of duplicate titles', async (t) => {
+  const s = await startServer((base) => ({
+    '/sitemap.xml': urlset([`${base}/oferta`, `${base}/oferta-red`]),
+    '/oferta': html('<html><head><title>Oferta</title></head><body>o</body></html>'),
+    '/oferta-red': html(`<html><head><title>Oferta</title><link rel="canonical" href="${base}/oferta"></head><body>r</body></html>`),
+  }));
+  t.after(s.close);
+  const r = await sampler.sample(homeFor(s.base), {});
+  assert.equal(r.aggregates.canonicalElsewhere, 1);
+  assert.deepEqual(r.aggregates.duplicateTitles, []);
+});
+
+test('sample with no readable sitemap is unknown and requests no page', async (t) => {
+  const s = await startServer({});
+  t.after(s.close);
+  const r = await sampler.sample(homeFor(s.base), {});
+  assert.ok(r.unknown);
+  assert.equal(pageGets(s.log).length, 0);
+  const pageMode = await sampler.sample({ input: `${s.base}/`, mode: 'page' }, {});
+  assert.equal(pageMode.unknown, 'home.json bez danych hosta');
+});
+
+const psiBody = JSON.stringify({ id: 'x', lighthouseResult: { audits: {} } });
+
+test('pagespeed-api stays within the call budget and saves raw results', async (t) => {
+  const s = await startServer({ '/pagespeedonline/v5/runPagespeed': text(psiBody, 200, 'application/json') });
+  t.after(s.close);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'seogeo-psi-'));
+  const urls = ['/', '/oferta/', '/blog/', '/kontakt/', '/a', '/b'].map((p) => `https://www.example.test${p}`);
+  const r = await psi.runPsi('https://www.example.test/', urls, { outDir: dir, base: s.base });
+  assert.equal(s.log.length, 4);
+  assert.equal(r.calls, 4);
+  assert.equal(fs.readdirSync(dir).filter((f) => f.endsWith('.json')).length, 4);
+  for (const l of s.log) {
+    const q = new URL(l.url, 'http://x').searchParams;
+    assert.equal(q.get('strategy'), 'MOBILE');
+    assert.equal(q.get('category'), 'PERFORMANCE');
+  }
+  assert.equal(new URL(s.log[1].url, 'http://x').searchParams.get('url'), urls[1]);
+  assert.deepEqual(r.results.slice(4).map((x) => x.skipped), ['budżet', 'budżet']);
+});
+
+test('pagespeed-api refuses a non-loopback override and sends nothing', async () => {
+  const from = attempts.length;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'seogeo-psi-'));
+  const r = await psi.runPsi('https://www.example.test/', ['https://www.example.test/'], { outDir: dir, base: 'https://evil.example/' });
+  assert.ok(r.refused);
+  assert.equal(attempts.length, from);
+  const r2 = await psi.runPsi('https://www.example.test/', ['https://www.example.test/'], { outDir: dir, base: 'http://localhost:9/' });
+  assert.ok(r2.refused);
+  assert.equal(attempts.length, from);
+});
+
+test('pagespeed-api does not submit an off-host URL', async (t) => {
+  const s = await startServer({ '/pagespeedonline/v5/runPagespeed': text(psiBody, 200, 'application/json') });
+  t.after(s.close);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'seogeo-psi-'));
+  const r = await psi.runPsi('https://www.example.test/', ['https://other.example.test/', 'https://example.test/x'], { outDir: dir, base: s.base });
+  assert.equal(r.results[0].skipped, 'poza uzgodnionym hostem');
+  assert.equal(s.log.length, 1);
+  assert.ok(s.log[0].url.includes(encodeURIComponent('https://example.test/x')));
+});
+
+test('pagespeed-api treats 429 and a redirect as unknown', async (t) => {
+  const s = await startServer((base) => ({
+    '/pagespeedonline/v5/runPagespeed': (req, res) => {
+      const target = new URL(req.url, 'http://x').searchParams.get('url');
+      if (target.endsWith('/limit')) return text('{}', 429, 'application/json')(req, res);
+      return redirect(302, `${base}/elsewhere`)(req, res);
+    },
+  }));
+  t.after(s.close);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'seogeo-psi-'));
+  const r = await psi.runPsi('https://www.example.test/', ['https://www.example.test/limit', 'https://www.example.test/redir'], { outDir: dir, base: s.base });
+  assert.deepEqual(r.results, [
+    { url: 'https://www.example.test/limit', unknown: 'limit' },
+    { url: 'https://www.example.test/redir', unknown: 'redirect' },
+  ]);
+  assert.equal(s.log.some((l) => l.url.startsWith('/elsewhere')), false);
+});
+
+test('command text states the file inputs, enrich mode and sample caps', () => {
+  const cmd = fs.readFileSync(COMMAND, 'utf8');
+  for (const s of [
+    '--pages', '--links', '--gsc', '--psi', '--psi-api', '--no-sample', '--enrich', '--fresh',
+    'owner-data.mjs', 'sitemap-sample.mjs', 'Adres główny:', 'Sprawdzona strona:', 'Pliki właściciela:',
+    'Źródło: plik', 'Wzbogacono:', 'nie dowodzi', 'tylko dla szablonów bez wyniku', 'git check-ignore',
+    'indeksowalna', 'psi-supplied.json', 'Adres końcowy:', 'test -L',
+    '`--pages` / `--links` / `--url-list` / `--gsc` not given this time',
+  ]) {
+    assert.ok(cmd.includes(s), s);
+  }
+});
+
+test('checklist has the site-wide section J and the deciding files', () => {
+  const cl = fs.readFileSync(path.join(SKILL, 'checklist.md'), 'utf8');
+  assert.ok(cl.includes('## J. Site-wide'));
+  assert.ok(cl.includes('N z M w próbie'));
+  assert.ok(cl.includes('independent page list'));
+  const decide = cl.slice(cl.indexOf('What decides an unknown'));
+  assert.ok(decide.split('\n').some((l) => l.startsWith('|') && l.includes('link export')));
 });

@@ -62,7 +62,7 @@ mandatory. A worker handoff alone never means this workflow is complete.
   - `**Source spec:** none (quick mode)`
   - `## Feature Description` (Cel) and `## Solution Statement` (Podejście + odrzucona alternatywa + Ryzyko + the `Reuse:` line)
   - `## STEP-BY-STEP TASKS` — one `### {ACTION} <path>` per file, each with `- [ ]`, `- **IMPLEMENT**:`, `- **EXPECT**:` (`present` / `contains` …) and `- **VALIDATE**:`
-  - `## VALIDATION COMMANDS` (Level 1 = `CLAUDE.md → Validation`)
+  - `## VALIDATION COMMANDS` (Level 1 = `CLAUDE.md → Validation`, plus the invocation that runs the criterion's entry-point proof when the normal test command excludes it)
   - `## ACCEPTANCE CRITERIA` (the one-sentence "done", with the `Testy` line's `Proof:` line as a nested item under it — `- **AC-1** — <done>` then `  - Proof: <kind> — …`; a `test` proof is backed by a task whose `EXPECT` is `contains — <test file> :: <test name literal>`, unless that case already exists, and the task that writes or changes a proof test comes before the task that implements the behaviour it proves)
   - `## NOTES` with the Codex outcome line (`Codex: czysto` / the folded findings / `brak opinii — <reason>`), and, when `.claude/regression.json` exists, Phase 1's `Scenario:` line (regression.md §16.2)
 - **Never** add a `## Execution Plan` section — the runner refuses it. `/gates:verify-implementation` counts the `- [ ]` anchors and checks the `EXPECT` lines, so a plan without them fails QA's gate.
@@ -116,7 +116,7 @@ Write a plan that is genuinely short — **5–12 lines**, and it stays in the c
 - **Podejście i odrzucona alternatywa** — the direction, plus the one option you considered and dropped, with the reason. *This is the part Codex reviews hardest; a plan with no alternative gives it nothing to push against.*
 - **Reuse** — one line: `Reuse: <existing path:line> | none found (searched: <terms / paths>)`, after searching the whole repository for an existing equivalent of anything new the change adds — by name (`rg --hidden -g '!.git' <name>`, or LSP `workspaceSymbol`) and by behaviour (`rg --hidden -g '!.git' <pattern>` from the root, LSP or not; plain `rg` skips `.claude/` and every other dot-directory); several new pieces → one entry each, `;`-separated. When `docs/coding-standards.md` exists, the line also names the review-enforced `CS-<n>` rules the change touches (a rule marked `(withdrawn)` is skipped), the `## Shared helpers` / `## One shape per problem` row it follows, and every `## Open — pick one` item the change hits: `<item> → local convention <path:line>` when every touched file already follows one variant, else ask (`AskUserQuestion`; in team mode the TeamLead answers) and record `<item> → <answer>` — never pick a variant silently.
 - **Ryzyko** — what could break, and what already covers it (existing test, type, guard) or does not.
-- **Testy** — what gets a test and what deliberately does not, per `CLAUDE.md` → Validation test policy; then the proof of the one-sentence "done" in the `/plan-feature` grammar — `Proof: static — <path>[ :: <literal>]` | `Proof: test — <test file> :: <test name literal>` | `Proof: manual — <what a human observes, and where>` | `Proof: none — <why>`.
+- **Testy** — what gets a test and what deliberately does not, per `CLAUDE.md` → Validation test policy; then the proof of the one-sentence "done" in the `/plan-feature` grammar — `Proof: static — <path>[ :: <literal>]` | `Proof: test — <test file> :: <test name literal>` | `Proof: manual — <what a human observes, and where> — reason: <why no executable proof exists>` | `Proof: none — <why>` (older plans only — no executable proof for a behaviour "done"); a behaviour "done" takes an entry-point test, a bug fix a repro test first ([executable-proof.md](../../.agents/reference/executable-proof.md)); name the command that runs the proof case when the normal test command does not run it.
 - **Scenario** (only when `.claude/regression.json` exists — regression.md §16.2) — `Scenario: <ID> (READY) — <how the change touches its path>` for every READY scenario whose path the change touches, read from the catalog files, or `Scenario: no scenario path touched`; otherwise no such line.
 
 Do **not** start editing yet. Not one line.
@@ -126,6 +126,8 @@ Do **not** start editing yet. Not one line.
 ---
 
 ## Phase 2 — Codex reviews the plan (idea mode) — mandatory when `codex` exists
+
+**Proof self-check — before the brief, with or without Codex.** Check the plan's criterion against `/plan-feature` Step 5.1f items 7–9 (no executable proof through the entry point; a UI criterion without the main flow plus one edge; a bug fix without a repro test ordered before the fix — [executable-proof.md](../../.agents/reference/executable-proof.md)). Each hit is one line naming the criterion; fix it in the Phase 1 plan (a team quick planner: before writing the plan file). This check runs even when Codex is absent or failed.
 
 **There is no opt-out.** No flag skips this phase, and you never skip it by judgement — not because the change looks trivial, not because the plan feels obviously right, not to save time. The second opinion *is* what separates this lane from "just do it"; a `/quick-change` run that quietly dropped it is indistinguishable afterwards from the workflow this command was written to replace.
 
@@ -172,7 +174,7 @@ Done means a **non-empty `.final.md`**, never process exit alone. An empty file 
 
 Implement the (possibly revised) plan. Stay inside it: the plan is the scope, and a fast lane is exactly where scope creep does the most damage. Something out of scope that genuinely needs doing → note it for the report, don't do it.
 
-Tests per the plan's test line and `CLAUDE.md` → Validation test policy. **In this lane, "no new test" is a legitimate answer** — Phase 0 already routed every sensitive path (payment, auth, webhook, license, routing) out of `/quick-change`, and those are exactly the tier the policy marks **MUST**. What remains is the tier where the policy itself says tests are optional. Write one when the change is logic with a real edge case; otherwise lean on the existing suite and say that in the report. Do not manufacture a test to look rigorous — and never use this paragraph to skip a test the policy demands. If Phase 0 was overridden and the change turned out to touch a sensitive path after all, **stop and say so** — that is `/check-implementation` territory, not this lane's.
+Tests per the plan's test line and `CLAUDE.md` → Validation test policy. **In this lane, "no new test" is a legitimate answer** — Phase 0 already routed every sensitive path (payment, auth, webhook, license, routing) out of `/quick-change`, and those are exactly the tier the policy marks **MUST**. What remains is the tier where the policy itself says tests are optional — except the proof the `Testy` line declares: a behaviour "done" gets its entry-point test written with the change, and a bug fix its repro test first, red for the defect before the fix. Write one when the change is logic with a real edge case; otherwise lean on the existing suite and say that in the report. Do not manufacture a test to look rigorous — and never use this paragraph to skip a test the policy demands. If Phase 0 was overridden and the change turned out to touch a sensitive path after all, **stop and say so** — that is `/check-implementation` territory, not this lane's.
 
 ---
 
@@ -220,6 +222,8 @@ Carry every `NEEDS_HUMAN` note into the final report. Never swallow one.
 ## Phase 5 — Validation gates
 
 Run the **Validation** block from `CLAUDE.md` verbatim, in order, stopping at the first failure (typically `{typecheck} && {lint} && {test}`). If that section is still a `{placeholder}`, fall back to the stack-detected equivalents and say which you used.
+
+**The declared proof runs here.** Also run the `Testy` line's proof command when the Validation block did not cover it, and check that the named case ran and passed — a green suite that skipped it is not green.
 
 - **Delegated:** the worker runs the gate after its Phase 5 fixes; the supervisor re-runs it once on the final tree in Phase 6 — the worker's report alone never counts as green.
 - **Green** → done.

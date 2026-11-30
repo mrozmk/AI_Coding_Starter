@@ -389,9 +389,9 @@ TEAM_MERGE="$(jq -r '.workflow.team_merge // "confirm"' "$TARGET/.claude/project
 NEW="$(printf '%s' "$NEW" | jq --arg tm "$TEAM_MERGE" '
   ["Bash(bash .claude/lib/team-*.sh*)", "Bash(git switch *)", "Bash(git show *)",
    "Bash(gh pr view*)", "Bash(gh issue view*)",
-   # Read-only tracker and PR reads for a session that works with GitHub issues. In a role
-   # session guard-team-egress.sh still asks for every gh beyond pr/issue view (the Supervisor:
-   # unless a settings.local.json rule matches), so these widen only the plain sessions.
+   # Read-only tracker and PR reads for a session that works with GitHub issues.
+   # guard-team-egress.sh passes gh reads of github.com (#382); these rules suppress native
+   # Claude Code prompts for ordinary gh reads.
    "Bash(gh issue list*)", "Bash(gh pr list*)", "Bash(gh pr checks*)", "Bash(gh pr diff*)",
    "Bash(gh pr status*)", "Bash(gh project list*)", "Bash(gh project view*)",
    "Bash(gh project item-list*)", "Bash(gh project field-list*)", "Bash(gh run list*)",

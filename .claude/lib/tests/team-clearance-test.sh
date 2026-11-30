@@ -30,7 +30,7 @@ cleanup() { [ -z "${SUPLOOP:-}" ] || kill "$SUPLOOP" 2>/dev/null
 trap cleanup EXIT
 die() { echo "team-clearance-test: FAIL — fixture setup: $1"; exit 1; }
 unset ${!HARNESS_@} TEAM_SESSION_ROLE TEAM_RUN_TEAM TEAM_RUN_ROLE TEAM_RUN_ID TEAM_RUN_ATTEMPT TEAM_CLEARANCE_SEAL \
-  TEAM_CLEARANCE_HOST TEAM_CLEARANCE_WAIT TEAM_CLEARANCE_RULES TEAM_CLEARANCE_RESOLVER GH_REPO GH_HOST TOUCHES_BLOCK_OFF \
+  TEAM_CLEARANCE_HOST TEAM_CLEARANCE_RULES TEAM_CLEARANCE_RESOLVER GH_REPO GH_HOST TOUCHES_BLOCK_OFF \
   CLAUDE_PROJECT_DIR CLAUDE_CONFIG_DIR CLAUDE_CODE_PLUGIN_DIRS CLAUDE_CODE_PLUGIN_CACHE_DIR CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN TMUX TMUX_PANE
 export HOME="$T/home" GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1 TOUCHES_GRACE_S=0
 mkdir -p "$HOME" "$T/bin" "$T/cc" || die "dirs"
@@ -359,7 +359,7 @@ hp() {  # hp <event> <tool> <tool_input json> → $T/hp.json, a hook payload of 
 HK() {  # HK <name> [env…] — the hook on $T/hp.json → $T/<name>.out, HRC, HOUT (the decision behavior or the PreToolUse decision)
   local nm="$1"; shift
   (cd "$MAIN" && env CLAUDE_PROJECT_DIR="$MAIN" TEAM_SESSION_ROLE="${HROLE:-Fable}" TEAM_CLEARANCE_SEAL="${HSEAL:-off}" \
-    TEAM_CLEARANCE_RULES="${HRULES:-$RDF}" TEAM_CLEARANCE_WAIT="${HWAIT:-30}" TEAM_CLEARANCE_POLL=1 "$@" \
+    TEAM_CLEARANCE_RULES="${HRULES:-$RDF}" "$@" \
     bash "$MAIN/.claude/hooks/team-clearance-hook.sh" < "$T/hp.json" > "$T/$nm.out" 2> "$T/$nm.err"); HRC=$?
   HOUT="$(jq -r '.hookSpecificOutput.decision.behavior // .hookSpecificOutput.permissionDecision // empty' "$T/$nm.out" 2>/dev/null)"
 }
@@ -400,6 +400,8 @@ if want shadow; then
   hp PermissionRequest Bash "$GH5"; HRULES=0000 HSEAL="$(seal)" HK sr
   ok '[ ! -s "$T/sr.out" ]' "#323 shadow: a launch rule digest that differs never allows"
 fi
+reqs() { ls "$MAIN/.agents/team/clearance/requests" 2>/dev/null | grep -c '^c-' || true; }
+WTE="$(jq -nc --arg f "$WT/README.md" '{file_path: $f, old_string: "starter", new_string: "starter (stage)"}')"
 
 if want enforce; then
   rm -f "$MAIN"/.agents/touches/*.jsonl; shadow_line; grant_now; S="$(seal)"; touch "$MAIN/.sup-alive"
@@ -411,6 +413,36 @@ if want enforce; then
   ok '[ ! -s "$T/e3.out" ]' "#323 enforce: none gives no output"
   ok '! grep -l "updatedInput\|updatedPermissions" "$T"/e*.out >/dev/null 2>&1 && ! grep -q "updatedInput\|updatedPermissions" "$MAIN/.claude/hooks/team-clearance-hook.sh"' \
     "#323 enforce: never updatedInput"
+  # #387: no class applies outside a stage, so the checker gives a role session hard or none and
+  # carrier A stays silent — no allow, no request, no ring. Silence alone proves nothing (a missing
+  # profile or a changed digest is silent too): the checker's own result and reason are pinned.
+  nums() { local x; for x in "$@"; do case "$x" in ''|*[!0-9]*) return 1 ;; esac; done; }
+  rings() { wc -l < "$RINGS" | tr -d ' '; }
+  TLP="$CLONE/.agents/team/teamlead.settings.json"; [ ! -f "$TLP" ] || cp "$TLP" "$T/tlp.keep"
+  cp "$T/Advisor.settings.json" "$TLP"; RDT="$(python3 -I "$CLEAR" rules-digest --project "$CLONE" --rules "$TLP")"
+  # <name>|<role env>|<project>|<launch digest>|<profile>|<ctx>|<result>|<reason, a fixed-string match>
+  for rc in "Supervisor|Supervisor|$MAIN|$RDS|$PROFD/Supervisor.settings.json|supervisor|none|reason: no class matches" \
+            "Advisor|Fable|$MAIN|$RDF|$PROFD/Fable.settings.json|advisor|none|reason: no class matches" \
+            "TeamLead|TeamLead|$CLONE|$RDT|$TLP|teamlead|hard|reason: refuse (outside clone): $WT/README.md — Operator"; do
+    IFS='|' read -r rn hr hpj hrl hrf hcx xres xwhy <<<"$rc"
+    hp PermissionRequest Edit "$WTE"; jq --arg c "$hpj" '.cwd = $c' "$T/hp.json" > "$T/hp2.json" && mv "$T/hp2.json" "$T/hp.json"
+    s0="$(shadows)"; r0="$(reqs)"; g0="$(rings)"
+    HROLE="$hr" HRULES="$hrl" HSEAL="$S" HK a387 CLAUDE_PROJECT_DIR="$hpj"
+    s1="$(shadows)"; r1="$(reqs)"; g1="$(rings)"
+    ok 'nums "$s0" "$s1" "$r0" "$r1" "$g0" "$g1" && [ "$HRC" = 0 ] && [ ! -s "$T/a387.out" ] && [ "$s0" = "$s1" ] && [ "$r0" = "$r1" ] && [ "$g0" = "$g1" ]' \
+      "#387 carrier A enforce: a stage-clearable edit gives no output, no request, no ring ($rn; shadows $s0/$s1, reqs $r0/$r1, rings $g0/$g1)"
+    jq -c '{tool_name, tool_input, cwd}' "$T/hp.json" > "$T/a387-in.json"
+    (cd "$hpj" && env -u TEAM_RUN_TEAM TEAM_SESSION_ROLE="$hr" CLAUDE_PROJECT_DIR="$hpj" python3 -I "$CLEAR" classify \
+      --input-json "$T/a387-in.json" --project "$hpj" --ctx "$hcx" --main "$MAIN" --rules "$hrf" --launch-rules "$hrl") \
+      > "$T/a387-ck.out" 2>&1; ack=$?
+    ok '[ "$ack" = 0 ] && grep -qx "result: $xres" "$T/a387-ck.out" && grep -qxF "$xwhy" "$T/a387-ck.out"' \
+      "#387 carrier A enforce: the checker sorts that edit $xres with its reason ($rn; $(tr '\n' ' ' < "$T/a387-ck.out" | head -c 200))"
+  done
+  if [ -f "$T/tlp.keep" ]; then mv "$T/tlp.keep" "$TLP"; else rm -f "$TLP"; fi
+  CL pause; s0="$(shadows)"; hp PermissionRequest Edit "$WTE"; HROLE=Supervisor HRULES="$RDS" HK a387s
+  ok '[ "$HRC" = 0 ] && [ ! -s "$T/a387s.out" ] && [ "$(shadows)" = $((s0 + 1)) ] && case "$(lastshadow)" in hard|none) true ;; *) false ;; esac' \
+    "#387 carrier A shadow: one hard-or-none line, never own ($(lastshadow))"
+  ok '! grep -q "behavior: \"allow\"\|behavior\":\"allow" "$MAIN/.claude/hooks/team-clearance-hook.sh"' "#387 carrier A holds no allow"
 fi
 
 if want write-guard; then
@@ -454,8 +486,6 @@ L() { (cd "$CLONE" && env TEAM_SESSION_ROLE=TeamLead TEAM_RUN_TEAM=beta bash "$M
 did() { sed -n 's/^\[\(d-[0-9]*\)\].*/\1/p' "$T/tl.out" | head -n 1; }
 say_op() { jq -nc --arg u "$1" --arg t "$2" --arg ts "$(utc)" '{type: "user", uuid: $u, timestamp: $ts, message: {role: "user", content: $t}}' >> "$LT"; }
 asks() { ls "$AD" 2>/dev/null | grep -c '^a-[0-9]*\.json$' || true; }
-reqs() { ls "$MAIN/.agents/team/clearance/requests" 2>/dev/null | grep -c '^c-' || true; }
-WTE="$(jq -nc --arg f "$WT/README.md" '{file_path: $f, old_string: "starter", new_string: "starter (stage)"}')"
 STAGE_ON() { rm -f "$MAIN"/.agents/touches/*.jsonl; shadow_line; grant_now; SSEAL="$(seal)"; touch "$MAIN/.sup-alive"; }
 
 if want stage; then
@@ -527,14 +557,13 @@ if want T3; then
   jq -c '{tool_name, tool_input, cwd}' "$T/sp-t1.json" > "$T/t1-in.json"
   python3 -I "$MAIN/.claude/lib/team_prompt_check.py" "$CLONE" --input-json "$T/t1-in.json" --main "$MAIN" > "$T/t1-check.out" 2>&1
   if [ -f "$T/csl.keep" ]; then mv "$T/csl.keep" "$CSL"; else rm -f "$CSL"; fi
-  eo() { (cd "$MAIN" && . .claude/lib/team-mandate.sh && mandate_egress_only "$1"); }
-  ok 'grep -qx "clearance: undecided" "$T/t1-check.out" && ! eo "$(cat "$T/t1-check.out")" && ! eo "$(printf "batch: eligible\nclearance: hard")" && eo "$(printf "batch: eligible\nclearance: none")" && eo "$(printf "batch: eligible\nclearance: clearable starter-worktree-edit")" && ! eo "$(printf "batch: no\nclearance: none")"' \
-    "#323 T3: a guard the checker does not reproduce is not delegable ($(tr '\n' ' ' < "$T/t1-check.out" | head -c 300))"
+  ok 'grep -qx "clearance: undecided" "$T/t1-check.out"' \
+    "#323 T3: a guard the checker does not reproduce prints clearance: undecided ($(tr '\n' ' ' < "$T/t1-check.out" | head -c 300))"
   sp Bash '{"command":"gh pr merge 3"}'; cp "$T/sp.json" "$T/sp-t2.json"
   (cd "$CLONE" && env CLAUDE_PROJECT_DIR="$CLONE" TEAM_ASK_TIMEOUT=60 bash "$MAIN/.claude/hooks/team-ask-hook.sh" < "$T/sp-t2.json" > "$T/t2.out" 2> "$T/t2.err") & HP=$!
   A="a-$(( $(asks) + 1 ))"; i=0; while [ ! -e "$AD/$A.json" ] && [ "$i" -lt 100 ]; do sleep 0.2; i=$((i + 1)); done
   TL decision open beta --ask "$A" --options "allow|deny" --reason no-rule
-  ok '[ "$TLRC" = 2 ] && grep -q "stays human-only unless its only cause is a non-hard egress" "$T/tl.out"' "#323 T3: hard egress not delegable ($(cat "$T/tl.out"))"
+  ok '[ "$TLRC" = 2 ] && grep -q "an operator-tier ask stays human-only" "$T/tl.out"' "#323 T3: hard egress not delegable ($(cat "$T/tl.out"))"
   ok '[ "$TLRC" = 2 ]' "#323 T3: merge never delegable"
   TL decision open beta --ask "$A" --options "allow|deny"; D2="$(did)"
   ok '[ "$TLRC" = 0 ] && grep -qx "touch_reason: human-only" "$DDIR/$D2.md" && ! grep -q "^delegate" "$DDIR/$D2.md"' "#323 T3: human-only kept ($(cat "$T/tl.out"))"

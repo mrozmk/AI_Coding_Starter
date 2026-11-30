@@ -1,0 +1,10 @@
+{
+  "lighthouseVersion": "13.0.0",
+  "requestedUrl": "https://www.example.test/uslugi/audyt/",
+  "finalDisplayedUrl": "https://www.example.test/uslugi/audyt/",
+  "fetchTime": "2026-11-11T08:00:00.000Z",
+  "configSettings": { "formFactor": "mobile" },
+  "runtimeError": { "code": "NO_FCP", "message": "The page did not paint any content." },
+  "categories": { "performance": { "score": null } },
+  "audits": {}
+}

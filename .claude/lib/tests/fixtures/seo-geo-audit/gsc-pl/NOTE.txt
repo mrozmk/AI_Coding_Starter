@@ -1,0 +1,3 @@
+The Polish headers and reason names in this folder are best-effort: taken from Google's Polish
+help page for the Page indexing report, not verified against a real Polish export. The reader
+reads only *.csv files, so this note is never parsed.
