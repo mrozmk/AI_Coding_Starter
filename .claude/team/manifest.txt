@@ -56,6 +56,8 @@
 !.claude/agents/structure-reviewer.md
 !.claude/agents/structure-reviewer-fallback.md
 !.claude/lib/tree-fingerprint.sh
+# core, not team: the tree-state id and record check of /check-implementation and /qa-verify (#376)
+!.claude/lib/qa-ledger.sh
 # the human overview of the team layer stays in the starter; projects get the .agents/reference contracts
 !docs/teams/**
 

@@ -219,6 +219,61 @@ ac_case "$(printf 'AC: total=1 met=1 unconfirmed=0 deferred=0\nAC: total=1 met=1
 ac_case 'AC: total=4 met=2 unconfirmed=0 deferred=1' ready none 4 "do not sum to total" "qa report AC bad sum"
 ac_case 'AC: total=3 met=2 unconfirmed=1 deferred=0' ready 'AC E1-2.AC3 unconfirmed' 4 "needs Verdict: ready-with-warnings" "qa report AC unconfirmed under ready"
 ac_case "$(printf 'AC: total=3 met=2 unconfirmed=1 deferred=0\nVerdict: ready-with-warnings')" ready 'AC E1-2.AC3 unconfirmed' 4 "needs Verdict: ready-with-warnings" "qa report AC unconfirmed with a later verdict line"
+# The optional Runtime check:, Design comparison: and Record: lines (team-mode.md §7, #376): absent
+# is fine; present, each at most once, in its grammar, and a Record path valid at output_rev.
+chk_case() {  # chk_case <sed or ''> <lines> <rc> <expected text> <label>
+  report "$1"
+  printf '%s\n' "$2" >> "$QR"
+  run "$MAIN" $TR alfa check "$R"; expect "$3" "$4" "$5"
+  echo "ok - $5"
+}
+chk_case '' 'Runtime check: maybe' 4 "Runtime check malformed" "qa report Runtime check malformed"
+chk_case '' "$(printf 'Design comparison: not run — no reference design\nDesign comparison: not run — no reference design')" 4 "has 2 Design comparison: lines" "qa report two Design comparison lines"
+chk_case 's/^Gate design: skipped — backend change$/Gate design: passed/' 'Design comparison: static only — no browser driver' 4 "Gate design: passed needs Design comparison: live render" "qa report design passed without live render"
+chk_case '' 'Record: .agents/qa/p.md · state 0123456789ab' 4 "not in output_rev" "qa report Record missing at output_rev"
+chk_case '' "$(printf 'Record: none — ledger not evaluated\nRuntime check: SKIPPED — no app reachable\nDesign comparison: not run — no reference design')" 0 "valid:" "qa report Record none accepted"
+chk_case '' 'Record:' 4 "Record malformed" "qa report empty Record line"
+chk_case '' 'Runtime check:PASS — x — y' 4 "Runtime check malformed" "qa report Runtime check without a space"
+chk_case '' 'Runtime check: PASS — entry point not reported by the gate — no Screen: line' 0 "valid:" "qa report Runtime check without a gate Screen line"
+chk_case '' "$(printf 'Design comparison: not run — no reference design\nDesign comparison:x')" 4 "has 2 Design comparison: lines" "qa report malformed duplicate beside a valid line"
+chk_case '' '' 0 "valid:" "qa report without check lines"
+# A real record through the validator: committed at C2 (only the post-check set changes, so the state
+# is C1's), then a product edit at C3 makes the same record stale.
+set_branch() {  # point the clone branch and its origin tip at <sha> (fixture-only ref surgery)
+  git -C "$CLONE" switch --quiet -C feature/AB-790-x "$1"
+  git --git-dir="$WORK/origin.git" update-ref refs/heads/feature/AB-790-x "$1"
+}
+ST="$(cd "$CLONE" && bash "$MAIN/.claude/lib/qa-ledger.sh" state)" || fail "qa-ledger state in the clone"
+mkdir -p "$CLONE/.agents/qa"
+printf '%s\n' "## QA ledger — Plan p" "" "- Run: 2026-11-30 · team alfa run $RUN_ID attempt 1" \
+  "- Build: $C1 · clean · state $ST" "- Environment: checkout (team clone) — no host" \
+  "- Criteria from: .agents/plans/done/p.md (1 criteria)" "" "### Criteria" \
+  "- AC-1 [abcdef] — met — test — tests/x.sh :: case one" "" "### Checks" \
+  "- Runtime check: SKIPPED — no app reachable" "- Design comparison: not run — no reference design" \
+  "- Code gate: APPROVE · Tests: passed=3 failed=0" "" \
+  "qa-ledger:v1 record run=20261130T120000Z plan=p.md state=$ST build=$C1 met=1 unconfirmed=0 deferred=0 unmet=0" \
+  > "$CLONE/.agents/qa/p.md"
+git -C "$CLONE" add .agents/qa/p.md && git -C "$CLONE" commit --quiet -m "add qa record"
+C2="$(git -C "$CLONE" rev-parse HEAD)"
+git -C "$CLONE" push --quiet origin feature/AB-790-x
+rec_case() {  # rec_case <output_rev> <state> <rc> <expected text> <label>
+  local r2
+  r2=$(record --verdict done --pr 8371 --evidence ".agents/team/runs/$RUN_ID/qa-report-1.md")
+  pr_json false "$1"
+  report "s/^output_rev: .*/output_rev: $1/"
+  printf '%s\n' "Record: .agents/qa/p.md · state $2" >> "$QR"
+  run "$MAIN" $TR alfa check "$r2"; expect "$3" "$4" "$5"
+  rm -f "$r2"
+  echo "ok - $5"
+}
+rec_case "$C2" "$ST" 0 "valid:" "qa report Record valid at output_rev"
+rec_case "$C2" 0123456789ab 4 "invalid" "qa report Record stated state differs"
+commit_file src.txt "code changed after the record"
+C3="$(git -C "$CLONE" rev-parse HEAD)"
+git -C "$CLONE" push --quiet origin feature/AB-790-x
+rec_case "$C3" "$ST" 4 "invalid" "qa report Record stale after a product edit"
+set_branch "$C1"
+pr_json false "$C1"
 report
 run "$MAIN" $TR alfa check "$R"
 expect 0 "valid:" "qa valid"
@@ -251,10 +306,6 @@ rm -f "$QA_REC.accepted" "$WR_REC" "$WR_REC.accepted"
 # ---- (8) runner recovery -----------------------------------------------------------------------------
 case_mark "(8) runner recovery"
 reset_runner() { rm -rf "$TD/lock" "$TD/cancel" "$TD/acked"; : > "$STUB_LOG"; }
-set_branch() {  # point the clone branch and its origin tip at <sha> (fixture-only ref surgery)
-  git -C "$CLONE" switch --quiet -C feature/AB-790-x "$1"
-  git --git-dir="$WORK/origin.git" update-ref refs/heads/feature/AB-790-x "$1"
-}
 reset_runner
 session qa 1 "$C1"
 rm -f "$QA_REC"

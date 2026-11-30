@@ -22,7 +22,8 @@ Without a lead nobody answers questions and the tool is disabled.
      distillation subagent it asks for, touch the marker it prints, and continue.
    - The runtime check may reserve an environment (`local-env-pool.md` → Reserving for a check);
      when none is free you are asked once whether to wait — ask it, never reserve yourself.
-3. If it changed files: `/commit`, then `/push`.
+3. If it changed files: `/commit`, then `/push`. The record `/check-implementation` wrote under
+   `.agents/qa/` (its Step 3a) is a changed file too — always commit and push it with the delivery.
 4. Confirm `git status --porcelain` is empty, then re-run on the clean tree, keeping the counts:
    `{{BUILD_CHECK}}`, then {{TEST_GATE}}{{GATES_NOTE}}. Start the test gate once with Bash
    `run_in_background: true` and wait on that same task — it may queue up to 30 min behind another
@@ -71,6 +72,10 @@ Without a lead nobody answers questions and the tool is disabled.
    - Copy the final gate pass's `Runtime smoke:` line verbatim as a free-text line (also
      `not configured`), when that
      pass printed one; a substituted code gate printed none — then copy no earlier pass's.
+   - Copy the final report's `Runtime check:`, `Design comparison:` and `Record:` values as the
+     keyed lines `Runtime check: …`, `Design comparison: …` and `Record: …` (team-mode.md §7),
+     `Record: none — <reason>` included. `Gate design: passed` only with
+     `Design comparison: live render`.
    - `Tests:` with `skipped=` above 0: add the free-text line
      `Skipped tests: <name — reason, …>` from step 4's test output, or
      `Skipped tests: <n> — names not shown by the runner`.
@@ -85,8 +90,10 @@ Without a lead nobody answers questions and the tool is disabled.
      {{PR_BODY_GET}}, with
      `## Unattended decisions` and `## Learnings` replaced from the notes and a `## QA` section from
      the report (gate outcomes, test counts, cross-model outcome, every finder `FALLBACK` line
-     verbatim, and — when the report has an `AC:` line — the criteria list below). Keep the
-     template checklist; stay ≤ 4000 characters.
+     verbatim, the report's `Runtime check:`, `Design comparison:` and `Record:` lines verbatim —
+     `Record: none — <reason>` too: the `/qa-verify` reader treats a PR that names `Record: none`
+     as unreadable, so a refused record never turns into cited prose — and, when the report has an
+     `AC:` line, the criteria list below). Keep the template checklist; stay ≤ 4000 characters.
    - **Mode {{MODE}}.** In mode `quick` no wrapup follows you: also copy `## Follow-ups` of the
      run notes into the PR description (as `## Follow-ups`), and write no tracker comment, no
      status change and no follow-up ticket — the ticket moves on merge only.
@@ -97,9 +104,10 @@ Without a lead nobody answers questions and the tool is disabled.
      full (`- <id> — <criterion text> — <manual check>`); `Met:` with one `- <id> — <criterion
      text>` per `met` row. To fit 4000 characters, first collapse `Met:` to a comma-separated id
      list, then to `Met: <n> criteria`, then shrink the other QA prose, then summarise the
-     `## Unattended decisions` and `## Learnings` entries. Rows that are not `met`,
-     the template checklist and the `FALLBACK` lines are never trimmed — they take precedence over
-     the budget. When the host still refuses the body (the Azure DevOps hard cap), run
+     `## Unattended decisions` and `## Learnings` entries. Rows that are not `met`, the template
+     checklist, the `FALLBACK` lines and the
+     `Runtime check:`, `Design comparison:` and `Record:` lines are never trimmed — they take
+     precedence over the budget. When the host still refuses the body (the Azure DevOps hard cap), run
      `bash .claude/lib/team-record.sh --verdict blocked --message "PR body over the host limit with <n> open criteria"`
      and wait.
    - The `To check by hand:` list is a copy for the reader after the merge, never the rows'

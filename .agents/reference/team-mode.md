@@ -344,6 +344,9 @@ Tests: passed=<n> failed=<n> skipped=<n> baseline=<n>
 AC: total=<n> met=<n> unconfirmed=<n> deferred=<n>
 Warnings: none | <list>
 Rethink signals: none | <list>
+Runtime check: <PASS|FAIL|WARN> — <entry point> — <observed> | SKIPPED — <reason>
+Design comparison: <live render|partial render|static only|not run> — <detail or reason>
+Record: <.agents/qa/<plan>> · state <12 hex> | none — <reason>
 ```
 
 `<outcome>` ∈ `passed|warn|skipped|substituted|not-verified`; a reason (` — <reason>`) is required
@@ -370,6 +373,17 @@ an attempt QA publishes, the latter adds the `Warnings:` item `AC not evaluated`
 digits once its leading zeros are dropped, counts whose `met + unconfirmed + deferred` is not
 `total`, and `unconfirmed > 0` unless the report's first `Verdict:` line — the one the acceptance
 gate reads — is `ready-with-warnings`; it does not cross-check the `Warnings:` items.
+
+**Check lines and the record — optional, checked when present.** `Runtime check:`,
+`Design comparison:` and `Record:` are copied from `/check-implementation`'s final report (what ran
+against the product, and the pre-merge record of its Step 3a). A clone on an older base writes none
+— the same compatibility rule as the `AC:` line. When present, `team-validate.sh` refuses a second
+line of any of the three, a `Runtime check:` off its two shapes, a `Design comparison:` without one
+of its four mode words, a `Gate design: passed` beside any comparison other than `live render`, and
+a `Record:` that is neither `none — <reason>` nor a path under `.agents/qa/` present at
+`output_rev` whose `qa-ledger.sh check --rev <output_rev>` is `valid` with the stated state
+(`.agents/reference/qa-evidence-families.md` §7d). The free-text `Runtime smoke:` copy stays as it
+is — the TeamLead's open items read it (`team-lead.md` §8).
 
 The complete ledger follows the keyed lines as free text, opened by the line
 `Acceptance criteria ledger:` — the gate's completeness notice verbatim when it printed one, then

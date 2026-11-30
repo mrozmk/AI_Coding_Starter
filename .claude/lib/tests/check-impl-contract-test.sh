@@ -12,6 +12,8 @@
 # It also pins the sanctioned syntax-check form (#238) in the coder/qa/cli prompts and both finders.
 # It also pins the open verification items rule (#392): the TeamLead decides each one at acceptance.
 # It also pins the executable-proof ledger rows (#375): no executable proof blocks, declared manual warns.
+# It also pins the report of what ran (#376): the Runtime check and Design comparison lines, their
+# skip mapping and never-passed rule, the Step 3a record, and their copies in qa.md and team-mode §7.
 # Text checks only — nothing is spawned.
 #
 # Usage: bash .claude/lib/tests/check-impl-contract-test.sh [root]   (default: this checkout)
@@ -391,6 +393,46 @@ check("- Acceptance criteria: <the gate's completeness notice" in rep,
       f"{CI}: Step 3 report lacks the Acceptance criteria block")
 check("repeats the gate's `Acceptance criteria: not evaluated — gate stopped at …` line" in rep,
       f"{CI}: Step 3 does not repeat the not-evaluated line on escalation")
+
+# What ran (#376): the two check lines, their mapping, the record (Step 3a) and its readers' copies.
+check("Bash(bash .claude/lib/qa-ledger.sh:*)" in tools, "allowed-tools lacks qa-ledger.sh")
+check("- Runtime check: " in rep, "Step 3 report lacks the Runtime check line")
+check("- Design comparison: " in rep, "Step 3 report lacks the Design comparison line")
+check("Record: " in rep, "Step 3 report lacks the Record line")
+check("SKIPPED — not configured (no Runtime smoke paragraph in CLAUDE.md → Validation)" in ci
+      and "SKIPPED — the code gate printed no Runtime smoke line" in ci,
+      "Runtime check lacks the skip mapping")
+check("only `live render` may stand beside a design gate `passed`" in ci,
+      "Design comparison lacks the never-passed rule")
+check("not run — no reference design" in ci, "Design comparison lacks the not-run reasons")
+check("Runtime smoke: [PASS / WARN / FAIL / SKIPPED" in vi and "Screen: <route or screen>" in vi,
+      "the gate's report does not carry WARN and the Screen line")
+vi7 = part(vi, "## 7. Final Verdict", "## CRITICAL Rules", "verify-implementation §7")
+check(all(n in vi7 for n in ("Runtime smoke: [PASS / WARN / FAIL", "Screen: <route or screen>", "Environment: <slot")),
+      "the gate's final template drops the Runtime smoke, Screen and Environment lines")
+check("entry point not reported by the gate — no Screen: line" in ci,
+      "Runtime check invents an entry point or drops the third field the validator reads")
+check("Runtime smoke:" in c1c and "Screen:" in c1c,
+      "1c does not capture the Runtime smoke and Screen lines")
+check("qa-ledger.sh state" in c1c, "1c does not take the tree state before the gate pass")
+s3a = part(ci, "## Step 3a", "## Step 3 —", CI + " 3a")
+check(all(n in s3a for n in (".agents/qa/", "qa-ledger.sh check", "qa-ledger.sh target",
+                             "tree changed after the final gate pass", "rests on", "deletes")),
+      "Step 3a lacks the record rules")
+check("for a criterion without a valid `Proof:` line of its own" in s3a,
+      "Step 3a leaves the proof kind of a criterion without a Proof: line undefined")
+s0 = part(ci, "## Step 0", "## Step 1", CI + " Step 0")
+check("SCOPE_FILES" in s0 and "`.agents/qa/**`" in s0, "Step 0 does not keep records out of SCOPE_FILES")
+qa = read(".claude/team/prompts/qa.md")
+check(all(n in qa for n in ("Runtime check:", "Design comparison:", "Record:", "Runtime smoke:")),
+      "qa prompt lacks the three keyed lines or dropped the Runtime smoke copy")
+check(any("never trimmed" in para and "Runtime check:" in para for para in qa.split("\n\n")),
+      "qa prompt trims the check lines")
+tm = read(".agents/reference/team-mode.md")
+tm7 = part(tm, "## 7. QA report", "## 8.", "team-mode.md §7")
+check(all(n in tm7 for n in ("Runtime check:", "Design comparison:", "Record:", "live render")),
+      "team-mode §7 lacks the check lines")
+check("!.claude/lib/qa-ledger.sh" in man, "manifest does not keep qa-ledger.sh out of the team layer")
 
 for f in fails:
     print(f"FAIL [{f}]")

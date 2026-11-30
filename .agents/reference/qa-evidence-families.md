@@ -336,3 +336,83 @@ How to run it: extract the block **once** into a file with the anchored extracto
 - Identical text in two criteria gives one fingerprint; re-check treats that as ambiguous.
 - `set -o pipefail` makes a failing stage fail the whole block.
 - `/qa-verify` Phase 0 step 1b checks the result at runtime before anything uses a fingerprint.
+
+### 7d. The pre-merge ledger record (`qa-ledger:v1`)
+
+`/check-implementation` Step 3a (solo, and team QA inside it) writes the gate's full acceptance
+ledger to `.agents/qa/<plan basename>` — one file per checked plan, committed with the change,
+overwritten on every run (git history keeps the older ones). Exactly this shape:
+
+```markdown
+## QA ledger — <plan title>
+
+- Run: <UTC date> · <solo | team <team> run <run> attempt <n>>
+- Build: <HEAD sha> · <clean | uncommitted changes> · state <12 hex>
+- Environment: checkout (<solo | team clone>) — no host[ · runtime check on slot <slot name> at <url>]
+- Criteria from: <plan path> (<n> criteria)
+
+### Criteria
+- <id> [<fp>] — <met | unconfirmed | deferred | unmet> — <proof kind[ + proof kind]> — <evidence>[ — source <run id> · build <sha> · env <name>]
+
+### Checks
+- Runtime check: <the report line's value>
+- Design comparison: <the report line's value>
+- Code gate: <APPROVE | WARN> · Tests: <the gate's counts>
+
+qa-ledger:v1 record run=<YYYYMMDDTHHMMSSZ> plan=<plan basename> state=<12 hex> build=<40 hex> met=<n> unconfirmed=<n> deferred=<n> unmet=<n>
+```
+
+Rules:
+
+- One row per active criterion, in the gate's final `### Acceptance Criteria` order; `<id>` is the
+  gate's id, a decorated duplicate `<id> (k)` included (team-mode.md §7).
+- `<fp>` is the §7c fingerprint of the plan's criterion bullet (id included, its nested `Proof:`
+  items left out), computed with the extracted §7c block — the same text `/qa-verify` Phase 0 step
+  1c fingerprints from a ledger row.
+- `<proof kind>` is the plan's `Proof:` kind (`static`, `test`, `scenario`, `manual`, `none`),
+  several joined with ` + `; on a legacy plan with no `Proof:` line anywhere, or for a criterion
+  without a valid `Proof:` line of its own, it is the kind the gate judged the row by, suffixed
+  ` (inferred)` — never an invented declaration.
+- `<evidence>` is the gate row's evidence verbatim. A proof the gate ran on this checkout takes the
+  `Build:` line. A row whose evidence is `green run <run id>` (a `Proof: scenario` run recorded on
+  this machine) adds `— source <run id> · build <sha> · env <name>` from that run's record, the same
+  run id; a `deferred` scenario keeps its id and reason with no suffix, and a criterion met by its
+  test keeps the test's evidence. A runtime check made on an environment-pool slot names the slot
+  and URL on the `Environment:` line.
+- **The tree-state id** — `bash .claude/lib/qa-ledger.sh state [<rev>]`: SHA-256 over the
+  `LC_ALL=C`-sorted `<mode> <object id> <path>` lines of every file of the working tree (tracked and
+  untracked, not ignored; blob ids by `git hash-object` without `-w`, a symlink by its exact link
+  text, a clean submodule by its checked-out `HEAD`) or of `<rev>`'s tree (`git ls-tree -r`), first
+  12 hex digits. The same content gives the same id in a working tree and in the commit that
+  records it, on any machine. It exits 2 with the reason, never an id, for a path containing a
+  newline, an untracked nested repository, a submodule that is dirty or not initialized, and a path
+  with an external filter driver (refused before any hashing, so no driver runs).
+- **The post-check set** — `.agents/qa/`, `.agents/memory/` and `docs/coding-standards.md` — is left
+  out of the id: exactly what may change after QA (the record itself; the wrapup's memory commit
+  and its accepted standards item, team-mode.md §6; solo `/commit`'s memory checkpoint). Any other
+  change changes the id; that is the invalidation. **A proof may not rest on the set:** a row whose
+  text names a path in it would stay valid after that file changed, so `check` refuses the record
+  (`row <id> cites <path>, outside the tree state`), and Step 3a writes none for such a criterion.
+- **Validity** — `bash .claude/lib/qa-ledger.sh check <file> [--rev <rev>] [--plan <plan basename>]`:
+  the heading, the four header bullets, `### Criteria` before `### Checks`, the three `### Checks`
+  lines, every row in the grammar above, `(<n> criteria)` equal to the rows, the `Build:` line's
+  sha and state equal to the marker's `build=` and `state=`, the marker's `plan=` equal to the
+  `Criteria from:` basename, the record's own name under `.agents/qa/` and `--plan`, a `green run`
+  row's source suffix, the marker as the last non-empty line in exactly that form with its counts
+  equal to the rows by result, and its `state=` equal to `state [<rev>]`. Exit 0
+  `valid state=<id>` · 1 `invalid — <reason>` · 2 could not run. An unknown `qa-ledger:v<N>`, a
+  missing marker or any other shape is `invalid` — never a partial read.
+- `bash .claude/lib/qa-ledger.sh target <plan basename>` prints `.agents/qa/<plan basename>` only
+  when that path is safe to write or delete (no symlinked `.agents`, `.agents/qa` or leaf, the
+  directory inside the checkout, an existing leaf a `qa-ledger` record); Step 3a writes and deletes
+  only a path it prints.
+- **The reader** — `/qa-verify` Step 0.75 → Task ledger, per merged PR: `S` = the merge's second
+  parent, else the merge itself; the PR's records are the files under `.agents/qa/` that
+  `git diff --name-only --diff-filter=d M^1...S` lists (a deleted record is no record). Exactly one,
+  `check … --rev S` valid and no `unmet` row → it is the PR's ledger, matched by backlog id, else by
+  its own `[<fp>]`; invalid, an unknown version, an `unmet` row, several records, a record that does
+  not match the PR's `Record:` pointer, or a PR whose `## QA` says `Record: none — <reason>` →
+  the PR's ledger is `unreadable` (a full check). Only a confirmed absence — a PR whose `## QA` names
+  no `Record:` line — falls back to the prose reader.
+- Citation is unchanged: `CITED` stays limited by §7a, and a record's `met` row is cited exactly as a
+  prose `met` row. A `qa-ledger` row is a pre-merge check of the checkout, never a QA observation.
