@@ -80,7 +80,7 @@ CB|RULES: K1,K2,K5,K7,K11,K12
 CB|K1–K12
 CB|`retag`
 UB|`retag`
-UB|the one edit a protected Task takes in place
+UB|`retag` and `link` are the in-place edits a protected Task takes
 PE|Written by /architect
 EOF
 

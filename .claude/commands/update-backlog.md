@@ -19,7 +19,7 @@ When `.claude/regression.json` exists, condition (c) also needs `node .claude/li
 **What this is.** The **only** structural writer of the Task table and the Epic map of
 `.agents/backlog.md` after it exists (and, for scope, of the register in `docs/PRD.md`). It also
 writes the Epic files `.agents/backlog/E<n>-<slug>.md` — Task headings, Summary lines, Goal / scope
-lines and criteria; `/setup:delivery-plan`'s detail step writes Goal / scope lines and criteria
+lines, criteria and `**Mockups:**` lines; `/setup:delivery-plan`'s detail step writes Goal / scope lines and criteria
 there too, never the table. `/check-backlog` and `/jira resync` route their changes through this
 command's apply phase. It never writes `Status` of a row with a Jira key, any `Jira`
 cell, `.agents/jira/`, or `**Last check:**`; it never regenerates Epics, never renumbers an id and
@@ -44,6 +44,9 @@ Questions and the preview in the project's communication language; every artifac
    not change) counts as either.
    - all `original` → offer *discard* or *redo*;
    - all `candidate` → **finish** from Phase 8 step 5 (verify, checker, remove the dir);
+   - every finish reads the same `.agents/.pending-update/mockups.json` for its Phase 8 report, so a
+     recovered run reports the list the interrupted one built (the installed tree can no longer
+     show a removed link);
    - a mix of `original` and `candidate` → **finish** the install: Phase 8 steps 2–6 for every
      target still `original` — never discard (the candidate set is complete, validated and
      rendered, so rolling forward always reaches one consistent state);
@@ -111,11 +114,12 @@ Scan each source for backlog-actionable statements and build
 | `add` (story) | new `R-n` (next id, `Added: <new Current>`, `Source` / `Quote`) unless the source names an existing **untraced** active `R-n` | new Task (next id), `Traces` incl. that `R-n`, `Status: TODO`, `Jira: —`, AC from `nextAc` |
 | `add` (tech) | none (traces `AD-n` / `NFR-n`; a quality Task — `.claude/skills/backlog/quality-tasks.md` — traces nothing) | new Task; a quality Task takes its row, Summary and (under `**Detail:** full`) criteria from that file |
 | `retag` | none | the AC line's leading tag only, in place — no withdraw / new id, on any Task (protected included) whose criterion lives in its Epic file; a spec-owned criterion is refused with "revise <spec> — /brainstorm <Task id>" |
+| `link` | none | add or remove a path on the Task's `**Mockups:**` line in its Epic file, in place, on any live Task (protected included) — a new line goes after the Task's other label lines, below its `>` meta line; a withdrawn Task → a Phase 4 question (tie to which live Task) |
 | `edit` — same meaning | none, or an `editorial` `D-n` for a register wording fix | **unprotected** Task: prose / AC edited — AC text under an existing id is never edited: withdraw it and add a new id |
 | `edit` — meaning changed | old `R-n` `(superseded by R-m per D-k)`, new `R-m` | unprotected Task: `Traces` → `R-m`, AC withdraw + new; **protected Task untouched** + a `delta-linked` intent |
 | `delta-linked` | the `R-m` from the row above | new Task, `Relates: <protected id>`, `Traces: R-m` (a delta of a delta relates to the original protected Task) |
-| `split` | none — replacements **share the original's active traces** | original → `withdraw-task`; k new Tasks with its `Traces`, AC per replacement from `nextAc`; the first replacement takes the original's `Depends on`; every dependent of the original is redirected to the replacement the intent names (default: the last); a redirect touching a protected dependent → question; an `X-n` row naming the original follows it — in `Starts after` → every replacement, in `Needed by` → the first replacement |
-| `merge` | none — the union of the originals' active traces | originals → `withdraw-task`; one new Task with the union of their prerequisites; their dependents redirected to it; protected dependents → question; an `X-n` row naming an original in `Needed by` or `Starts after` → the new Task |
+| `split` | none — replacements **share the original's active traces** | original → `withdraw-task`; k new Tasks with its `Traces`, AC per replacement from `nextAc`; the first replacement takes the original's `Depends on`; every dependent of the original is redirected to the replacement the intent names (default: the last); a redirect touching a protected dependent → question; an `X-n` row naming the original follows it — in `Starts after` → every replacement, in `Needed by` → the first replacement; every replacement takes the original's `**Mockups:**` line |
+| `merge` | none — the union of the originals' active traces | originals → `withdraw-task`; one new Task with the union of their prerequisites; their dependents redirected to it; protected dependents → question; an `X-n` row naming an original in `Needed by` or `Starts after` → the new Task; the new Task takes the union of the originals' `**Mockups:**` paths |
 | `withdraw-task` | none | `Task` cell `(withdrawn)`; `Status` → `DONE` / `BLOCKED` **only when the row has no Jira key**; keyed → `Status` untouched + `Jira refresh: <key> pending`; an `X-n` row naming the Task in `Needed by` or `Starts after` drops the id (the checker warns on a withdrawn id left there — the plan would read it as done) |
 | `withdraw-requirement` | `R-n` `(withdrawn per D-k)` only if no live Task traces it after this run — otherwise ask: withdraw those Tasks too, or keep the requirement | per the answer |
 | `outside-add` / `outside-edit` / `outside-remove` | none (an `edit` meaning change of a traced `R-n` follows the rows above) | an `X-n` row in `## Outside the dev backlog` (next free `X-n`; never renumbered): `Owner`, `Item`, `Needed by` (Task ids or `—`), `Starts after` (the Task ids the item waits for, or `—`; never a wait cycle with `Needed by`), `Traces` (active `R-` / `NFR-` / `AD-` ids or `—`), `Notes`. Removing a row that is the only trace of an active `R-n` / `NFR-n` needs a Task or another row to take the trace, else the checker fails the candidate |
@@ -138,8 +142,7 @@ history, so it is never protected); a withdrawn `R-n` → a question whether the
 **Protection.** A Task is **protected** when `Status ≠ TODO`, or `Ref` is non-empty (a spec or plan
 exists), or its `Jira` key's live status is not in the project's backlog / waiting set — read
 read-only with the refresh `brainstorm.md` Step 0 a′ uses; tracker unreachable → every keyed Task
-counts as protected (say so once). A protected Task is never edited in place — a `retag` intent is
-the one edit a protected Task takes in place (quality-tasks.md → Regression: the fingerprint stays).
+counts as protected (say so once). A protected Task is never edited in place — `retag` and `link` are the in-place edits a protected Task takes (neither changes a criterion or a trace; quality-tasks.md → Regression: a retag keeps the fingerprint).
 
 **Quality Tasks** (`.claude/skills/backlog/quality-tasks.md`). A change that adds a live `CORE` /
 `MUST` product Task that is a new sink adds it to the `Depends on` of the open closing audit
@@ -200,7 +203,7 @@ of every Epic file** — changed or not; an Epic file the run removes is absent,
 
 - **Register:** the edits above + **one** `D-n` (or the reconcile-mode `D-n` lines filled). Kind:
   `scope` when any register id is added, superseded or withdrawn **or** any Task is added, withdrawn
-  or restructured **or** any `X-n` row is added, edited or removed; else `editorial` when only register wording changed; else `confirmation`
+  or restructured **or** any `X-n` row is added, edited or removed; else `editorial` when only register wording and/or `**Mockups:**` lines changed (the linked Task ids on `**Tasks:**`, no `**Current:**` bump; `Affects: none` when no register line changed — a wording fix plus a link is `editorial` too, never `confirmation`); else `confirmation`
   (`Affects: none`) for processed sources that changed nothing. Fields: `Sources` (paths + hashes, or
   `BA direct decision`), `Decision` (the user's words), `Approval: proposed`, `Affects`, `Impact`,
   `Tasks`, `Jira refresh` (keys of touched keyed Tasks and their keyed `Relates` / dependents). **Only
@@ -211,6 +214,11 @@ of every Epic file** — changed or not; an Epic file the run removes is absent,
   set and, when it passes, renders the story map and the `>` meta lines inside the candidate
   directory (the repo files are never touched). Errors → back to the preview with the errors; the
   repo is unchanged.
+- **Mockups to update or confirm:** `node .claude/lib/backlog-check.mjs --mockups --candidate .agents/.pending-update`
+  (read-only) → its `changed` rows (a mockup tied, in the repo or the candidate, to a Task this run
+  changes — a first link, a split's replacements and rewired dependents included) are the list.
+  Save them as `.agents/.pending-update/mockups.json`, written right before `manifest.json` and
+  replaced on every rebuild; it is not a manifest target.
 - When `.claude/regression.json` exists (regression.md §16.5): a full copy of each catalog file the run edits goes to `.agents/.pending-update/regression/<file>`, validated with `node .claude/lib/regression/catalog.mjs --backlog --candidate .agents/.pending-update` next to the backlog checker (errors → back to the preview, the repo unchanged), and each is a `manifest.json` target with its original and candidate sha256.
 - Then `manifest.json`: per target — `docs/PRD.md`, `.agents/backlog.md` and every
   `.agents/backlog/E<n>-<slug>.md` present in the repo or in the candidate — the original sha256
@@ -220,7 +228,7 @@ of every Epic file** — changed or not; an Epic file the run removes is absent,
 ## Phase 7 — Preview and review gate
 
 Show: the `D-n`; each changed register line (old → new); each changed Task row; per Epic file
-(new files by name), each changed Task block; each changed `X-n` row; the impact table; checker warnings verbatim; the Epics left untouched, by name. Approve → Phase 8.
+(new files by name), each changed Task block; each changed `X-n` row; the impact table; checker warnings verbatim; the Epics left untouched, by name; `Mockups — update or confirm` — each `mockups.json` row as `<path> (<Task ids>)`, the section left out when the list is empty. Approve → Phase 8.
 When `.claude/regression.json` exists, also each changed scenario block (regression.md §16.5).
 Patch → rebuild the candidate (Phase 6) and show again. Cancel → delete `.agents/.pending-update/`,
 nothing else written.
@@ -243,9 +251,12 @@ then rename it over the target.
    `node .claude/lib/backlog-check.mjs` (read-only) once. A mismatch or a checker error → stop,
    name the target or print the errors, keep the dir (Phase 0 resumes from it).
    When `.claude/regression.json` exists, also run `node .claude/lib/regression/catalog.mjs --backlog` (read-only; regression.md §16.5).
-6. Remove `.agents/.pending-update/` — only after step 5 passed.
+6. Read `.agents/.pending-update/mockups.json` for step 7, then remove `.agents/.pending-update/` — only after step 5 passed.
 7. Only after the writes returned, report: counts per intent kind, the `D-n`, pending Jira refreshes,
-   drafted-but-unsent Tasks that changed ("draft stale — `/jira draft E<n>` refreshes it").
+   drafted-but-unsent Tasks that changed ("draft stale — `/jira draft E<n>` refreshes it"), and
+   `Mockups to update or confirm: <path> (<Task ids>), …` from `mockups.json` (the line left out
+   when the list is empty) — a list, no critic, no question; the full review is the `Next step:`
+   line.
    **Offer (never run):** `/jira draft` when new rows exist, and **`/maintain:refresh-brief` —
    always**. Then end the report with one line: `Next step: /check-backlog --since D-k`, where
    `D-k` is the earliest `D-n` this run wrote or amended, when the run changed Tasks only. If it
