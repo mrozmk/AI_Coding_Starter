@@ -267,6 +267,7 @@ test('a command flow runs in a disposable copy with a minimal env', async () => 
   assert.equal(ledgerState(root), before);
   const r = await verdict(side, walk, results);
   assert.match(r.stdout, /^Runtime smoke: PASS$/m, r.out);
+  assert.match(r.stdout, /^Screen: tool$/m, r.out);
 });
 
 test('a command flow runs in a git work tree copy, and only in the run without a slot url', async () => {

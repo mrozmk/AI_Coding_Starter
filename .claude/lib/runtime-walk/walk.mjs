@@ -329,14 +329,14 @@ function cmdBase(a) {
   const dir = path.join(home, 'base');
   fs.mkdirSync(home, { recursive: true });
   // The caller (the gate's shell) holds the lock until base-release; a dead caller's lock is reclaimed.
-  const got = ownerLock(path.join(home, 'base.lock'), { pid: process.ppid }).acquire();
-  if (!got.ok) throw new Stop(5, 'SKIPPED — base worktree busy');
+  const lock = ownerLock(path.join(home, 'base.lock'), { pid: process.ppid });
+  if (!lock.acquire().ok) throw new Stop(5, 'SKIPPED — base worktree busy');
   const git = (...args) => spawnSync('git', args, { encoding: 'utf8' });
   const r = fs.existsSync(path.join(dir, '.git'))
     ? git('-C', dir, 'checkout', '--detach', '--quiet', a.sha)
     : git('-C', root, 'worktree', 'add', '--quiet', '--detach', dir, a.sha);
   if (r.status !== 0) {
-    releaseBase(home);
+    lock.release();
     throw new Stop(3, `SKIPPED — base worktree not ready: ${snip(r.stderr)}`);
   }
   out(`base: ${dir} @ ${a.sha}`);
@@ -503,7 +503,7 @@ function cmdVerdict(a) {
   else verdict = 'PASS';
 
   out(`Runtime smoke: ${verdict}`);
-  if (!skipped) out(`Screen:${walk.entries.filter((e) => walked.has(e.id)).map((e) => e.entry).join(', ')}`);
+  if (!skipped) out(`Screen: ${walk.entries.filter((e) => walked.has(e.id)).map((e) => e.entry).join(', ')}`);
   if (a.environment) out(`Environment: ${a.environment}`);
   out(`Walk: started — ${a.started || 'commands only'}`);
   for (const r of flowRows) out(r);
