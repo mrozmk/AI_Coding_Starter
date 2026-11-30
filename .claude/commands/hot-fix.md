@@ -40,11 +40,14 @@ required check: it stops the run as a blocked step, reported, never worked aroun
    report; never ship red, never weaken a test to get green.
 4. **Deliver** — by the first path that applies:
    - **the project has the delivery commands** → follow them as the delivery steps, in this
-     order: `/commit` → `/push` → `/pr-create` → `/pr-merge`. Read each command's file and do
-     its steps: they carry the rules that keep the run free of blocks and prompts (explicit
-     paths, staging apart from the commit, the PR preview, the branch clean-up after the
-     merge). Skip a step the project's path does not use — a project that pushes directly ends
-     after `/push`; a deploy command or `/release` comes where `CLAUDE.md` puts it; a step whose
+     order: `/commit` → `/push` → `/pr-create` → `/pr-merge`. When the path goes through a PR
+     and the current branch is protected, cut a working branch first (the branch step
+     `CLAUDE.md` names, else `git switch -c <type>/<slug> --no-track` off the fresh base) —
+     `/commit` refuses a protected branch. Read each command's file and do its steps: they carry
+     the rules that keep the run free of blocks and avoidable prompts (explicit paths, staging
+     apart from the commit, the PR preview, the branch clean-up after the merge — its local
+     `git branch -D` stays an ask-tier prompt). Skip a step the project's path does not use — a
+     project that pushes directly ends after `/push`; a deploy command or `/release` comes where `CLAUDE.md` puts it; a step whose
      command the project lacks is done by the next branch below. When `/pr-create` ends with a
      create-PR URL instead of a PR (the project does not let it open one), report the URL as
      where the change landed and name `/pr-merge` as the step left. When `CLAUDE.md` gives an
@@ -56,8 +59,9 @@ required check: it stops the run as a blocked step, reported, never worked aroun
      project's message format, push.
 
    Hand-written git or gh is the fallback only when the project has none of these commands.
-   Then name every repo as a literal path (`git -C <absolute path>`), never through a shell
-   variable, and stage and commit in two separate calls.
+   Wherever a step is done by hand — that case, a step whose command the project lacks, the
+   working branch above — name every repo as a literal path (`git -C <absolute path>`),
+   never through a shell variable, and stage and commit in two separate calls.
 
    Typical shapes: **PR-gated** — working branch → commit → push → open the PR → merge it →
    delete the branch → update the base branch. **Direct push** — commit → push the branch the
