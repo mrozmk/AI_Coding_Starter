@@ -25,7 +25,9 @@ setup, design reference) need nothing.
 
 ## Step 3 — Fill (runtime environment `not configured`, empty keys)
 
-Only when the runtime environment reads plain `not configured` (no contract, or one with empty keys):
+Only when launch data is missing: the runtime environment reads plain `not configured` (no `start`),
+`not configured — the contract needs start, stop and url` or `not configured — ready_path must be …`
+(a contract with empty keys):
 
 1. Read the repo's own launch material: `package.json` scripts, `docker-compose*.yml` / `compose*.yml`,
    `playwright.config.*` and any existing e2e config, `Makefile`, `Procfile`. Never `.env`.
@@ -42,8 +44,8 @@ Only when the runtime environment reads plain `not configured` (no contract, or 
    (already set)` line means the key was filled before — it stays as it is.
 
 Nothing runnable in the repo → one line: "nothing to start yet — come back after the first Task that
-leaves something runnable", and write nothing. A contract the pool refuses (`not configured — <why>`)
-→ show the reason and what to change; the script never overwrites a filled key.
+leaves something runnable", and write nothing. Any other refusal of the contract (`not configured —
+<why>` about a filled key) → show the reason and what to change; the script never overwrites a filled key.
 
 ## Step 4 — Prove
 

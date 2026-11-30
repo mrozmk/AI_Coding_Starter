@@ -797,5 +797,16 @@ check "$L" '[ "$RC" = 5 ] && has "environment did not start" "$WORK/r26.err" && 
 check "$L" 'pj "$P26" "d[\"last_failed\"][\"step\"] == \"start\" and bool(d[\"last_failed\"][\"reason\"]) and d[\"last_failed\"][\"via\"] == \"alfa-qa\" and \"last_ok\" not in d"'
 check "$L" 'slot_free 1 "$(rootof "$O26")" && [ "$(status_of "$M26" | head -1)" = "environments: 0/1" ]'
 
+L="by-product: a contract unreadable after the start keeps the reservation and writes no proof"
+O27=https://github.com/acme/m27.git; M27="$WORK/m27"
+mk_main "$M27" "$O27" 1 "$(printf '%s' "$CONTRACT" | jq -c '.start = "sh stub-env.sh start && printf x >> .claude/qa-env.json"')"
+holder
+ep r27 "$M27" "$M27" reserve --wait 30 --holder-pid "$H" --what alfa-qa
+parse r27
+check "$L" '[ "$RC" = 0 ] && reserved r27 && [ ! -e "$(rootof "$O27")/proof.json" ] && grep -q "proof-unwritten slot=0 key=$(keyof "$O27") " "$ENV_POOL_LOG"'
+git -C "$M27" checkout -q -- .claude/qa-env.json
+ep rel27 "$M27" "$M27" release "$TOKEN"
+check "$L" '[ "$RC" = 0 ] && slot_free 1 "$(rootof "$O27")"'
+
 echo "env-pool-test: OK ($CHECKS checks)"
 exit 0

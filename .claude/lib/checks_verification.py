@@ -12,7 +12,6 @@ import argparse
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -33,8 +32,7 @@ def say(msg):
 
 
 def toplevel():
-    r = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True, check=False)
-    top = r.stdout.strip() if r.returncode == 0 else ''
+    top = env_pool.git('.', 'rev-parse', '--show-toplevel')
     return os.path.realpath(top) if top else ''
 
 
@@ -56,11 +54,8 @@ def resolve_main(top):
 def read_json(path):
     """→ (object or None, error text or ''); a missing file is (None, '')."""
     try:
-        with open(path, encoding='utf-8') as f:
-            return json.load(f), ''
-    except FileNotFoundError:
-        return None, ''
-    except (OSError, ValueError) as e:
+        return env_pool.load_json(path), ''
+    except env_pool.Refuse as e:
         return None, str(e)
 
 
@@ -105,7 +100,7 @@ class Ctx:
         self.top = top
         self.main = resolve_main(top)
         self.validation = validation_body(top)
-        self.qa, self.qa_err = read_json(os.path.join(top, '.claude', 'qa-env.json'))
+        self.qa, _ = read_json(os.path.join(top, '.claude', 'qa-env.json'))
         if not isinstance(self.qa, dict):
             self.qa = {}
 
@@ -148,7 +143,7 @@ def runtime_eval(ctx):
     return True, f'proven {stamp}'
 
 
-PLACEHOLDER = re.compile(r'\{[A-Za-z][^{}]*\}')
+PLACEHOLDER = re.compile(r'(?<!\$)\{[A-Za-z][^{}]*\}')  # not a shell ${VAR}
 
 
 def validation_eval(ctx):
@@ -207,7 +202,7 @@ def browser_mcp(ctx):
     pat = ctx.qa.get('browser_mcp_process_pattern') or '@playwright/mcp'
     try:
         with open(os.path.join(ctx.top, name), encoding='utf-8') as f:
-            return isinstance(name, str) and pat in f.read(), name
+            return pat in f.read(), name
     except (OSError, TypeError):
         return False, name
 
@@ -313,9 +308,10 @@ def refusal(top):
     return ''
 
 
-def pool_cmd(main, top, *verb):
-    r = subprocess.run(['bash', os.path.join(main, '.claude', 'lib', 'env-pool', 'env-pool.sh'), *verb],
-                       cwd=top, env=dict(os.environ, HARNESS_MAIN=main), stdin=subprocess.DEVNULL,
+def pool_cmd(top, *verb):
+    """The pool of `top` — prove runs only in the main checkout the pool is bound to (refusal)."""
+    r = subprocess.run(['bash', os.path.join(top, '.claude', 'lib', 'env-pool', 'env-pool.sh'), *verb],
+                       cwd=top, env=dict(os.environ, HARNESS_MAIN=top), stdin=subprocess.DEVNULL,
                        capture_output=True, text=True, check=False)
     return r.returncode, r.stdout, r.stderr
 
@@ -339,6 +335,22 @@ def check_route(url, path, expect):
         return f'{path} did not answer 2xx: {e}'
 
 
+def stop_failure(top, slot, url, rrc, rerr):
+    """'' when the release stopped the slot for good, else why not."""
+    if rrc != 0:
+        return last_line(rerr) or f'release exited {rrc}'
+    _, sout, _ = pool_cmd(top, 'status', '--json')
+    try:
+        rec = (json.loads(sout).get('records') or {}).get(slot)
+    except ValueError:
+        rec = None
+    if isinstance(rec, dict) and rec.get('what') == VIA:
+        return f"slot {slot} is still {rec.get('state')}"
+    if env_pool.answers(url):
+        return f'{url} still answers'
+    return ''
+
+
 def cmd_prove(args):
     top = toplevel()
     if not top:
@@ -348,16 +360,15 @@ def cmd_prove(args):
     if why:
         say(why)
         return 4
-    main = top
     try:
-        cfg = env_pool.admission(main)
+        cfg = env_pool.admission(top)
     except (env_pool.Skip, env_pool.Refuse) as e:
         print(f'not configured — {e}')
         return 3
-    ep = env_pool.contract(main)
-    pool = env_pool.Pool(main, top)
+    ep = env_pool.contract(top)
+    pool = env_pool.Pool(top, top)
     t0 = env_pool.utc_now()
-    rc, out, err = pool_cmd(main, top, 'reserve', '--wait', str(args.wait), '--what', VIA,
+    rc, out, err = pool_cmd(top, 'reserve', '--wait', str(args.wait), '--what', VIA,
                             '--holder-pid', str(os.getpid()))
     if rc == 3:
         print(f'not configured — {last_line(out).replace("SKIPPED — ", "")}')
@@ -368,9 +379,10 @@ def cmd_prove(args):
     if rc != 0:
         e = read_proof(pool).get('last_failed')
         if not (isinstance(e, dict) and str(e.get('at') or '') >= t0):
-            e = env_pool.proof_entry(pool, cfg, cfg['ready_path'], VIA, step='start',
-                                     reason=last_line(err) or f'reserve exited {rc}')
-            env_pool.record_proof(pool, 'last_failed', e)
+            reason = last_line(err) or f'reserve exited {rc}'
+            e = env_pool.record_proof(pool, 'last_failed', lambda: env_pool.proof_entry(
+                pool, cfg['start'], cfg['ready_path'], VIA, step='start', reason=reason)) \
+                or {'step': 'start', 'reason': reason}
         print(f"blocked: {e.get('step')} — {e.get('reason')}")
         return 1
     m = re.search(r'slot=(\d+) url=(\S+) token=(\S+)', out)
@@ -381,34 +393,26 @@ def cmd_prove(args):
     proof_path = env_pool.text(ep, 'proof_path')
     path = proof_path or cfg['ready_path']
     expect = ep.get('proof_expect') if isinstance(ep.get('proof_expect'), str) else ''
-    step, reason = '', ''
+    reason = ''
     try:
         reason = check_route(url, path, expect)
-        if reason:
-            step = 'check'
-        elif pool_cmd(main, top, 'held', token)[0] != 0:
-            step, reason = 'check', 'the slot was not held through the check'
+        if not reason and pool_cmd(top, 'held', token)[0] != 0:
+            reason = 'the slot was not held through the check'
     finally:
-        rrc, _, rerr = pool_cmd(main, top, 'release', token)
-    if not step and rrc != 0:
-        step, reason = 'stop', last_line(rerr) or f'release exited {rrc}'
+        rrc, _, rerr = pool_cmd(top, 'release', token)
+    step = 'check' if reason else ''
     if not step:
-        _, sout, _ = pool_cmd(main, top, 'status', '--json')
-        try:
-            rec = (json.loads(sout).get('records') or {}).get(slot)
-        except ValueError:
-            rec = None
-        if isinstance(rec, dict) and rec.get('what') == VIA:
-            step, reason = 'stop', f"slot {slot} is still {rec.get('state')}"
-        elif env_pool.answers(url):
-            step, reason = 'stop', f'{url} still answers'
+        reason = stop_failure(top, slot, url, rrc, rerr)
+        step = 'stop' if reason else ''
     if step:
-        env_pool.record_proof(pool, 'last_failed',
-                              env_pool.proof_entry(pool, cfg, path, VIA, step=step, reason=reason))
+        env_pool.record_proof(pool, 'last_failed', lambda: env_pool.proof_entry(
+            pool, cfg['start'], path, VIA, step=step, reason=reason))
         print(f'blocked: {step} — {reason}')
         return 1
-    e = env_pool.proof_entry(pool, cfg, path, VIA)
-    env_pool.record_proof(pool, 'last_ok', e)
+    e = env_pool.record_proof(pool, 'last_ok', lambda: env_pool.proof_entry(pool, cfg['start'], path, VIA))
+    if e is None:
+        say('the proof passed but proof.json could not be written — see the pool log')
+        return 1
     note = '' if proof_path else ' — no proof_path: the readiness route was the proof'
     print(f"proven {e['at'][:10]} @{e['sha'][:7]} — {path} ({e['mode']}){note}")
     return 0

@@ -442,16 +442,19 @@ class Pool:
 PROOF = 'proof.json'
 
 
-def proof_entry(pool, cfg, path, via, **extra):
+def proof_entry(pool, start, path, via, **extra):
     e = {'at': utc_now(), 'sha': git(pool.clone, 'rev-parse', 'HEAD'), 'contract': contract_digest(pool.main),
-         'path': path, 'mode': 'pool slot — start: ' + cfg['start'], 'via': via, 'host': HOST}
+         'path': path, 'mode': 'pool slot — start: ' + start, 'via': via, 'host': HOST}
     e.update(extra)
     return e
 
 
 def record_proof(pool, kind, entry):
-    """Replace one entry (last_ok | last_failed) of proof.json under the lock; never raises."""
+    """Replace one entry (last_ok | last_failed) of proof.json under the lock → the entry written, or
+    None; never raises. `entry` is a zero-argument builder called here, inside the guard: it reads
+    the contract, which may be unreadable by now, and a record failure never changes a reserve outcome."""
     try:
+        e = entry()
         os.makedirs(pool.root, mode=0o700, exist_ok=True)
         with control(pool.root):
             path = os.path.join(pool.root, PROOF)
@@ -461,22 +464,21 @@ def record_proof(pool, kind, entry):
                 d = None
             d = d if isinstance(d, dict) else {}
             seq = (d.get('seq') if isinstance(d.get('seq'), int) else 0) + 1
-            d.update({'schema': 1, 'seq': seq, kind: dict(entry, seq=seq)})
+            d.update({'schema': 1, 'seq': seq, kind: dict(e, seq=seq)})
             write_json(path, d, 0o600)
-    except Exception as e:  # noqa: BLE001 — a record failure never changes a reserve outcome
-        pool.log('proof-unwritten', 0, str(e))
+            return d[kind]
+    except Exception as ex:  # noqa: BLE001
+        pool.log('proof-unwritten', 0, str(ex))
+        return None
 
 
-def record_stop_failure(pool, rec, reason):
+def record_stop_failure(pool, what, reason):
     """A stop that left the slot blocked → last_failed step stop (never raises)."""
-    try:
+    def build():
         ep = contract(pool.main)
-        entry = proof_entry(pool, {'start': text(ep, 'start')}, text(ep, 'ready_path'), rec.get('what') or '-',
-                            step='stop', reason=reason)
-    except Exception as e:  # noqa: BLE001
-        pool.log('proof-unwritten', 0, str(e))
-        return
-    record_proof(pool, 'last_failed', entry)
+        return proof_entry(pool, text(ep, 'start'), text(ep, 'ready_path'), what or '-', step='stop',
+                           reason=reason)
+    record_proof(pool, 'last_failed', build)
 
 
 # ---- processes -----------------------------------------------------------------------------------
@@ -712,7 +714,7 @@ def take_over(pool, n, token, why, rec):
     pool.alert(why.replace(' ', '-'), n, f'{why} ({who(rec)}) — '
                + ('stopped and freed' if ok else f'stop failed: {reason} — slot blocked'))
     if not ok:
-        record_stop_failure(pool, rec, reason)
+        record_stop_failure(pool, rec.get('what'), reason)
     return ok
 
 
@@ -836,7 +838,7 @@ def release(pool, args):
         print(f'released slot={n}')
         return 0
     pool.alert('blocked', n, f'release ({who(rec)}) — stop failed: {reason} — slot blocked')
-    record_stop_failure(pool, rec, reason)
+    record_stop_failure(pool, rec.get('what'), reason)
     print(f'env-pool: slot {n} blocked — stop failed: {reason}', file=sys.stderr)
     return 5
 
@@ -971,7 +973,7 @@ def start_slot(pool, n, token, cfg, holder, what, t0):
         if not holder_ok:
             raise HolderGone(f"holder gone (pid {holder['pid']}) — environment stopped")
         pool.log('reserved', n, f'{os.path.basename(pool.clone)} {what} url={url}')
-        record_proof(pool, 'last_ok', proof_entry(pool, cfg, cfg['ready_path'], what))
+        record_proof(pool, 'last_ok', lambda: proof_entry(pool, cfg['start'], cfg['ready_path'], what))
         print(f'reserved slot={n} url={url} token={token} waited={int(time.monotonic() - t0)}', flush=True)
         return 0
     except Fenced:
@@ -986,15 +988,14 @@ def start_slot(pool, n, token, cfg, holder, what, t0):
             e.rc if isinstance(e, Fail) else 5
         failed = isinstance(e, Refuse) or (isinstance(e, Fail) and not isinstance(e, HolderGone))
         if failed:
-            record_proof(pool, 'last_failed', proof_entry(pool, cfg, cfg['ready_path'], what, step=phase,
-                                                          reason=str(e)))
+            record_proof(pool, 'last_failed', lambda: proof_entry(pool, cfg['start'], cfg['ready_path'], what,
+                                                                  step=phase, reason=str(e)))
         if own_stopping(pool, n, token):
             ok, reason = stop_slot(pool, n, token, 'start failed' if rc != 130 else 'cancelled')
             if not ok:
                 pool.alert('blocked', n, f'start failed ({os.path.basename(pool.clone)} {what}) — '
                            f'stop failed: {reason} — slot blocked')
-                record_proof(pool, 'last_failed', proof_entry(pool, cfg, cfg['ready_path'], what, step='stop',
-                                                              reason=reason))
+                record_stop_failure(pool, what, reason)
         if not isinstance(e, Cancelled):
             print(f'env-pool: environment did not start: {e}' if rc == 5 else f'env-pool: {e}', file=sys.stderr)
         return rc
@@ -1148,7 +1149,7 @@ def sweep_all(pool, helper):
         if not ok:
             ok_all = False
             pool.alert('blocked', n, f'sweep --all — stop failed: {reason} — slot blocked')
-            record_stop_failure(pool, {'what': 'sweep-all'}, reason)
+            record_stop_failure(pool, 'sweep-all', reason)
         print(f'slot {n}: {"free" if ok else "blocked"}')
     return ok_all
 

@@ -232,6 +232,9 @@ printf '# Fixture\n\n## Validation\n\n```bash\n{validation-commands}\n```\n' > "
 cv "$F16" state --format line
 ok "state: validation gates placeholder reads not configured" "$(has 'validation gates: not configured — ' \
   && { cv "$F4" state --format line; ! has 'validation gates'; }; echo $?)"
+printf '# Fixture\n\n## Validation\n\n```bash\nmake test ARGS=${PKG}\n```\n' > "$F16/CLAUDE.md"
+cv "$F16" state --format line
+ok "state: a shell variable in the Validation block is no placeholder" "$(! has 'validation gates'; echo $?)"
 
 # ---- 17. texts -----------------------------------------------------------------------------------
 ok "text: runtime smoke step 0 and the command's guards" \
