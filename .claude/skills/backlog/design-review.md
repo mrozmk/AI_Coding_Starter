@@ -40,7 +40,9 @@ step 8 Codex pass when the design set is non-empty. The rule and its severities 
   and every activity of a discovery flow (`FL-n.Ak`), also one traced only by an outside row or by
   no Task, plus the current criteria of every live Task.
 - **Scoped run** — the in-scope Tasks' current criteria and the `R-n` / `FL-n.Ak` they trace.
-- Cite the Task id when one exists, else the `R-n` / `FL-n.Ak` itself.
+- Cite the Task id when one exists, else the `R-n` / `FL-n.Ak` itself. A Task with several
+  uncovered requirements or criteria gets one `requirement with no screen:` finding that names
+  each of them — two findings with the same `where` and label are one after the dedup.
 - A requirement with no user-visible outcome (backend, data, ops) is not UI-bearing: it raises
   nothing.
 - The current view of every live Task and every approved spec in a live Task's `Ref` are in the

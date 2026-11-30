@@ -268,8 +268,10 @@ Codex reports it could not inspect is named in the report as `unreviewed by Code
 > mutating commands. Output only the JSON.
 
 With an empty design set the prompt is exactly the one above (it names `K1–K12` and no mockup).
-With a non-empty one, three changes: the rubric span reads `K1–K13; K13 applies to the mockups
-listed` (K12's condition unchanged); the PRD in the sources is the step 2a PRD; and this paragraph
+With a non-empty one, four changes: the rubric span reads `K1–K13; K13 applies to the mockups
+listed` (K12's condition unchanged); the PRD in the sources is the step 2a PRD; the specs in the
+sources are every approved spec named in the Ref cell of a live Task, as in the K13 critic call
+(`SCOPE` still decides what is reported); and this paragraph
 is appended — *"The design set: `<every path of the set, one per line>`. Sweep K13 over it with the
 method `.claude/skills/backlog/design-review.md`: the images are attached, read the HTML files
 whole. For K13 the current view of every live Task is `$SCRATCH/check-backlog-current-all.md`.
