@@ -19,7 +19,8 @@ step 8 Codex pass when the design set is non-empty. The rule and its severities 
 ## The tie
 
 - A Task's block in its Epic file may carry one line `**Mockups:** <path>[, <path>…]` —
-  repo-relative paths, backticks allowed. `--mockups` lists each admitted path with the live Tasks
+  repo-relative paths, backticks allowed, after the Task's other label lines (below its `>` meta
+  line, never between the heading and it). `--mockups` lists each admitted path with the live Tasks
   tying it (`tasks: []` = untied).
 - Written only by `/update-backlog` (`link` intent) or by hand — never by this review. A tie is a
   pointer, not proof: a tied mockup is judged by its content like an untied one.

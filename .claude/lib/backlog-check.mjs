@@ -302,9 +302,16 @@ function parseEpicFile({ name, text }) {
   const scan = fenceScanner();
   // An indented continuation line belongs to the criterion above it.
   const continues = (line) => last && /^\s+\S/.test(line);
-  // Each block's line span [from, to): up to the next `#` / `##` heading outside a fence.
-  const spans = new Map();
-  const close = (idx) => { if (block && spans.get(block)[1] === null) spans.get(block)[1] = idx; };
+  // The block text `changedMockups` compares: the lines [from, to) up to the next `#` / `##` heading
+  // outside a fence, normalised as `renderEpicFile` renders — the run of blank and meta lines right
+  // under the heading is dropped, so a `--write` re-render is no change.
+  let from = 0;
+  const close = (to) => {
+    if (!block) return;
+    let k = from + 1;
+    while (k < to && (lines[k].trim() === '' || META_LINE.test(lines[k]))) k += 1;
+    block.text = [lines[from], ...lines.slice(k, to)].join('\n');
+  };
   lines.forEach((line, idx) => {
     const inFence = scan(line);
     if (idx === first && /^#\s/.test(line)) return;
@@ -318,7 +325,7 @@ function parseEpicFile({ name, text }) {
       if (tasks.some((x) => x.id === t[1])) problems.push(`Epic file ${name}: duplicate Task heading ${t[1]} (line ${idx + 1})`);
       close(idx);
       block = { id: t[1], title: t[2].replace(/^\s*[—-]\s*/, '').trim(), summary: '', goal: '', inScope: '', outOfScope: '', mockups: '' };
-      spans.set(block, [idx, null]);
+      from = idx;
       tasks.push(block);
       inCriteria = false; label = null; last = null;
       return;
@@ -353,13 +360,6 @@ function parseEpicFile({ name, text }) {
   });
   close(lines.length);
   if (scan.openedAt() !== null) problems.push(`Epic file ${name}: unclosed code fence opened on line ${scan.openedAt()}`);
-  // The block text `changedMockups` compares, normalised as `renderEpicFile` renders: the run of
-  // blank and meta lines right under the heading is dropped, so a `--write` re-render is no change.
-  for (const [b, [from, to]] of spans) {
-    let k = from + 1;
-    while (k < to && (lines[k].trim() === '' || META_LINE.test(lines[k]))) k += 1;
-    b.text = [lines[from], ...lines.slice(k, to ?? lines.length)].join('\n');
-  }
   return { name, epic, tasks, acs, problems };
 }
 
@@ -1504,7 +1504,6 @@ export function nextIds(root, backlog, inventory) {
 export const MOCKUP_DIR = '.agents/specs/design/Ready';
 export const MOCKUP_EXT = ['.html', '.htm', '.png', '.jpg', '.jpeg', '.webp'];
 // Mirrored from regression/crosscheck.mjs (module-private there).
-const exists = (p) => { try { fs.lstatSync(p); return true; } catch { return false; } };
 const within = (base, p) => { const rel = path.relative(base, p); return rel === '' || (rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel)); };
 // `.native`: the plain call keeps the caller's letter case on a case-insensitive volume, so a
 // containment check would compare two spellings of one path (domain/harness.md, #389).
@@ -1545,7 +1544,7 @@ export function mockupSet(root, parsed, { dir = MOCKUP_DIR } = {}) {
     for (const p of parsed.details?.get(t.id)?.mockups ?? []) {
       const reject = (reason) => out.rejected.push({ task: t.id, path: p, reason });
       const abs = path.resolve(root, p);
-      const real = exists(abs) ? realPath(abs) : null;
+      const real = realPath(abs);
       if (!real) { reject('not found'); continue; }
       if (!within(realRoot, real)) { reject('outside the repo'); continue; }
       if (!fs.statSync(real).isFile()) { reject('not a regular file'); continue; }
@@ -1702,6 +1701,7 @@ export function checkAgainstRoot(root, parsed, inventory = loadInventory(root, p
   // approved spec in its Ref (a missing, Draft or criterion-less spec exempts nothing).
   const criteria = [];
   const tags = { errors: [], warnings: [] };
+  const mockups = [];
   if (!parsed.legacy && !parsed.preScope && !parsed.preDetail && !(parsed.problems ?? []).length) {
     if (parsed.detail === 'full') {
       for (const t of parsed.tasks) {
@@ -1710,9 +1710,9 @@ export function checkAgainstRoot(root, parsed, inventory = loadInventory(root, p
       }
     }
     Object.assign(tags, regressionTagChecks(root, parsed, inventory, regression));
-    tags.warnings.push(...mockupSet(root, parsed).rejected.map((r) => `Task ${r.task}: mockup ${r.path} ${r.reason}`));
+    mockups.push(...mockupSet(root, parsed).rejected.map((r) => `Task ${r.task}: mockup ${r.path} ${r.reason}`));
   }
-  return { ...res, errors: [...errors, ...res.errors, ...criteria, ...tags.errors], warnings: [...res.warnings, ...tags.warnings], inventory };
+  return { ...res, errors: [...errors, ...res.errors, ...criteria, ...tags.errors], warnings: [...res.warnings, ...tags.warnings, ...mockups], inventory };
 }
 
 /** `--review-gate <command> [--unchecked]`: 0 = fresh or skip recorded · 1 = refused (never writes then). */
