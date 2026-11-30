@@ -37,6 +37,40 @@ try {
   // No / malformed payload — fall back to defaults below.
 }
 
+// Usage-limit snapshot for dashboards outside Claude Code (e.g. a terminal side panel): one
+// <config dir>/rate-limits.json per profile, written atomically. A project statusLine replaces
+// the user's own, so this mod must write it too or the profile's limits go dark.
+if (payload.rate_limits) {
+  const dir = process.env.CLAUDE_CONFIG_DIR || `${require('os').homedir()}/.claude`;
+  const file = `${dir}/rate-limits.json`;
+  // Every session in a profile refreshes every 30 s, and an idle one still carries the limits
+  // from its last API response. Merge instead of overwrite: within one window usage only grows,
+  // so keep the higher figure; a later resets_at means a new window and wins outright.
+  let prev = {};
+  try {
+    prev = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    // First write, or a torn file: start clean.
+  }
+  const merged = { ...prev, at: Math.floor(Date.now() / 1000) };
+  for (const [key, cur] of Object.entries(payload.rate_limits)) {
+    const old = prev[key];
+    if (!cur || typeof cur !== 'object' || !old || typeof old !== 'object') {
+      merged[key] = cur;
+    } else if ((cur.resets_at || 0) > (old.resets_at || 0)) {
+      merged[key] = cur;
+    } else if ((cur.resets_at || 0) === (old.resets_at || 0)) {
+      merged[key] = (cur.used_percentage ?? 0) >= (old.used_percentage ?? 0) ? cur : old;
+    }
+  }
+  try {
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(merged));
+    fs.renameSync(`${file}.tmp`, file);
+  } catch {
+    // A status line must never fail over this.
+  }
+}
+
 const model = payload.model || {};
 const modelName = model.display_name || 'Claude';
 
