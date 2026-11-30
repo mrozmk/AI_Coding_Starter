@@ -421,6 +421,48 @@ cwd = ev.remap_role(job, "supervisor", job["input"])[1]
 print("contained" if cwd == ev.project_of("supervisor") else "escaped " + cwd)' "$SRC/.claude/lib" "$SRC" "$T/c387/policy.json" 2>&1)"
 [ "$esc" = contained ]; r=$?
 ok "#387 a recorded cwd that escapes the fixture is not mapped ($esc)" $r
+# Rework 2 (F3): only a whole absolute starter path maps into the fixture's starter; a relative
+# `../AI_Coding_Starter` and the implementation root itself (a root named AI_Coding_Starter) stay.
+R387="$T/r387/AI_Coding_Starter"; mkdir -p "$R387"; cp -R "$SRC/.claude" "$R387/.claude"
+st="$(python3 -I -c '
+import json, sys, tempfile
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import prompt_replay as p
+with open(sys.argv[3], encoding="utf-8") as fh:
+    ev = p.Evaluator(sys.argv[2], json.load(fh), tempfile.mkdtemp(prefix="replay-387-"), None)
+c = "ls ../AI_Coding_Starter/a /Users/replay-fixture-387/AI_Coding_Starter/b ~/Desktop/AI_Coding_Starter/c %s/d" % sys.argv[2]
+job = {"key": "st", "ctx": "supervisor", "tool": "Bash", "input": {"command": c}, "cwd_class": "main", "cwd_rel": "."}
+w = ev.remap_role(job, "supervisor", job["input"])[0]["command"].split()
+s = ev.fx["starter"]
+print("ok" if w[1:] == ["../AI_Coding_Starter/a", s + "/b", s + "/c", sys.argv[2] + "/d"] else "moved " + " ".join(w[1:]))' \
+  "$SRC/.claude/lib" "$R387" "$T/c387/policy.json" 2>&1)"
+[ "$st" = ok ]; r=$?
+ok "#387 rework: a relative ../AI_Coding_Starter and the implementation root keep their path, an absolute starter path maps ($st)" $r
+# Rework 2 (F4): a scratch directory the corpus saw created as a git checkout (`git worktree add`)
+# is a repository in the fixture, so a relative hooks write from it is row 7 again; the same write
+# from a plain scratch directory passes (a scratch fixture).
+SP387="/private/tmp/claude-501/-p387/s387/scratchpad"; R7W="$(printf "python3 - <<'EOF'\np='guard_team_egress_x.py'; open(p,'w').write('x')\nEOF")"
+JOBS387B="$(python3 -I -c '
+import json, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import prompt_replay as p
+sp, w = sys.argv[2], sys.argv[3]
+def rec(i, cmd, cls, rel):
+    return {"id": i, "tool": "Bash", "input": {"tool_input": {"command": cmd}},
+            "occurrences": [{"ctx": "unknown", "cwd_class": cls, "cwd_rel": rel, "paths": [], "count": 1}]}
+rel = sp.split("/tmp/", 1)[1]
+recs = [rec("r-mk", "S=%s; git -C /h/AI_Coding_Starter worktree add --no-track -b feat/x $S/clone387 HEAD" % sp, "main", "."),
+        rec("r-wt", w, "scratch", rel + "/clone387/.claude/hooks/lib"),
+        rec("r-plain", w, "scratch", rel + "/plain387/.claude/hooks/lib")]
+for j in p.jobs_of([], recs, "replay")[0]:
+    print(json.dumps(j))' "$SRC/.claude/lib" "$SP387" "$R7W")"
+jb() { printf '%s\n' "$JOBS387B" | jq -c "select(.key == \"$1#0\")"; }
+v1="$(W387 "$(jb r-wt)" | jq -c '[.effect, .guard]' 2>/dev/null)"; v2="$(W387 "$(jb r-plain)" | jq -c '[.effect, .guard]' 2>/dev/null)"
+jb r-wt | jq -e '.scratch_checkouts == ["claude-501/-p387/s387/scratchpad/clone387"]' >/dev/null \
+  && jq -e '.[0] == "deny" and (.[1] | contains("(row 7)"))' <<<"$v1" >/dev/null && jq -e '.[0] == "pass"' <<<"$v2" >/dev/null; r=$?
+ok "#387 rework: a relative hooks write from a scratchpad git checkout is row 7, from a plain scratch dir it passes ($v1 | $v2)" $r
 
 # --- #320: replay fixes (plugin context, starter worktree, scratch), the split metric, pins ------
 mkdir -p "$T/cfgE" "$T/cfgP/plugins/cache/x/hooks"

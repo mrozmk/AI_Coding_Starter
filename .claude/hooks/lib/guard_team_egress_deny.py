@@ -100,13 +100,17 @@ def secret_names(found):
 
 
 PROXY_VARS = {"http_proxy", "https_proxy", "all_proxy"}
+# The variables that move the config file a client reads (curl: .curlrc; wget: .wgetrc), which can
+# set a proxy the guard never sees — the same as curl -K / wget --config.
+CONFIG_VARS = {"curl": {"CURL_HOME", "XDG_CONFIG_HOME", "HOME"}, "wget": {"WGETRC", "SYSTEM_WGETRC", "HOME"}}
 
 
 def env_values(found):
-    """Row 1: {"proxy": hosts, "GH_HOST": hosts, "GH_REPO": values} that any command of the text
-    sets — a prefix assignment, an export / declare / typeset, an assignment-only command — before
-    or after the request: such a value may only add a destination. An empty value sets no proxy."""
-    out = {"proxy": [], "GH_HOST": [], "GH_REPO": []}
+    """Row 1: {"proxy": hosts, "GH_HOST": hosts, "GH_REPO": values, "config": names} that any
+    command of the text sets — a prefix assignment, an export / declare / typeset, an
+    assignment-only command — before or after the request: such a value may only add a destination
+    (a config variable: an unknown one). An empty value sets no proxy and moves no config file."""
+    out = {"proxy": [], "GH_HOST": [], "GH_REPO": [], "config": set()}
     for c in found:
         words = c.prefix + (c.words[1:] if c.verb in ("export", "declare", "typeset") else []) + (
             c.raw if not c.words else [])
@@ -115,6 +119,8 @@ def env_values(found):
                 out["proxy"].append(host_of(val))
             elif eq and name in ("GH_HOST", "GH_REPO"):
                 out[name].append(host_of(val) if name == "GH_HOST" else val)
+            elif eq and val and name in CONFIG_VARS["curl"] | CONFIG_VARS["wget"]:
+                out["config"].add(name)
     return out
 
 
@@ -144,10 +150,12 @@ def wgetrc(execs):
 def destinations(c, proxies):
     """Row 1: every host this request may reach — its URLs, a proxy the command or its text sets,
     gh's host; None when the guard cannot know them (curl --resolve / --connect-to / a config
-    file, wget URLs from a file or a config file). An env value only adds a destination; only the
-    request's own prefix GH_HOST / GH_REPO, its -R / --repo (or `gh api --hostname`) replace
-    github.com."""
+    file, wget URLs from a file or a config file — also one the text points it to through the
+    environment, CONFIG_VARS). An env value only adds a destination; only the request's own prefix
+    GH_HOST / GH_REPO, its -R / --repo (or `gh api --hostname`) replace github.com."""
     v, args, hosts = c.verb, c.words[1:], set(proxies.get("proxy", []))
+    if CONFIG_VARS.get(v, set()) & set(proxies.get("config", ())):
+        return None
     if v == "curl":
         opts = curl_options(args)
         if any(cls in ("override", "config") for cls, _ in opts):
