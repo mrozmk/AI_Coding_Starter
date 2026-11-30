@@ -396,42 +396,42 @@ team_evidence_inv_rev() {
 
 # team_evidence_start_mods <main> <clone> <rev> → the mod names of .claude/skills/ after a switch of
 # <clone> to <rev>, one per line (a skill whose tree in <rev> has a `hooks` entry, any case), or
-# "unclean <cause>" (rc 1) for a tree whose mods cannot be named: no skills directory, a non-tree
+# the cause (rc 1) for a tree whose mods cannot be named: no skills directory, a non-tree
 # entry, two `hooks` entries, two names that differ only in case, or an ignored file under a
 # skill's hooks/ the start tree has no hooks entry for.
 team_evidence_start_mods() {
   local main="$1" clone="$2" rev="$3" t="${TEAM_EVIDENCE_TMP:-}" p meta name n names="" mods=""
-  [ -n "$t" ] && [ -d "$t" ] || { echo "unclean no temporary directory"; return 1; }
+  [ -n "$t" ] && [ -d "$t" ] || { echo "no temporary directory"; return 1; }
   [ "$(team_evidence_git "$main" cat-file -t "$rev:.claude" 2>/dev/null)" = tree ] \
     && [ "$(team_evidence_git "$main" cat-file -t "$rev:.claude/skills" 2>/dev/null)" = tree ] \
-    || { echo "unclean start tree: .claude/skills is not a directory in the start tree"; return 1; }
+    || { echo "start tree: .claude/skills is not a directory in the start tree"; return 1; }
   team_evidence_git "$main" ls-tree -z "$rev" -- .claude/skills/ > "$t/sm.skills" \
-    || { echo "unclean start tree: .claude/skills cannot be listed in the start tree"; return 1; }
+    || { echo "start tree: .claude/skills cannot be listed in the start tree"; return 1; }
   while IFS= read -r -d '' p; do
     meta="${p%%$'\t'*}"; name="${p#*$'\t'.claude/skills/}"
-    case "$name" in */*|*$'\n'*|*$'\t'*|"") echo "unclean start tree: an unreadable entry under .claude/skills"; return 1 ;; esac
-    case "$meta" in *" tree "*) ;; *) echo "unclean start tree mod $name"; return 1 ;; esac
+    case "$name" in */*|*$'\n'*|*$'\t'*|"") echo "start tree: an unreadable entry under .claude/skills"; return 1 ;; esac
+    case "$meta" in *" tree "*) ;; *) echo "start tree mod $name"; return 1 ;; esac
     names="$names$name"$'\n'
     team_evidence_git "$main" ls-tree -z "$rev" -- ".claude/skills/$name/" > "$t/sm.skill" \
-      || { echo "unclean start tree mod $name"; return 1; }
+      || { echo "start tree mod $name"; return 1; }
     n=0
     while IFS= read -r -d '' p; do
       meta="${p%%$'\t'*}"; p="${p##*/}"
       [ "$(printf '%s' "$p" | tr '[:upper:]' '[:lower:]')" = hooks ] || continue
-      case "$meta" in *" tree "*) ;; *) echo "unclean start tree mod $name"; return 1 ;; esac
+      case "$meta" in *" tree "*) ;; *) echo "start tree mod $name"; return 1 ;; esac
       n=$((n + 1))
     done < "$t/sm.skill"
-    [ "$n" -le 1 ] || { echo "unclean start tree mod $name"; return 1; }
+    [ "$n" -le 1 ] || { echo "start tree mod $name"; return 1; }
     [ "$n" = 0 ] || mods="$mods$name"$'\n'
   done < "$t/sm.skills"
   name="$(printf '%s' "$names" | tr '[:upper:]' '[:lower:]' | LC_ALL=C sort | uniq -d | sed -n 1p)"
-  [ -z "$name" ] || { echo "unclean start tree mod $name"; return 1; }
+  [ -z "$name" ] || { echo "start tree mod $name"; return 1; }
   team_evidence_git "$clone" ls-files -z --others --ignored --exclude-standard -- .claude/skills/ > "$t/sm.ignored" \
-    || { echo "unclean start tree: the clone's ignored files cannot be listed"; return 1; }
+    || { echo "start tree: the clone's ignored files cannot be listed"; return 1; }
   while IFS= read -r -d '' p; do
     p="${p#.claude/skills/}"; name="${p%%/*}"; p="${p#*/}"
     [ "$(printf '%s' "${p%%/*}" | tr '[:upper:]' '[:lower:]')" = hooks ] && [ "$p" != "${p%%/*}" ] || continue
-    grep -qxF -- "$name" <<<"$mods" || { echo "unclean start tree mod $name"; return 1; }
+    grep -qxF -- "$name" <<<"$mods" || { echo "start tree mod $name"; return 1; }
   done < "$t/sm.ignored"
   printf '%s' "$mods"
 }
@@ -592,7 +592,7 @@ team_evidence_ask_hooks_in() {
   else
   # A new start (team-lead.sh preflight --new): the clone's mods as the start's switch to <rev>
   # will leave them, compared with main's the same way.
-  list="$(team_evidence_start_mods "$main" "$clone" "$rev")" || { echo "$list"; return 1; }
+  list="$(team_evidence_start_mods "$main" "$clone" "$rev")" || { echo "unclean $list"; return 1; }
   while IFS= read -r d; do
     [ -n "$d" ] || continue
     x="$(team_evidence_inv "$main/.claude/skills/$d")" && e="$(team_evidence_inv_rev "$main" "$clone" "$rev" "$d")" \

@@ -96,7 +96,8 @@ checkout**, from any Claude window. Runbook: `.agents/reference/team-pipeline.md
    `bash .claude/lib/team-lead.sh preflight <TEAM>`. With `--new`, a clean clone whose previous
    run is closed (no runner lock, no open stage) has its mods judged on `origin/<TEAM_TRUNK>` — the
    tree step 4 starts it on — so a mod changed on the trunk since that clone's last run does not
-   refuse; a dirty clone, an open run and a RESUME keep the clone's own tree. Exit 3 → print its `error:` and `fix:` lines verbatim and stop — no claim, no clone, no
+   refuse; a dirty clone, an open run and a RESUME keep the clone's own tree.
+   Exit 3 → print its `error:` and `fix:` lines verbatim and stop — no claim, no clone, no
    runner: a lead launched now could not take the Operator's dialog answers, and the runner
    would refuse to launch it. Never work around it (no `--mode cli` on your own, no settings or
    plugin edit): the Operator makes the fix and starts again. Exit 0 prints

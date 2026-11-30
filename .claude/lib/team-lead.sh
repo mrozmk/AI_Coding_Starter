@@ -395,6 +395,19 @@ materialize() {
     + " \(.permissions.ask | length) ask, \(.permissions.allow | length) allow"' "$out"
 }
 
+# preflight_strict_why <main> <clone> → why a NEW start keeps the clone's own tree: origin (no origin,
+# or another than main's), dirty (uncommitted, untracked or hidden changes), open (a runner lock or
+# an open stage); nothing when the mods are judged on the start tree. Every git read is hardened.
+preflight_strict_why() {
+  local o lv
+  o="$(team_evidence_git "$1" config --get remote.origin.url || true)"
+  [ -n "$o" ] && [ "$(team_evidence_git "$2" config --get remote.origin.url || true)" = "$o" ] || { echo origin; return 0; }
+  lv="$(team_evidence_git "$2" status --porcelain --untracked-files=all 2>/dev/null)" && [ -z "$lv" ] || { echo dirty; return 0; }
+  lv="$(team_evidence_git "$2" ls-files -v -- .claude/skills 2>/dev/null)" || { echo dirty; return 0; }
+  [ -z "$lv" ] || ! grep -qv '^H ' <<<"$lv" || { echo dirty; return 0; }
+  [ ! -d "$2/.agents/team/lock" ] && [ ! -e "$2/.agents/team/session.json" ] || echo open
+}
+
 # preflight <team> — before a start (main checkout): the AskUserQuestion registrations a lead of this
 # team would launch with (team-evidence.sh; the team's clone, or the main checkout while there is
 # none yet). Clean → one line, 0. Unclean → the cause and the fix, 3: a lead launched now could not
@@ -404,7 +417,7 @@ materialize() {
 # and whose origin is main's, the mods are judged on origin/<trunk> — fetched and resolved in the
 # main checkout — the tree team-next.sh switches the clone to. Anything else: the clone's own tree.
 preflight() {
-  local r clone cfg ah rev="" why="" lv f
+  local r clone cfg ah="" rev="" why="" f
   team_check_name "$1" || exit 2
   r="$(team_root)"
   [ ! -f "$r/.agents/team/team.json" ] || { echo "error: preflight runs from the main checkout" >&2; exit 2; }
@@ -414,30 +427,17 @@ preflight() {
   cfg="$(team_claude_home "$r")" || { echo "$cfg" >&2; exit 1; }
   . "$LIB/team-evidence.sh"
   if [ "${2:-}" = --new ] && [ "$clone" != "$r" ] && [ -f "$clone/.agents/team/team.json" ]; then
-    f="$(team_evidence_git "$r" config --get remote.origin.url || true)"
-    [ -n "$f" ] && [ "$(team_evidence_git "$clone" config --get remote.origin.url || true)" = "$f" ] || why=origin
+    why="$(preflight_strict_why "$r" "$clone")"
     if [ -z "$why" ]; then
-      if lv="$(team_evidence_git "$clone" status --porcelain --untracked-files=all 2>/dev/null)" && [ -z "$lv" ]; then :; else why=dirty; fi
-    fi
-    if [ -z "$why" ]; then
-      if lv="$(team_evidence_git "$clone" ls-files -v -- .claude/skills 2>/dev/null)"; then
-        [ -z "$lv" ] || ! grep -qv '^H ' <<<"$lv" || why=dirty
-      else why=dirty; fi
-    fi
-    [ -n "$why" ] || { [ ! -d "$clone/.agents/team/lock" ] && [ ! -e "$clone/.agents/team/session.json" ]; } || why=open
-    if [ -z "$why" ]; then
-      team_evidence_git "$r" fetch --quiet origin || ah="unclean start tree: git fetch origin failed in the main checkout"
-      [ -n "${ah:-}" ] || rev="$(team_evidence_git "$r" rev-parse --verify --quiet "origin/$TEAM_TRUNK^{commit}" || true)"
-      [ -n "${ah:-}" ] || [ -n "$rev" ] || ah="unclean start tree: origin/$TEAM_TRUNK does not resolve in the main checkout"
-      if [ -n "${ah:-}" ]; then
-        echo "error: ask provenance unclean — ${ah#unclean }" >&2
-        echo "fix: $(team_evidence_fix "${ah#unclean }"), then start again" >&2
-        exit 3
+      if ! team_evidence_git "$r" fetch --quiet origin; then
+        ah="unclean start tree: git fetch origin failed in the main checkout"
+      elif ! rev="$(team_evidence_git "$r" rev-parse --verify --quiet "origin/$TEAM_TRUNK^{commit}")" || [ -z "$rev" ]; then
+        rev=""; ah="unclean start tree: origin/$TEAM_TRUNK does not resolve in the main checkout"
       fi
     fi
   fi
   # The env the launch materializes (CLAUDE_CODE_PLUGIN_DIRS = ""), not a stale profile's.
-  if ah="$(team_evidence_ask_hooks "$r" "$clone" "$cfg" lead-profile ${rev:+"$rev"})"; then
+  if [ -z "$ah" ] && ah="$(team_evidence_ask_hooks "$r" "$clone" "$cfg" lead-profile "$rev")"; then
     [ -z "$rev" ] || echo "mods judged on origin/$TEAM_TRUNK ${rev:0:12} (a new start on a finished, clean clone)"
     echo "ask provenance: clean"; return 0
   fi
