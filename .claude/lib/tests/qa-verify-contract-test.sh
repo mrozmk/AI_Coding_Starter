@@ -318,6 +318,7 @@ has "$CMD" 'qa-ledger.sh check'; check $? "qa-verify: the record is not validate
 has "$CMD" 'never a fallback to the PR text'; check $? "qa-verify: an invalid record falls back to prose"
 has "$CMD" 'only a confirmed absence'; check $? "qa-verify: an unread record falls back to prose"
 has "$CMD" 'record none — <reason>'; check $? "qa-verify: a refused record falls back to prose"
+has "$CMD" 'record none — <reason>` whatever was discovered'; check $? "qa-verify: Record: none beside a discovered record still cites it"
 has "$CMD" 'record pointer <path> · state <id> does not match'; check $? "qa-verify: a discovered record is not tied to the PR's pointer"
 has "$CMD" "by the record's own \`[<fp>]\`"; check $? "qa-verify: step 1c re-fingerprints record rows"
 has "$REG" '### 7d. The pre-merge ledger record'; check $? "registry: no §7d"

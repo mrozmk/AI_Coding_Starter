@@ -370,8 +370,9 @@ Rules:
   items left out), computed with the extracted §7c block — the same text `/qa-verify` Phase 0 step
   1c fingerprints from a ledger row.
 - `<proof kind>` is the plan's `Proof:` kind (`static`, `test`, `scenario`, `manual`, `none`),
-  several joined with ` + `; on a legacy plan with no `Proof:` line anywhere it is the kind the gate
-  judged the row by, suffixed ` (inferred)` — never an invented declaration.
+  several joined with ` + `; on a legacy plan with no `Proof:` line anywhere, or for a criterion
+  without a valid `Proof:` line of its own, it is the kind the gate judged the row by, suffixed
+  ` (inferred)` — never an invented declaration.
 - `<evidence>` is the gate row's evidence verbatim. A proof the gate ran on this checkout takes the
   `Build:` line. A row whose evidence is `green run <run id>` (a `Proof: scenario` run recorded on
   this machine) adds `— source <run id> · build <sha> · env <name>` from that run's record, the same

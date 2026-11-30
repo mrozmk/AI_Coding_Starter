@@ -234,6 +234,7 @@ chk_case '' 'Record: .agents/qa/p.md · state 0123456789ab' 4 "not in output_rev
 chk_case '' "$(printf 'Record: none — ledger not evaluated\nRuntime check: SKIPPED — no app reachable\nDesign comparison: not run — no reference design')" 0 "valid:" "qa report Record none accepted"
 chk_case '' 'Record:' 4 "Record malformed" "qa report empty Record line"
 chk_case '' 'Runtime check:PASS — x — y' 4 "Runtime check malformed" "qa report Runtime check without a space"
+chk_case '' 'Runtime check: PASS — entry point not reported by the gate — no Screen: line' 0 "valid:" "qa report Runtime check without a gate Screen line"
 chk_case '' "$(printf 'Design comparison: not run — no reference design\nDesign comparison:x')" 4 "has 2 Design comparison: lines" "qa report malformed duplicate beside a valid line"
 chk_case '' '' 0 "valid:" "qa report without check lines"
 # A real record through the validator: committed at C2 (only the post-check set changes, so the state
