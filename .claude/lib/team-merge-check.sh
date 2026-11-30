@@ -155,14 +155,13 @@ if [ -n "$delta" ]; then
   fi
 fi
 
-# Cross-run overlap (#394): the validated pair against the line since the run's base and this
+# Cross-run overlap (#394, #410): the validated pair against the line since the run's base and this
 # machine's other teams. Any unsuccessful check removes this run's earlier verdict and auto-merge
 # gate result, so neither integrate nor /pr-merge --auto acts on an `ok` the latest check contradicts.
 ov_refuse() {
   [ "$(jq -r '.run // ""' "$TD/runs/$RUN/merge-check.json" 2>/dev/null)" != "$RUN" ] \
     || rm -f "$TD/runs/$RUN/merge-check.json"
-  # ...and this run's auto-merge gate result: /pr-merge --auto trusts its --recheck (#410).
-  am="$root/.agents/team/watch/automerge/$TEAM.json"
+  local am="$root/.agents/team/watch/automerge/$TEAM.json"
   [ "$(jq -r '.run // ""' "$am" 2>/dev/null)" != "$RUN" ] || rm -f "$am"
   die 3 "$1"
 }
@@ -345,7 +344,7 @@ fi
 verdict=ok
 [ "$build_rc" = 0 ] && [ "$gate_rc" = 0 ] || verdict=fail
 # github only: `merge-check.json` is the integrator's input, and ADO merges by hand through
-# /pr-merge. ADO has no integrator to read it.
+# /pr-merge.
 [ "$TEAM_PR_PROVIDER" != github ] \
   || team_merge_check_write "$TD/runs/$RUN/merge-check.json" "$RUN" "$pr" "$TEAM_GH_REPO" \
        "$BRANCH" "$LINE" "$SRC" "$TGT" "$tested" "$digest0" "$verdict"

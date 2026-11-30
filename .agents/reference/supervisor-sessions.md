@@ -240,7 +240,8 @@ every other verb runs first.
    reads the brief and passes on to the Operator only what matters. On Azure DevOps, as on GitHub
    (`roles/supervisor.md`), a run whose acceptance brief or PR description names starter commits
    lands its starter half first (`bash .claude/lib/team-starter-land.sh <team>`, team-pipeline.md
-   §6 step 3), then runs the gate below; a lander refusal stops the auto-merge.
+   §6 step 3), then runs the gate below; a lander refusal stops the auto-merge. The landing comes
+   after the release freeze and tracker check (§6 step 2): no landing during a freeze.
 2. `bash .claude/lib/team-automerge-check.sh <team>` with `run_in_background: true` (the merge
    check builds for minutes). It refuses on a release freeze (`.agents/team/release-freeze`), a QA
    record that is not accepted `done`, a report without `Verdict: ready|ready-with-warnings` or

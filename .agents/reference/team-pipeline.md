@@ -335,8 +335,8 @@ team question.
    for the Operator (the PR must carry the same resolution). A rerun after a successful landing
    finds no worktree (exit 3): the earlier `landed: … M=<sha>` line, or that merge on the starter's
    `origin/main`, is the evidence to continue at step 4. A run without a starter half skips this.
-   With `teams.pr_provider` = `github` or `azure-devops`, after the target fetch the lander runs the overlap check
-   (`team-overlap.sh`, both repos, below) before any merge — a refusal is exit 3, nothing merged —
+   With `teams.pr_provider` = `github` or `azure-devops`, after the target fetch the lander runs the
+   overlap check (`team-overlap.sh`, both repos, below) before any merge — a refusal is exit 3, nothing merged —
    and after the landing it writes the receipt `.agents/team/overlap/<team>-<run>.starter.json`
    (exit 6 when that write fails: landed and pushed, rerun before step 4). On Azure DevOps the step
    is the same and comes before the merge check.
@@ -370,10 +370,10 @@ there are no memory checks. After `/pr-merge` the Jira ticket moves to Merged or
 `--memory-reviewed`; a real conflict → fix the memory in the clone, commit and push on the team
 branch (memory files only), then rerun with `--memory-reviewed`.
 
-`overlap: review due — <n> places` / `overlap: unresolved — <what>` (the merge
-check and the starter land, both providers, exit 3) → the run's delta met the line since its base or another team of this
-machine in the listed places (`file`, `symbol`, `contract`, each with both locations), or a side
-could not be read. Read the listed places (the reader #395 once it exists; by hand until then):
+`overlap: review due — <n> places` / `overlap: unresolved — <what>`
+(the merge check and the starter land, both providers, exit 3) → the run's delta met the line
+since its base or another team of this machine in the listed places (`file`, `symbol`,
+`contract`, each with both locations), or a side could not be read. Read the listed places (the reader #395 once it exists; by hand until then):
 - harmless → `bash .claude/lib/team-overlap.sh record <team> <the printed pins> --list <digest>
   --by <you> --note "<what you read>"`, then rerun. The refusal prints the full command;
 - a real fault → the run not yet merged adapts, through its TeamLead. A record clears only the

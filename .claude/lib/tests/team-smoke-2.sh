@@ -255,7 +255,6 @@ has "list: " "$WORK/out" || fail "(15b) ADO overlap refusal: no list digest"
 has "bash .claude/lib/team-overlap.sh record alfa --source $W6 --target $TG2 --list" "$WORK/out" \
   || fail "(15b) ADO overlap refusal: the record command is not pinned"
 [ ! -f "$STORE" ] || fail "(15b) refusal kept this run's auto-merge gate result"
-cp "$WORK/out" "$WORK/ov-refusal.out"
 run "$MAIN" $AM alfa --recheck 8371
 expect 1 "RECHECK: no — no gate result for run" "(15b) recheck after a refused overlap"
 echo "PASS [(15b) ADO overlap refusal]"

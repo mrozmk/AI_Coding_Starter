@@ -263,28 +263,22 @@ if ok "$L" 0 "already merged" "M=$MM" "removed: worktree" "deleted: branch feat/
     && pass "$L" || bad "$L" "receipt: $(cat "$(RCPT)" 2>&1)"
 fi
 
-# ---- overlap refusal before merge (github): beta's starter worktree also adds s.txt -------------
-L="overlap refusal before merge"
-fx ovref; proj; ghprof; peer_beta
-OM0="$(omain)"; land
-if ok "$L" 3 "review due" "refused, nothing merged" "file: s.txt" "starter:peer:beta"; then
-  n0="$nbad"
-  [ "$(omain)" = "$OM0" ] && [ "$(git -C "$ST" rev-parse main)" = "$OM0" ] || bad "$L" "main moved"
-  [ -d "$W" ] && has_branch feat/x || bad "$L" "worktree or branch removed"
-  [ ! -e "$(RCPT)" ] || bad "$L" "a receipt without a landing"
-  [ "$nbad" != "$n0" ] || pass "$L"
-fi
-
-# ---- overlap refusal before merge (azure-devops, #410) -----------------------------------------
-L="overlap refusal before merge (azure-devops)"
-fx ovado; proj; adoprof; peer_beta
-OM0="$(omain)"; land
-if ok "$L" 3 "review due" "refused, nothing merged" "file: s.txt" "starter:peer:beta"; then
-  n0="$nbad"
-  [ "$(omain)" = "$OM0" ] && [ "$(git -C "$ST" rev-parse main)" = "$OM0" ] || bad "$L" "main moved"
-  [ -d "$W" ] && has_branch feat/x || bad "$L" "worktree or branch removed"
-  [ "$nbad" != "$n0" ] || pass "$L"
-fi
+# ---- overlap refusal before merge: beta's starter worktree also adds s.txt ----------------------
+# ov_refusal_case <label> <fixture> <profile fn> — the same refusal on each PR provider (#394, #410).
+ov_refusal_case() {
+  L="$1"
+  fx "$2"; proj; "$3"; peer_beta
+  OM0="$(omain)"; land
+  if ok "$L" 3 "review due" "refused, nothing merged" "file: s.txt" "starter:peer:beta"; then
+    n0="$nbad"
+    [ "$(omain)" = "$OM0" ] && [ "$(git -C "$ST" rev-parse main)" = "$OM0" ] || bad "$L" "main moved"
+    [ -d "$W" ] && has_branch feat/x || bad "$L" "worktree or branch removed"
+    [ ! -e "$(RCPT)" ] || bad "$L" "a receipt without a landing"
+    [ "$nbad" != "$n0" ] || pass "$L"
+  fi
+}
+ov_refusal_case "overlap refusal before merge" ovref ghprof
+ov_refusal_case "overlap refusal before merge (azure-devops)" ovado adoprof
 
 # ---- --worktree with the check: the printed record clears it, the rerun lands -------------------
 L="--worktree with the check"
