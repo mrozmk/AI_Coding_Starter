@@ -193,7 +193,8 @@ names its scope is a success even with zero tool calls, and gets no fallback.
 On **no opinion**, run exactly **one** replacement review:
 
 - a fresh subagent/session with no author history, correctness-only, report-only, effort **low** (as the stage it
-  replaces); it must state its actual model and effort;
+  replaces); it must state its actual model and effort. In Claude this subagent is `@quick-change-fallback-reviewer`
+  (pinned to effort `low` in its agent file; pass no `model` or `effort`);
 - input = the brief/AC, the base SHA, `git diff <base SHA>` **and the full content (or explicit paths in the right
   tree) of every new untracked file of the assignment** — the diff alone does not show untracked files;
 - artifacts (delegated: the assignment's artifacts directory `<artifacts-dir>/<id>`, outside every repository — never `.agents/`; solo: the session scratchpad): the reviewer's

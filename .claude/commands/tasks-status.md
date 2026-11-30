@@ -44,9 +44,9 @@ file stays English. Scratch files go to one `mktemp -d` directory, never into th
    or another non-zero exit → no line). It feeds the report's `Environments:` line.
 
 4. **What blocks Done — from evidence only.**
-   - **jira / github:** Haiku extractors — `Agent` calls with `model: haiku` (the alias, never a
-     pinned version), `subagent_type: general-purpose`, batches of ≤ 10 keys, all batches in one
-     message, the prompt in **Extractor prompt** below. A batch that fails or returns malformed
+   - **jira / github:** extractors — `Agent` calls with `subagent_type: tracker-extractor` (pinned
+     to Haiku — the alias, never a pinned version — in its agent file; pass no `model`), batches
+     of ≤ 10 keys, all batches in one message, the prompt in **Extractor prompt** below. A batch that fails or returns malformed
      lines → re-run it once; still bad → its rows read `⚠ extraction failed`.
    - **none:** no extractor. The row comes from the files: `Depends on` ids not yet `DONE` →
      "waits on <ids>"; `Ref` → a plan still in `.agents/plans/active/` means work in progress, a

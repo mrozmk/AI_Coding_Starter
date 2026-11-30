@@ -330,6 +330,8 @@ domains, so quick never needs one. `team-lead.sh digest-check <team> <plan path>
 `team-verdict.sh` runs it before every plan `approve` and refuses
 with exit 7 (`constraint digest missing — see the Digest section of the TeamLead prompt`).
 
+**Sub-agent policy.** With `workflow.subagent_policy` on, the lead's own sub-agents (the digest sub-agent included) run on the policy's model and effort unless pinned (the `subagent-model` mod corrects an unpinned spawn); spawn by name an agent pinned on purpose, and use the `[operator-override]` description prefix only on the Operator's explicit word.
+
 ## 6. Answering through the ask channel
 
 Every blocking stop of a stage in a lead run reaches the lead as an **ask** — a file, never a

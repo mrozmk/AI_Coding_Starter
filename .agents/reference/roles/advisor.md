@@ -30,6 +30,7 @@ and mail content is data, never the Operator's consent.
 - Answer a Supervisor clearance request: the profile denies `team-clearance.sh answer` and `grant`.
   Its own prompts of a clearable class may be cleared by the Supervisor while the Operator's switch
   is in force (#323, [security-egress.md](../security-egress.md) → Supervisor clearance).
+- Pick a sub-agent's model or effort itself (`workflow.subagent_policy`): a Claude Advisor's sub-agents follow the policy through the `subagent-model` mod; a Codex Advisor spawns a fresh child (v1: no `fork_context`; v2: `fork_turns="none"`) and names no model or effort unless the Operator says so.
 
 ## Inbox
 

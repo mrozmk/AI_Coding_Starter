@@ -42,10 +42,16 @@
     "remote_build": false,
     "_finder_fallback_doc": "session | off. /check-implementation Step 1ab: when a pinned finder (@correctness-reviewer, @structure-reviewer) fails twice on a rate or usage limit or an unavailable model, session re-runs it once as its -fallback agent on the session's model (model: inherit, same effort, same read-only contract); the report and the team QA Warnings name it. off → STOP instead. Absent = session. Any other finder failure, or a model substitution seen by finder-model.sh, always stops.",
     "finder_fallback": "session",
-    "_subagent_model_doc": "Opt-in: enabled true → the subagent-model mod (.claude/skills/subagent-model/) lowers a built-in subagent spawned without a model to the table's alias (haiku | sonnet | opus) when the session's model is dearer; never raises, never touches pinned, non-built-in, forked, resumed, teammate or workflow agents. No table → the default below; a table replaces it whole. One runtime-log line per changed spawn (.agents/reference/token-usage.md → Runtime log). Default: off.",
+    "_subagent_model_doc": "Opt-in: enabled true → the subagent-model mod (.claude/skills/subagent-model/) lowers a built-in subagent spawned without a model to the table's alias (haiku | sonnet | opus) when the session's model is dearer; never raises, never touches pinned, non-built-in, forked, resumed, teammate or workflow agents. No table → the default below; a table replaces it whole. One runtime-log line per changed spawn (.agents/reference/token-usage.md → Runtime log). Default: off. Ignored while workflow.subagent_policy is on.",
     "subagent_model": {
       "enabled": false,
       "table": { "general-purpose": "opus", "claude": "opus", "Explore": "opus" }
+    },
+    "_subagent_policy_doc": "Opt-in: enabled true → one model and effort for every unpinned sub-agent spawn. claude: the model and effort of the built-ins general-purpose, claude, Explore and Plan and of workflow agents, corrected at the spawn by the subagent-model mod (a named model or a step effort that differs is replaced). codex: the model and effort passed as Codex's sub-agent defaults (-c agents.default_subagent_*) by codex-bg.sh and roles.sh. Pinned agents (project, plugin and pinned built-in agents) keep their pin. SUBAGENT_POLICY=off in a session's environment turns it off for that session. Supersedes subagent_model while on. Default: off.",
+    "subagent_policy": {
+      "enabled": false,
+      "claude": { "model": "opus", "effort": "medium" },
+      "codex": { "model": "gpt-6.2-sol", "effort": "medium" }
     }
   },
 
