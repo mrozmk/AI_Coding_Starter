@@ -298,6 +298,8 @@ run ask  "quoted redirect after the script keeps the scan" 'bash -n del.sh "2>&1
 run deny "verbose syntax check piped to a shell" 'bash -nv other/del.sh 2>&1 | bash'
 run deny "verbose syntax check in a subshell piped to a shell" '(bash -nv other/del.sh) 2>&1 | bash'
 run deny "verbose syntax check output evaluated" 'eval "$(bash -nv other/del.sh 2>&1)"'
+run deny "verbose syntax check of a subshell into a process substitution" '(bash -nv other/del.sh) 2> >(bash)'
+run_none "verbose syntax check with output discarded" 'bash -nv del.sh >/dev/null 2>/dev/null'
 run ask  "redirect between options keeps the scan" 'bash -n >/dev/null -i del.sh'
 run ask  "interactive flag keeps the scan"  'bash -in del.sh'
 run ask  "named option keeps the scan"      'zsh -n -o exec del.sh'
@@ -430,6 +432,9 @@ twin tt-vardef.sh 'SQLCMD="${SQLCMD:-/opt/mssql-tools18/bin/sqlcmd}"' '"$SQLCMD"
 twin tt-herestr.sh "bash <<< \"sqlcmd -Q 'UPDATE dbo.X SET A=1'\""
 twin tt-procin.sh "bash <(echo \"sqlcmd -Q 'UPDATE dbo.X SET A=1'\")"
 twin tt-iflookup.sh 'if command -v sqlcmd >/dev/null 2>&1; then echo ok; fi'
+twin tt-shs.sh "bash -s <<< \"sqlcmd -Q 'UPDATE dbo.X SET A=1'\""
+twin tt-spath.sh 'S="/opt/my tools/sqlcmd"' '"$S" -Q "UPDATE dbo.X SET A=1"'
+twin tt-defverb.sh '"${SQLCMD:-sqlcmd}" -Q "UPDATE dbo.X SET A=1"'
 twin tests/tt-doc.sh "tee notes.md <<'EOF'" "$DRP" 'EOF'
 twin tests/tt-docdrop.sh "tee notes.md <<'EOF'" "$DRP" 'EOF' "$DRP"
 twin tests/tt-seldrop.sh "$SEL" "$DRP"
@@ -478,6 +483,9 @@ run ask  "stub-test + variable defaulting to sqlcmd" "bash tt-vardef.sh"
 run ask  "stub-test + sqlcmd text in a here-string to a shell" "bash tt-herestr.sh"
 run ask  "stub-test + sqlcmd text in a process substitution to a shell" "bash tt-procin.sh"
 run_none "stub-test + lookup inside an if" "bash tt-iflookup.sh"
+run ask  "stub-test + sqlcmd text in a here-string to a shell with options" "bash tt-shs.sh"
+run ask  "stub-test + variable holding a sqlcmd path with a space" "bash tt-spath.sh"
+run ask  "stub-test + default expansion as the verb" "bash tt-defverb.sh"
 run_none "unresolvable script name in an unparsable script" "bash tt-unres.sh"
 # --- The repo's own TeamLead Bash guard parses cleanly: checking or running it never asks
 R="${H%/.claude/hooks/guard-destructive-sql.sh}"

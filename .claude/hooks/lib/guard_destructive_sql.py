@@ -8,8 +8,8 @@ bash/sh/zsh/source/./x.sh, and the same forms nested in bash -c / tmux new-sessi
 with only --version / --help / -? (and /dev/null or 2>&1 redirects) runs no query: its options are
 not parsed (the command's heredocs are still scanned).
 `bash|sh|zsh -n <script>` (only n/v/x option clusters, then only /dev/null or 2>&1 redirects; with
--v, which echoes the script, no stderr merge anywhere in the command) does not run the script, so
-it is not scanned.
+-v, which echoes the script, only /dev/null redirects anywhere in the command) does not run the
+script, so it is not scanned.
 A command that mentions sqlcmd or a .sql file but cannot be parsed -> ask (fail-closed). A script
 that cannot be parsed is retried once with the quotes of its documentation heredocs blanked, then
 classified line by line: a line that mentions sqlcmd/.sql asks when it sits in a heredoc body, does
@@ -158,7 +158,8 @@ NON_EXEC = {"echo", "printf", "cat", "tee", "chmod", "chown", "ln", "cp", "mv", 
 LOOKUP_VERBS = {"which", "type", "hash"}  # data verbs that print a path to the name they get
 PIPE_TO_SHELL = re.compile(r"\|\s*(?:\S*/)?(?:bash|sh|zsh|eval|source|xargs)\b")
 # A shell or source fed a here-string or a process substitution runs that text.
-TEXT_TO_SHELL = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:bash|sh|zsh|source|\.)\s+(?:<<<|<\s*<?\()")
+TEXT_TO_SHELL = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:bash|sh|zsh|source|\.)(?:\s+-\S+)*"
+                           r"\s+(?:<<<|<\s*<?\()")
 RANK = {"deny": 2, "ask": 1}
 MAX_CWDS = 8
 
@@ -169,10 +170,11 @@ def worth_scanning(text):
 
 
 def starts_sqlcmd(word):
-    """True when the first shell word of <word> is sqlcmd (`sqlcmd`, `$B/sqlcmd`, `sqlcmd -S h`, a
-    default `${S:-sqlcmd}`): a verb handed it, or a variable holding it, may run it."""
-    parts = word.split(None, 1)
-    return bool(parts) and os.path.basename(re.sub(r"^\$\{\w+:?[-=]|\}$", "", parts[0])) == "sqlcmd"
+    """True when <word>, or its first shell word, is sqlcmd (`sqlcmd`, `$B/sqlcmd`, `sqlcmd -S h`,
+    `/opt/my tools/sqlcmd`, a default `${S:-sqlcmd}`): a verb handed it, or a variable holding it,
+    may run it."""
+    return any(os.path.basename(re.sub(r"^\$\{\w+:?[-=]|\}$", "", w)) == "sqlcmd"
+               for w in [word] + word.split(None, 1)[:1])
 
 
 def shell_line_verdict(line):
@@ -526,13 +528,24 @@ def _syntax_check_span(tokens, i):
         i += 1
     if not any("n" in w for w in tokens[n:i]) or i == len(tokens):
         return False
-    # `-v` echoes the script to stderr: merged into a pipe or a substitution, its text can run.
-    if any("v" in w for w in tokens[n:i]) and re.search(r"[>|]\s*&|&\s*>", " ".join(tokens)):
+    # `-v` echoes the script to stderr: any redirect but /dev/null (a merge, a file, a process
+    # substitution) or a `|&` anywhere in the command can hand its text to a shell.
+    if any("v" in w for w in tokens[n:i]) and not _only_devnull_redirects(tokens):
         return False
     script = tokens[i]
     return (not script.startswith(("-", "+")) and not re.search(r"[<>]", script)
             and not (script and set(script) <= SEPARATORS | {"<"})
             and _redirects_then_end(tokens, i + 1))
+
+
+def _only_devnull_redirects(tokens):
+    for j, t in enumerate(tokens):
+        if t == "|&" or t == "|" and tokens[j + 1:j + 2] == ["&"]:
+            return False
+        if (">" in t and t not in (">/dev/null", "2>/dev/null")
+                and not (t in (">", "2>") and tokens[j + 1:j + 2] == ["/dev/null"])):
+            return False
+    return True
 
 
 def heredocs(cmd):
@@ -855,8 +868,9 @@ class Scan:
                       and not substituted)
             # A data verb's word is data, except a lookup's whose output a substitution may run.
             data = words[0] in NON_EXEC and not (substituted and words[0] in LOOKUP_VERBS)
-            if (verb != "sqlcmd" and not data and not lookup
-                    and any(starts_sqlcmd(w) for w in words[1:])):
+            # `"${S:-sqlcmd}" -Q …` runs it as the verb itself.
+            if verb != "sqlcmd" and (starts_sqlcmd(words[0]) or not data and not lookup
+                                     and any(starts_sqlcmd(w) for w in words[1:])):
                 self.sqlcmd_words += 1
             if verb == "cd" and len(words) > 1:
                 d = os.path.expanduser(words[1])
