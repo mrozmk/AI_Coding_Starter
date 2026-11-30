@@ -12,7 +12,7 @@
 #
 # Order: opt-in · the run is accepted and idle · the starter checkout is the starter_repo (fetch and
 # push URL) · the worktree and its branch from git's worktree registry · the starter is clean, on
-# main, not mid-merge · fetch, fast-forward, main = origin/main · overlap check (github,
+# main, not mid-merge · fetch, fast-forward, main = origin/main · overlap check (github, azure-devops;
 # team-overlap.sh) · merge --no-ff of the worktree tip · push that merge commit · verify origin main
 # · the landing receipt (.agents/team/overlap/<team>-<run>.starter.json) · remove the worktree,
 # delete the branch.
@@ -214,9 +214,9 @@ else
   echo "$WB @ $TIP"
   git -C "$ST" log --oneline "main..$TIP" | sed 's/^/  /'
   OM="$(git -C "$ST" rev-parse origin/main)"
-  # 7a. The cross-run overlap check (github, #394): both repos, before the merge. It is pinned to OM,
+  # 7a. The cross-run overlap check (github and azure-devops, #394/#410): both repos, before the merge. It is pinned to OM,
   # and the test below refuses a main that moved since, so the merge parent is the checked target.
-  if [ "${TEAM_PR_PROVIDER:-}" = github ]; then
+  if [ "${TEAM_PR_PROVIDER:-}" = github ] || [ "${TEAM_PR_PROVIDER:-}" = azure-devops ]; then
     PB="$(jq -r '.branch // ""' "$TD/team.json")"; PL="$(jq -r '.line // ""' "$TD/team.json")"
     git -C "$CLONE" fetch --quiet origin "refs/heads/$PB" "refs/heads/$PL" 2>/dev/null \
       || die 3 "cannot fetch $PB / $PL in $CLONE — nothing merged"

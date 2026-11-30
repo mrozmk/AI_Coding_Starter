@@ -123,8 +123,10 @@ TGT1="$(git -C "$MAIN" rev-parse HEAD)"
 merge_at "$W1" "$TGT1"
 run "$MAIN" $MC alfa
 expect 3 "memory overlap: .agents/memory/errors.md" "merge-check memory overlap"
+ov_review alfa "file: .agents/memory/errors.md"
 run "$MAIN" $MC alfa --memory-reviewed
 expect 0 "memory overlap reviewed" "merge-check overlap reviewed"
+echo "PASS [merge-check overlap reviewed]"
 summary 0000000000000000000000000000000000000000
 run "$MAIN" $MC alfa --memory-reviewed
 expect 3 "unknown or not comparable" "merge-check unknown target_rev"
@@ -133,6 +135,7 @@ commit_file .agents/memory/errors.md "supervisor fix"
 F1="$(git -C "$CLONE" rev-parse HEAD)"; point "$F1"; merge_at "$F1" "$TGT1"
 run "$MAIN" $MC alfa
 expect 3 "not the wrapup revision" "merge-check fix on top without flag"
+ov_review alfa "file: .agents/memory/errors.md"
 run "$MAIN" $MC alfa --memory-reviewed
 expect 0 "supervisor memory fix after wrapup" "merge-check fix on top reviewed"
 commit_file src3.txt code
@@ -167,12 +170,14 @@ run "$MAIN" $MC alfa
 expect 3 "memory overlap: docs/coding-standards.md" "merge-check standards overlap"
 commit_file docs/coding-standards.md "$(std 3)"
 F5="$(git -C "$CLONE" rev-parse HEAD)"; point "$F5"; merge_at "$F5" "$TGT2"
+ov_review alfa "file: docs/coding-standards.md" "symbol: Coding standards" "symbol: Rules" "symbol: CS-1 — a"
 run "$MAIN" $MC alfa --memory-reviewed
 expect 3 "standards item not intact after the merge" "merge-check renumbered rule with a stale pointer"
 commit_file .agents/memory/patterns.md "$(pat 3)"
 F6="$(git -C "$CLONE" rev-parse HEAD)"; point "$F6"; merge_at "$F6" "$TGT2"
 run "$MAIN" $MC alfa --memory-reviewed
 expect 0 "VERDICT: ok" "merge-check renumbered rule with its pointer"
+echo "PASS [merge-check renumbered rule with its pointer]"
 # The wrapup rendered on TGT2 (standards-render.json); the line then changed both standards paths
 # (TGS2) and a resumed attempt's summary says TGS2: the overlap is judged from the recorded base.
 printf '\n- line edit\n' >> "$MAIN/docs/coding-standards.md"; printf 'line patterns\n' > "$MAIN/.agents/memory/patterns.md"
@@ -182,6 +187,8 @@ TGS2="$(git -C "$MAIN" rev-parse HEAD)"
 rrec() { jq -n --arg r "$RUN_ID" --arg q "$Q" --arg t "$TGT2" --argjson p "$1" \
   '{run: $r, qa_rev: $q, item: "memory-1", target_rev: $t, promotes: $p}' > "$RD/standards-render.json"; }
 point "$W5"; mkrec wrapup "$W5"; summary "$TGS2"; merge_at "$W5" "$TGS2"
+ov_review alfa "file: .agents/memory/patterns.md" "file: docs/coding-standards.md" \
+  "symbol: Coding standards" "symbol: Rules" "symbol: CS-1 — a"
 run "$MAIN" $MC alfa
 expect 0 "VERDICT: ok" "merge-check without standards-render.json judges on the summary's target_rev"
 rrec true
@@ -196,6 +203,117 @@ git -C "$MAIN" push --quiet --force origin "$TGT2:refs/heads/develop"
 git -C "$MAIN" switch --quiet -C "$(git -C "$MAIN" branch --show-current)" "$TGT2"
 rm -f "$RD/teamlead-wrapup-1.json"
 unset MERGE_SHA; rm -f "$RD"/wrapup-1-1.json*; point "$Q"
+
+# ---- (15b) ADO cross-run overlap (#410) ----------------------------------------------------------
+# The team edits line 2 of two seeded prompt files, the line appends to them: a clean merge, but a
+# place both changed. Refused with the pinned record command, this run's auto-merge gate result
+# dropped; a record clears exactly the reviewed places.
+case_mark "(15b) ADO overlap refusal"
+AM="bash .claude/lib/team-automerge-check.sh"
+OF1=.claude/team/prompts/retro-run.md; OF2=.claude/team/prompts/cli.md
+STORE="$MAIN/.agents/team/watch/automerge/alfa.json"
+line_push() {  # line_push <path> <text> — the line appends <text> to <path>
+  printf '%s\n' "$2" >> "$MAIN/$1"
+  git -C "$MAIN" add "$1" && git -C "$MAIN" commit --quiet -m "line edit $1"
+  git -C "$MAIN" push --quiet origin HEAD:develop
+}
+merges_clean() {  # merges_clean <target sha> — the team side and the line still merge
+  git -C "$CLONE" fetch --quiet origin develop
+  git -C "$CLONE" merge-tree --write-tree "$W6" "$1" >/dev/null || fail "(15b) fixture conflicts"
+}
+point "$Q"
+for f in "$OF1" "$OF2"; do
+  [ "$(wc -l < "$CLONE/$f")" -ge 6 ] || fail "(15b) fixture: $f is not a seeded file of 6+ lines"
+  awk 'NR == 2 {$0 = "ov team edit"} 1' "$CLONE/$f" > "$WORK/ov.tmp" && mv "$WORK/ov.tmp" "$CLONE/$f"
+done
+git -C "$CLONE" commit --quiet -am "ov edits"
+Q2="$(git -C "$CLONE" rev-parse HEAD)"; mkrec qa "$Q2"
+commit_file .agents/memory/ov.md lesson
+W6="$(git -C "$CLONE" rev-parse HEAD)"; point "$W6"; mkrec wrapup "$W6"
+TGB="$(git -C "$MAIN" rev-parse HEAD)"; summary "$TGB"
+
+line_push ov-line.txt x
+TG1="$(git -C "$MAIN" rev-parse HEAD)"; merge_at "$W6" "$TG1"
+run "$MAIN" $MC alfa
+expect 0 "VERDICT: ok" "(15b) ADO disjoint run passes"
+grep -qx 'overlap: none' "$WORK/out" || fail "(15b) ADO disjoint run passes: no 'overlap: none' line"
+echo "PASS [(15b) ADO disjoint run passes]"
+
+line_push "$OF1" "ov line edit"
+TG2="$(git -C "$MAIN" rev-parse HEAD)"; merges_clean "$TG2"; merge_at "$W6" "$TG2"
+mkdir -p "$(dirname "$STORE")"
+jq -n --arg s "$W6" --arg t "$TG2" --arg r "$RUN_ID" \
+  '{pr_id: 8371, source: $s, target: $t, run: $r, at: "x"}' > "$STORE"
+run "$MAIN" $AM alfa --recheck 8371
+expect 0 "RECHECK: ok" "(15b) the earlier gate result is usable"
+run "$MAIN" $MC alfa
+expect 3 "overlap: review due — 1 places — refused; record a review" "(15b) ADO overlap refusal"
+has "file: $OF1" "$WORK/out" || fail "(15b) ADO overlap refusal: the place is not named"
+has "project:cand: $OF1" "$WORK/out" || fail "(15b) ADO overlap refusal: no candidate location"
+has "project:line:develop: $OF1" "$WORK/out" || fail "(15b) ADO overlap refusal: no line location"
+has "list: " "$WORK/out" || fail "(15b) ADO overlap refusal: no list digest"
+has "bash .claude/lib/team-overlap.sh record alfa --source $W6 --target $TG2 --list" "$WORK/out" \
+  || fail "(15b) ADO overlap refusal: the record command is not pinned"
+[ ! -f "$STORE" ] || fail "(15b) refusal kept this run's auto-merge gate result"
+run "$MAIN" $AM alfa --recheck 8371
+expect 1 "RECHECK: no — no gate result for run" "(15b) recheck after a refused overlap"
+echo "PASS [(15b) ADO overlap refusal]"
+echo "PASS [(15b) recheck after a refused overlap]"
+# Another run's gate result is not this run's to drop.
+jq -n --arg s "$W6" --arg t "$TG2" '{pr_id: 8371, source: $s, target: $t, run: "other-run", at: "x"}' > "$STORE"
+run "$MAIN" $MC alfa
+expect 3 "overlap: review due" "(15b) refusal with another run's gate result"
+[ -f "$STORE" ] || fail "(15b) refusal removed another run's auto-merge gate result"
+rm -f "$STORE"
+
+# rec_printed <label> — run the record command the last refusal printed, as is.
+rec_printed() {
+  local c
+  c="$(grep -m1 'bash .claude/lib/team-overlap.sh record alfa ' "$WORK/out" | sed -e 's/^ *//' \
+    -e 's/<who>/smoke/' -e 's/"<what you read>"/"read both edits"/')"
+  [ -n "$c" ] || fail "$1: no record command printed"
+  run "$MAIN" bash -c "$c"
+  expect 0 "recorded" "$1"
+}
+rec_printed "(15b) the printed record command"
+run "$MAIN" $MC alfa
+expect 0 "VERDICT: ok" "(15b) a recorded review passes"
+has "overlap: reviewed — 1 places" "$WORK/out" || fail "(15b) a recorded review passes: no reviewed line"
+echo "PASS [(15b) a recorded review passes]"
+
+line_push "$OF2" "ov line edit"
+TG3="$(git -C "$MAIN" rev-parse HEAD)"; merges_clean "$TG3"; merge_at "$W6" "$TG3"
+run "$MAIN" $MC alfa
+expect 3 "overlap: review due — 1 places" "(15b) a new place is due again"
+has "file: $OF2" "$WORK/out" || fail "(15b) a new place is due again: the new place is not named"
+grep -q "^file: $OF1 .*\[reviewed\]\$" "$WORK/out" \
+  || fail "(15b) a new place is due again: the reviewed place is not shown [reviewed]"
+echo "PASS [(15b) a new place is due again]"
+rec_printed "(15b) record the new place"
+
+# A discoverable peer clone with no runner anchor: a side the check cannot read.
+GHOST="$WORK/main-ghost"
+[ ! -e "$MAIN/.agents/team/anchors/ghost.json" ] || fail "(15b) fixture: ghost has an anchor"
+mkdir -p "$GHOST/.agents/team"
+jq -n '{team: "ghost", ticket: "G-1", branch: "feature/G-1-x", line: "develop"}' > "$GHOST/.agents/team/team.json"
+run "$MAIN" $MC alfa
+expect 3 "overlap: unresolved — peer ghost: clone" "(15b) ADO unresolved peer"
+has "has no runner anchor" "$WORK/out" || fail "(15b) ADO unresolved peer: no cause"
+has "record a review" "$WORK/out" || fail "(15b) ADO unresolved peer: no record hint"
+GD="$(sed -n 's/^list: //p' "$WORK/out")"
+[ -n "$GD" ] || fail "(15b) ADO unresolved peer: no list digest"
+has "bash .claude/lib/team-overlap.sh record alfa --source $W6 --target $TG3 --list $GD" "$WORK/out" \
+  || fail "(15b) ADO unresolved peer: the record command is not pinned"
+rec_printed "(15b) record the unresolved peer"
+run "$MAIN" $MC alfa
+expect 0 "VERDICT: ok" "(15b) a recorded unresolved entry passes"
+echo "PASS [(15b) ADO unresolved peer]"
+rm -r "$GHOST"
+
+# Reset for (16), as the (15) reset does.
+git -C "$MAIN" push --quiet --force origin "$TGB:refs/heads/develop"
+git -C "$MAIN" switch --quiet -C "$(git -C "$MAIN" branch --show-current)" "$TGB"
+mkrec qa "$Q"; rm -f "$RD"/wrapup-1-1.json*; unset MERGE_SHA; summary "$TGT0"; point "$Q"
 
 # ---- (16) hook, notes, unlock, static checks -----------------------------------------------------
 case_mark "(16) hook, notes, unlock, static checks"

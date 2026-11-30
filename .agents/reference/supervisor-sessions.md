@@ -237,7 +237,11 @@ every other verb runs first.
 ## Auto-merge
 
 1. The `accepted` event (`ref: runs/<run>[/r<n>]/acceptance-brief.md`) wakes the Supervisor; it
-   reads the brief and passes on to the Operator only what matters.
+   reads the brief and passes on to the Operator only what matters. On Azure DevOps, as on GitHub
+   (`roles/supervisor.md`), a run whose acceptance brief or PR description names starter commits
+   lands its starter half first (`bash .claude/lib/team-starter-land.sh <team>`, team-pipeline.md
+   §6 step 3), then runs the gate below; a lander refusal stops the auto-merge. The landing comes
+   after the release freeze and tracker check (§6 step 2): no landing during a freeze.
 2. `bash .claude/lib/team-automerge-check.sh <team>` with `run_in_background: true` (the merge
    check builds for minutes). It refuses on a release freeze (`.agents/team/release-freeze`), a QA
    record that is not accepted `done`, a report without `Verdict: ready|ready-with-warnings` or
@@ -250,8 +254,9 @@ every other verb runs first.
    `team-automerge-check.sh <team> --recheck <id>` immediately before completing.
 4. `AUTOMERGE: no — merge-check: overlap: …` (review due or unresolved) is **not** a
    `Merge <team>?` question: run `bash .claude/lib/team-merge-check.sh <team>` with
-   `run_in_background: true` for the full overlap block (pins, place lines, the `list:` digest),
-   then follow [roles/supervisor.md](roles/supervisor.md) → Cross-run reader.
+   `run_in_background: true` for the full overlap block (pins, place lines, the `list:` digest —
+   or, with no list, the repair to make), then follow [roles/supervisor.md](roles/supervisor.md) →
+   Cross-run reader, or fix the cause, and rerun the gate.
 5. Any other `AUTOMERGE: no — <reason>` → ask the Operator `Merge <team>?` with that reason.
 
 Freeze: `supervisor-sessions.sh freeze on <release>|status` (the Supervisor's own call), `freeze

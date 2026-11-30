@@ -282,7 +282,7 @@ the contract is [team-lead.md](team-lead.md). Before you rely on it, read the li
 
    | Event | Means | Run |
    |---|---|---|
-   | `accepted` | the lead accepted the delivery and the wrapup is done (quick: right after the accept); the runner printed `ready:` | (github) `bash .claude/lib/team-starter-land.sh <team>` when the run has a starter half (§6), then `bash .claude/lib/team-merge-check.sh <team>`, then `bash .claude/lib/team-integrate.sh <team>`; (ADO) `bash .claude/lib/team-merge-check.sh <team>`, then `/pr-merge`; the brief is the event's `ref` |
+   | `accepted` | the lead accepted the delivery and the wrapup is done (quick: right after the accept); the runner printed `ready:` | (github) `bash .claude/lib/team-starter-land.sh <team>` when the run has a starter half (§6), then `bash .claude/lib/team-merge-check.sh <team>`, then `bash .claude/lib/team-integrate.sh <team>`; (ADO) `bash .claude/lib/team-starter-land.sh <team>` when the run has a starter half (§6), then `bash .claude/lib/team-merge-check.sh <team>`, then `/pr-merge`; the brief is the event's `ref` |
    | `closed` | the run ended without merge (exit 8); the body says `PR <id> to abandon before team-next`, `clone free`, or (reason `abandon-before-mode`) `clone free — release the claim` | reason `remode` → `bash .claude/lib/team-remode.sh <team> brainstorm`, then `/start-team <team>`; any other reason but `abandon-before-mode` → abandon the named PR (if any) and free the clone with `team-next`; reason `abandon-before-mode` (a close before the mode choice) → in this order: (1) the anchor `<main>/.agents/team/anchors/<team>.json` still names the event's ticket (`.ticket`) and run (`.lead_sessions.run`) — another ticket or run means the clone has moved on: mark **only this inbox file** done and stop (no cleanup, no release, no `team-next`: every later command addresses the team's current run); an unreadable or missing anchor is an error and the event stays pending; (2) `bash .claude/lib/team-run.sh <team> status` names the event's run, prints `closed: abandon-before-mode` and shows no live runner lock (`unlock` a stale one); then `bash .claude/lib/session-host.sh alive <team>-runner` → `kill` the idle `; read` session; (3) github `bash .claude/lib/team-claim.sh check <KEY> --who <team>` → `held id=<id> …` → `bash .claude/lib/team-claim.sh release <KEY> --id <id> --reason closed` (`free` → already released; `refused:` — a foreign holder, a closed or moved ticket — say so, post nothing, go on to (4)); jira the MCP release of `/start-team` step 4, with `CLAIM_ID` and the decoded `previous` taken only from a complete re-read (snapshot `.status` `complete`) whose `holder --who <team>` prints `self=yes` (`self=no`, verified by a complete read: this team no longer holds the ticket — no transition, no comment, go on to (4); `holder none` → already released → (4); an incomplete read keeps the event pending); none: nothing; (4) `bash .claude/lib/team-inbox.sh done Supervisor <file>`. The clone is then free: the next `/start-team <team> <KEY>` reuses it through `team-next` after its own steps 3a and 3b; nothing runs `team-next` by hand here (it needs the next ticket). A failed call (exit 4) keeps the event pending; rerun the steps from the tracker's state. **Release before reuse:** while such an event is pending, the clone gets no `team-next` and no `/start-team <team> <KEY>` — `team-next` rewrites the anchor step (1) binds to. Only `abandon-before-mode` releases a claim |
    | `collision` | the lead found another team's in-flight work touching this run | answer the lead: `bash .claude/lib/team-inbox.sh write <team> collision-answer --from Supervisor --ticket <k> --run <run> --message "<line>"` |
    | `session_dead` | the lead died, or a stage died with partial work (`ref` = its `.session`) | `/start-team <team>` (it relaunches the lead, or resumes the stage) |
@@ -335,12 +335,13 @@ team question.
    for the Operator (the PR must carry the same resolution). A rerun after a successful landing
    finds no worktree (exit 3): the earlier `landed: … M=<sha>` line, or that merge on the starter's
    `origin/main`, is the evidence to continue at step 4. A run without a starter half skips this.
-   With `teams.pr_provider` = `github`, after the target fetch the lander runs the overlap check
-   (`team-overlap.sh`, both repos, below) before any merge — a refusal is exit 3, nothing merged —
+   With `teams.pr_provider` = `github` or `azure-devops`, after the target fetch the lander runs the
+   overlap check (`team-overlap.sh`, both repos, below) before any merge — a refusal is exit 3, nothing merged —
    and after the landing it writes the receipt `.agents/team/overlap/<team>-<run>.starter.json`
-   (exit 6 when that write fails: landed and pushed, rerun before step 4).
-4. `bash .claude/lib/team-merge-check.sh <team>` (below). With github it runs the overlap check
-   after its memory checks and prints its `overlap:` line.
+   (exit 6 when that write fails: landed and pushed, rerun before step 4). On Azure DevOps the step
+   is the same and comes before the merge check.
+4. `bash .claude/lib/team-merge-check.sh <team>` (below). It runs the overlap check (both
+   providers) after its memory checks and prints its `overlap:` line.
 5. `bash .claude/lib/team-integrate.sh <team>` (§8a of team-mode.md). It deletes the team's remote
    branch itself: `deleted: <branch>`, `kept: <branch> moved to <sha> after validation`,
    `kept: <branch> — head of open PR #<n>` (or another `kept: … — <reason>`), or
@@ -369,18 +370,24 @@ there are no memory checks. After `/pr-merge` the Jira ticket moves to Merged or
 `--memory-reviewed`; a real conflict → fix the memory in the clone, commit and push on the team
 branch (memory files only), then rerun with `--memory-reviewed`.
 
-`overlap: review due — <n> places` / `overlap: unresolved — <what>` (github; the merge check and
-the starter land, exit 3) → the run's delta met the line since its base or another team of this
-machine in the listed places (`file`, `symbol`, `contract`, each with both locations), or a side
-could not be read. Run the reader (roles/supervisor.md → Cross-run reader): it packs the places,
-reads them and records the verdict; a reader that gives no verdict is recorded unresolved, and the
-check then prints `overlap: unresolved — reader: <why>` and refuses.
+`overlap: review due — <n> places` / `overlap: unresolved — <what>` (the merge check and the
+starter land, both providers, exit 3) → the run's delta met the line since its base or another
+team of this machine in the listed places (`file`, `symbol`, `contract`, each with both
+locations), or a side could not be read. Run the reader (roles/supervisor.md → Cross-run reader):
+it packs the places, reads them and records the verdict; a reader that gives no verdict is
+recorded unresolved, and the check then prints `overlap: unresolved — reader: <why>` and refuses.
 - an Advisor's ruling on a disputed finding, or the Operator's word — harmless →
   `bash .claude/lib/team-overlap.sh record <team> <the printed pins> --list <digest>
   --by <you> --note "<what you read>"`, then rerun. The refusal prints the full command;
 - a real fault → the run not yet merged adapts, through its TeamLead. A record clears only the
   places it fingerprinted: a later move of either side makes a touched place due again, and a
   digest that is not the current list is refused with the `new:` / `gone:` places.
+
+An overlap refusal of the merge check (review due or unresolved — not a memory-overlap or other
+refusal) also removes this run's `merge-check.json` and its auto-merge gate result, so `--recheck`
+answers `no`; a refusal of the starter land touches neither. Known limitation: on Azure DevOps a
+peer team whose PR was squash-completed keeps its branch until its `team-next`, so it stays listed
+as a peer: read it, it is harmless once its PR is completed, and record the review.
 
 `overlap: none` / `overlap: not applicable` → nothing to do. Another machine's runs are not
 visible here; they are compared when they land on the line.
