@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The per-run TeamLead's identity and permission profile.
 # Usage: bash .claude/lib/team-lead.sh materialize <team>   (from the main checkout)
-#        bash .claude/lib/team-lead.sh preflight <team>      (main checkout; 3 = ask provenance unclean)
+#        bash .claude/lib/team-lead.sh preflight <team> [--new]   (main checkout; --new: a NEW start; 3 = ask provenance unclean)
 #        bash .claude/lib/team-lead.sh whoami                (exit 0 when the caller is the lead)
 #        bash .claude/lib/team-lead.sh pending <team>        (main checkout or the team's clone)
 #        bash .claude/lib/team-lead.sh end <team> | finalize <team> merged | relaunch <team>
@@ -399,8 +399,12 @@ materialize() {
 # team would launch with (team-evidence.sh; the team's clone, or the main checkout while there is
 # none yet). Clean → one line, 0. Unclean → the cause and the fix, 3: a lead launched now could not
 # take the Operator's dialog answers, and the runner would refuse to launch it.
+# --new (a NEW start): on an existing clone that is clean (hardened status, no skip-worktree or
+# assume-unchanged entry under .claude/skills), whose run is closed (no runner lock, no open stage)
+# and whose origin is main's, the mods are judged on origin/<trunk> — fetched and resolved in the
+# main checkout — the tree team-next.sh switches the clone to. Anything else: the clone's own tree.
 preflight() {
-  local r clone cfg ah
+  local r clone cfg ah rev="" why="" lv f
   team_check_name "$1" || exit 2
   r="$(team_root)"
   [ ! -f "$r/.agents/team/team.json" ] || { echo "error: preflight runs from the main checkout" >&2; exit 2; }
@@ -409,16 +413,47 @@ preflight() {
   [ -d "$clone/.claude" ] || clone="$r"
   cfg="$(team_claude_home "$r")" || { echo "$cfg" >&2; exit 1; }
   . "$LIB/team-evidence.sh"
+  if [ "${2:-}" = --new ] && [ "$clone" != "$r" ] && [ -f "$clone/.agents/team/team.json" ]; then
+    f="$(team_evidence_git "$r" config --get remote.origin.url || true)"
+    [ -n "$f" ] && [ "$(team_evidence_git "$clone" config --get remote.origin.url || true)" = "$f" ] || why=origin
+    if [ -z "$why" ]; then
+      if lv="$(team_evidence_git "$clone" status --porcelain --untracked-files=all 2>/dev/null)" && [ -z "$lv" ]; then :; else why=dirty; fi
+    fi
+    if [ -z "$why" ]; then
+      if lv="$(team_evidence_git "$clone" ls-files -v -- .claude/skills 2>/dev/null)"; then
+        [ -z "$lv" ] || ! grep -qv '^H ' <<<"$lv" || why=dirty
+      else why=dirty; fi
+    fi
+    [ -n "$why" ] || { [ ! -d "$clone/.agents/team/lock" ] && [ ! -e "$clone/.agents/team/session.json" ]; } || why=open
+    if [ -z "$why" ]; then
+      team_evidence_git "$r" fetch --quiet origin || ah="unclean start tree: git fetch origin failed in the main checkout"
+      [ -n "${ah:-}" ] || rev="$(team_evidence_git "$r" rev-parse --verify --quiet "origin/$TEAM_TRUNK^{commit}" || true)"
+      [ -n "${ah:-}" ] || [ -n "$rev" ] || ah="unclean start tree: origin/$TEAM_TRUNK does not resolve in the main checkout"
+      if [ -n "${ah:-}" ]; then
+        echo "error: ask provenance unclean — ${ah#unclean }" >&2
+        echo "fix: $(team_evidence_fix "${ah#unclean }"), then start again" >&2
+        exit 3
+      fi
+    fi
+  fi
   # The env the launch materializes (CLAUDE_CODE_PLUGIN_DIRS = ""), not a stale profile's.
-  if ah="$(team_evidence_ask_hooks "$r" "$clone" "$cfg" lead-profile)"; then echo "ask provenance: clean"; return 0; fi
+  if ah="$(team_evidence_ask_hooks "$r" "$clone" "$cfg" lead-profile ${rev:+"$rev"})"; then
+    [ -z "$rev" ] || echo "mods judged on origin/$TEAM_TRUNK ${rev:0:12} (a new start on a finished, clean clone)"
+    echo "ask provenance: clean"; return 0
+  fi
   echo "error: ask provenance unclean — ${ah#unclean }" >&2
-  echo "fix: $(team_evidence_fix "${ah#unclean }"), then start again" >&2
+  case "${ah#unclean }:$why" in
+    "clone mod "*:dirty) f="the clone has uncommitted or hidden changes — save anything wanted outside the clone, then discard them and leave its finished branch at its tip (a commit there breaks team-next.sh); a new start on a clean, finished clone is judged on origin/$TEAM_TRUNK" ;;
+    "clone mod "*:open) f="the clone's run is still open (runner lock or open stage) — finish or stop it first; a new start on a clean, finished clone is judged on origin/$TEAM_TRUNK" ;;
+    *) f="$(team_evidence_fix "${ah#unclean }")"; f="${f//<trunk>/$TEAM_TRUNK}" ;;
+  esac
+  echo "fix: $f, then start again" >&2
   exit 3
 }
 
 case "$1" in
   materialize) [ $# -eq 2 ] || usage; materialize "$2" ;;
-  preflight) [ $# -eq 2 ] || usage; preflight "$2" ;;
+  preflight) { [ $# -eq 2 ] || { [ $# -eq 3 ] && [ "$3" = --new ]; }; } || usage; preflight "$2" "${3:-}" ;;
   whoami) [ $# -eq 1 ] || usage; team_lead_caller ;;
   pending) [ $# -eq 2 ] || usage; pending "$2" ;;
   digest-check) [ $# -eq 3 ] || usage; digest_check "$2" "$3" ;;

@@ -34,7 +34,7 @@ Profile keys (`teams.teamlead.*`, `teams.sessions.TeamLead`): `.claude/project-p
   anything of the launch is written: unclean registrations end the runner with exit 4,
   `TeamLead not launched — ask provenance unclean: <cause>` and a `fix:` line, and no lead starts
   (also on a relaunch). `/start-team` runs the same check first
-  (`team-lead.sh preflight <team>`, exit 3), before the claim and the clone.
+  (`team-lead.sh preflight <team> [--new]`, exit 3), before the claim and the clone.
 - **Reuse.** A runner that restarts within the same run reuses a live lead whose
   `teamlead.json.run` is the current run; a dead one is launched again.
 - **Wait in place.** A stage's `blocked` / `failed` record no longer ends the runner: the runner
@@ -724,7 +724,10 @@ decision in plain text and the Operator types the reply.
   field beyond `type`, `command`, `timeout`; the clone's script equals main's byte for byte, and
   those bytes join the digest). The same command in another source, with another field or beside
   a second command is unclean. A clone mod (`.claude/skills/<name>/hooks/`) that differs from
-  main's tree, or any user-level mod is unclean (code-registered hooks cannot be inventoried).
+  main's tree, or any user-level mod is unclean (code-registered hooks cannot be inventoried); a
+  NEW start (`preflight <team> --new`) on a clean clone with a closed run judges the mods as they
+  will be after step 4's switch — `origin/<trunk>` from the main checkout's object store plus the
+  clone's ignored files, read with hardened git — and refuses `start tree mod <name>`.
 - **Plugin inventory** (`team_evidence_plugins`, `team_evidence_tree`). Every plugin id any of
   those sources enables (any value but `false`, whichever source would win the merge) is resolved
   as the host loads it, under `<config dir>/plugins/`: each install record of the id in
