@@ -206,6 +206,8 @@ own .claude/team/baseline-ask.json
 own .claude/lib/team_prompt_settings.py
 own .claude/lib/team_settings_diff.py
 own .claude/lib/team_overlap.py
+own .claude/agents/overlap-reader.md
+own .claude/team/overlap-reader.schema.json
 own .claude/lib/team_transcript.py
 own .claude/lib/test-gate.sh
 own .claude/team/audit.json

@@ -252,11 +252,12 @@ every other verb runs first.
    restart not available for <provider>`.
 3. `AUTOMERGE: yes — PR <id> …` → `/pr-merge <id> --auto <team>`, which runs
    `team-automerge-check.sh <team> --recheck <id>` immediately before completing.
-4. `AUTOMERGE: no — <reason>` → ask the Operator `Merge <team>?` with that reason.
-   `AUTOMERGE: no — merge-check: overlap: …` → run `bash .claude/lib/team-merge-check.sh <team>`
-   directly: it prints the places, the `list:` digest and the pinned record command (or, with no
-   list, the repair to make); read the places, record the review or fix the cause, then rerun the
-   gate.
+4. `AUTOMERGE: no — merge-check: overlap: …` (review due or unresolved) is **not** a
+   `Merge <team>?` question: run `bash .claude/lib/team-merge-check.sh <team>` with
+   `run_in_background: true` for the full overlap block (pins, place lines, the `list:` digest —
+   or, with no list, the repair to make), then follow [roles/supervisor.md](roles/supervisor.md) →
+   Cross-run reader, or fix the cause, and rerun the gate.
+5. Any other `AUTOMERGE: no — <reason>` → ask the Operator `Merge <team>?` with that reason.
 
 Freeze: `supervisor-sessions.sh freeze on <release>|status` (the Supervisor's own call), `freeze
 off` (an Operator action — never cleared without the Operator). Denied to the Advisors.

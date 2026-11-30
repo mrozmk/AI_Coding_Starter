@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "overlap-reader output",
+  "description": "One verdict of the cross-run reader over a pack (team-overlap.sh pack). team-overlap.sh record --reader / --codex validates it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["digest", "evidence", "order", "verdict", "findings", "notes"],
+  "properties": {
+    "digest": {"type": "string", "description": "pack.json digest, echoed"},
+    "evidence": {"type": "string", "description": "pack.json evidence, echoed"},
+    "order": {"type": "array", "items": {"type": "string"}, "description": "pack.json order, echoed unchanged"},
+    "verdict": {
+      "type": "string",
+      "enum": ["clean", "findings", "incomplete"],
+      "description": "clean: no finding; findings: at least one; incomplete: a question could not be judged for a listed place, the reasons in notes"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["question", "fingerprint", "tickets", "places", "condition", "effect"],
+        "properties": {
+          "question": {"type": "integer", "minimum": 1, "maximum": 4},
+          "fingerprint": {"type": "string", "description": "the fingerprint of the listed place the finding concerns"},
+          "tickets": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {"type": "string", "description": "tickets[i] is the ticket of places[i].side"}
+          },
+          "places": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["side", "loc"],
+              "properties": {
+                "side": {"type": "string", "description": "a side id of the listed place"},
+                "loc": {"type": "string", "description": "<path>[:<line>]"}
+              }
+            }
+          },
+          "condition": {"type": "string"},
+          "effect": {"type": "string"}
+        }
+      }
+    },
+    "notes": {"type": "array", "items": {"type": "string"}}
+  }
+}

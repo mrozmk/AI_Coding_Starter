@@ -4,7 +4,8 @@ The single source of truth for how any slash command launches Codex (`codex exec
 background for a cross-model review. `/plan-feature` (Phase 7), `/brainstorm` (Step 8) and
 `/brainstorm-ba` (Step 7) through [spec-cross-review.md](spec-cross-review.md),
 `/check-implementation` (Step 1.5), `/design-ui` (Phase 4),
-`/architecture-review` and `/codex-review` all link here. The executable form is `.claude/lib/codex-bg.sh` — this file is the
+`/architecture-review`, `/codex-review` and the Supervisor's Cross-run reader
+(`roles/supervisor.md`) all link here. The executable form is `.claude/lib/codex-bg.sh` — this file is the
 *why*; the wrapper is the *how*. If you add a new command that runs codex, reuse the wrapper and
 link here; do **not** copy a fresh `codex exec` invocation into the command (that drift is exactly
 what this pattern exists to kill).
@@ -121,6 +122,7 @@ re-validates everything).
 | `/architect` Phase 6 (cross-model architecture review) | `high` | (unset — `SCHEMA` run) | CLI default |
 | `/check-backlog` step 8 (cross-model backlog review) | `high` | (unset — `SCHEMA` run) | CLI default |
 | `/setup:delivery-plan` step 2 (cross-model review of the Epic files) | `high` | (unset — `SCHEMA` run) | CLI default |
+| Supervisor → Cross-run reader (`roles/supervisor.md`) | `high` | `read-only` (no `SCHEMA`; `team-overlap.sh record` validates the JSON) | CLI default |
 
 Never lower a level to make a run finish sooner — retune the caller's `HARD_KILL` instead.
 

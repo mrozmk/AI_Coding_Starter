@@ -370,11 +370,14 @@ there are no memory checks. After `/pr-merge` the Jira ticket moves to Merged or
 `--memory-reviewed`; a real conflict → fix the memory in the clone, commit and push on the team
 branch (memory files only), then rerun with `--memory-reviewed`.
 
-`overlap: review due — <n> places` / `overlap: unresolved — <what>`
-(the merge check and the starter land, both providers, exit 3) → the run's delta met the line
-since its base or another team of this machine in the listed places (`file`, `symbol`,
-`contract`, each with both locations), or a side could not be read. Read the listed places (the reader #395 once it exists; by hand until then):
-- harmless → `bash .claude/lib/team-overlap.sh record <team> <the printed pins> --list <digest>
+`overlap: review due — <n> places` / `overlap: unresolved — <what>` (the merge check and the
+starter land, both providers, exit 3) → the run's delta met the line since its base or another
+team of this machine in the listed places (`file`, `symbol`, `contract`, each with both
+locations), or a side could not be read. Run the reader (roles/supervisor.md → Cross-run reader):
+it packs the places, reads them and records the verdict; a reader that gives no verdict is
+recorded unresolved, and the check then prints `overlap: unresolved — reader: <why>` and refuses.
+- an Advisor's ruling on a disputed finding, or the Operator's word — harmless →
+  `bash .claude/lib/team-overlap.sh record <team> <the printed pins> --list <digest>
   --by <you> --note "<what you read>"`, then rerun. The refusal prints the full command;
 - a real fault → the run not yet merged adapts, through its TeamLead. A record clears only the
   places it fingerprinted: a later move of either side makes a touched place due again, and a

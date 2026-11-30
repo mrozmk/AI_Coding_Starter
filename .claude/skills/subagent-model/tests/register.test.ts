@@ -291,6 +291,7 @@ test('policy: default — an unpinned built-in or workflow agent runs on the pol
 test('policy: pinned agent — project, plugin and pinned built-in agents, forks and teammates pass untouched', async () => {
   for (const e of [
     spawn({ subagentType: 'qa-contract', provider: { plugin: 'project', tier: 'user' } }),
+    spawn({ subagentType: 'overlap-reader', provider: { plugin: 'project', tier: 'user' } }),
     spawn({ subagentType: 'Explore', provider: { plugin: 'some-plugin', tier: 'user' } }),
     spawn({ subagentType: 'web-fetch' }),
     spawn({ subagentType: 'claude-code-guide' }),
