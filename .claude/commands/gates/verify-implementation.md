@@ -330,6 +330,9 @@ X/Y tasks verified | Missing: [list or "none"]
 ### Quality Gates
 Source: [CLAUDE.md Validation / stack-detected fallback / skipped]
 - [Each gate command]: [✅ / ❌ / N/A]
+Runtime smoke: [PASS / WARN / FAIL / SKIPPED — <reason> / not configured]
+Screen: <route or screen>   Baseline errors: <N>   New after reload: <M>   ← only when the smoke ran
+Environment: <slot <n> <url> | running app <url>>   ← only when the smoke ran on an environment-pool slot
 
 ### Semantic Review
 Critical: [N] | High: [N] | Medium: [N]

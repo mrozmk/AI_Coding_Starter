@@ -407,6 +407,9 @@ check("only `live render` may stand beside a design gate `passed`" in ci,
 check("not run — no reference design" in ci, "Design comparison lacks the not-run reasons")
 check("Runtime smoke: [PASS / WARN / FAIL / SKIPPED" in vi and "Screen: <route or screen>" in vi,
       "the gate's report does not carry WARN and the Screen line")
+vi7 = part(vi, "## 7. Final Verdict", "## CRITICAL Rules", "verify-implementation §7")
+check(all(n in vi7 for n in ("Runtime smoke: [PASS / WARN / FAIL", "Screen: <route or screen>", "Environment: <slot")),
+      "the gate's final template drops the Runtime smoke, Screen and Environment lines")
 check("entry point not reported by the gate — no Screen: line" in ci,
       "Runtime check invents an entry point or drops the third field the validator reads")
 check("Runtime smoke:" in c1c and "Screen:" in c1c,
