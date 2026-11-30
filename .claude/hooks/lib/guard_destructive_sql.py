@@ -155,7 +155,7 @@ NON_EXEC = {"echo", "printf", "cat", "tee", "chmod", "chown", "ln", "cp", "mv", 
             "local", "declare", "readonly", "unset", ":", "true", "false"}
 LOOKUP_VERBS = {"which", "type", "hash"}  # data verbs that print a path to the name they get
 PIPE_TO_SHELL = re.compile(r"\|\s*(?:\S*/)?(?:bash|sh|zsh|eval|source|xargs)\b")
-RANK ={"deny": 2, "ask": 1}
+RANK = {"deny": 2, "ask": 1}
 MAX_CWDS = 8
 
 
@@ -468,8 +468,11 @@ def _info_only_span(tokens, i):
     n = i
     while i < len(tokens) and tokens[i] in INFO_ONLY:
         i += 1
-    if i == n:
-        return False
+    return i > n and _redirects_then_end(tokens, i)
+
+
+def _redirects_then_end(tokens, i):
+    """True when tokens[i:] holds only INFO_REDIRECTS forms up to the end or a real separator."""
     while True:
         form = next((f for f in INFO_REDIRECTS if tokens[i:i + len(f)] == f), None)
         if not form:
@@ -501,17 +504,28 @@ def separators_real(tokens, cmd):
     return in_tokens == bare
 
 
-def syntax_check(raw, verb, nested):
-    """True for `bash|sh|zsh -n <script>` in a proven form: the bare shell as the first word, then
-    only `-` clusters of n/v/x (one with n) before the script, and no redirection in the group — a
-    redirect could hide a later option (`-i`, `-o exec`, `+n` re-enable execution)."""
-    if verb not in ("bash", "sh", "zsh") or raw[0] != verb:
+def syntax_check_flags(tokens):
+    """One bool per group of commands(tokens), aligned like info_only_flags(): True for
+    `bash|sh|zsh -n <script>` in a proven form — the bare shell as the first word, only `-` clusters
+    of n/v/x (one with n), one script word, then only the INFO_REDIRECTS forms up to a real
+    separator. Any other redirect could hide a later option (`-i`, `-o exec`, `+n` re-enable
+    execution)."""
+    return [_syntax_check_span(tokens, start) for start, _ in command_spans(tokens)]
+
+
+def _syntax_check_span(tokens, i):
+    if tokens[i] not in ("bash", "sh", "zsh"):
         return False
-    k = next((i for i, w in enumerate(raw[1:], 1) if not w.startswith("-")), len(raw))
-    opts = raw[1:k]
-    return (bool(opts) and k < len(raw) and raw[k] in nested
-            and all(re.fullmatch(r"-[nvx]+", w) for w in opts) and any("n" in w for w in opts)
-            and not any("<" in w or ">" in w for w in raw))
+    i += 1
+    n = i
+    while i < len(tokens) and re.fullmatch(r"-[nvx]+", tokens[i]):
+        i += 1
+    if not any("n" in w for w in tokens[n:i]) or i == len(tokens):
+        return False
+    script = tokens[i]
+    return (not script.startswith(("-", "+")) and not re.search(r"[<>]", script)
+            and not (script and set(script) <= SEPARATORS | {"<"})
+            and _redirects_then_end(tokens, i + 1))
 
 
 def heredocs(cmd):
@@ -804,7 +818,8 @@ class Scan:
         tokens = tokenize(cmd)
         real = separators_real(tokens, cmd)
         piped_file = None
-        for raw, info_only in zip(commands(tokens), info_only_flags(tokens)):
+        for raw, info_only, syntax_only in zip(commands(tokens), info_only_flags(tokens),
+                                               syntax_check_flags(tokens)):
             words = strip_wrappers(raw)
             if depth < 3:
                 # `$(…)`/backticks inside a quoted word or glued to it: scan the substituted text.
@@ -853,7 +868,8 @@ class Scan:
                 self.script(words[0], depth)
             elif verb in RUNNERS:
                 nested = [w for w in words[1:] if w.endswith((".sh", ".sql"))][:1]
-                if not syntax_check(raw, verb, nested):
+                # A syntax check reads its script and runs nothing of it.
+                if not (real and syntax_only and raw[0] == verb):
                     for f in nested:
                         self.script(f, depth)
                 flag = next((i for i, w in enumerate(words[1:-1], 1) if SHELL_C.match(w)), 0)
