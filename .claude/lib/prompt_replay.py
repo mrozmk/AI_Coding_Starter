@@ -325,6 +325,7 @@ class Evaluator:
         if cls not in base:
             return None
         cwd = os.path.normpath(os.path.join(base[cls], job.get("cwd_rel") or "."))
+        self.scratch_repos(job)
         pats = self.fixed_paths(job) + [(boundary(p), base[c])
                 for p, c in sorted(job.get("paths") or [], key=lambda pc: -len(pc[0])) if p and c in base]
 
@@ -380,8 +381,6 @@ class Evaluator:
         elif job.get("cwd_class") in ("main", "scratch"):
             root = project if job["cwd_class"] == "main" else self.fx["scratch"]
             rest = "/" + (job.get("cwd_rel") or ".")
-            if job["cwd_class"] == "scratch":
-                self.scratch_repos(job)
         else:
             return project
         path = os.path.normpath(root + (rest or ""))
@@ -396,6 +395,7 @@ class Evaluator:
         git push whose repository or destination the fixture cannot represent gets the limit
         `origin not representable`."""
         project = self.project_of(ctx, job.get("fixture"))
+        self.scratch_repos(job)
         cmd = ti.get("command") if isinstance(ti.get("command"), str) else None
         if cmd is None:
             return ti, project, None
@@ -587,15 +587,16 @@ def scratch_checkouts(records, tmp_roots):
     return out
 
 
-def checkouts_for(o, checkouts):
+def checkouts_for(o, checkouts, tool_input=None):
     """#387: the scratch checkouts of the job's own scratch area (a session's scratchpad, else the
-    first directory under the temporary root), so a relative path between them is a repository too."""
+    first directory under the temporary root) and of every session scratchpad its input names, so a
+    relative path between them is a repository too and a job does not depend on an earlier one."""
+    areas = {re.sub(r"^(?:/private)?/tmp/", "", m) for m in SCRATCH_PATH.findall(json.dumps(tool_input or {}))}
     rel = o.get("cwd_rel") if o.get("cwd_class") == "scratch" else None
-    if not isinstance(rel, str) or not rel:
-        return []
-    parts = rel.split("/")
-    area = "/".join(parts[:parts.index("scratchpad") + 1]) if "scratchpad" in parts else parts[0]
-    return sorted(c for c in checkouts if c == area or c.startswith(area + "/"))
+    if isinstance(rel, str) and rel:
+        parts = rel.split("/")
+        areas.add("/".join(parts[:parts.index("scratchpad") + 1]) if "scratchpad" in parts else parts[0])
+    return sorted(c for c in checkouts if any(c == a or c.startswith(a + "/") for a in areas))
 
 
 def jobs_of(touched, replay, layer):
@@ -630,7 +631,7 @@ def jobs_of(touched, replay, layer):
                                  modeled_why=rep.get("modeled_why"), fixture=rep.get("fixture"),
                                  guard_caused=any(guard_caused(r) for r in [rep] + list(ms)),
                                  ref=rep.get("ref"), starter=starter_of(rep), cwd=(rep.get("input") or {}).get("cwd"),
-                                 scratch_checkouts=checkouts_for(rep, checkouts),
+                                 scratch_checkouts=checkouts_for(rep, checkouts, (rep.get("input") or {}).get("tool_input")),
                                  **{k: rep.get(k) for k in ("cwd_class", "cwd_rel", "paths")}))
     occs = {}
     if layer in ("replay", "all"):
@@ -639,7 +640,7 @@ def jobs_of(touched, replay, layer):
                 key = "%s#%d" % (r["id"], i)
                 occs[key] = (r, o)
                 jobs.append(dict(o, key=key, tool=r["tool"], input=r["input"]["tool_input"], prompted=False,
-                                 scratch_checkouts=checkouts_for(o, checkouts)))
+                                 scratch_checkouts=checkouts_for(o, checkouts, r["input"]["tool_input"])))
     return jobs, reps, occs
 
 

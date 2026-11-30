@@ -149,6 +149,23 @@ def wgetrc(execs):
     return [(re.sub(r"[-_\s]", "", k).lower(), v) for k, _, v in (e.partition("=") for e in execs)]
 
 
+def wget_cluster(args):
+    """[(letter, value)] of wget's short options grouped in one word (`-qi f`, `-qiFILE`, `-qe x`):
+    the letters up to the first that takes a value, which takes the rest of the word or the next one."""
+    takes = {o[1] for o in WGET_VALUE if len(o) == 2} | {"i"}
+    out = []
+    for k, a in enumerate(args):
+        if a == "--":
+            break
+        if not re.match(r"^-[^-]{2,}", a):
+            continue
+        for j, ch in enumerate(a[1:], 1):
+            if ch in takes:
+                out.append((ch, a[j + 1:] or (args[k + 1] if k + 1 < len(args) else "")))
+                break
+    return out
+
+
 def destinations(c, proxies):
     """Row 1: every host this request may reach — its URLs, a proxy the command or its text sets,
     gh's host; None when the guard cannot know them (curl --resolve / --connect-to / a config
@@ -164,8 +181,10 @@ def destinations(c, proxies):
             return None
         hosts |= {host_of(val) for cls, val in opts if cls == "url" or (cls == "proxy" and val)}
     elif v == "wget":
-        rc = wgetrc(option_values(args, ("-e", "--execute")))
-        if option_values(args, ("-i", "--input-file", "--config")) or any(k == "input" for k, _ in rc):
+        cluster = wget_cluster(args)
+        rc = wgetrc(option_values(args, ("-e", "--execute")) + [val for ch, val in cluster if ch == "e"])
+        if option_values(args, ("-i", "--input-file", "--config")) or any(k == "input" for k, _ in rc) or any(
+                ch == "i" for ch, _ in cluster):
             return None
         hosts |= {host_of(u) for u in positional(args, WGET_VALUE)}
         hosts |= {host_of(val) for k, val in rc if k in ("httpproxy", "httpsproxy", "ftpproxy") and val}

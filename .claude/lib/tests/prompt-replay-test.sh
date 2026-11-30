@@ -457,7 +457,8 @@ recs = [rec("r-mk", "S=%s; git -C /h/AI_Coding_Starter worktree add --no-track -
         rec("r-wt", w, "scratch", rel + "/clone387/.claude/hooks/lib"),
         rec("r-plain", w, "scratch", rel + "/plain387/.claude/hooks/lib"),
         rec("r-cd", "cd %s/clone387/.claude/hooks/lib && echo x > guard_team_egress_x.py" % sp, "scratch", rel + "/plain387"),
-        rec("r-abs", "echo x > %s/clone387/.claude/hooks/lib/guard_team_egress_x.py" % sp, "scratch", rel + "/plain387")]
+        rec("r-abs", "echo x > %s/clone387/.claude/hooks/lib/guard_team_egress_x.py" % sp, "scratch", rel + "/plain387"),
+        rec("r-main", "cd %s/clone387/.claude/hooks/lib && echo x > guard_team_egress_x.py" % sp, "main", ".")]
 for j in p.jobs_of([], recs, "replay")[0]:
     print(json.dumps(j))' "$SRC/.claude/lib" "$SP387" "$R7W")"
 jb() { printf '%s\n' "$JOBS387B" | jq -c "select(.key == \"$1#0\")"; }
@@ -471,6 +472,12 @@ v3="$(W387 "$(jb r-cd)" | jq -c '[.effect, .guard]' 2>/dev/null)"; v4="$(W387 "$
 jq -e '.[0] == "deny" and (.[1] | contains("(row 7)"))' <<<"$v3" >/dev/null \
   && jq -e '.[0] == "deny" and (.[1] | contains("(row 7)"))' <<<"$v4" >/dev/null; r=$?
 ok "#387 a cd or an absolute path into a scratchpad git checkout reaches its repository: row 7 ($v3 | $v4)" $r
+# A job that starts in the project and names the checkout gets its repository on its own, replayed
+# alone (a fresh worker), not only after an earlier job of that scratchpad made it.
+v5="$(W387 "$(jb r-main)" | jq -c '[.effect, .guard]' 2>/dev/null)"
+jb r-main | jq -e '.scratch_checkouts == ["claude-501/-p387/s387/scratchpad/clone387"]' >/dev/null \
+  && jq -e '.[0] == "deny" and (.[1] | contains("(row 7)"))' <<<"$v5" >/dev/null; r=$?
+ok "#387 a project-cwd job naming a scratchpad checkout gets its repository alone: row 7 ($v5)" $r
 
 # --- #320: replay fixes (plugin context, starter worktree, scratch), the split metric, pins ------
 mkdir -p "$T/cfgE" "$T/cfgP/plugins/cache/x/hooks"
