@@ -86,6 +86,35 @@ pr_set() {  # pr_set <jq args...> — edit the stub PR in place
   jq "$@" "$STUB_PR" > "$WORK/pr-set.json" && mv "$WORK/pr-set.json" "$STUB_PR"
 }
 record() { (cd "$CLONE" && $REC "$@") | tail -n 1; }
+# ov_review <team> <expected place>… — record a review of the overlap the merge check would list now
+# (live origin tips of the clone's branch and line), for a case whose subject is not the overlap
+# (#410). The fixture has no .gitattributes, so memory logs are not union-merged and do overlap.
+ov_review() {
+  local tm="$1" o s t d line
+  shift
+  line="$(jq -r .line "$TD/team.json")"
+  git -C "$CLONE" fetch --quiet origin "refs/heads/$BR" "refs/heads/$line"
+  o="$(git -C "$CLONE" ls-remote origin "refs/heads/$BR" "refs/heads/$line")"
+  s="$(awk -v r="refs/heads/$BR" '$2 == r {print $1}' <<<"$o")"
+  t="$(awk -v r="refs/heads/$line" '$2 == r {print $1}' <<<"$o")"
+  run "$MAIN" bash .claude/lib/team-overlap.sh check "$tm" --source "$s" --target "$t"
+  # Only the expected file overlaps are fixture noise: an unresolved side is a regression.
+  [ "$RC" = 3 ] && grep -q '^overlap: review due' "$WORK/out" \
+    || fail "ov_review $tm: expected a review-due list, got exit $RC"
+  ! grep -q '^unresolved: ' "$WORK/out" || fail "ov_review $tm: unresolved side — not fixture noise"
+  # The listed places must be exactly the expected ones — an extra one is a regression. A place's
+  # identity is `<kind>[ test]: <name>`, the text before the last " — " (a name may hold one).
+  grep -E '^(file|symbol|contract)( test)?: ' "$WORK/out" \
+    | awk -F ' — ' '{s = $1; for (i = 2; i < NF; i++) s = s FS $i; print s}' | sort -u > "$WORK/ov-got"
+  printf '%s\n' "$@" | sort -u > "$WORK/ov-want"
+  cmp -s "$WORK/ov-got" "$WORK/ov-want" \
+    || fail "ov_review $tm: places $(tr '\n' '|' < "$WORK/ov-got") ≠ expected $*"
+  d="$(sed -n 's/^list: //p' "$WORK/out")"
+  [ -n "$d" ] || fail "ov_review $tm: no overlap list to review"
+  run "$MAIN" bash .claude/lib/team-overlap.sh record "$tm" --source "$s" --target "$t" --list "$d" \
+    --by smoke --note "fixture overlap, not this case's subject"
+  expect 0 "recorded" "ov_review $tm"
+}
 
 # Run fixtures for parts 2 and 3; they use the part's BR, TGT0, RUN_ID and RD.
 pr_w() {  # pr_w <source sha> [target sha] — the PR of the clone's current branch

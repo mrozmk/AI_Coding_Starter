@@ -10,8 +10,10 @@
 #   cli mode: the accepted cli record replaces qa + wrapup; no memory checks.
 #   quick: the accepted qa record replaces qa + wrapup; no memory checks (a quick run provisioned
 #   before quick lost its wrapup keeps it — the final record is the mode's last role).
-#   github: the cross-run overlap check (team-overlap.sh) runs on the validated pair after the
-#   memory checks; a refusal prints the `team-overlap.sh record` command that clears it.
+#   the cross-run overlap check (team-overlap.sh) runs on the validated pair after the memory
+#   checks, on both providers (#410); a refusal with a list prints the pinned `team-overlap.sh
+#   record` command that clears it, one before any list (a starter fetch, a check error) prints
+#   the cause to repair.
 #
 # Run from the main checkout; works in the team clone (teams.clone_name).
 # Never merges — github: team-integrate.sh, ADO: /pr-merge.
@@ -25,7 +27,7 @@
 #     clone's objects, e.g. git fetch, then rerun)
 set -euo pipefail
 
-usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -ge 1 ] && [ $# -le 2 ] || usage
 case "${2:-}" in "") REVIEWED=0 ;; --memory-reviewed) REVIEWED=1 ;; *) usage ;; esac
 TEAM="$1"
@@ -49,8 +51,8 @@ BRANCH="$(team_json branch)"; LINE="$(team_json line)"
 RUN="$(cat "$TD/run" 2>/dev/null || true)"
 MODE="$(team_mode "$TD/team.json")" || die 1 "cannot read the mode of $TD/team.json"
 # Taken BEFORE the qualification and confirmed after the gates: the verdict this writes is only
-# about the records that were in the run when it started (Amendment 3 point 2). github only — the
-# ADO path keeps exactly the checks it had.
+# about the records that were in the run when it started (Amendment 3 point 2). github only — on
+# ADO this script adds only the overlap check (#410).
 digest0=""
 [ "$TEAM_PR_PROVIDER" != github ] || digest0="$(team_records_digest "$TD" "$RUN")"
 
@@ -154,38 +156,37 @@ if [ -n "$delta" ]; then
 fi
 
 # Cross-run overlap (#394): the validated pair against the line since the run's base and this
-# machine's other teams. Any unsuccessful check removes this run's earlier verdict, so integrate
-# cannot publish on an `ok` the latest check contradicts.
+# machine's other teams. Any unsuccessful check removes this run's earlier verdict and auto-merge
+# gate result, so neither integrate nor /pr-merge --auto acts on an `ok` the latest check contradicts.
 ov_refuse() {
   [ "$(jq -r '.run // ""' "$TD/runs/$RUN/merge-check.json" 2>/dev/null)" != "$RUN" ] \
     || rm -f "$TD/runs/$RUN/merge-check.json"
+  # ...and this run's auto-merge gate result: /pr-merge --auto trusts its --recheck (#410).
+  am="$root/.agents/team/watch/automerge/$TEAM.json"
+  [ "$(jq -r '.run // ""' "$am" 2>/dev/null)" != "$RUN" ] || rm -f "$am"
   die 3 "$1"
 }
-if [ "$TEAM_PR_PROVIDER" = github ]; then
-  ov_pins="--source $SRC --target $TGT"
-  OSR="$(jq -r '.teams.starter_root // empty' "$root/.claude/project-profile.json" 2>/dev/null || true)"
-  if [ -n "$OSR" ]; then
-    case "$OSR" in /*) ;; *) OSR="$root/$OSR" ;; esac
-    git -C "$OSR" fetch --quiet origin main 2>/dev/null \
-      || ov_refuse "overlap: unresolved — refused, starter fetch failed ($OSR)"
-    ost="$(git -C "$OSR" rev-parse --verify -q refs/remotes/origin/main 2>/dev/null)" \
-      || ov_refuse "overlap: unresolved — refused, starter origin/main unreadable ($OSR)"
-    ov_pins="$ov_pins --starter-target $ost"
-  fi
-  orc=0
-  # shellcheck disable=SC2086 # the pins are shas and flags, no spaces
-  oout="$(cd "$root" && bash "$root/.claude/lib/team-overlap.sh" check "$TEAM" $ov_pins --save-list 2>&1)" || orc=$?
-  printf '%s\n' "$oout"
-  if [ "$orc" != 0 ]; then
-    res="$(grep -m1 '^overlap:' <<<"$oout" || true)"
-    dig="$(sed -n 's/^list: //p' <<<"$oout" || true)"
-    # No list: the check stopped before the core, so no review can clear it.
-    [ -n "$dig" ] || ov_refuse "${res:-overlap: unresolved — overlap check exit $orc} — refused; no list to review: fix the cause above, then rerun the merge check"
-    ov_refuse "${res:-overlap: unresolved — overlap check exit $orc} — refused; record a review:
+ov_pins="--source $SRC --target $TGT"
+OSR="$(jq -r '.teams.starter_root // empty' "$root/.claude/project-profile.json" 2>/dev/null || true)"
+if [ -n "$OSR" ]; then
+  case "$OSR" in /*) ;; *) OSR="$root/$OSR" ;; esac
+  git -C "$OSR" fetch --quiet origin main 2>/dev/null \
+    || ov_refuse "overlap: unresolved — refused, starter fetch failed ($OSR)"
+  ost="$(git -C "$OSR" rev-parse --verify -q refs/remotes/origin/main 2>/dev/null)" \
+    || ov_refuse "overlap: unresolved — refused, starter origin/main unreadable ($OSR)"
+  ov_pins="$ov_pins --starter-target $ost"
+fi
+orc=0
+# shellcheck disable=SC2086 # the pins are shas and flags, no spaces
+oout="$(cd "$root" && bash "$root/.claude/lib/team-overlap.sh" check "$TEAM" $ov_pins --save-list 2>&1)" || orc=$?
+printf '%s\n' "$oout"
+if [ "$orc" != 0 ]; then
+  res="$(grep -m1 '^overlap:' <<<"$oout" || true)"
+  dig="$(sed -n 's/^list: //p' <<<"$oout" || true)"
+  # No list: the check stopped before the core, so no review can clear it.
+  [ -n "$dig" ] || ov_refuse "${res:-overlap: unresolved — overlap check exit $orc} — refused; no list to review: fix the cause above, then rerun the merge check"
+  ov_refuse "${res:-overlap: unresolved — overlap check exit $orc} — refused; record a review:
   bash .claude/lib/team-overlap.sh record $TEAM $ov_pins --list $dig --by <who> --note \"<what you read>\""
-  fi
-else
-  echo "overlap: not checked — provider $TEAM_PR_PROVIDER"
 fi
 
 if [ "$TEAM_PR_PROVIDER" = github ]; then
@@ -262,7 +263,7 @@ fi
 #
 # It is taken BEFORE `orig` is read and before any trap is armed: a process that LOSES this mkdir
 # must not go on to own a restore trap, or its exit would `git switch` the clone back while the
-# winner's gates are mid-build. ADO keeps today's behaviour byte for byte (TT is read-only here).
+# winner's gates are mid-build. ADO takes no runner lock here (TT is read-only).
 OWN_RUN_LOCK=""
 # Only the process whose pid is in the lock removes it — the rule of team-run.sh's own trap.
 # `OWN_RUN_LOCK=1` means "WE created this lock in this run", which is also the only case in which a
@@ -292,8 +293,8 @@ fi
 orig="$(git rev-parse --abbrev-ref HEAD)"
 git switch --quiet --detach "$MERGE_OBJ" || die 3 "cannot check out $MERGE_OBJ"
 # What the gates are about to run on, by sha. The verdict below reports THIS commit, so if the
-# checkout did not land where we think it did, there is no verdict to write. github only: on ADO
-# this would be a new refusal on a path that must stay byte-identical.
+# checkout did not land where we think it did, there is no verdict to write. github only: ADO
+# keeps its pre-#394 checks here; only the overlap check is shared (#410).
 tested=""
 if [ "$TEAM_PR_PROVIDER" = github ]; then
   tested="$(git rev-parse HEAD)"
@@ -344,7 +345,7 @@ fi
 verdict=ok
 [ "$build_rc" = 0 ] && [ "$gate_rc" = 0 ] || verdict=fail
 # github only: `merge-check.json` is the integrator's input, and ADO merges by hand through
-# /pr-merge. Writing it there would add a failure mode to a path that must stay byte-identical.
+# /pr-merge. ADO has no integrator to read it.
 [ "$TEAM_PR_PROVIDER" != github ] \
   || team_merge_check_write "$TD/runs/$RUN/merge-check.json" "$RUN" "$pr" "$TEAM_GH_REPO" \
        "$BRANCH" "$LINE" "$SRC" "$TGT" "$tested" "$digest0" "$verdict"

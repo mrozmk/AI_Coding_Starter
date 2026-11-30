@@ -102,6 +102,11 @@ ghprof() {
     "$D/main/.claude/project-profile.json" > "$D/p.json" && mv "$D/p.json" "$D/main/.claude/project-profile.json" \
     || die "github profile"
 }
+adoprof() {
+  jq '.teams.pr_provider = "azure-devops"' \
+    "$D/main/.claude/project-profile.json" > "$D/p.json" && mv "$D/p.json" "$D/main/.claude/project-profile.json" \
+    || die "azure-devops profile"
+}
 # peer_beta → a second team: a project clone at main (no project delta), an anchor, and a starter
 # worktree AI_Coding_Starter-beta-255 that also adds s.txt.
 peer_beta() {
@@ -123,13 +128,14 @@ OVL="$SRC/.claude/lib/team-overlap.sh"
 L="clean land: merged, pushed, worktree and branch removed"
 fx clean; batch_block; land
 if ok "$L" 0 "removed: worktree" "deleted: branch feat/x" "batch due (starter):"; then
-  M="$(omain)"
+  M="$(omain)"; nc="$nbad"
   [ "$(git --git-dir="$O" rev-parse "$M^2")" = "$TIPX" ] || bad "$L" "origin main's second parent is not the tip"
   printf '%s\n' "$OUT" | grep -qF "landed: feat/x into main M=$M" || bad "$L" "no landed line naming M=$M"
   [ ! -e "$D/suite-ran" ] || bad "$L" "the batch due line ran the suite"
   [ ! -d "$W" ] || bad "$L" "the worktree is still there"
   ! has_branch feat/x || bad "$L" "the branch is still there"
   ok "$L" 0 "overlap: not checked — provider none" || true
+  [ "$nbad" != "$nc" ] || pass "$L"
   L="receipt after landing"
   [ "$(jq -r .tip "$(RCPT)" 2>/dev/null)" = "$TIPX" ] && [ "$(jq -r .M "$(RCPT)")" = "$M" ] \
     && [ "$(jq -r .base "$(RCPT)")" = "$(git -C "$D/seed" rev-parse HEAD)" ] \
@@ -266,6 +272,17 @@ if ok "$L" 3 "review due" "refused, nothing merged" "file: s.txt" "starter:peer:
   [ "$(omain)" = "$OM0" ] && [ "$(git -C "$ST" rev-parse main)" = "$OM0" ] || bad "$L" "main moved"
   [ -d "$W" ] && has_branch feat/x || bad "$L" "worktree or branch removed"
   [ ! -e "$(RCPT)" ] || bad "$L" "a receipt without a landing"
+  [ "$nbad" != "$n0" ] || pass "$L"
+fi
+
+# ---- overlap refusal before merge (azure-devops, #410) -----------------------------------------
+L="overlap refusal before merge (azure-devops)"
+fx ovado; proj; adoprof; peer_beta
+OM0="$(omain)"; land
+if ok "$L" 3 "review due" "refused, nothing merged" "file: s.txt" "starter:peer:beta"; then
+  n0="$nbad"
+  [ "$(omain)" = "$OM0" ] && [ "$(git -C "$ST" rev-parse main)" = "$OM0" ] || bad "$L" "main moved"
+  [ -d "$W" ] && has_branch feat/x || bad "$L" "worktree or branch removed"
   [ "$nbad" != "$n0" ] || pass "$L"
 fi
 
