@@ -59,6 +59,10 @@ Without a lead nobody answers questions and the tool is disabled.
      `deferred` row ends `manual check: <the plan's what-and-where, or its Proof: none reason>`, or
      `manual check: no procedure in the plan — <the gate's evidence>` when the plan has no
      `Proof:` lines. Never invent a manual check.
+     An `unconfirmed` row whose evidence starts `manual —` ends
+     `manual check: <the plan's what-and-where> — reason: <its reason>`; an
+     `unconfirmed — no executable proof` row of a plan without `Proof:` lines ends
+     `manual check: no procedure in the plan — <the gate's evidence>`.
    - Status `not evaluated — …` on an attempt you will publish: no `AC:` line; copy the status
      line verbatim as free text; add the `Warnings:` item `AC not evaluated` and set
      `Verdict: ready-with-warnings`. Status `n/a (…)`: no `AC:` line; copy it verbatim.
@@ -87,7 +91,9 @@ Without a lead nobody answers questions and the tool is disabled.
      run notes into the PR description (as `## Follow-ups`), and write no tracker comment, no
      status change and no follow-up ticket — the ticket moves on merge only.
    - The criteria list, from the report's ledger: the `AC:` line; every `unconfirmed` row in full
-     (`- <id> — <criterion text> — <evidence>`); `To check by hand:` with every `deferred` row in
+     (`- <id> — <criterion text> — <evidence>`) — a declared-manual row there carries its manual
+     check and reason in the evidence and is never also under `To check by hand:` (the `/qa-verify`
+     reader counts the rows of each group against the `AC:` line); `To check by hand:` with every `deferred` row in
      full (`- <id> — <criterion text> — <manual check>`); `Met:` with one `- <id> — <criterion
      text>` per `met` row. To fit 4000 characters, first collapse `Met:` to a comma-separated id
      list, then to `Met: <n> criteria`, then shrink the other QA prose, then summarise the

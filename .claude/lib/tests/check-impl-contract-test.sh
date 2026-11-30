@@ -11,6 +11,7 @@
 # It also pins the per-criterion ledger of /gates:verify-implementation and its copy in Step 1c/3.
 # It also pins the sanctioned syntax-check form (#238) in the coder/qa/cli prompts and both finders.
 # It also pins the open verification items rule (#392): the TeamLead decides each one at acceptance.
+# It also pins the executable-proof ledger rows (#375): no executable proof blocks, declared manual warns.
 # Text checks only — nothing is spawned.
 #
 # Usage: bash .claude/lib/tests/check-impl-contract-test.sh [root]   (default: this checkout)
@@ -337,7 +338,10 @@ for verdict, cond, effect in (
         ("| `unmet`", "a declared `static` literal is absent", "| `BLOCK` (High) |"),
         ("| `unconfirmed` (declared `test`)", "the declared test is missing, failing", "| `BLOCK` (High) |"),
         ("| `unconfirmed` (other)", "a test that exists but whose run cannot be shown", "| `WARN` (Medium) |"),
-        ("| `deferred`", "`Proof: manual`, `Proof: none — <why>`",
+        ("| `unconfirmed` (no executable proof)", "a `Proof: manual` line without", "| `BLOCK` (High) |"),
+        ("| `unconfirmed` (declared manual)", "evidence `manual — <what-and-where> — reason: <reason>`",
+         "| `WARN` (Medium) |"),
+        ("| `deferred`", "`Proof: scenario — <ID>` without that line on a criterion that is not behavioural",
          "| `—` — informational: listed, no warning, verdict unchanged |")):
     row = rows.get(verdict, "")
     check(cond in row and row.endswith(effect), f"{VI}: ledger row {verdict!r} lost its condition or effect")

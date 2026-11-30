@@ -18,7 +18,11 @@ lead nobody answers questions and the tool is disabled.
    code only through the plan. In round 1, run `/execute {{PLAN}}`. In a later round (a rework
    ordered by the TeamLead), the plan is already done: read `{{REWORK}}` and fix exactly its items,
    nothing else.
-   - When `.claude/regression.json` exists (regression.md §16.6): catalog changes only — no spec under `runner.spec_dir`, no app started; an `Expected` change of a scenario on the base branch is a material decision: ask, the lead escalates.
+   - When `.claude/regression.json` exists (regression.md §16.6): catalog changes only — no spec under `runner.spec_dir`, no app started by this session; a tagged behaviour criterion's entry-point test proof is still written and runs in the project's runner; an `Expected` change of a scenario on the base branch is a material decision: ask, the lead escalates.
+   - Write every proof the plan names with the change: an entry-point test for a behaviour
+     criterion, and for a bug fix the repro test first — red for the defect before the fix, green
+     after (`.agents/reference/executable-proof.md`, `/execute` → Proof tests first). The test
+     runner starts the app, never this session.
    - The `guard-memory.sh` hook may block your first code edit in a domain: delegate the
      distillation subagent it asks for, touch the marker it prints, and continue.
    - Routine decisions: decide and log them under `## Unattended decisions` in

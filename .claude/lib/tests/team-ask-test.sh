@@ -61,6 +61,8 @@ chmod +x "$T/bin/gh" "$T/bin/git"; export PATH="$T/bin:$PATH" GH_LIST="$T/gh-lis
 echo '[]' > "$GH_LIST"
 git init -q --bare "$T/origin.git" || die "origin"
 mkdir -p "$CLONE" && git -C "$CLONE" init -q && cp -R "$SRC/.claude" "$CLONE/.claude" || die "clone"
+# The provenance cases need a clone mod of their own, not one the shipped tree may drop.
+mkdir -p "$MAIN/.claude/skills/ask-fixture-mod/hooks" && printf '{"hooks": {}}\n' > "$MAIN/.claude/skills/ask-fixture-mod/hooks/hooks.json" && cp -R "$MAIN/.claude/skills/ask-fixture-mod" "$CLONE/.claude/skills/" || die "fixture mod"
 jq '.teams.pr_provider = "github" | .teams.github = {repo: "acme/widgets"} | .teams.tracker = "none"' \
   "$SRC/.claude/project-profile.json.example" > "$CLONE/.claude/project-profile.json" || die "profile"
 jq '.permissions.ask = ((.permissions.ask // []) + ["mcp__jira2__create*"])' \
@@ -776,7 +778,7 @@ p9() {  # p9 <tag> — a fresh run with an answered yes|no dialog, before the co
   DJ="$(dlg d-1)"; ask_op "9$1" "$DJ" "$(a1 "$DJ" yes)"
 }
 a9() { TL decision answer beta d-1 --from-ask --tuning none --why w; }
-GQ=".claude/hooks/guard-team-question.sh"; MH=".claude/skills/stage-handoff/hooks/hooks.json"
+GQ=".claude/hooks/guard-team-question.sh"; MH=".claude/skills/ask-fixture-mod/hooks/hooks.json"
 SUBF=""
 p9 a; echo 'echo hi' >> "$CLONE/$GQ"; a9
 sub '[ "$TLRC" = 7 ] && grep -q "guard-team-question" "$T/tl.out" && grep -qx "status: pending" "$RD/decisions/d-1.md"' "(a) the clone's guard differs from main's ($(cat "$T/tl.out"))"
@@ -794,7 +796,7 @@ p9 d2; jq -n '{enabledPlugins: {"x@y": true}}' > "$T/cc/settings.json"; a9
 sub '[ "$TLRC" = 7 ] && grep -q "x@y" "$T/tl.out"' "(d2) an enabled user plugin ($(cat "$T/tl.out"))"
 rm -f "$T/cc/settings.json"
 p9 d3; echo '' >> "$CLONE/$MH"; a9
-sub '[ "$TLRC" = 7 ] && grep -q "stage-handoff" "$T/tl.out"' "(d3) a clone-side mod file changed ($(cat "$T/tl.out"))"
+sub '[ "$TLRC" = 7 ] && grep -q "ask-fixture-mod" "$T/tl.out"' "(d3) a clone-side mod file changed ($(cat "$T/tl.out"))"
 cp "$MAIN/$MH" "$CLONE/$MH"
 p9 e; anc 'del(.lead_ask_hooks)'; a9
 sub '[ "$TLRC" = 7 ] && grep -q "no launch snapshot" "$T/tl.out"' "(e) no launch snapshot ($(cat "$T/tl.out"))"
