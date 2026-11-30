@@ -150,20 +150,12 @@ def wgetrc(execs):
 
 
 def wget_cluster(args):
-    """[(letter, value)] of wget's short options grouped in one word (`-qi f`, `-qiFILE`, `-qe x`):
-    the letters up to the first that takes a value, which takes the rest of the word or the next one."""
-    takes = {o[1] for o in WGET_VALUE if len(o) == 2} | {"i"}
-    out = []
-    for k, a in enumerate(args):
-        if a == "--":
-            break
-        if not re.match(r"^-[^-]{2,}", a):
-            continue
-        for j, ch in enumerate(a[1:], 1):
-            if ch in takes:
-                out.append((ch, a[j + 1:] or (args[k + 1] if k + 1 < len(args) else "")))
-                break
-    return out
+    """[(letter, value)] of wget's short options, also grouped in one word (`-qi f`, `-qiFILE`): the
+    first letter that takes a value takes the rest of the word or the next one."""
+    takes = "".join(sorted({o[1] for o in WGET_VALUE if len(o) == 2} | {"i"}))
+    words = args[:args.index("--")] if "--" in args else args
+    found = ((k, re.match(r"^-[^-%s]*([%s])(.*)$" % (takes, takes), a)) for k, a in enumerate(words))
+    return [(m.group(1), m.group(2) or "".join(words[k + 1:k + 2])) for k, m in found if m]
 
 
 def destinations(c, proxies):
