@@ -124,7 +124,7 @@ Do not read plan files in `/prime` itself. Read them only when the user's concre
 Branch sync — the `## <branch>...<upstream> [ahead N, behind M]` header (no `...<upstream>` part = no tracking branch):
 !`git status -sb 2>/dev/null | head -1`
 
-Upkeep due — one `UPKEEP_DUE<TAB><command><TAB><reason>` row per due item, nothing when none (`.claude/lib/upkeep.sh`; silent without a profile and in a team clone):
+Upkeep due — one `UPKEEP_DUE<TAB><command><TAB><reason>` row per due item, nothing when none (`.claude/lib/upkeep.sh`; silent without a profile and in a team clone). The rows include one `/maintain:checks-verification` row per control mechanism not in order (reason `<label>: <state>`):
 !`bash .claude/lib/upkeep.sh due --format prime`
 
 ### 8. Skipped deliberately

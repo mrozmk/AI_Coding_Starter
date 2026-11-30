@@ -12,6 +12,10 @@
 # .claude/project-profile.json (absent = defaults, false = off). Record: <home>/.agents/upkeep.json,
 # where <home> is this checkout or the one an item's `repo` names; written atomically, never
 # overwritten when it is not exactly one JSON object.
+# `due` also emits one checks-verification row (command /maintain:checks-verification, reason
+# `<label>: <state>`) per control mechanism not in order, from this checkout's own
+# .claude/lib/checks-verification.sh (absent → no rows); off with `upkeep.checks_verification: false`.
+# It has no record: record/decline take only the three ids above.
 # --only-if-home records only when the item's home is this checkout. --expect-head / --expect-prd-blob
 # record what the calling command read at its start; a moved HEAD or PRD records nothing (exit 0).
 #
@@ -325,10 +329,26 @@ eval_item() {  # <id> <command>
   emit_item
 }
 
+eval_checks() {  # one item per CHECKS_STATE row of the checkout's own checks-verification.sh
+  local out tag id label state
+  printf '%s' "$PROF" | jq -e '(.upkeep | type) == "object" and .upkeep.checks_verification == false' \
+    >/dev/null && return 0
+  [ -f "$TOP/.claude/lib/checks-verification.sh" ] || return 0
+  out=$(cd "$TOP" && bash "$TOP/.claude/lib/checks-verification.sh" state --format rows 2>/dev/null </dev/null)
+  while IFS=$'\t' read -r tag id label state; do
+    [ "$tag" = CHECKS_STATE ] && [ -n "$label" ] && [ -n "$state" ] || continue
+    I_ID=checks-verification I_CMD=/maintain:checks-verification
+    I_STATE=ok I_DUE=true I_ASK=true I_REASON="$label: $state" I_BKIND=none I_BVALUE="" I_NUMBERS='{}'
+    I_THRESH='{}' I_RECERR=false I_HOME=. I_REC=""
+    emit_item
+  done <<<"$out"
+}
+
 if [ "$CMD" = due ]; then
   eval_item refresh-brief /maintain:refresh-brief
   eval_item cleanup-workflow /maintain:cleanup-workflow
   eval_item architecture-review /architecture-review
+  eval_checks
   if [ "$FORMAT" = json ]; then
     printf '%s' "$ITEMS" | jq -s '{schema: 1, items: .}'
   else

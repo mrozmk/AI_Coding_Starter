@@ -36,6 +36,11 @@ honest verdict — a distinct state, not a lesser `PASS`.
 
 ## Procedure
 
+0. **Traps.** Before the baseline — for a pool slot, before reserving — run
+   `bash .claude/lib/checks-verification.sh traps --env <local | slot | deployed>` (the environment
+   the check will use). A `SKIPPED — trap: …` line is the verdict, reported verbatim as
+   `Runtime smoke: SKIPPED — trap: …`; the `trap:` lines are context for the steps below. The script
+   absent → go on ([checks-verification.md](checks-verification.md) §7).
 1. **Baseline.** Read the errors already present (browser: console errors + failed requests;
    app: runtime-error list) and clear or note them. **Keep the list** — context for the report,
    never a finding.

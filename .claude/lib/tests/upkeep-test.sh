@@ -367,5 +367,39 @@ chmod u+w "$R/.agents"
   && cmp -s "$R/.agents/upkeep.json" "$T/saved22"
 ok "failed rename keeps the old record and prints no receipt" $?
 
+# 23. checks-verification (#385): one row per control mechanism not in order, from the checkout's
+# own .claude/lib/checks-verification.sh — the fixtures above hold no copy and get no rows.
+CSTUB="$T/codex-stub"; mkdir -p "$CSTUB"; printf '#!/bin/sh\nexit 0\n' > "$CSTUB/codex"; chmod +x "$CSTUB/codex"
+ckrepo() {  # <dir> runtime|plain [profile] — the script, a CLAUDE.md with a real Validation block
+  mkrepo "$1"; profile "$1" "${3:-$PROF}"
+  mkdir -p "$1/.claude/lib"
+  cp "$SRC/.claude/lib/checks-verification.sh" "$SRC/.claude/lib/checks_verification.py" "$1/.claude/lib/"
+  cp -R "$SRC/.claude/lib/env-pool" "$SRC/.claude/lib/lockq" "$1/.claude/lib/"
+  rm -rf "$1/.claude/lib/env-pool/__pycache__" "$1/.claude/lib/lockq/__pycache__"
+  printf '# comments only\n' > "$1/.claude/codex-profile"
+  printf '## Validation\n\n```bash\nmake test\n```\n\n' > "$1/CLAUDE.md"
+  [ "$2" = plain ] || printf '**Runtime smoke — conditional.** A change with an app reachable → the check.\n' >> "$1/CLAUDE.md"
+  commit_at "$1" 2026-06-01 "chore: a"
+}
+crun() { local d="$1"; shift; OUT=$(cd "$d" && PATH="$CSTUB:$PATH" UPKEEP_TODAY="$TODAY" bash "$UP" "$@" 2>/dev/null); RC=$?; }
+R="$T/r23a"; ckrepo "$R" runtime
+crun "$R" due
+[ "$RC" = 0 ] && printf '%s\n' "$OUT" \
+  | grep -qxF "UPKEEP_DUE${TAB}/maintain:checks-verification${TAB}runtime environment: not configured"
+ok "checks-verification — one prime row per mechanism not in order" $?
+R="$T/r23b"; ckrepo "$R" plain
+crun "$R" due
+[ "$RC" = 0 ] && ! printf '%s\n' "$OUT" | grep -q checks-verification
+ok "checks-verification — nothing when every mechanism is in order" $?
+R="$T/r23c"; ckrepo "$R" runtime '{"upkeep":{"checks_verification":false}}'
+crun "$R" due
+[ "$RC" = 0 ] && ! printf '%s\n' "$OUT" | grep -q checks-verification
+ok "checks-verification — off with upkeep.checks_verification false" $?
+R="$T/r23d"; ckrepo "$R" runtime
+mkdir -p "$R/.agents/team"; echo '{"role":"coder"}' > "$R/.agents/team/session.json"
+crun "$R" due
+[ "$RC" = 0 ] && [ -z "$OUT" ]
+ok "checks-verification — silent in a team clone" $?
+
 [ "$fail" = 0 ] || { echo "upkeep-test: FAIL"; exit 1; }
 echo "upkeep-test: OK ($N checks)"

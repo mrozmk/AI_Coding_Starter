@@ -255,6 +255,21 @@ QOUT=$(cd "$Q" && PATH="$T/nonode" CLAUDE_PROJECT_DIR="$Q" /bin/bash "$QAP" 2>/d
 CHECKS=$((CHECKS + 1)); [ "$rc" -eq 0 ] || bad qa-nonode "qa-probe exit $rc"
 qhas qa-nonode "playwright: NOT CHECKED — node not on PATH"
 
+# 8. control mechanisms (#385): the checkout's own checks-verification.sh, static; absent → no line
+LIBD="$(cd "$(dirname "$0")/.." && pwd)"
+Q="$T/qa checks"; repo "$Q"; cp "$LIBD/../qa-env.json" "$Q/.claude/qa-env.json" || die "qa checks env"
+jq '.base_url = "" | .local_url = "" | .artifacts_dir = ""' "$Q/.claude/qa-env.json" > "$Q/qa.tmp" \
+  && mv "$Q/qa.tmp" "$Q/.claude/qa-env.json" || die "qa checks env offline"
+printf '## Validation\n\n```bash\nmake test\n```\n\n**Runtime smoke — conditional.** An app reachable → the check.\n' \
+  > "$Q/CLAUDE.md" || die "qa checks CLAUDE.md"
+qrun "$Q" qa-checks-absent
+CHECKS=$((CHECKS + 1)); grep -q '^checks' <<<"$QOUT" && bad "qa-probe: checks line for a mechanism not in order" "a checks line without the script"
+cp "$LIBD/checks-verification.sh" "$LIBD/checks_verification.py" "$Q/.claude/lib/" \
+  && cp -R "$LIBD/env-pool" "$LIBD/lockq" "$Q/.claude/lib/" \
+  && rm -rf "$Q/.claude/lib/env-pool/__pycache__" "$Q/.claude/lib/lockq/__pycache__" || die "qa checks script"
+qrun "$Q" "qa-probe: checks line for a mechanism not in order"
+qhas "qa-probe: checks line for a mechanism not in order" "checks runtime environment: not configured"
+
 # (g) qa-probe.sh deployed SHA and readiness checks (offline: a curl stub on PATH)
 # The stub answers from a TAB-separated map (the temp root contains a space) and logs the
 # URL of EVERY invocation, whatever its scheme, so "never requested" is a real negative.

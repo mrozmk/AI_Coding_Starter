@@ -1,7 +1,7 @@
 ---
 description: Full implementation quality loop — two parallel read-only finders (@correctness-reviewer ∥ @structure-reviewer, pinned models, session-model fallback) → main-session apply → gates:verify-implementation (+ conditional design-parity audit) → conditional cross-model codex review, looping until the gates approve
 argument-hint: [plan-name] [codex] [--base <rev>]
-allowed-tools: Bash(bash .claude/lib/branch-model.sh:*), Bash(bash .claude/lib/tree-fingerprint.sh:*), Bash(bash .claude/lib/finder-model.sh:*), Bash(bash .claude/lib/team-tracker.sh show:*), Bash(node .claude/lib/tracker-snapshot.mjs:*), Bash(bash .claude/lib/qa-ledger.sh:*)
+allowed-tools: Bash(bash .claude/lib/branch-model.sh:*), Bash(bash .claude/lib/tree-fingerprint.sh:*), Bash(bash .claude/lib/finder-model.sh:*), Bash(bash .claude/lib/team-tracker.sh show:*), Bash(node .claude/lib/tracker-snapshot.mjs:*), Bash(bash .claude/lib/qa-ledger.sh:*), Bash(bash .claude/lib/checks-verification.sh:*)
 ---
 
 # /check-implementation — Full Implementation Quality Loop
@@ -388,6 +388,7 @@ Fixer: <claude (1ab-apply) | codex · effort high · <iterations> · <N files ch
 - Runtime check: <PASS | FAIL | WARN> — <entry point (the gate's Screen:)> — baseline <N>, new <M>[ — <first message>] | SKIPPED — <reason>
 - Design comparison: live render — <the LIVE: line after its form word> | partial render — <…> | static only — <reason> | not run — <reason>
 - Cross-model review (codex): <verdict ship/revise — N findings, M applied via fixer | clean | skipped — [not on PATH | loop escalated]>
+- Checks: <in order | <label>: <state>[ · …]>
 
 Tracker comments (opt-in only): <none new (<read UTC>, n) | new/edited/removed ids | uncertain — <status> | skipped — <reason>>
 Files modified this run: [list]
@@ -403,6 +404,7 @@ Verdict: <✅ Ready for /commit | ⚠️ Ready with warnings | ❌ Escalated —
 - **What ran** — both lines come from the final gate pass only, never an earlier one:
   - `Runtime check:` from the captured `Runtime smoke:` and `Screen:` lines. The gate's `not configured` → `SKIPPED — not configured (no Runtime smoke paragraph in CLAUDE.md → Validation)`; a gate's `SKIPPED — <reason>` → `SKIPPED — <reason>`; a pass that printed no smoke line (a substituted gate) → `SKIPPED — the code gate printed no Runtime smoke line (<why>)`; a `PASS`/`WARN`/`FAIL` with no `Screen:` line (an older or malformed gate output) → `<verdict> — entry point not reported by the gate — no Screen: line` (three fields, the shape the team validator reads) — never an invented screen.
   - `Design comparison:` from 1d. No designer spawned → `not run — no reference design` / `not run — change touches no UI files` / `not run — Figma reference but no resolvable node link`; designer `skipped` → `not run — no UI surface in scope`; designer ran without rendering → `static only — <its LIVE: reason>`, or `static only — designer reported no LIVE: line`; a partial live comparison → `partial render — <…>`; a full one → `live render — <…>`. The rule: only `live render` may stand beside a design gate `passed` (the 1d fail-closed parse already turns every other `LIVE:` form into `not-verified`).
+  - **Checks** — one `bash .claude/lib/checks-verification.sh state --format line` call before the report ([.agents/reference/checks-verification.md](../../.agents/reference/checks-verification.md)): each output line is one `<label>: <state>` part of the `Checks:` line; no output → `in order`; the script absent → `in order — checks-verification.sh not installed`. A gate line whose mechanism is listed — `Code gate` ↔ `validation gates` · `Runtime check` ↔ `runtime environment` · `Design gate` ↔ `browser driver` · `Cross-model review` ↔ `cross-model reviewer` — carries ` — <label>: <state>` and adds one `Remaining warnings` item: a `passed` / `APPROVE` / `PASS` never stands alone beside a mechanism the line lists. The verdict rules are unchanged.
 - **Approved** → `Clean and verified — ready for /commit.` (This command does **not** commit.)
 - **Escalated** → present the unresolved findings and the Phase-6-style options (provide guidance / accept anyway / abort), then stop.
 - **Rethink signals present** → surface codex's `fundamental` findings as a separate decision for the user; they do not block `/commit` but warrant a look before you ship.

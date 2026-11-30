@@ -771,5 +771,31 @@ kill -TERM "$E24"
 wait_for "r24 exited" rc_set r24
 check "$L" 'rc_is r24 130 && slot_free 1 "$(rootof https://github.com/acme/m24.git)" && [ "$(stops "$M24")" -ge 1 ]'
 
+# ---- 25. proof record as a by-product (#385) -------------------------------------------------------
+# pj <proof.json> <python expression over `d`> — exit 0 iff the expression is true
+pj() { python3 -I -c 'import json,re,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>/dev/null; }
+L="by-product: held reservation writes last_ok with its label"
+O25=https://github.com/acme/m25.git; M25="$WORK/m25"; mk_main "$M25" "$O25" 1
+P25="$(rootof "$O25")/proof.json"; SHA25="$(git -C "$M25" rev-parse HEAD)"
+holder
+ep r25 "$M25" "$M25" reserve --wait 30 --holder-pid "$H" --what alfa-qa
+parse r25
+check "$L" '[ "$RC" = 0 ] && [ -f "$P25" ]'
+check "$L" 'pj "$P25" "d[\"schema\"] == 1 and d[\"last_ok\"][\"via\"] == \"alfa-qa\" and d[\"last_ok\"][\"path\"] == \"/ready.html\""'
+check "$L" 'pj "$P25" "d[\"last_ok\"][\"sha\"] == \"$SHA25\" and re.fullmatch(\"[0-9a-f]{64}\", d[\"last_ok\"][\"contract\"]) is not None"'
+check "$L" 'pj "$P25" "d[\"last_ok\"][\"mode\"].startswith(\"pool slot — start: \") and bool(d[\"last_ok\"][\"host\"]) and \"last_failed\" not in d"'
+ep rel25 "$M25" "$M25" release "$TOKEN"
+check "$L" '[ "$RC" = 0 ]'
+
+L="by-product: failing start writes last_failed step start, exit and output unchanged"
+O26=https://github.com/acme/m26.git; M26="$WORK/m26"; mk_main "$M26" "$O26" 1
+P26="$(rootof "$O26")/proof.json"
+touch "$M26/fail-start-1"
+holder
+ep r26 "$M26" "$M26" reserve --wait 30 --holder-pid "$H" --what alfa-qa
+check "$L" '[ "$RC" = 5 ] && has "environment did not start" "$WORK/r26.err" && [ ! -s "$WORK/r26.out" ]'
+check "$L" 'pj "$P26" "d[\"last_failed\"][\"step\"] == \"start\" and bool(d[\"last_failed\"][\"reason\"]) and d[\"last_failed\"][\"via\"] == \"alfa-qa\" and \"last_ok\" not in d"'
+check "$L" 'slot_free 1 "$(rootof "$O26")" && [ "$(status_of "$M26" | head -1)" = "environments: 0/1" ]'
+
 echo "env-pool-test: OK ($CHECKS checks)"
 exit 0

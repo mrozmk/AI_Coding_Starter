@@ -548,7 +548,21 @@ Then scan each paragraph (a run of non-blank lines outside code fences and table
 > ⚠️ `CLAUDE.md` is <L> lines / <C> chars (cap 165 / 9 500). Heaviest: <section> <bytes>, <section> <bytes>, <section> <bytes>.
 > ⚠️ `CLAUDE.md → <heading>`: "<first line…>" — <heuristic> → `<target file>`.
 
-### 3.7 Phase 3 output
+### 3.7 Signal: control mechanisms not in order
+
+The project side of the gates — launch data, the Validation block, the cross-model reviewer, the
+browser driver ([.agents/reference/checks-verification.md](../../../.agents/reference/checks-verification.md)).
+Static only: never a live run here.
+
+```bash
+find .claude/lib -maxdepth 1 -name checks-verification.sh   # absent → skip the signal
+bash .claude/lib/checks-verification.sh state --format line
+```
+
+Each output line → one warning:
+> ⚠️ `<label>: <state>` — run `/maintain:checks-verification`.
+
+### 3.8 Phase 3 output
 
 ```markdown
 🚦 Workflow Health — <N> signals detected
@@ -574,6 +588,9 @@ Then scan each paragraph (a run of non-blank lines outside code fences and table
    Validation: "Styl v2 i wygasanie parity, od 2026-09-15…" — dated decision → decisions.md (already there: duplicate)
    Git Workflow: "Never include AI attribution… 19 commits plus a whole release" — incident history → decisions.md
    → Phase 5 offers the moves.
+
+⚠️ CONTROL MECHANISMS (<count>):
+   runtime environment: configured, unproven — run /maintain:checks-verification.
 
 ✅ Other signals: clean.
 ```
