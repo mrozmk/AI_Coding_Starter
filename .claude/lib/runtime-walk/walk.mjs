@@ -439,6 +439,7 @@ function cmdVerdict(a) {
   const ignored = [];
   const notRun = [];
   const walked = new Set();
+  let partial = false; // a screen with some device not comparable
   let findings = 0;
   let firstFinding = null;
   const row = (rows, text, finding) => {
@@ -472,7 +473,7 @@ function cmdVerdict(a) {
     if (j.state === 'not-run') { notRun.push(j); row(screenRows, `${e.id} ${e.entry} — not run — ${j.reason}`, false); continue; }
     walked.add(e.id);
     row(screenRows, `${e.id} ${e.entry} — ${j.text}${j.finding ? ' — FINDING' : ''}`, j.finding);
-    if (j.partial) notRun.push({ reason: 'a device was not comparable' });
+    if (j.partial) partial = true;
   }
 
   const log = readJson(path.join(a.results, 'server-log.json'));
@@ -491,19 +492,18 @@ function cmdVerdict(a) {
   const logPart = logErrors ? `server log ${logErrors.length} error${logErrors.length === 1 ? '' : 's'}` : 'server log not watched — runtime_walk.server_log not set';
   const errorsLine = `Walk: errors — console ${n(['console', 'pageerror'])} new, failed requests ${n(['requestfailed'])}, responses ≥400 ${n(['response'])} unexpected${stderr ? `, stderr ${stderr}` : ''}, ${logPart}${ignored.length ? `; ignored ${ignored.length} (runtime_walk.ignore_errors)` : ''}`;
 
-  const total = walk.expected.length;
-  const allNotRun = walked.size === 0 && !logErrors?.length;
+  // A server-log error is a finding, so a walk with one never reaches the skipped branch.
+  const skipped = !findings && walked.size === 0;
   let verdict;
   if (findings) verdict = 'FAIL';
-  else if (allNotRun) {
+  else if (skipped) {
     const reasons = new Set(notRun.map((j) => (j.skipped ? j.reason : null)));
-    const shared = reasons.size === 1 && !reasons.has(null) ? [...reasons][0] : 'nothing ran';
-    verdict = `SKIPPED — ${total ? shared : 'nothing ran'}`;
-  } else if (notRun.length || warnings.length) verdict = 'WARN';
+    verdict = `SKIPPED — ${reasons.size === 1 && !reasons.has(null) ? [...reasons][0] : 'nothing ran'}`;
+  } else if (notRun.length || partial || warnings.length) verdict = 'WARN';
   else verdict = 'PASS';
 
   out(`Runtime smoke: ${verdict}`);
-  if (!verdict.startsWith('SKIPPED')) out(`Screen: ${walk.entries.filter((e) => walked.has(e.id)).map((e) => e.entry).join(', ')}`);
+  if (!skipped) out(`Screen:${walk.entries.filter((e) => walked.has(e.id)).map((e) => e.entry).join(', ')}`);
   if (a.environment) out(`Environment: ${a.environment}`);
   out(`Walk: started — ${a.started || 'commands only'}`);
   for (const r of flowRows) out(r);

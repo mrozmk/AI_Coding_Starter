@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig, visualSettings, runnerDevices } from './config.mjs';
 import { classifyPass, readEvidence, readVisualReport, fingerprintDiff } from './visual.mjs';
 import { createLedger } from './guard.mjs';
-import { canonicalJson, digestJson } from './policy.mjs';
+import { canonicalJson, digestJson, expandTargets } from './policy.mjs';
 import { runPass, acquireLock, checkoutLockName } from './run.mjs';
 
 class UsageError extends Error {}
@@ -80,31 +80,19 @@ function slotOrigin(url) {
   return u.origin;
 }
 
-/** The capture or compare pass. Skipped screens get a result file naming the reason (compare only). */
-async function cmdPass(a) {
-  need(a, 'url', 'walk', 'out', 'slot');
-  if (a.cmd === 'compare') need(a, 'results');
+/** The checks both passes make before anything runs (URL, lane, report — in that order), else Stop(3). */
+function prepare(a) {
   const root = path.resolve(a.root ?? process.cwd());
   const origin = slotOrigin(a.url);
   const { cfg, s } = lane(root);
   const reportFile = path.resolve(root, s.report);
   if (spawnSync('git', ['-C', root, 'check-ignore', '-q', reportFile]).status !== 0) throw new Stop(3, `SKIPPED — visual report ${s.report} is committable`);
-  const walk = loadWalk(a.walk);
-  const outDir = path.resolve(a.out);
-  const pass = a.cmd;
-  const slot = String(a.slot);
+  return { root, origin, cfg, s, reportFile, walk: loadWalk(a.walk), outDir: path.resolve(a.out), slot: String(a.slot) };
+}
 
-  const skipAll = (reason) => {
-    for (const e of screensOf(walk)) writeJson(path.join(a.results, `${e.id}.json`), { schema: 1, walk: walk.id, key: e.id, skipped: reason });
-    return new Stop(3, `SKIPPED — ${reason}`);
-  };
-  let capture = null;
-  if (pass === 'compare') {
-    capture = readJson(path.join(outDir, 'capture.json'));
-    if (!capture || capture.complete !== true) throw skipAll('base capture incomplete');
-    if (String(capture.slot) !== slot) throw skipAll(`base captured on slot ${capture.slot}, head on slot ${slot}`);
-  }
-
+/** One visual pass over the walk's screens under the regression checkout lock; the project report is kept aside and restored. */
+async function runLook(a, ctx, pass) {
+  const { root, origin, cfg, s, reportFile, walk, outDir } = ctx;
   const lock = acquireLock(checkoutLockName(root), { pid: process.pid, pgid: null, run_id: `walk-${pass}` });
   if (lock.error) throw new Stop(5, 'SKIPPED — regression checkout lock held');
   const pdir = path.join(outDir, pass);
@@ -113,12 +101,12 @@ async function cmdPass(a) {
   try {
     fs.mkdirSync(pdir, { recursive: true });
     if (fs.existsSync(reportFile)) { fs.renameSync(reportFile, kept); moved = true; }
-    const devices = runnerDevices(cfg);
+    const devices = Object.keys(runnerDevices(cfg));
     const targets = screensOf(walk).map((e) => ({
-      id: targetId(e), source: 'routes', title: e.path, file: `${targetId(e)}.png`, url: new URL(e.path, a.url).href,
+      id: targetId(e), source: 'routes', title: e.path, file: `${targetId(e)}.png`, url: new URL(e.path, a.url).href, devices,
       full_page: false, mask: [], wait_for: null, ready: null, error: null, ...(e.changed ? { changed: e.changed } : {}),
     }));
-    const cases = targets.flatMap((t) => Object.values(devices).map((project) => ({ id: t.id, title: t.title, project, spec: s.spec, file: t.file, source: t.source })));
+    const { cases } = expandTargets(cfg, targets);
     const snapshot = pass === 'capture' ? path.join(outDir, 'capture', 'snapshots') : path.join(pdir, 'expected');
     if (pass === 'compare') {
       fs.rmSync(snapshot, { recursive: true, force: true });
@@ -145,44 +133,64 @@ async function cmdPass(a) {
     const classified = classifyPass({ pass, cases, repeat: 1, evidence, report: readVisualReport(reportFile), events: createLedger(pdir, { nonce }).events() });
     const boxes = {};
     for (const e of evidence) if (e.kind === 'outcome' && e.pass === pass) boxes[caseKey(e)] = e.changed_box ?? null;
-    if (pass === 'capture') {
-      const complete = !r.runner.signal && classified.report_valid && !classified.interrupted && !classified.guard_red.length
-        && !classified.renderer_conflicts.length && cases.length > 0
-        && cases.every((c) => classified.results.get(`${c.id}\0${c.project}`)?.reps.every((x) => x.outcome === 'captured' && x.attested));
-      writeJson(path.join(outDir, 'capture.json'), { schema: 1, complete, slot, renderers: classified.renderers, boxes, at: new Date().toISOString() });
-      out(`capture: ${complete ? 'complete' : 'incomplete'} — ${cases.length} cases on slot ${slot}`);
-      return 0;
-    }
-    // A pixel outcome counts only from a sound pass — the same reasons the capture's `complete` checks.
-    const unsound = r.runner.signal ? `visual runner ended by ${r.runner.signal}`
-      : !classified.report_valid ? 'visual report missing or unparseable'
-        : classified.interrupted ? 'visual pass interrupted' : null;
-    for (const e of screensOf(walk)) {
-      const devicesOut = {};
-      for (const c of cases.filter((x) => x.id === targetId(e))) {
-        const rep = classified.results.get(`${c.id}\0${c.project}`)?.reps[0] ?? { outcome: 'error', reason: 'no outcome' };
-        const fp = fingerprintDiff(capture.renderers?.[c.project], classified.renderers[c.project]);
-        const before = capture.boxes?.[caseKey(c)] ?? null;
-        const now = boxes[caseKey(c)] ?? null;
-        let d;
-        if (unsound) d = { outcome: 'not-comparable', reason: unsound };
-        else if (classified.renderer_conflicts.includes(c.project)) d = { outcome: 'not-comparable', reason: `renderer differs between workers of ${c.project}` };
-        else if (rep.outcome === 'error' || rep.outcome === 'missing') d = { outcome: rep.outcome, reason: rep.reason ?? rep.outcome };
-        else if (!rep.attested) d = { outcome: 'not-comparable', reason: 'guard not attested' };
-        else if (fp.length) d = { outcome: 'not-comparable', reason: `renderer differs: ${fp.join(', ')}` };
-        else if (e.changed && (!before || !now || canonicalJson(before) !== canonicalJson(now))) d = { outcome: 'not-comparable', reason: 'planned-change container moved' };
-        else d = { outcome: rep.outcome, reason: rep.reason ?? null, diff: rep.diff ?? null, diff_pixels: rep.diff_pixels ?? null };
-        devicesOut[c.project] = d;
-      }
-      writeJson(path.join(a.results, `${e.id}.json`), { schema: 1, walk: walk.id, key: e.id, devices: devicesOut });
-    }
-    out(`compare: ${screensOf(walk).length} screens on slot ${slot}`);
-    return 0;
+    return { cases, r, classified, boxes };
   } finally {
     fs.rmSync(reportFile, { force: true });
     if (moved) fs.renameSync(kept, reportFile);
     try { lock.lock.release(); } catch { /* the lock holds its token */ }
   }
+}
+
+async function cmdCapture(a) {
+  need(a, 'url', 'walk', 'out', 'slot');
+  const ctx = prepare(a);
+  const { cases, r, classified, boxes } = await runLook(a, ctx, 'capture');
+  const complete = !r.runner.signal && classified.report_valid && !classified.interrupted && !classified.guard_red.length
+    && !classified.renderer_conflicts.length && cases.length > 0
+    && [...classified.results.values()].every((x) => x.reps.every((rep) => rep.outcome === 'captured' && rep.attested));
+  writeJson(path.join(ctx.outDir, 'capture.json'), { schema: 1, complete, slot: ctx.slot, renderers: classified.renderers, boxes, at: new Date().toISOString() });
+  out(`capture: ${complete ? 'complete' : 'incomplete'} — ${cases.length} cases on slot ${ctx.slot}`);
+  return 0;
+}
+
+/** The compare pass; screens it cannot compare get a result file naming the reason. */
+async function cmdCompare(a) {
+  need(a, 'url', 'walk', 'out', 'slot', 'results');
+  const ctx = prepare(a);
+  const { walk, outDir, slot } = ctx;
+  const skipAll = (reason) => {
+    for (const e of screensOf(walk)) writeJson(path.join(a.results, `${e.id}.json`), { schema: 1, walk: walk.id, key: e.id, skipped: reason });
+    return new Stop(3, `SKIPPED — ${reason}`);
+  };
+  const capture = readJson(path.join(outDir, 'capture.json'));
+  if (!capture || capture.complete !== true) throw skipAll('base capture incomplete');
+  if (String(capture.slot) !== slot) throw skipAll(`base captured on slot ${capture.slot}, head on slot ${slot}`);
+  const { r, classified, boxes } = await runLook(a, ctx, 'compare');
+  // A pixel outcome counts only from a sound pass — the same reasons the capture's `complete` checks.
+  const unsound = r.runner.signal ? `visual runner ended by ${r.runner.signal}`
+    : !classified.report_valid ? 'visual report missing or unparseable'
+      : classified.interrupted ? 'visual pass interrupted' : null;
+  for (const e of screensOf(walk)) {
+    const devicesOut = {};
+    for (const { case: c, reps } of [...classified.results.values()].filter((x) => x.case.id === targetId(e))) {
+      const rep = reps[0] ?? { outcome: 'error', reason: 'no outcome' };
+      const fp = fingerprintDiff(capture.renderers?.[c.project], classified.renderers[c.project]);
+      const before = capture.boxes?.[caseKey(c)] ?? null;
+      const now = boxes[caseKey(c)] ?? null;
+      let d;
+      if (unsound) d = { outcome: 'not-comparable', reason: unsound };
+      else if (classified.renderer_conflicts.includes(c.project)) d = { outcome: 'not-comparable', reason: `renderer differs between workers of ${c.project}` };
+      else if (rep.outcome === 'error' || rep.outcome === 'missing') d = { outcome: rep.outcome, reason: rep.reason ?? rep.outcome };
+      else if (!rep.attested) d = { outcome: 'not-comparable', reason: 'guard not attested' };
+      else if (fp.length) d = { outcome: 'not-comparable', reason: `renderer differs: ${fp.join(', ')}` };
+      else if (e.changed && (!before || !now || canonicalJson(before) !== canonicalJson(now))) d = { outcome: 'not-comparable', reason: 'planned-change container moved' };
+      else d = { outcome: rep.outcome, reason: rep.reason ?? null, diff: rep.diff ?? null, diff_pixels: rep.diff_pixels ?? null };
+      devicesOut[c.project] = d;
+    }
+    writeJson(path.join(a.results, `${e.id}.json`), { schema: 1, walk: walk.id, key: e.id, devices: devicesOut });
+  }
+  out(`compare: ${screensOf(walk).length} screens on slot ${slot}`);
+  return 0;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -192,7 +200,7 @@ function need(a, ...keys) {
   for (const k of keys) if (a[k] === undefined) throw new UsageError(`${a.cmd} needs --${k}`);
 }
 
-const COMMANDS = { key: cmdKey, capture: cmdPass, compare: cmdPass };
+const COMMANDS = { key: cmdKey, capture: cmdCapture, compare: cmdCompare };
 const FLAGS = ['base', 'walk', 'root', 'url', 'out', 'results', 'slot', 'qa-env'];
 
 function parseArgs(argv) {

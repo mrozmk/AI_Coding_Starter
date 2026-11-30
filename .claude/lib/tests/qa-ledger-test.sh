@@ -5,7 +5,8 @@
 #
 # Usage: bash .claude/lib/tests/qa-ledger-test.sh [root]   (default: this checkout)
 set -u
-ROOT="${1:-$(cd "$(dirname "$0")/../../.." && pwd)}"
+# Absolute before any case changes into its fixture repo — a relative root would resolve there.
+ROOT="$(cd "${1:-$(dirname "$0")/../../..}" && pwd)" || exit 1
 QL="$ROOT/.claude/lib/qa-ledger.sh"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
