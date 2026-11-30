@@ -494,3 +494,24 @@ test('policy: an invalid Claude half falls back to the legacy decision', async (
   await onSpawn(opus.deps, e, opus.next)
   expect(opus.calls[0]?.e).toBe(e)
 })
+
+test('policy: the trace is written only when the model changed; a denied override draws no notice', async () => {
+  const lowered = harness({ read: policyOn })
+  await onSpawn(lowered.deps, spawn(), lowered.next)
+  await tick()
+  expect(lowered.traces).toHaveLength(1)
+  const named = harness({ read: policyOn })
+  await onSpawn(named.deps, spawn({ model: 'fable', parentModel: 'claude-opus-5-5' }), named.next)
+  await tick()
+  expect(named.traces).toHaveLength(1)
+  for (const e of [spawn({ parentModel: 'claude-opus-5-5' }), spawn({ model: 'inherit', parentModel: 'claude-opus-5-5' }), spawn({ model: 'opus' })]) {
+    const same = harness({ read: policyOn })
+    await onSpawn(same.deps, e, same.next)
+    await tick()
+    expect(same.traces).toHaveLength(0)
+  }
+  const denied = harness({ read: policyOn }, { deny: 'no' })
+  await onSpawn(denied.deps, spawn({ description: '[operator-override] scan' }), denied.next)
+  expect(denied.calls).toHaveLength(1)
+  expect(denied.notices).toHaveLength(0)
+})

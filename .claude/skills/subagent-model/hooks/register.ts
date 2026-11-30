@@ -35,8 +35,8 @@ function modelLever(env: Env): boolean {
   return !['', 'inherit', 'default'].includes(subagentModel) || (env.subagentModelForce ?? '') !== ''
 }
 
-/** `null` means off: unreadable JSON, no opt-in, or a table that is not an object. */
-export function parseConfig(text: string): Config {
+/** The `workflow.<key>` block when it is an object with `enabled` exactly true; else `null`. */
+function enabledBlock(text: string, key: string): Record<string, unknown> | null {
   let raw: unknown
   try {
     raw = JSON.parse(text)
@@ -44,8 +44,14 @@ export function parseConfig(text: string): Config {
     return null
   }
   if (!isObject(raw) || !isObject(raw.workflow)) return null
-  const block = raw.workflow.subagent_model
-  if (!isObject(block) || block.enabled !== true) return null
+  const block = raw.workflow[key]
+  return isObject(block) && block.enabled === true ? block : null
+}
+
+/** `null` means off: unreadable JSON, no opt-in, or a table that is not an object. */
+export function parseConfig(text: string): Config {
+  const block = enabledBlock(text, 'subagent_model')
+  if (block === null) return null
   if (!('table' in block)) return { table: DEFAULT_TABLE }
   if (!isObject(block.table)) return null
   const table: Record<string, Alias> = {}
@@ -121,15 +127,8 @@ const BOUND = 200
 
 /** `null` means off; `{ invalid }` names the first Claude field whose value is not allowed. */
 export function parsePolicy(text: string): Policy | { invalid: string } | null {
-  let raw: unknown
-  try {
-    raw = JSON.parse(text)
-  } catch {
-    return null
-  }
-  if (!isObject(raw) || !isObject(raw.workflow)) return null
-  const block = raw.workflow.subagent_policy
-  if (!isObject(block) || block.enabled !== true) return null
+  const block = enabledBlock(text, 'subagent_policy')
+  if (block === null) return null
   if (!('claude' in block)) return { ...POLICY_DEFAULT }
   const half = block.claude
   if (!isObject(half)) return { invalid: 'claude' }
@@ -328,7 +327,7 @@ async function policySpawn(
   if ('pass' in d) return next(e)
   if ('override' in d) {
     const result = await next({ ...e, description: d.override })
-    notify(deps, e.tool_use_id, () => 'subagent policy: operator override')
+    if (applied(result)) notify(deps, e.tool_use_id, () => 'subagent policy: operator override')
     return result
   }
   const wait = d.effort === undefined ? undefined : deferred()
@@ -338,7 +337,10 @@ async function policySpawn(
     if (applied(result)) {
       if (d.effort !== undefined) deps.efforts.set(result.agentId, d.effort)
       notify(deps, e.tool_use_id, () => policyLine(deps, e.tool_use_id, d.model ?? 'env', d.effort ?? 'env'))
-      if (d.model !== undefined && d.model !== e.model) writeTrace(deps, root, e, result.model)
+      // An inherited call ran on the parent's model: traced only when the dispatched one differs.
+      const inherited = e.model === undefined || e.model === 'inherit'
+      const changed = inherited ? result.model !== e.parentModel : d.model !== e.model
+      if (d.model !== undefined && changed) writeTrace(deps, root, e, result.model)
     }
     return result
   } finally {

@@ -113,8 +113,8 @@ model, so on a session above Opus the row does lower it — a real price change,
 
 ## Trace
 
-Each spawn whose model the mod lowered writes one `subagent` line to the cost layer's runtime log
-through `.claude/lib/costs/runtime-mark.sh` (opt-in: the directory must exist; `cost.py` does not
+Each spawn whose model the mod changed (lowered by the table, or corrected by the policy) writes
+one `subagent` line to the cost layer's runtime log through `.claude/lib/costs/runtime-mark.sh` (opt-in: the directory must exist; `cost.py` does not
 report these lines yet):
 
 ```bash
