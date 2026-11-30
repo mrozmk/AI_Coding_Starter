@@ -118,16 +118,15 @@ def env_values(found):
     return out
 
 
-def gh_hosts(args, repos):
-    """Row 1: (selected, mentioned) — the hosts the repo selectors of a gh command name (a
-    host-qualified -R / --repo or <repos> value, HOST/OWNER/REPO), and the hosts of every http(s)
-    URL among its arguments. Only a selector may replace github.com: a mentioned URL (a body, a
-    title, an issue URL) only adds a destination. Row 5 reads selectors on its own."""
-    selected = set()
-    for repo in option_values(args, ("-R", "--repo")) + repos:
-        parts = repo.strip("/").split("/")
-        selected |= {host_of(parts[0])} if len(parts) >= 3 and "." in parts[0] else set()
-    return selected, {host_of(u) for a in args for u in re.findall(r"https?://[^\s\"'<>]+", a)}
+def gh_hosts(repos):
+    """Row 1: the hosts gh repo selectors name — a host-qualified HOST/OWNER/REPO value of -R /
+    --repo / GH_REPO. Row 5 reads selectors on its own."""
+    return {host_of(p[0]) for p in (r.strip("/").split("/") for r in repos) if len(p) >= 3 and "." in p[0]}
+
+
+def wgetrc(execs):
+    """[(key, value)] of wget's `-e` commands, the key as wget reads it: case, `_` and `-` ignored."""
+    return [(re.sub(r"[-_\s]", "", k).lower(), v) for k, _, v in (e.partition("=") for e in execs)]
 
 
 def destinations(c, proxies):
@@ -143,22 +142,23 @@ def destinations(c, proxies):
             return None
         hosts |= {host_of(val) for cls, val in opts if cls == "url" or (cls == "proxy" and val)}
     elif v == "wget":
-        execs = option_values(args, ("-e", "--execute"))
-        if option_values(args, ("-i", "--input-file", "--config")) or any(
-                re.match(r"(?i)^\s*input\s*=", e) for e in execs):
+        rc = wgetrc(option_values(args, ("-e", "--execute")))
+        if option_values(args, ("-i", "--input-file", "--config")) or any(k == "input" for k, _ in rc):
             return None
         hosts |= {host_of(u) for u in positional(args, WGET_VALUE)}
-        hosts |= {host_of(e.split("=", 1)[1]) for e in execs if re.match(r"(?i)^\s*(?:https?|ftp)_proxy\s*=", e)}
+        hosts |= {host_of(val) for k, val in rc if k in ("httpproxy", "httpsproxy", "ftpproxy") and val}
     elif v == "gh":
+        # Only the request's own selectors replace github.com: a URL among the arguments (a body, a
+        # title, an issue URL) and an exported GH_REPO / GH_HOST only add a destination.
         repos = [w.split("=", 1)[1] for w in c.prefix if w.startswith("GH_REPO=")]
         own = {host_of(w.split("=", 1)[1]) for w in c.prefix if w.startswith("GH_HOST=")}
-        named, (selected, mentioned) = set(option_values(args, ("--hostname",))), gh_hosts(args, repos)
+        named, selected = set(option_values(args, ("--hostname",))), gh_hosts(option_values(args, ("-R", "--repo")) + repos)
+        mentioned = {host_of(u) for a in args for u in re.findall(r"https?://[^\s\"'<>]+", a)}
         group = "".join(positional(args, ("-R", "--repo"))[:1])
         # gh takes its repo from the checkout when no selector names one: GH_HOST is only the fallback.
         keep = not ((group == "api" and (named or own)) or (group in GH_REPO_SCOPED and selected))
-        exported = gh_hosts([], proxies.get("GH_REPO", []))[0]
-        hosts |= {host_of(h) for h in named} | own | selected | mentioned | exported | set(proxies.get("GH_HOST", []))
-        hosts |= {"github.com"} if keep else set()
+        hosts |= {host_of(h) for h in named} | own | selected | mentioned | gh_hosts(proxies.get("GH_REPO", []))
+        hosts |= set(proxies.get("GH_HOST", [])) | ({"github.com"} if keep else set())
     return hosts if hosts and all(h and not dynamic(h) for h in hosts) else None
 
 
