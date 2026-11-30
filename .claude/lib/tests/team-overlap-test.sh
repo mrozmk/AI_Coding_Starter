@@ -950,6 +950,16 @@ grep -qF 'roles/supervisor.md → Cross-run reader' "$SRC/.agents/reference/team
   && ! grep -qF 'by hand until then' "$SRC/.agents/reference/team-pipeline.md" || why="$why team-pipeline.md;"
 for f in .agents/reference/team-lead.md .claude/team/prompts/teamlead.md; do
   grep -qF 'overlap-finding' "$SRC/$f" && grep -qF 'overlap finding disputed' "$SRC/$f" || why="$why $f;"
+  # A ready run's answer: resolved (never decision close), then handed to the Supervisor.
+  for l in 'team-verdict.sh decision resolved --for teamlead-notes.md --decision d-<n>' \
+    'decisions/d-<n>.md --message "overlap finding answered — <answer>' 'never `decision close`'; do
+    grep -qF -- "$l" "$SRC/$f" || why="$why $f lacks '$l';"
+  done
+done
+for l in 'overlap finding answered — close' 'overlap finding answered — merge-with-follow-up' \
+  'gh pr close <id>' '<KEY>' '--takeover' 'team-next.sh --abandoned' '/create-task' \
+  '--by Operator --note "merge with follow-up <new key> — r<n>"'; do
+  grep -qF -- "$l" "$SRC/.agents/reference/roles/supervisor.md" || why="$why supervisor.md lacks '$l';"
 done
 [ -z "$why" ] && pass "reader contract text" || bad "reader contract text" "$why"
 

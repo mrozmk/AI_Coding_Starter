@@ -571,6 +571,22 @@ yourself — the pinned `overlap-reader` agent does (#395), and a script records
   cannot be reopened, so its lead escalates (a `decision` event: close and restart, or merge with a
   follow-up). A run with no live TeamLead (mode `cli`) gets no inbox message: put those two choices
   to the Operator yourself as one question.
+- **The answer** of a ready run arrives as a `collision` event whose message starts
+  `overlap finding answered — close` or `overlap finding answered — merge-with-follow-up` (`ref` = the
+  lead's decision file; the decision is already `resolved` — the lead does nothing more); your own
+  question of a `cli` run ends in the same two answers, the Operator's typed word. Then:
+  - `close` — no merge. You close the run's PR unmerged on the host (GitHub `gh pr close <id>`;
+    Azure DevOps: Abandon). The restart is the Operator's: `/start-team <another free team> <KEY>
+    --takeover` (only the Operator types `--takeover`; it supersedes the old claim, and the fresh
+    run's merge check reads the shared places again — this clone already names `KEY` and would
+    only resume). This clone moves on to its next ticket through `team-next.sh --abandoned`
+    (without it `team-next.sh` refuses the abandoned PR), which keeps the old branch;
+  - `merge-with-follow-up` — file the follow-up with `/create-task` (its text names the entry
+    `r<n>`, each finding and both tickets), then record the Operator's word:
+    `… record … --by Operator --note "merge with follow-up <new key> — r<n>"` (the manual form
+    clears the list, so the merge check stops refusing), and rerun the merge path.
+
+  Mark the event done (`team-inbox.sh done Supervisor <file>`) once its step ran.
 - **A dispute** arrives as a `collision` event whose message starts `overlap finding disputed`.
   Ask an Advisor (Does → its own questions to an Advisor). If the ruling disposes of **every**
   outstanding finding of that list **and** the list has no `unresolved:` entry still due, record

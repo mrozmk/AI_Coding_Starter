@@ -320,7 +320,18 @@ plan gate is the first lead check.
   - **escalate** when the run is ready (reopening a ready run is not supported):
     `bash .claude/lib/team-lead.sh decision open <team> --source teamlead-notes.md --question
     "Overlap finding r<n> on a ready run — close and restart, or merge with a follow-up?"
-    --options "close|merge-with-follow-up" --recommend "<one>"`;
+    --options "close|merge-with-follow-up" --recommend "<one>"`. Once the Operator answered,
+    the run does not act on it — the Supervisor does. You never `decision close` here: past the
+    mode choice it is refused for a run-level source. In this order:
+    1. record the answer as for any decision (§7): `bash .claude/lib/team-lead.sh decision answer
+       <team> d-<n> --from-ask` (or `--text "<Operator's words>"`); `close` carries outcome
+       `close`, `merge-with-follow-up` none;
+    2. close the decision without changing the run:
+       `bash .claude/lib/team-verdict.sh decision resolved --for teamlead-notes.md --decision d-<n> --message "overlap r<n>: <answer>"`;
+    3. hand the answer to the Supervisor:
+       `bash .claude/lib/team-verdict.sh event collision --ref .agents/team/runs/<run>/decisions/d-<n>.md --message "overlap finding answered — <answer> — r<n>"`,
+       `<answer>` being `close` or `merge-with-follow-up` verbatim
+       ([roles/supervisor.md](roles/supervisor.md) → Cross-run reader acts on it);
   - **dispute** a finding you can show is wrong: write the reason into `teamlead-notes.md` and run
     `bash .claude/lib/team-verdict.sh event collision --ref <that file> --message "overlap finding disputed — <why>"`.
 
