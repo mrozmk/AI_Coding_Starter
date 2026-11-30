@@ -701,7 +701,7 @@ def compute(inp):
             unresolved.append({"repo": rn, "side": "cand", "reason": "%s candidate: %s" % (rn, e)})
             continue
         cand = Side(repo, "%s:cand" % rn, "cand", ctip, drop_union(path, tgt, cand_entries),
-                    parts=cparts, clone=inp["repos"][0]["path"], ticket=inp["ticket"])
+                    parts=cparts, clone=inp["clone"], ticket=inp["ticket"])
         sides_meta.append({"id": cand.id, "repo": rn, "sha": ctip})
         side_objs[cand.id] = cand
         others = []
@@ -783,22 +783,21 @@ def read_ledger(inp):
     return v if isinstance(v, dict) and isinstance(v.get("reviews"), list) else {"reviews": []}
 
 
-def reviewed_fps(inp):
-    s = set()
-    for r in read_ledger(inp)["reviews"]:
-        if isinstance(r, dict) and all(r.get(k) == inp[k] for k in ("team", "ticket", "run")):
-            s.update(x for x in r.get("fingerprints", []) if isinstance(x, str))
-    return s
+def run_entries(inp):
+    """→ [(index, entry)] of the ledger entries of this team, ticket and run, oldest first."""
+    return [(i, r) for i, r in enumerate(read_ledger(inp)["reviews"])
+            if isinstance(r, dict) and all(r.get(k) == inp[k] for k in ("team", "ticket", "run"))]
 
 
-def dispositions(inp):
-    """→ {fingerprint: (state, index, entry)}: the newest entry of this run that judged a place
-    decides it — a manual entry its `fingerprints`, a reader entry its `judged`. State: `cleared`
-    (manual, reader clean), `findings` or `unresolved`. Manual-only ledgers yield reviewed_fps()."""
+Disp = collections.namedtuple("Disp", "state index entry")
+
+
+def dispositions(entries):
+    """→ {fingerprint: Disp}: of `entries` (run_entries()), the newest that judged a place decides
+    it — a manual entry its `fingerprints`, a reader entry its `judged`. State: `cleared` (manual,
+    reader clean), `findings` or `unresolved`."""
     out = {}
-    for i, r in enumerate(read_ledger(inp)["reviews"]):
-        if not (isinstance(r, dict) and all(r.get(k) == inp[k] for k in ("team", "ticket", "run"))):
-            continue
+    for i, r in entries:
         rd = r.get("reader")
         if isinstance(rd, dict):
             fps = r.get("judged")
@@ -807,18 +806,22 @@ def dispositions(inp):
             fps, st = r.get("fingerprints"), "cleared"
         for fp in fps if isinstance(fps, list) else []:
             if isinstance(fp, str):
-                out[fp] = (st, i, r)
+                out[fp] = Disp(st, i, r)
     return out
 
 
-def due_places(inp, res, order, disp=None):
+def cleared_fps(disp):
+    return {fp for fp, d in disp.items() if d.state == "cleared"}
+
+
+def due_places(res, order, disp):
     """→ the current places not cleared — a place a clean read cleared under another merge order is
     due again; a manual record's clearing stands."""
-    disp = dispositions(inp) if disp is None else disp
     due = []
     for p in res["places"]:
         d = disp.get(p["fingerprint"])
-        if d is None or d[0] != "cleared" or (isinstance(d[2].get("reader"), dict) and d[2].get("order") != order):
+        if d is None or d.state != "cleared" \
+                or (isinstance(d.entry.get("reader"), dict) and d.entry.get("order") != order):
             due.append(p)
     return due
 
@@ -826,26 +829,47 @@ def due_places(inp, res, order, disp=None):
 def default_order(res):
     """→ the side ids in the planned merge order by default: the line sides (merged) first, then the
     candidates, then the peers."""
-    ids = []
-    for s in res["sides"]:
-        if s["id"] not in ids:
-            ids.append(s["id"])
-    lines = [i for i in ids if ":line:" in i]
-    cands = [i for i in ids if i.endswith(":cand")]
-    return lines + cands + [i for i in ids if i not in lines and i not in cands]
+    rank = {"line": 0, "cand": 1}
+    so = res["side_objs"]
+    return sorted(so, key=lambda sid: rank.get(so[sid].label, 2))
+
+
+def valid_order(order, res):
+    """→ whether `order` lists each current side once, every line side first."""
+    ids = default_order(res)
+    so = res["side_objs"]
+    nl = sum(1 for i in ids if so[i].label == "line")
+    return sorted(order) == sorted(ids) and all(so[i].label == "line" for i in order[:nl])
+
+
+def planned_order(entries, res):
+    """→ the order of this run's newest reader entry — the Supervisor's planned order, which `check`
+    is not given — while it still fits the current sides, else default_order(res)."""
+    for _i, r in reversed(entries):
+        if isinstance(r.get("reader"), dict) and isinstance(r.get("order"), list):
+            return r["order"] if valid_order(r["order"], res) else default_order(res)
+    return default_order(res)
+
+
+def planned_ahead(order, res):
+    """→ the unmerged run sides `order` lands before a candidate of the same repo: a read under that
+    order judged the candidate after them, so it clears the candidate only once they are on the line."""
+    so = res["side_objs"]
+    ahead = []
+    for k, sid in enumerate(order):
+        if so[sid].label == "cand":
+            rn = so[sid].repo["name"]
+            ahead += [x for x in order[:k] if so[x].repo["name"] == rn and so[x].label != "line"]
+    return ahead
 
 
 def parse_order(spec, res):
     """→ the order `--order` names, the default without one, or None when it is not a permutation
     of the sides with every line side first."""
-    ids = default_order(res)
     if not spec:
-        return ids
+        return default_order(res)
     order = [s.strip() for s in spec.split(",") if s.strip()]
-    nl = sum(1 for i in ids if ":line:" in i)
-    if sorted(order) != sorted(ids) or any(":line:" not in i for i in order[:nl]):
-        return None
-    return order
+    return order if valid_order(order, res) else None
 
 
 CODE = re.compile(r"\.(sh|py|mjs|js|ts|tsx|bash)$")
@@ -908,10 +932,12 @@ def report(inp, res):
     print("sources: " + ("; ".join(res["sources"]) if res["sources"] else "none"))
     nv = "another machine's runs — compared when they land on the line"
     print("not visible: " + "; ".join([nv] + res["notes"]))
-    disp = dispositions(inp)
-    due_p = due_places(inp, res, default_order(res), disp)
+    entries = run_entries(inp)
+    disp = dispositions(entries)
+    order = planned_order(entries, res)
+    due_p = due_places(res, order, disp)
     due_fp = {p["fingerprint"] for p in due_p}
-    cleared = {fp for fp, d in disp.items() if d[0] == "cleared"}
+    cleared = cleared_fps(disp)
     due_u = [u for u in res["unresolved"] if u["fingerprint"] not in cleared]
     for p in res["places"]:
         print(place_line(p) + ("" if p["fingerprint"] in due_fp else " [reviewed]"))
@@ -926,12 +952,12 @@ def report(inp, res):
         print("overlap: unresolved — %s%s" % (due_u[0]["reason"], more))
         return 4
     decided = [disp[fp] for fp in due_fp if fp in disp]
-    unres = [d for d in decided if d[0] == "unresolved"]
+    unres = [d for d in decided if d.state == "unresolved"]
     if unres:
-        newest = max(unres, key=lambda d: d[1])
-        print("overlap: unresolved — reader: %s" % newest[2]["reader"].get("why", ""))
+        newest = max(unres, key=lambda d: d.index)
+        print("overlap: unresolved — reader: %s" % newest.entry["reader"].get("why", ""))
         return 4
-    fnd = {d[1]: d[2] for d in decided if d[0] == "findings"}
+    fnd = {d.index: d.entry for d in decided if d.state == "findings"}
     if fnd:
         k = sum(len(e["reader"].get("findings") or []) for e in fnd.values())
         print("overlap: review due — %d places · reader findings %d" % (len(due_p), k))
@@ -939,8 +965,14 @@ def report(inp, res):
     if due_p:
         print("overlap: review due — %d places" % len(due_p))
         return 3
+    read = any(isinstance(disp[p["fingerprint"]].entry.get("reader"), dict) for p in res["places"])
+    ahead = planned_ahead(order, res) if read else []
+    if ahead:
+        print("overlap: review due — read in a planned order that lands %s first: merge it first"
+              % ", ".join(ahead))
+        return 3
     if n or res["unresolved"]:
-        print("overlap: reviewed — %d places (%s)%s" % (n, rel, codex_absent_suffix(inp, res)))
+        print("overlap: reviewed — %d places (%s)%s" % (n, rel, codex_absent_suffix(entries, res)))
         return 0
     print("overlap: none" if res["applicable"] else "overlap: not applicable")
     return 0
@@ -977,7 +1009,7 @@ def explain_mismatch(inp, res, wanted):
         saved = {x["fingerprint"]: x for x in v.get("places", []) + v.get("unresolved", [])}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         print("no saved list for %s — read the current list:" % wanted)
-        rv = reviewed_fps(inp)
+        rv = cleared_fps(dispositions(run_entries(inp)))
         for fp, x in cur.items():
             if fp not in rv:
                 print("  " + describe(x))
@@ -990,13 +1022,29 @@ def explain_mismatch(inp, res, wanted):
             print("gone: " + describe(x))
 
 
+def refuse_digest(inp, res, wanted):
+    """→ True (after printing the refusal and what changed) when `wanted` is not the current list."""
+    d = digest(res)
+    if wanted == d:
+        return False
+    print("refused: digest %s is not the current list %s" % (wanted, d))
+    explain_mismatch(inp, res, wanted)
+    return True
+
+
+def entry_base(inp, res, order, a):
+    """→ the keys every ledger entry carries, manual or reader."""
+    return {"team": inp["team"], "ticket": inp["ticket"], "run": inp["run"], "sides": res["sides"],
+            "sources": res["sources"], "targets": res["targets"], "order": order,
+            "places": public_places(res), "unresolved": public_unresolved(res), "digest": digest(res),
+            "by": a.by.strip(), "note": a.note.strip(),
+            "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
 def cmd_record(inp, a):
     reader = a.reader is not None or a.reader_failed is not None
-    if (a.reader is not None and a.reader_failed is not None) \
-            or (a.codex is not None and a.codex_absent is not None) \
-            or ((a.codex is not None or a.codex_absent is not None) and not reader):
-        print("error: --reader / --reader-failed and --codex / --codex-absent each exclude the other; "
-              "--codex* needs a reader option", file=sys.stderr)
+    if (a.codex is not None or a.codex_absent is not None) and not reader:
+        print("error: --codex / --codex-absent need --reader or --reader-failed", file=sys.stderr)
         return 2
     if not (a.by or "").strip() or not (a.note or "").strip():
         print("error: --by and --note must not be empty", file=sys.stderr)
@@ -1007,21 +1055,11 @@ def cmd_record(inp, a):
     if not (res["places"] or res["unresolved"]):
         print("overlap: nothing to review — refused, no record written")
         return 3
-    d = digest(res)
-    if a.list != d:
-        print("refused: digest %s is not the current list %s" % (a.list, d))
-        explain_mismatch(inp, res, a.list)
+    if refuse_digest(inp, res, a.list):
         return 3
-    sides = res["sides"]
-    order = [s.strip() for s in a.order.split(",") if s.strip()] if a.order else [s["id"] for s in sides]
+    order = [s.strip() for s in a.order.split(",") if s.strip()] if a.order else [s["id"] for s in res["sides"]]
     led = read_ledger(inp)
-    led["reviews"].append({
-        "team": inp["team"], "ticket": inp["ticket"], "run": inp["run"], "sides": sides,
-        "sources": res["sources"], "targets": res["targets"], "order": order,
-        "places": public_places(res), "unresolved": public_unresolved(res), "digest": d,
-        "fingerprints": fingerprints(res),
-        "by": a.by.strip(), "note": a.note.strip(),
-        "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+    led["reviews"].append(dict(entry_base(inp, res, order, a), fingerprints=fingerprints(res)))
     write_atomic(ledger_path(inp), led)
     print("recorded: %d places, %d unresolved → %s" % (
         len(res["places"]), len(res["unresolved"]), os.path.relpath(ledger_path(inp), inp["main_root"])))
@@ -1095,7 +1133,7 @@ def side_goal(pk, side, paths, goals):
         return pk.write(rel, goals[side.id])
     if side.label == "line":
         chunks = []
-        for a, b in side.parts:
+        for a, b in side.parts if paths else ():  # no due place on the line: no pathspec, no history
             chunks.append(git_bytes(side.repo["path"], "log", "--format=commit %h%n%B", "%s..%s" % (a, b),
                                     "--", *sorted(paths), alt=side.alt)[1])
         return pk.write(rel, b"".join(chunks))
@@ -1164,15 +1202,22 @@ def place_states(pk, tmp, place, states, pos):
     return out
 
 
+def packable(place):
+    """→ whether the place's files can be written under a pack: its side paths (and a file place's
+    name, a path too) are relative and stay inside. A symbol or contract name is not a path."""
+    return all(safe_path(s["path"]) for s in place["sides"]) \
+        and (place["kind"] != "file" or safe_path(place["name"]))
+
+
 def build_pack(inp, res, order, due, out, goals):
-    """→ (pack object, evidence, messages): writes the side files, diffs, composed states and goals
-    of the due places under `out` (an existing directory); pack.json is the caller's to write."""
+    """→ (pack object, messages): writes the side files, diffs, composed states and goals of the due
+    places under `out` (an existing directory); pack.json is the caller's to write."""
     pk = Pack(out)
     so = res["side_objs"]
     repos = {r["name"]: r for r in inp["repos"]}
     places, line_paths = [], {}
     for p in due:
-        if not all(safe_path(s["path"]) for s in p["sides"]) or not safe_path(p["name"]):
+        if not packable(p):
             pk.notes.append("skipped place %s: unsafe path" % p["fingerprint"][:12])
             continue
         sides = []
@@ -1188,21 +1233,21 @@ def build_pack(inp, res, order, due, out, goals):
                 line_paths.setdefault(s["id"], set()).add(s["path"])
         places.append({"fingerprint": p["fingerprint"], "kind": p["kind"], "name": p["name"],
                        "test": p["test"], "sides": sides, "states": []})
-    for rn in sorted({pl["sides"][0]["id"].split(":", 1)[0] for pl in places}):
+    def repo_of(sid):
+        return so[sid].repo["name"]
+
+    for rn in sorted({repo_of(pl["sides"][0]["id"]) for pl in places}):
         repo = repos[rn]
-        chain = [(sid, so[sid].tip) for sid in order
-                 if sid in so and sid.split(":", 1)[0] == rn and so[sid].label != "line"]
+        chain = [(sid, so[sid].tip) for sid in order if repo_of(sid) == rn and so[sid].label != "line"]
         pos = {sid: k + 1 for k, (sid, _t) in enumerate(chain)}
         with tempfile.TemporaryDirectory() as tmp:
             states = composed(repo["path"], repo["target"], chain, [so[sid].alt for sid, _t in chain], tmp)
             for pl in places:
-                if pl["sides"][0]["id"].split(":", 1)[0] == rn:
+                if repo_of(pl["sides"][0]["id"]) == rn:
                     pl["states"] = place_states(pk, tmp, pl, states, pos)
     sides_out = []
     for sid in order:
-        side = so.get(sid)
-        if side is None:
-            continue
+        side = so[sid]
         sides_out.append({"id": sid, "repo": side.repo["name"], "tip": side.tip, "ticket": side.ticket,
                           "goal": side_goal(pk, side, line_paths.get(sid, set()), goals)})
     h = hashlib.sha256()
@@ -1218,7 +1263,7 @@ def build_pack(inp, res, order, due, out, goals):
     obj = {"team": inp["team"], "ticket": inp["ticket"], "run": inp["run"], "digest": digest(res),
            "evidence": evidence, "order": order, "codex": {"required": bool(cp), "paths": cp},
            "sides": sides_out, "places": places, "unresolved": public_unresolved(res), "notes": pk.notes}
-    return obj, evidence, pk.msgs
+    return obj, pk.msgs
 
 
 def parse_goals(specs):
@@ -1235,12 +1280,10 @@ def parse_goals(specs):
     return goals, ""
 
 
-def pack_prelude(inp, a, res, verb):
-    """→ (order, due, goals, rc): the checks `pack` and `record --reader` share; rc None = go on."""
-    d = digest(res)
-    if a.list != d:
-        print("refused: digest %s is not the current list %s" % (a.list, d))
-        explain_mismatch(inp, res, a.list)
+def pack_prelude(inp, a, res):
+    """→ (order, due, goals, rc): the checks `pack` and `record --reader` share; rc None = go on,
+    `due` may be empty (each caller words that refusal)."""
+    if refuse_digest(inp, res, a.list):
         return None, None, None, 3
     order = parse_order(a.order, res)
     if order is None:
@@ -1251,26 +1294,24 @@ def pack_prelude(inp, a, res, verb):
     if goals is None:
         print("error: %s" % err, file=sys.stderr)
         return None, None, None, 2
-    due = due_places(inp, res, order)
-    if not due:
-        print("pack: nothing due — refused" if verb == "pack"
-              else "overlap: nothing due — refused, no record written")
-        return None, None, None, 3
-    return order, due, goals, None
+    return order, due_places(res, order, dispositions(run_entries(inp))), goals, None
 
 
 def cmd_pack(inp, a):
     res = compute(inp)
-    order, due, goals, rc = pack_prelude(inp, a, res, "pack")
+    order, due, goals, rc = pack_prelude(inp, a, res)
     if rc is not None:
         return rc
+    if not due:
+        print("pack: nothing due — refused")
+        return 3
     out = os.path.abspath(a.out)
     if os.path.lexists(out):
         print("error: --out %s exists" % out, file=sys.stderr)
         return 2
     os.makedirs(out, 0o700)
     try:
-        obj, _ev, msgs = build_pack(inp, res, order, due, out, goals)
+        obj, msgs = build_pack(inp, res, order, due, out, goals)
     except GitFail as e:
         print("error: pack: %s" % e, file=sys.stderr)
         return 4
@@ -1347,7 +1388,8 @@ def finding_problem(f, res, tickets):
 
 
 def validate_reader(obj, res, who, order, evidence):
-    """→ (verdict or None, why, valid findings, rejected findings)."""
+    """→ (verdict or None, why, valid findings, rejected findings); verdict `incomplete` carries the
+    reader's notes as `why`."""
     if not isinstance(obj, dict) or set(obj) != READER_KEYS:
         keys = sorted(obj) if isinstance(obj, dict) else type(obj).__name__
         return None, "reader output unreadable: keys %s, wanted %s" % (keys, sorted(READER_KEYS)), [], []
@@ -1369,7 +1411,7 @@ def validate_reader(obj, res, who, order, evidence):
     if (v == "clean" and fs) or (v == "findings" and not fs) or (v == "incomplete" and not notes):
         return None, "reader output contradicts itself", [], []
     if v == "incomplete":
-        return None, "reader incomplete: %s" % "; ".join(notes), [], []
+        return v, "; ".join(notes), [], []
     tickets = {sid: s.ticket for sid, s in res["side_objs"].items()}
     valid, rejected = [], []
     for i, f in enumerate(fs, 1):
@@ -1381,15 +1423,29 @@ def validate_reader(obj, res, who, order, evidence):
     return v, "", valid, rejected
 
 
+def read_verdict(path, res, who, order, evidence):
+    """→ (verdict or None, why, valid findings, rejected findings, notes) of one reader's file; the
+    notes are the file's own whenever it holds a notes list."""
+    obj, err = load_reader(path)
+    if err:
+        return None, "reader output unreadable: %s" % err, [], [], []
+    notes = [n for n in obj["notes"] if isinstance(n, str)] \
+        if isinstance(obj, dict) and isinstance(obj.get("notes"), list) else []
+    return validate_reader(obj, res, who, order, evidence) + (notes,)
+
+
 def record_reader(inp, a):
     res = compute(inp)
     if not (res["places"] or res["unresolved"]):
         print("overlap: nothing to review — refused, no record written")
         return 3
-    order, due, goals, rc = pack_prelude(inp, a, res, "record")
+    order, due, goals, rc = pack_prelude(inp, a, res)
     if rc is not None:
         return rc
-    cp = codex_paths(due)
+    if not due:
+        print("overlap: nothing due — refused, no record written")
+        return 3
+    cp = codex_paths([p for p in due if packable(p)])
     if a.reader is not None and cp and a.codex is None and a.codex_absent is None:
         print('refused: codex reader required (%s) — pass --codex <file> or --codex-absent "<why>"'
               % ", ".join(cp))
@@ -1399,7 +1455,7 @@ def record_reader(inp, a):
     def evidence():
         if "v" not in cache:
             with tempfile.TemporaryDirectory() as tmp:
-                cache["v"] = build_pack(inp, res, order, due, tmp, goals)[1]
+                cache["v"] = build_pack(inp, res, order, due, tmp, goals)[0]["evidence"]
         return cache["v"]
 
     try:
@@ -1407,31 +1463,29 @@ def record_reader(inp, a):
         if a.reader_failed is not None:
             cv, cwhy, valid, rejected = None, a.reader_failed.strip() or "reader failed", [], []
         else:
-            obj, err = load_reader(a.reader)
-            cv, cwhy, valid, rejected = (None, "reader output unreadable: %s" % err, [], []) if err \
-                else validate_reader(obj, res, "claude", order, evidence)
-            if not err and isinstance(obj, dict) and isinstance(obj.get("notes"), list):
-                notes += [n for n in obj["notes"] if isinstance(n, str)]
+            cv, cwhy, valid, rejected, notes = read_verdict(a.reader, res, "claude", order, evidence)
+            if cv == "incomplete":
+                cv, cwhy = None, "reader incomplete: %s" % cwhy
         cstat = cv or "none — %s" % cwhy
-        xv, xincomplete = None, ""
+        xv, xincomplete, xabsent = None, "", None
         if a.codex_absent is not None:
-            xstat = "absent — %s" % (a.codex_absent.strip() or "no reason given")
+            xabsent = a.codex_absent.strip() or "no reason given"
         elif a.codex is not None:
-            obj, err = load_reader(a.codex)
-            xv, xwhy, xvalid, xrej = (None, "reader output unreadable: %s" % err, [], []) if err \
-                else validate_reader(obj, res, "codex", order, evidence)
-            if xv is None and xwhy.startswith("reader incomplete: "):
-                xincomplete = xwhy[len("reader incomplete: "):]
+            xv, xwhy, xvalid, xrej, xnotes = read_verdict(a.codex, res, "codex", order, evidence)
+            if xv == "incomplete":
+                xincomplete, xv = xwhy.strip() or "no reason given", None
                 xstat = "incomplete — %s" % xincomplete
             elif xv is None:
-                xstat = "absent — codex output invalid: %s" % xwhy
+                xabsent = "codex output invalid: %s" % xwhy
             else:
                 xstat = xv
                 valid += xvalid
                 rejected += xrej
-                notes += ["codex: %s" % n for n in obj["notes"]]
+                notes += ["codex: %s" % n for n in xnotes]
         else:
             xstat = "not-required"
+        if xabsent is not None:
+            xstat = "absent — %s" % xabsent
     except GitFail as e:
         print("error: record: %s" % e, file=sys.stderr)
         return 4
@@ -1445,18 +1499,14 @@ def record_reader(inp, a):
         outcome, why = "unresolved", "every finding rejected"
     else:
         outcome, why = "clean", ""
-    judged = sorted(p["fingerprint"] for p in due)
+    judged = sorted(p["fingerprint"] for p in due if packable(p))  # an unpacked place stays due
     led = read_ledger(inp)
     rid = "r%d" % (len(led["reviews"]) + 1)
-    led["reviews"].append({
-        "id": rid, "team": inp["team"], "ticket": inp["ticket"], "run": inp["run"], "sides": res["sides"],
-        "sources": res["sources"], "targets": res["targets"], "order": order,
-        "places": public_places(res), "unresolved": public_unresolved(res), "digest": digest(res),
-        "fingerprints": judged if outcome == "clean" else [], "judged": judged,
-        "listed": fingerprints(res), "by": a.by.strip(), "note": a.note.strip(),
-        "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "reader": {"outcome": outcome, "why": why, "claude": cstat, "codex": xstat,
-                   "findings": valid, "rejected": rejected, "notes": notes}})
+    led["reviews"].append(dict(
+        entry_base(inp, res, order, a), id=rid, fingerprints=judged if outcome == "clean" else [],
+        judged=judged, listed=fingerprints(res),
+        reader={"outcome": outcome, "why": why, "claude": cstat, "codex": xstat,
+                "findings": valid, "rejected": rejected, "notes": notes}))
     write_atomic(ledger_path(inp), led)
     for r in rejected:
         print("rejected: %s finding %d — %s" % (r["reader"], r["index"], r["why"]))
@@ -1468,23 +1518,22 @@ def record_reader(inp, a):
     line = "recorded: reader %s %s" % (outcome, rid)
     if why:
         line += " — " + why
-    if xstat.startswith("absent"):
+    if xabsent is not None:
         line += ", codex " + xstat
     print(line + " → " + os.path.relpath(ledger_path(inp), inp["main_root"]))
-    disp = dispositions(inp)
-    left = [u for u in res["unresolved"] if disp.get(u["fingerprint"], ("",))[0] != "cleared"]
+    cleared = cleared_fps(dispositions(run_entries(inp)))
+    left = [u for u in res["unresolved"] if u["fingerprint"] not in cleared]
     if outcome == "clean" and left:
         print("unresolved entries remain: %d — a manual record accounts for them" % len(left))
     return {"clean": 0, "findings": 3}.get(outcome, 4)
 
 
-def codex_absent_suffix(inp, res):
+def codex_absent_suffix(entries, res):
     """→ ` · codex absent — <why>` when the newest reader entry for the current list is clean and
     ran without its Codex reader."""
     d = digest(res)
-    for r in reversed(read_ledger(inp)["reviews"]):
-        if isinstance(r, dict) and r.get("digest") == d and isinstance(r.get("reader"), dict) \
-                and all(r.get(k) == inp[k] for k in ("team", "ticket", "run")):
+    for _i, r in reversed(entries):
+        if r.get("digest") == d and isinstance(r.get("reader"), dict):
             st = str(r["reader"].get("codex", ""))
             return " · codex " + st if r["reader"].get("outcome") == "clean" and st.startswith("absent") else ""
     return ""
@@ -1508,10 +1557,12 @@ def main(argv):
     r.add_argument("--by", required=True)
     r.add_argument("--note", required=True)
     r.add_argument("--order")
-    r.add_argument("--reader")
-    r.add_argument("--reader-failed")
-    r.add_argument("--codex")
-    r.add_argument("--codex-absent")
+    rg = r.add_mutually_exclusive_group()
+    rg.add_argument("--reader")
+    rg.add_argument("--reader-failed")
+    xg = r.add_mutually_exclusive_group()
+    xg.add_argument("--codex")
+    xg.add_argument("--codex-absent")
     r.add_argument("--goal", action="append")
     pk = sub.add_parser("pack")
     pk.add_argument("inputs")
@@ -1523,7 +1574,7 @@ def main(argv):
     try:
         with open(a.inputs, encoding="utf-8") as fh:
             inp = json.load(fh)
-        for k in ("team", "ticket", "run", "main_root", "ledger_dir", "repos"):
+        for k in ("team", "ticket", "run", "main_root", "ledger_dir", "repos", "clone"):
             inp[k]
     except (OSError, ValueError, KeyError, TypeError) as e:
         print("error: inputs unreadable: %s" % e, file=sys.stderr)

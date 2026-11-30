@@ -529,7 +529,9 @@ yourself — the pinned `overlap-reader` agent does (#395), and a script records
 - **Pack.** `bash .claude/lib/team-overlap.sh pack <team> <the printed pins> --list <digest> --out
   <scratchpad>/overlap-<team>-<n> [--order <side ids in the planned merge order>]`. You own the
   order; the default puts the merged line first, then the candidate, then the peers. Pass the same
-  `--order` to `record`; a later change of the planned order needs a new read. Note the `codex:`
+  `--order` to `record`; a later change of the planned order needs a new read. A read in an order
+  that lands another unmerged run before the candidate keeps the check at `review due — … merge it
+  first` until that run has landed (the list then changes and is read again). Note the `codex:`
   line. A `goal: missing — <side>` line → fetch that side's ticket text from the tracker (jira:
   the MCP read; github: `team-tracker.sh show <key>`) into a file, pack again into a new `--out`
   with `--goal <side>=<file>`, and pass the same `--goal` to `record`.

@@ -206,9 +206,9 @@ TMPD="$(mktemp -d)"
 trap 'rm -rf "$TMPD"' EXIT
 IN="$TMPD/inputs.json"
 jq -n --arg team "$TEAM" --arg ticket "$TICKET" --arg run "$RUN" --arg root "$root" \
-  --arg led "$LEDGER" --argjson repos "$REPOS" --argjson peers "$PEERS" \
+  --arg led "$LEDGER" --argjson repos "$REPOS" --argjson peers "$PEERS" --arg clone "$CLONE" \
   '{team: $team, ticket: $ticket, run: $run, main_root: $root, ledger_dir: $led,
-    repos: $repos, peers: $peers}' > "$IN"
+    repos: $repos, peers: $peers, clone: $clone}' > "$IN"
 rc=0
 python3 -I "$HERE/team_overlap.py" "$VERB" "$IN" ${PASS[@]+"${PASS[@]}"} || rc=$?
 exit "$rc"

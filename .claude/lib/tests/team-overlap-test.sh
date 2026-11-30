@@ -692,6 +692,10 @@ rdr "$D/r.json"; rdr "$D/cx.json" '.verdict = "incomplete" | .notes = ["question
 rec --list "$d" --by op --note reader --reader "$D/r.json" --codex "$D/cx.json"
 ok "codex absent recorded" 4 "codex incomplete: question 3" || r51=1
 chk; ok "codex absent recorded" 4 || r51=1
+c50t c51d
+rdr "$D/r.json"; rdr "$D/cx.json" '.verdict = "incomplete" | .notes = [""]'
+rec --list "$d" --by op --note reader --reader "$D/r.json" --codex "$D/cx.json"
+ok "codex absent recorded" 4 "codex incomplete: no reason given" || r51=1
 [ "$r51" = 1 ] || pass "codex absent recorded"
 
 # 53 — a clean read clears only the places: the list's unreadable side keeps the check unresolved.
@@ -891,6 +895,49 @@ for o in project:cand,project:peer:beta project:peer:beta,project:cand; do
   done
 done
 [ "$r61" = 1 ] || pass "contract endpoints per state"
+
+# 62 — a clean read under a planned order other than the default clears the check too — unless
+#      that order lands another unmerged run before the candidate.
+r62=0
+fx c62; clone alfa 394; clone beta 395; clone gamma 396
+put "$(cl alfa)" x.txt 'a\n'; put "$(cl beta)" x.txt 'b\n'; put "$(cl gamma)" x.txt 'g\n'
+chk; d="$(dig)"; pk --list "$d" --out "$D/pack0"
+o="$(jq -r '[.order[0]] + (.order[1:] | reverse) | join(",")' "$D/pack0/pack.json")"
+P="$D/pack"; pk --order "$o" --list "$d" --out "$P"; rdr "$D/r.json"
+rec --order "$o" --list "$d" --by op --note reader --reader "$D/r.json"
+ok "planned order clears" 0 "recorded: reader clean r1" || r62=1
+chk; ok "planned order clears" 0 "overlap: reviewed — 2 places" || r62=1
+fx c62b; clone alfa 394; clone beta 395
+put "$(cl alfa)" x.txt 'a\n'; put "$(cl beta)" x.txt 'b\n'
+chk; d="$(dig)"; P="$D/pack"
+pk --order project:peer:beta,project:cand --list "$d" --out "$P"; rdr "$D/r.json"
+rec --order project:peer:beta,project:cand --list "$d" --by op --note reader --reader "$D/r.json"
+ok "planned order clears" 0 "recorded: reader clean r1" || r62=1
+chk; ok "planned order clears" 3 "lands project:peer:beta first" || r62=1
+[ "$r62" = 1 ] || pass "planned order clears"
+
+# 63 — a line side with no due place gets no line history as its goal.
+fx c63; clone alfa 394; clone beta 395
+put "$(cl alfa)" x.txt 'a\n'; put "$(cl beta)" x.txt 'b\n'
+line z.txt 'z\n'; fetch
+chk; P="$D/pack"; pk --list "$(dig)" --out "$P"
+g="$(jq -r '.sides[] | select(.id == "project:line:main") | .goal' "$P/pack.json" 2>/dev/null)"
+if ok "line goal listed paths" 0 && [ -n "$g" ] && [ -f "$P/$g" ] && ! grep -q 'line z.txt' "$P/$g"; then
+  pass "line goal listed paths"
+else
+  bad "line goal listed paths" "goal '$g': $(cat "$P/$g" 2>&1); out: $OUT"
+fi
+
+# 64 — a heading that starts with a slash is a symbol place the pack carries, not an unsafe path.
+fx c64; clone alfa 394; clone beta 395
+put "$(cl alfa)" docs/ref.md '# Ref\n\n## /x tool\nalfa\n\n## Regression cadence\nweekly\n\nusage --quiet here\nrun do_sync first\n'
+put "$(cl beta)" docs/ref.md '# Ref\n\n## Regression cadence\nweekly\n\nusage --quiet here\nrun do_sync first\n\n## /x tool\nbeta\n'
+chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"
+if ok "slash heading packed" 0 && jt '(.places | map(.name) | index("/x tool") != null) and (.notes == [])'; then
+  pass "slash heading packed"
+else
+  bad "slash heading packed" "$(cat "$P/pack.json" 2>&1)"
+fi
 
 # 55 — the contract text carries the reader step, its routing and the lead's reactions.
 checks=$((checks + 1)); why=""
