@@ -580,11 +580,18 @@ yourself — the pinned `overlap-reader` agent does (#395), and a script records
     --takeover` (only the Operator types `--takeover`; it supersedes the old claim, and the fresh
     run's merge check reads the shared places again — this clone already names `KEY` and would
     only resume). This clone moves on to its next ticket through `team-next.sh --abandoned`
-    (without it `team-next.sh` refuses the abandoned PR), which keeps the old branch;
+    (without it `team-next.sh` refuses the abandoned PR), which keeps the old branch. Until it
+    moves on, the closed run is still a peer of every merge check — the overlap check skips a
+    peer only on the runner's `closed.json`, which a closed PR does not write — so the restarted
+    run's places with it come back `review due`: move this clone on (the Operator names its next
+    ticket) before the restarted run's merge check;
   - `merge-with-follow-up` — file the follow-up with `/create-task` (its text names the entry
-    `r<n>`, each finding and both tickets), then record the Operator's word:
-    `… record … --by Operator --note "merge with follow-up <new key> — r<n>"` (the manual form
-    clears the list, so the merge check stops refusing), and rerun the merge path.
+    `r<n>`, each finding and both tickets). Record the Operator's word only when the answer
+    covers every outstanding finding of that list and the list has no `unresolved:` entry still
+    due — as for a dispute, the manual form clears the whole list, an unreadable side included:
+    `… record … --by Operator --note "merge with follow-up <new key> — r<n>"`, then rerun the
+    merge path. Otherwise keep the answer in your notes until the other findings are answered
+    and the side is repaired, then record.
 
   Mark the event done (`team-inbox.sh done Supervisor <file>`) once its step ran.
 - **A dispute** arrives as a `collision` event whose message starts `overlap finding disputed`.

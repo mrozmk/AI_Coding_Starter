@@ -958,7 +958,9 @@ for f in .agents/reference/team-lead.md .claude/team/prompts/teamlead.md; do
 done
 for l in 'overlap finding answered — close' 'overlap finding answered — merge-with-follow-up' \
   'gh pr close <id>' '<KEY>' '--takeover' 'team-next.sh --abandoned' '/create-task' \
-  '--by Operator --note "merge with follow-up <new key> — r<n>"'; do
+  '--by Operator --note "merge with follow-up <new key> — r<n>"' \
+  'covers every outstanding finding of that list' 'peer only on the runner'"'"'s `closed.json`' \
+  'before the restarted run'"'"'s merge check'; do
   grep -qF -- "$l" "$SRC/.agents/reference/roles/supervisor.md" || why="$why supervisor.md lacks '$l';"
 done
 [ -z "$why" ] && pass "reader contract text" || bad "reader contract text" "$why"
