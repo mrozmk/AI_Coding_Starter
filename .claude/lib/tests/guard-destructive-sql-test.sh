@@ -407,6 +407,10 @@ twin tt-eval.sh "eval \"sqlcmd -Q 'UPDATE dbo.X SET A=1'\""
 twin tt-which.sh 'S=$(which sqlcmd)' '"$S" -Q "UPDATE dbo.X SET A=1"'
 twin tt-grep.sh 'n="$(grep -c sqlcmd notes.txt)"'
 twin tests/tt-echobash.sh "echo \"sqlcmd -Q 'DROP TABLE dbo.X'\" | bash"
+twin tests/tt-echobash2.sh "echo \"sqlcmd -Q 'DROP TABLE dbo.X'\" |" 'bash'
+twin tt-pipecomment.sh '# sqlcmd output | bash is never used here'
+twin tt-lookups.sh 'command -v az sqlcmd >/dev/null || exit 1'
+twin sp/tt-escdoc.sh "cat \\<<'EOF'" "bash './with space/danger.sh'" 'EOF'
 twin tests/tt-doc.sh "tee notes.md <<'EOF'" "$DRP" 'EOF'
 twin tests/tt-docdrop.sh "tee notes.md <<'EOF'" "$DRP" 'EOF' "$DRP"
 twin tests/tt-seldrop.sh "$SEL" "$DRP"
@@ -447,6 +451,10 @@ run ask  "stub-test + eval of a sqlcmd string" "bash tt-eval.sh"
 run ask  "stub-test + which lookup substituted" "bash tt-which.sh"
 run_none "stub-test + grep count of a mention substituted" "bash tt-grep.sh"
 run ask  "stub-test + sqlcmd text piped to a shell" "bash ./tests/tt-echobash.sh"
+run ask  "stub-test + sqlcmd text piped to a shell on the next line" "bash ./tests/tt-echobash2.sh"
+run_none "stub-test + pipe to a shell inside a comment" "bash tt-pipecomment.sh"
+run_none "stub-test + lookup of several tools" "bash tt-lookups.sh"
+run deny "stub-test + escaped heredoc opener" "bash tt-escdoc.sh" "$D/sp"
 run_none "unresolvable script name in an unparsable script" "bash tt-unres.sh"
 # --- The repo's own TeamLead Bash guard parses cleanly: checking or running it never asks
 R="${H%/.claude/hooks/guard-destructive-sql.sh}"

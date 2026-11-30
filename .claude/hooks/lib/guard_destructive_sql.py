@@ -530,12 +530,14 @@ def data_only_opener(joined, body):
     """True when the line opening heredoc <body> (a DATA_HEREDOC match in <joined>) is one simple
     command that only stores the body: a bare `cat`/`tee` with file or `>`/`>>` file words, a quoted
     delimiter, nothing after it, and no pipe, list, substitution, process substitution or `#` (a
-    comment can hide the `<<`, leaving the body lines to run)."""
+    comment can hide the `<<`, leaving the body lines to run); no quote or backslash before the
+    `<<` either (`cat \<<'EOF'` is an input redirection, not a heredoc)."""
     ls = joined.rfind("\n", 0, body.start()) + 1
     le = joined.find("\n", body.start())
     line = joined[ls:le if le >= 0 else len(joined)]
     m = DOC_HEREDOC.match(line, body.start() - ls)
-    if not m or line[m.end():].strip() or re.search(r"[|;&`#]|\$\(|[<>]\(", line):
+    if (not m or line[m.end():].strip() or re.search(r"[|;&`#]|\$\(|[<>]\(", line)
+            or re.search(r"['\"\\]", line[:body.start() - ls])):
         return False
     words = line[:m.start()].split()
     return bool(words) and words[0] in ("cat", "tee") and "<" not in line[:m.start()]
@@ -691,14 +693,18 @@ class Scan:
             ask()
         try:
             off = 0
-            for chunk in chunks:
+            for i, chunk in enumerate(chunks):
                 line, here = chunk.replace("\x01", " "), off
                 off += len(line) + 1
                 mention = MENTIONS_SQL.search(line) or MENTIONS_SQL.search(chunk.replace("\x01", ""))
                 body = next((m for m in bodies if m.start(4) <= here < m.end(4)), None)
-                # `echo "sqlcmd …" | bash`: the piped text runs where no word names a verb.
+                # `echo "sqlcmd …" | bash`: the piped text runs where no word names a verb. A
+                # comment pipes nothing; a trailing `|` pipes into the next line.
+                code = strip_shell_comments(line)
+                if code.rstrip().endswith("|") and i + 1 < len(chunks):
+                    code += " " + chunks[i + 1].replace("\x01", " ")
                 if mention and (body or re.search(r"\S\x01", chunk) or depth + 1 >= 3
-                                or PIPE_TO_SHELL.search(line)):
+                                or PIPE_TO_SHELL.search(code)):
                     ask()
                 data = body is not None and data_only_opener(joined, body)
                 runs, words, cut = self.sqlcmd_runs, self.sqlcmd_words, self.truncated
@@ -824,7 +830,8 @@ class Scan:
             lookup = raw[0] == "command" and raw[1:2] in (["-v"], ["-V"]) and not substituted
             # A data verb's word is data, except a lookup's whose output a substitution may run.
             data = words[0] in NON_EXEC and not (substituted and words[0] in LOOKUP_VERBS)
-            if verb != "sqlcmd" and not data and any(starts_sqlcmd(w) for w in words[1:]):
+            if (verb != "sqlcmd" and not data and not lookup
+                    and any(starts_sqlcmd(w) for w in words[1:])):
                 self.sqlcmd_words += 1
             if verb == "cd" and len(words) > 1:
                 d = os.path.expanduser(words[1])
