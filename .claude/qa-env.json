@@ -86,5 +86,12 @@
     "max_hold_min": 30,
     "_needs_secret_doc": "true when the environment cannot start without a secret: the pool reports SKIPPED (secrets are not in v1).",
     "needs_secret": false
+  },
+  "_runtime_walk_doc": "Optional settings of the runtime walk (/gates:verify-implementation §3, .agents/reference/runtime-smoke.md → The walk), read from this checkout. server_log: path template of the slot app's log relative to the main checkout, {slot} substituted — lines appended during the walk that match server_error_pattern are findings; empty => the block says 'server log not watched'. server_error_pattern: the regex a log line must match; empty => \\b(ERROR|FATAL|Unhandled|Traceback)\\b. asset_hosts: hosts a walked screen may load assets from besides the slot's exact origin; default none. ignore_errors: regexes of known noise an unchanged app shows too — each match is listed as ignored context, never a finding; default none.",
+  "runtime_walk": {
+    "server_log": "",
+    "server_error_pattern": "",
+    "asset_hosts": [],
+    "ignore_errors": []
   }
 }

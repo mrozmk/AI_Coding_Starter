@@ -159,7 +159,7 @@ export async function renderTarget({ page, browser }, testInfo, target, expect, 
   const ev = {
     kind: 'outcome', pass: v.pass, id: target.id, project, file: target.file,
     repeat: testInfo.repeatEachIndex ?? 0, retry: testInfo.retry ?? 0, test: testInfo.testId ?? null,
-    outcome: 'error', diff_pixels: null, masked_ratio: null, reason: null, diff: null,
+    outcome: 'error', diff_pixels: null, masked_ratio: null, reason: null, diff: null, changed_box: null,
   };
   let thrown = null;
   try {
@@ -175,6 +175,14 @@ export async function renderTarget({ page, browser }, testInfo, target, expect, 
       await Promise.all([...document.images].map((img) => (img.complete ? null : new Promise((r) => { img.onload = r; img.onerror = r; }))));
     }, 'settle');
     const masks = [...(v.mask ?? []), ...(target.mask ?? [])].map((m) => page.locator(m.selector));
+    // A runtime walk's planned change: its container is measured (the caller compares the bounds
+    // of both captures) and masked, so only the rest of the screen is compared.
+    if (typeof target.changed === 'string') {
+      const box = await page.locator(target.changed).first().boundingBox();
+      if (!box) fail('planned-change container missing');
+      ev.changed_box = { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) };
+      masks.push(page.locator(target.changed));
+    }
     const ratio = await maskRatio(page, masks, target.full_page === true);
     ev.masked_ratio = Math.round(ratio * 10000) / 10000;
     if (ratio > (v.max_mask_ratio ?? 0.25)) fail(`mask covers ${(ratio * 100).toFixed(1)}%`);

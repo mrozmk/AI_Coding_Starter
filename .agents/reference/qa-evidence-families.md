@@ -359,6 +359,9 @@ overwritten on every run (git history keeps the older ones). Exactly this shape:
 - Design comparison: <the report line's value>
 - Code gate: <APPROVE | WARN> · Tests: <the gate's counts>
 
+### Runtime walk
+- Walk: <each line of the final gate pass's Walk: block>
+
 qa-ledger:v1 record run=<YYYYMMDDTHHMMSSZ> plan=<plan basename> state=<12 hex> build=<40 hex> met=<n> unconfirmed=<n> deferred=<n> unmet=<n>
 ```
 
@@ -379,6 +382,9 @@ Rules:
   run id; a `deferred` scenario keeps its id and reason with no suffix, and a criterion met by its
   test keeps the test's evidence. A runtime check made on an environment-pool slot names the slot
   and URL on the `Environment:` line.
+- `### Runtime walk` is optional, present only when the gate ran the walk
+  (`runtime-smoke.md` → The walk): the final pass's `Walk:` block, each line as `- Walk: …`, after
+  `### Checks`. `check` refuses it before `### Checks` and any line in it that is not `- Walk: …`.
 - **The tree-state id** — `bash .claude/lib/qa-ledger.sh state [<rev>]`: SHA-256 over the
   `LC_ALL=C`-sorted `<mode> <object id> <path>` lines of every file of the working tree (tracked and
   untracked, not ignored; blob ids by `git hash-object` without `-w`, a symlink by its exact link

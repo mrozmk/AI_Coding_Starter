@@ -9,7 +9,9 @@
 //   scenario: name[:arg][@pass] — same · differs:<id> · error:<id> · unstable:<id> · retry:<id> ·
 //   drop-repeat:<id> · blocked:<id> · blocked-outside · stop · renderer:<field> · split-renderer ·
 //   no-attest:<id>[#<repeat>] · fail-report:<id> · mutate-candidate:<id> · touch-baselines[:<env>] ·
-//   untouch-baselines[:<env>] · touch-accepted · interrupted · no-report · dump-env · exit:<n>
+//   untouch-baselines[:<env>] · touch-accepted · interrupted · no-report · dump-env · exit:<n> ·
+//   changed-box:<id>:<x>/<y>/<w>/<h> (that case's `changed_box`; a target with `changed` and no
+//   such scenario gets 0/0/10/10 — `/`, since `,` separates scenarios)
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -106,7 +108,10 @@ if (!v) {
       }
       if (has('blocked', c.id) && r === 0) guardLine({ kind: 'blocked', reason: 'foreign host', method: 'GET', url: 'https://cdn.foreign.example.net/a.js', op: null, test });
       const dropped = has('drop-repeat', c.id) && r === (repeats > 1 ? 1 : 0);
-      if (!dropped) evLine({ kind: 'outcome', pass, id: c.id, project: c.project, file: c.file, repeat: r, retry: 0, test, outcome, diff_pixels: outcome === 'differs' ? 12 : null, masked_ratio: 0, reason, diff });
+      const boxArg = scenarios.find((s) => s.name === 'changed-box' && s.arg?.startsWith(`${c.id}:`))?.arg;
+      const [bx, by, bw, bh] = boxArg ? boxArg.slice(c.id.length + 1).split('/').map(Number) : [0, 0, 10, 10];
+      const changedBox = boxArg || v.targets.find((x) => x.id === c.id)?.changed ? { x: bx, y: by, width: bw, height: bh } : null;
+      if (!dropped) evLine({ kind: 'outcome', pass, id: c.id, project: c.project, file: c.file, repeat: r, retry: 0, test, outcome, diff_pixels: outcome === 'differs' ? 12 : null, masked_ratio: 0, reason, diff, changed_box: changedBox });
       if (has('retry', c.id)) evLine({ kind: 'outcome', pass, id: c.id, project: c.project, file: c.file, repeat: r, retry: 1, test, outcome: 'same', diff_pixels: null, masked_ratio: 0, reason: null, diff: null });
       const ok = ['same', 'missing', 'captured'].includes(outcome) && !has('fail-report', c.id) && !(has('blocked', c.id) && r === 0);
       if (!ok) anyFailed = true;

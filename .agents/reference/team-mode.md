@@ -383,7 +383,8 @@ of its four mode words, a `Gate design: passed` beside any comparison other than
 a `Record:` that is neither `none — <reason>` nor a path under `.agents/qa/` present at
 `output_rev` whose `qa-ledger.sh check --rev <output_rev>` is `valid` with the stated state
 (`.agents/reference/qa-evidence-families.md` §7d). The free-text `Runtime smoke:` copy stays as it
-is — the TeamLead's open items read it (`team-lead.md` §8).
+is — the TeamLead's open items read it (`team-lead.md` §8). A runtime walk adds its `Walk:` block
+as free text under `Runtime check:`; the validator reads only the keyed line.
 
 The complete ledger follows the keyed lines as free text, opened by the line
 `Acceptance criteria ledger:` — the gate's completeness notice verbatim when it printed one, then

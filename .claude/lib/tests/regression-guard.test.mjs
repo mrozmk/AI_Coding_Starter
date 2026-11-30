@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   installGuard, newGuardedContext, guardRequestContext, guardedFetch, attestSession, createLedger, ownerLock,
-  setCurrentTest, clearCurrentTest, runnerOptions,
+  setCurrentTest, clearCurrentTest, runnerOptions, compilePolicy, hostAllowed,
 } from '../regression/guard.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -457,6 +457,19 @@ test('records the server-error event before a configured stop on that status', a
   assert.equal(out.aborted, 'blockedbyclient');
   assert.deepEqual(events(m, 'server-error').map((e) => ({ url: e.url, status: e.status })), [{ url: `${A}/api/price`, status: 503 }]);
   assert.equal(stopOf(m).reason, 'status 503');
+});
+
+test('policy.origins admits only the exact origin; a manifest without origins is unchanged', () => {
+  const p = compilePolicy({ kind: 'test', policy: { hosts: [], origins: ['http://127.0.0.1:4001'] } });
+  assert.equal(hostAllowed(p, 'http://127.0.0.1:4001/x'), true);
+  assert.equal(hostAllowed(p, 'http://127.0.0.1:4002/x'), false, 'another local slot');
+  assert.equal(hostAllowed(p, 'https://127.0.0.1:4001/x'), false, 'another scheme');
+  assert.equal(hostAllowed(p, 'ws://127.0.0.1:4001/s'), true, 'a WebSocket on the same host and port');
+  const withAssets = compilePolicy({ kind: 'test', policy: { hosts: ['cdn.example.com'], origins: ['http://127.0.0.1:4001'] } });
+  assert.equal(hostAllowed(withAssets, 'https://cdn.example.com/a.css'), true);
+  assert.equal(hostAllowed(withAssets, 'http://127.0.0.1:4002/x'), false);
+  const plain = compilePolicy({ kind: 'test', policy: { hosts: ['localhost'] } });
+  assert.equal(hostAllowed(plain, 'http://localhost:9999/'), true, 'no origins: hostnames only, as before');
 });
 
 test('runnerOptions testMatch matches exactly the selected spec files', () => {

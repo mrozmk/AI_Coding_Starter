@@ -216,6 +216,14 @@ cmd_check() {
   grep -q '^- Runtime check: ' "$TMP/checks" || invalid "Runtime check line missing under ### Checks"
   grep -q '^- Design comparison: ' "$TMP/checks" || invalid "Design comparison line missing under ### Checks"
   grep -q '^- Code gate: ' "$TMP/checks" || invalid "Code gate line missing under ### Checks"
+  # Optional: the final gate pass's runtime walk block, one `- Walk: …` line each.
+  local walk_ln
+  walk_ln=$(grep -n '^### Runtime walk$' "$TMP/rec" | head -n 1 | cut -d: -f1)
+  if [ -n "$walk_ln" ]; then
+    [ "$walk_ln" -gt "$checks_ln" ] || invalid "'### Runtime walk' must come after '### Checks'"
+    awk -v s="$walk_ln" 'NR > s && /^#/ {exit} NR > s' "$TMP/rec" | grep -v '^qa-ledger:v' | grep -v '^$' > "$TMP/walk"
+    ! grep -qv '^- Walk: ' "$TMP/walk" || invalid "Runtime walk section holds a line that is not '- Walk: …'"
+  fi
 
   # Identity: marker plan=, the Criteria from path and the record's own name agree.
   local cf_re='^- Criteria from: (.+) \(([0-9]+) criteri(a|on)\)$' cf_line cf_path cf_n

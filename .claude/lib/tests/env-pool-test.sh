@@ -771,5 +771,15 @@ kill -TERM "$E24"
 wait_for "r24 exited" rc_set r24
 check "$L" 'rc_is r24 130 && slot_free 1 "$(rootof https://github.com/acme/m24.git)" && [ "$(stops "$M24")" -ge 1 ]'
 
+# ---- 25. reserve --clone (the runtime walk's base worktree) ---------------------------------------
+L="reserve --clone serves the given checkout"
+M25="$WORK/m25"; mk_main "$M25" https://github.com/acme/m25.git 1
+C25="$WORK/c25"; mk_clone "$M25" "$C25"
+res_fg r25 "$M25" "$M25" --no-wait --clone "$C25"; T25=$TOKEN
+check "$L" '[ "$RC" = 0 ] && [ -n "$T25" ]'
+check "$L" 'grep "^start " "$M25/run/stub.log" | tail -1 | grep -qF "clone=$C25 "'
+ep rel25 "$M25" "$M25" release "$T25"
+check "$L (release)" '[ "$RC" = 0 ]'
+
 echo "env-pool-test: OK ($CHECKS checks)"
 exit 0

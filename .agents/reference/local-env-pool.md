@@ -73,6 +73,11 @@ condition of `runtime-smoke.md`:
    `SKIPPED — reservation lost (time limit)`.
 6. Always end with `bash "$P" release <token>` — after a `FAIL` too.
 7. The report line gains `Environment: slot <n> <url>` (or `running app <url>`).
+8. A runtime walk ([runtime-smoke.md](runtime-smoke.md) → The walk) with screens makes
+   **two reservations** in sequence — the base revision first (`reserve --clone <base worktree>
+   --what <label>-base`), released before the head's (`--clone` = the checkout under review); the
+   TeamLead's busy answer covers both. Page and endpoint flows and screens use a slot only — never
+   a running app (solo too).
 
 ## 3a. Verbs and exit codes
 
@@ -80,7 +85,7 @@ condition of `runtime-smoke.md`:
 
 | Verb | Does |
 |---|---|
-| `reserve [--what <l>] [--wait <s>\|--no-wait] [--holder-pid <pid>]` | queue (FIFO), claim a free slot, `start`, `url`, readiness → `held` with a deadline |
+| `reserve [--what <l>] [--wait <s>\|--no-wait] [--holder-pid <pid>] [--clone <dir>]` | queue (FIFO), claim a free slot, `start`, `url`, readiness → `held` with a deadline; `--clone <dir>`: the checkout `start` serves (`ENV_POOL_CLONE`), default the caller's work tree |
 | `release <token>` | the holder's slot only: `stop`, then free; an old token → `not the holder — nothing released`, exit 0 |
 | `held <token>` | exit 0 iff that token holds its slot within the time limit |
 | `status [--json]` | read-only (no lock file, no pruning): `environments: <busy>/<N>`, a line per slot, the waiters |

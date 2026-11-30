@@ -76,6 +76,9 @@ Without a lead nobody answers questions and the tool is disabled.
      keyed lines `Runtime check: …`, `Design comparison: …` and `Record: …` (team-mode.md §7),
      `Record: none — <reason>` included. `Gate design: passed` only with
      `Design comparison: live render`.
+   - Copy the final report's `Walk:` block, when it has one, verbatim as free text right under the
+     `Runtime check:` line — never trimmed (it is the evidence of what the walk started, walked and
+     saw).
    - `Tests:` with `skipped=` above 0: add the free-text line
      `Skipped tests: <name — reason, …>` from step 4's test output, or
      `Skipped tests: <n> — names not shown by the runner`.

@@ -118,12 +118,14 @@ async function prodVisual(root, action = 'compare') {
 }
 
 // Fake Playwright objects for renderTarget.
-function fakeWorld({ status = 200, counts = {}, boxes = {}, viewport = { width: 100, height: 100 }, pageSize, matcherError = null, readyAttached = true, laterCounts = null, ignoreSnapshots = false, attachments = [] } = {}) {
+function fakeWorld({ status = 200, counts = {}, boxes = {}, firstBoxes = {}, viewport = { width: 100, height: 100 }, pageSize, matcherError = null, readyAttached = true, laterCounts = null, ignoreSnapshots = false, attachments = [] } = {}) {
   const calls = [];
   let screenshotStage = false;
   const countOf = (sel) => (screenshotStage && laterCounts && sel in laterCounts ? laterCounts[sel] : counts[sel] ?? 0);
   const locator = (sel) => ({
+    sel,
     first() { return this; },
+    async boundingBox() { return firstBoxes[sel] ?? null; },
     async waitFor(opts) { calls.push(['waitFor', sel, opts?.state]); if (!readyAttached) throw new Error('Timeout 30000ms exceeded'); },
     async count() { return countOf(sel); },
     async all() { return (boxes[sel] ?? []).map((b) => ({ boundingBox: async () => b })); },
@@ -496,6 +498,28 @@ test('renderTarget refuses a non-2xx navigation, an unready story and an oversiz
   assert.equal(o.outcome, 'error');
   assert.equal(o.reason, 'mask covers 30.0%');
   assert.equal(o.masked_ratio, 0.3);
+});
+
+test('renderTarget measures the planned-change container and masks it', async () => {
+  const { renderTarget } = await lib('visual-spec');
+  const m = workerManifest('capture');
+  const w = fakeWorld({ firstBoxes: { '.card': { x: 10.4, y: 20.6, width: 30, height: 40.2 } } });
+  await renderTarget({ page: w.page, browser: w.browser }, w.testInfo, routeTarget({ changed: '.card' }), w.expect, m);
+  const o = evidenceOf(m).filter((e) => e.kind === 'outcome').at(-1);
+  assert.equal(o.outcome, 'captured');
+  assert.deepEqual(o.changed_box, { x: 10, y: 21, width: 30, height: 40 });
+  const shot = w.calls.find((c) => c[0] === 'toHaveScreenshot');
+  assert.ok(shot[2].mask.some((l) => l.sel === '.card'), 'the container is masked');
+  const plain = workerManifest('capture');
+  const w2 = fakeWorld();
+  await renderTarget({ page: w2.page, browser: w2.browser }, w2.testInfo, routeTarget(), w2.expect, plain);
+  assert.equal(evidenceOf(plain).filter((e) => e.kind === 'outcome').at(-1).changed_box, null, 'no changed: no box');
+  const gone = workerManifest('capture');
+  const w3 = fakeWorld();
+  await assert.rejects(renderTarget({ page: w3.page, browser: w3.browser }, w3.testInfo, routeTarget({ changed: '.card' }), w3.expect, gone));
+  const g = evidenceOf(gone).filter((e) => e.kind === 'outcome').at(-1);
+  assert.equal(g.outcome, 'error');
+  assert.equal(g.reason, 'planned-change container missing');
 });
 
 test('renderTarget waits for the story completion signal and fails on a delayed error', async () => {

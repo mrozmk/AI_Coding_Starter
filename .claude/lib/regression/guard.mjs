@@ -88,6 +88,7 @@ export function compilePolicy(manifest) {
   return {
     production: (manifest.kind ?? 'production') === 'production',
     hosts: (g.hosts ?? []).map((h) => h.toLowerCase()),
+    origins: (g.origins ?? []).map(String),
     header: g.header ?? null,
     operations: Object.entries(g.operations ?? {}).map(([name, o]) => ({
       name, method: String(o.method ?? '').toUpperCase(), url: re(o.url), body: o.body !== undefined ? anchored(o.body) : null,
@@ -111,6 +112,8 @@ const originOf = (url) => { try { return new URL(url).origin; } catch { return '
 export function hostAllowed(policy, url) {
   const h = hostOf(url).replace(/^\[|\]$/g, '');
   if (!h) return false;
+  // A pool slot is told apart by its port, and a hostname alone admits every local slot.
+  if (policy.origins?.length && policy.origins.includes(originOf(String(url).replace(/^ws(s?):/i, 'http$1:')))) return true;
   return policy.hosts.some((a) => (a.startsWith('*.') ? h.endsWith(a.slice(1)) : h === a));
 }
 

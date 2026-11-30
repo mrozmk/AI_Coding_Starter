@@ -492,7 +492,7 @@ function runnerEnv(extra) {
 }
 
 /** One runner launch: manifest written, the old report deleted, the runner run, the report read. `env`: the lane's own variables. */
-async function runPass({ root, plan, manifest, manifestFile, command, reportFile, locks, env = {} }) {
+export async function runPass({ root, plan, manifest, manifestFile, command, reportFile, locks, env = {} }) {
   fs.mkdirSync(path.dirname(manifestFile), { recursive: true });
   fs.writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
   fs.rmSync(reportFile, { force: true });
