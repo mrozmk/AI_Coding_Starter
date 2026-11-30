@@ -64,6 +64,7 @@ want "$PF" 'none — <why>'
 want "$PF" '10. the plan changes behaviour or a screen'
 want "$PF" 'has no RUNTIME WALK section'
 for f in "$QC" "$PL" "$PQ"; do want "$f" '## RUNTIME WALK'; done
+for f in "$R" "$PF"; do want "$f" 'uses its `.agents/plans/done/` path, because the walk'; done
 
 # ---- the team QA report --------------------------------------------------------------------------
 want "$QA" "Copy the final report's \`Walk:\` block"

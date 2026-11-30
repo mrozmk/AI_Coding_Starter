@@ -48,6 +48,8 @@ Endpoint and command `expect` are comma-separated clauses: a status (`201`), `ex
 text the page script asserts. A `changed:` container is present on both revisions with the same
 bounds; it is masked in both captures, and a container that moved or is missing makes the screen
 `not comparable`, never `differs`.
+An entry whose command names the plan file uses its `.agents/plans/done/` path, because the walk
+runs after `/execute` moves the plan there.
 
 **D2 — page and endpoint flows and screens run only on a reserved slot, solo too.** No pool
 contract, a refused or busy pool → those parts are `SKIPPED — <reason>`; the walk never uses an

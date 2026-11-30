@@ -307,7 +307,7 @@ Execute every applicable command to ensure zero regressions and feature correctn
 
 ## RUNTIME WALK
 
-<the flows QA walks in a reserved environment (`.agents/reference/runtime-smoke.md` → The walk): one line per flow (`F<n>` page / endpoint / command — action and one edge, each `→ expect:`), per bug fix its repro (`R<n>`, naming the criterion), per screen the plan touches or must not change (`S<n>` — `unchanged` or `changed: <stable container selector>`); the grammar is in runtime-smoke.md. No behaviour or UI change → `none — <why>`.>
+<the flows QA walks in a reserved environment (`.agents/reference/runtime-smoke.md` → The walk): one line per flow (`F<n>` page / endpoint / command — action and one edge, each `→ expect:`), per bug fix its repro (`R<n>`, naming the criterion), per screen the plan touches or must not change (`S<n>` — `unchanged` or `changed: <stable container selector>`); the grammar is in runtime-smoke.md. An entry whose command names this plan file uses its `.agents/plans/done/` path, because the walk runs after `/execute` moves the plan there. No behaviour or UI change → `none — <why>`.>
 
 ---
 
