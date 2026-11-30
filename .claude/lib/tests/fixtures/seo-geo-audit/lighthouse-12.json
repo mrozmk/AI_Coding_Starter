@@ -1,0 +1,40 @@
+{
+  "lighthouseVersion": "12.2.0",
+  "requestedUrl": "https://www.example.test/blog/",
+  "finalDisplayedUrl": "https://www.example.test/blog/",
+  "fetchTime": "2026-11-10T08:00:00.000Z",
+  "configSettings": { "formFactor": "desktop" },
+  "categories": { "performance": { "score": 0.78 } },
+  "audits": {
+    "first-contentful-paint": { "id": "first-contentful-paint", "numericValue": 900, "displayValue": "0.9 s" },
+    "largest-contentful-paint": { "id": "largest-contentful-paint", "numericValue": 2300, "displayValue": "2.3 s" },
+    "total-blocking-time": { "id": "total-blocking-time", "numericValue": 150, "displayValue": "150 ms" },
+    "cumulative-layout-shift": { "id": "cumulative-layout-shift", "numericValue": 0.12, "displayValue": "0.12" },
+    "speed-index": { "id": "speed-index", "numericValue": 2000, "displayValue": "2.0 s" },
+    "render-blocking-resources": {
+      "id": "render-blocking-resources",
+      "title": "Eliminate render-blocking resources",
+      "score": 0.3,
+      "scoreDisplayMode": "metricSavings",
+      "details": {
+        "type": "opportunity",
+        "overallSavingsMs": 450,
+        "overallSavingsBytes": 12000,
+        "items": [
+          { "url": "https://www.example.test/css/a.css", "wastedMs": 120 },
+          { "url": "https://www.example.test/css/b.css", "wastedMs": 100 },
+          { "url": "https://www.example.test/css/c.css", "wastedMs": 80 },
+          { "url": "https://www.example.test/js/d.js", "wastedMs": 70 },
+          { "url": "https://www.example.test/js/e.js", "wastedMs": 50 },
+          { "url": "https://www.example.test/js/f.js", "wastedMs": 30 }
+        ]
+      }
+    },
+    "unused-css-rules": {
+      "id": "unused-css-rules",
+      "title": "Reduce unused CSS",
+      "score": 1,
+      "details": { "type": "opportunity", "overallSavingsMs": 0, "overallSavingsBytes": 0, "items": [] }
+    }
+  }
+}

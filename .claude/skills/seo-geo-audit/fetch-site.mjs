@@ -28,7 +28,10 @@ const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
   "(KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 const TIMEOUT_MS = 15000;
-const MAX_HOPS = 5;
+export const MAX_HOPS = 5;
+// The head window analyzeHtml reads; a page whose </head> lies past it has an incomplete head.
+export const HEAD_CHARS = 200000;
+export const LOC_RE = /<loc>\s*([^<\s]+)\s*<\/loc>/gi;
 const LINK_CAP = 150;
 const FOOTER_LINK_CAP = 50;
 const TEXT_CAP = 100000;
@@ -58,7 +61,7 @@ export function allowedHosts(input) {
   return hosts;
 }
 
-function isAllowed(url, hosts) {
+export function isAllowed(url, hosts) {
   try {
     return hosts.has(new URL(url).host);
   } catch {
@@ -95,12 +98,13 @@ export function hopChanges(from, to) {
 // recorded and checked against the agreed host before it is requested.
 export async function request(
   url,
-  { method = "GET", headers = {}, hosts, follow = true, headersOnly = false } = {},
+  { method = "GET", headers = {}, hosts, follow = true, headersOnly = false, timeoutMs = TIMEOUT_MS, maxBytes = 0 } = {},
 ) {
   const hops = [];
   const visited = new Set();
   const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  // The timer spans the body read too: it is cleared only in `finally`.
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
   const started = Date.now();
   let current = url;
   try {
@@ -127,7 +131,9 @@ export async function request(
       // Headers are in once fetch resolves — measure TTFB before reading the body.
       const ttfbMs = Date.now() - started;
       let text = "";
+      let bodyTruncated = false;
       if (method === "HEAD" || headersOnly) await res.body?.cancel();
+      else if (maxBytes > 0) ({ text, bodyTruncated } = await readCapped(res, maxBytes));
       else text = await res.text();
       return {
         ok: res.ok,
@@ -137,13 +143,36 @@ export async function request(
         downloadMs: Date.now() - started,
         headers: Object.fromEntries(res.headers.entries()),
         text,
+        ...(bodyTruncated ? { bodyTruncated: true } : {}),
         hops,
       };
     }
   } catch (e) {
+    if (e?.name === "AbortError") return { ok: false, status: 0, error: "timeout", hops };
     return { ok: false, status: 0, error: String(e?.cause?.code ?? e.message), hops };
   } finally {
     clearTimeout(t);
+  }
+}
+
+// Reads at most maxBytes of the body and cancels the rest.
+async function readCapped(res, maxBytes) {
+  if (!res.body) return { text: "", bodyTruncated: false };
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let read = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return { text: text + decoder.decode(), bodyTruncated: false };
+    const room = maxBytes - read;
+    if (value.byteLength >= room) {
+      text += decoder.decode(value.subarray(0, room));
+      await reader.cancel();
+      return { text, bodyTruncated: true };
+    }
+    read += value.byteLength;
+    text += decoder.decode(value, { stream: true });
   }
 }
 
@@ -233,7 +262,7 @@ const stripHash = (href) => {
 
 // Character references decoded once — &amp; last, so "&amp;lt;" stays "&lt;".
 // WordPress writes "&" in an href as "&#038;" and dashes in text as "&#8211;".
-function decodeEntities(s) {
+export function decodeEntities(s) {
   const code = (m, n) => (n <= 0x10ffff ? String.fromCodePoint(n) : m);
   return s
     .replace(/&#x([0-9a-f]+);/gi, (m, h) => code(m, parseInt(h, 16)))
@@ -297,7 +326,7 @@ export function extractLinks(html, baseUrl, hosts) {
 
 function hreflangLinks(html, baseUrl) {
   const out = [];
-  for (const m of (html ?? "").slice(0, 200000).matchAll(/<link\b[^>]*>/gi)) {
+  for (const m of (html ?? "").slice(0, HEAD_CHARS).matchAll(/<link\b[^>]*>/gi)) {
     const lang = attr(m[0], "hreflang");
     const href = attr(m[0], "href");
     if (!lang || !href) continue;
@@ -322,8 +351,8 @@ function visibleText(html) {
     .slice(0, TEXT_CAP);
 }
 
-function analyzeHtml(html, finalUrl, hosts) {
-  const head = html.slice(0, 200000);
+export function analyzeHtml(html, finalUrl, hosts) {
+  const head = html.slice(0, HEAD_CHARS);
   const active = activeMarkup(html);
   const metaContent = (name) =>
     pick(`<meta[^>]+(?:name|property)=["']${name}["'][^>]+content=["']([^"']*)["']`, head) ??
@@ -429,7 +458,7 @@ function analyzeHtml(html, finalUrl, hosts) {
 // Directives may sit in meta robots, meta googlebot, or X-Robots-Tag
 // (optionally bot-prefixed: "googlebot: noindex").
 function snippetEligibility(html, headers) {
-  const head = html.slice(0, 200000);
+  const head = html.slice(0, HEAD_CHARS);
   const metas = [...head.matchAll(
     /<meta[^>]+name=["'](robots|googlebot|bingbot)["'][^>]+content=["']([^"']*)["']/gi,
   )].map((m) => `${m[1]}: ${m[2]}`);
@@ -584,7 +613,7 @@ export async function run(input, { page: pageMode = false, out = null } = {}) {
   const sitemaps = [];
   const describeSitemap = (s, r) => {
     if (!r.status) return { url: s, status: 0, ...why(r) };
-    const locs = [...(r.text ?? "").matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((m) => m[1]);
+    const locs = [...(r.text ?? "").matchAll(LOC_RE)].map((m) => m[1]);
     const onHost = locs.filter((l) => isAllowed(l, hosts));
     return {
       url: s,

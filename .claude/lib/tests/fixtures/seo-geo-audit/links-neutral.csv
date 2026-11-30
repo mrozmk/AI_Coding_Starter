@@ -1,0 +1,17 @@
+source,target,anchor,status
+https://www.example.test/,https://www.example.test/oferta/,Oferta,200
+https://www.example.test/,https://www.example.test/blog/,Blog,200
+https://www.example.test/,https://www.example.test/kontakt/,Kontakt,200
+https://www.example.test/,https://www.example.test/stara-oferta/,Stara oferta,301
+https://www.example.test/,https://www.example.test/polityka-prywatnosci/,Polityka prywatności,200
+https://www.example.test/oferta/,https://www.example.test/uslugi/audyt/,Audyt,200
+https://www.example.test/blog/,https://www.example.test/oferta/,Zobacz ofertę,200
+https://www.example.test/blog/,https://www.example.test/blog/post-1/,Wpis 1,200
+https://www.example.test/blog/,https://www.example.test/blog/post-2/,Wpis 2,200
+https://www.example.test/blog/,../kontakt/,Napisz do nas,200
+https://www.example.test/kontakt/,https://www.example.test/oferta/,Oferta,200
+https://www.example.test/kontakt/,https://other.example.test/x,Inny serwis,200
+https://www.example.test/blog/post-1/,https://www.example.test/oferta/,"Oferta, cennik",200
+https://www.example.test/blog/post-1/,https://www.example.test/stara-oferta/,Stara oferta,301
+https://www.example.test/blog/post-2/,https://www.example.test/usunieta/,Usunięta,404
+https://www.example.test/blog/post-2/,https://www.example.test/blog/post-2/,Ten wpis,200
