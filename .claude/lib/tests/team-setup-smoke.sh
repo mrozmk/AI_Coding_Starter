@@ -44,7 +44,7 @@ echo README > "$TPL/README"; git -C "$TPL" add README; git -C "$TPL" commit --qu
 # The core files a synced project already has (team-setup.sh refuses without them, see (20)).
 mkdir -p "$TPL/.claude/lib/costs" "$TPL/.claude/hooks/lib"
 cp "$ST/.claude/lib/team-profile.sh" "$ST/.claude/lib/team-tracker.sh" "$ST/.claude/lib/subagent-policy.sh" \
-  "$TPL/.claude/lib/"
+  "$ST/.claude/lib/qa-ledger.sh" "$TPL/.claude/lib/"
 cp "$ST/.claude/lib/costs/runtime-mark.sh" "$TPL/.claude/lib/costs/"
 cp "$ST/.claude/hooks/lib/guard_destructive_sql.py" "$TPL/.claude/hooks/lib/"
 mkdir -p "$TPL/.claude/lib/lockq" && cp "$ST/.claude/lib/lockq/lockq.py" "$TPL/.claude/lib/lockq/"

@@ -115,7 +115,53 @@ check_qa_report() {
   [ "$1" -gt 0 ] || [ "${TEAM_TEST_GATE:-}" = none ] || fail "qa report Tests: passed=0 — no tests ran" || return 1
   [ "$2" -le "$4" ] || fail "qa report Tests: failed=$2 exceeds baseline=$4" || return 1
   grep -qx 'Rethink signals: none' "$f" || fail "qa report needs 'Rethink signals: none'" || return 1
-  check_qa_ac "$f"
+  check_qa_ac "$f" || return 1
+  check_qa_checks "$f" "$r"
+}
+
+# The optional Runtime check:, Design comparison: and Record: lines (team-mode.md §7), absent in an
+# older clone's report. Each key is counted through its colon, so `Record:x` is a second line, not a
+# skipped one. A Record path is checked at output_rev with the MAIN checkout's qa-ledger.sh (cwd is
+# the clone), against the planner's plan, so a record of another plan never passes.
+check_qa_checks() {
+  local f="$1" r="$2" key n line rev path st plan lib tmp out
+  for key in 'Runtime check' 'Design comparison' 'Record'; do
+    n="$(grep -c "^$key:" "$f" || true)"
+    [ "$n" -le 1 ] || fail "qa report has $n $key: lines" || return 1
+  done
+  line="$(grep '^Runtime check:' "$f" || true)"
+  if [ -n "$line" ]; then
+    printf '%s\n' "$line" | grep -Eqx 'Runtime check: (PASS|FAIL|WARN) — .+ — .+|Runtime check: SKIPPED — .+' \
+      || fail "qa report Runtime check malformed" || return 1
+  fi
+  line="$(grep '^Design comparison:' "$f" || true)"
+  if [ -n "$line" ]; then
+    printf '%s\n' "$line" | grep -Eqx 'Design comparison: (live render|partial render|static only|not run) — .+' \
+      || fail "qa report Design comparison malformed" || return 1
+    case "$line" in
+      'Design comparison: live render — '*) ;;
+      *) ! grep -Eq '^Gate design: passed( |$)' "$f" \
+           || fail "qa report Gate design: passed needs Design comparison: live render" || return 1 ;;
+    esac
+  fi
+  line="$(grep '^Record:' "$f" || true)"
+  [ -n "$line" ] || return 0
+  printf '%s\n' "$line" | grep -Eqx 'Record: none — .+' && return 0
+  printf '%s\n' "$line" | grep -Eqx 'Record: \.agents/qa/[^ ]+ · state [0-9a-f]{12}' \
+    || fail "qa report Record malformed" || return 1
+  path="${line#Record: }"; path="${path%% · state *}"; st="${line##* state }"
+  rev="$(rec "$r" output_rev)"
+  [ "$(git cat-file -t "$rev:$path" 2>/dev/null)" = blob ] || fail "qa report Record $path not in output_rev" || return 1
+  plan="$(basename "$(artifact "$(accepted_record planner)" .agents/plans/active/)")"
+  [ -n "$plan" ] && [ "$plan" != . ] || fail "qa report Record $path: no accepted planner plan to check it against" || return 1
+  lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  tmp="$(mktemp)" || fail "qa report Record $path: mktemp failed" || return 1
+  if ! git show "$rev:$path" > "$tmp" 2>/dev/null; then
+    rm -f "$tmp"; fail "qa report Record $path not readable at output_rev"; return 1
+  fi
+  out="$(bash "$lib/qa-ledger.sh" check "$tmp" --rev "$rev" --plan "$plan" 2>&1)"
+  rm -f "$tmp"
+  [ "$out" = "valid state=$st" ] || fail "qa report Record $path invalid — $(printf '%s' "$out" | head -n 1)"
 }
 
 # The optional AC: line (team-mode.md §7). Absent → accepted: this validator comes from the main

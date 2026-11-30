@@ -100,12 +100,14 @@ The report then also carries `Acceptance criteria: not evaluated — gate stoppe
 
 **A gate finding describes the target state, not the delta contract.** When a finding is applied as a fix, re-check the fixed code against the plan's acceptance criteria — a fix that satisfies the linter can still remove behaviour the task required.
 
-**Conditional runtime smoke.** If the Validation section carries the *Runtime smoke* paragraph and its conditions hold (change touches the named UI paths, an app is reachable — running, or a slot of the environment pool: in team mode, or solo with an `env_pool` contract in `qa-env.json` and no running app, get the app through `.agents/reference/local-env-pool.md` → Reserving for a check **before** judging the condition — in team mode whatever the project's Validation paragraph says about a running app), perform `.agents/reference/runtime-smoke.md` after the shell gates and add its line to the report; a reserved slot is released on every exit (`env-pool.sh release <token>`), a FAIL included. Conditions not met → `Runtime smoke: SKIPPED — <reason>`; a skipped smoke never turns the gate red and never counts as a pass.
+**Conditional runtime smoke.** If the Validation section carries the *Runtime smoke* paragraph and its conditions hold (change touches the named UI paths, an app is reachable — running, or a slot of the environment pool: in team mode, or solo with an `env_pool` contract in `qa-env.json` and no running app, get the app through `.agents/reference/local-env-pool.md` → Reserving for a check **before** judging the condition — in team mode whatever the project's Validation paragraph says about a running app), perform `.agents/reference/runtime-smoke.md` after the shell gates and add its `Runtime smoke:` and `Screen:` lines to the report (and the slot's `Environment:` line when it ran on a pool slot — `/check-implementation` reads the entry point from `Screen:`); a reserved slot is released on every exit (`env-pool.sh release <token>`), a FAIL included. Conditions not met → `Runtime smoke: SKIPPED — <reason>`; a skipped smoke never turns the gate red and never counts as a pass.
 
 Report:
 ```
 Quality Gates: [PASS / FAIL / SKIPPED]
-Runtime smoke: [PASS / FAIL / SKIPPED — <reason> / not configured]
+Runtime smoke: [PASS / WARN / FAIL / SKIPPED — <reason> / not configured]
+Screen: <route or screen>   Baseline errors: <N>   New after reload: <M>   ← only when the smoke ran (PASS, WARN or FAIL)
+Environment: <slot <n> <url> | running app <url>>   ← only when the smoke ran on an environment-pool slot
 Source: [CLAUDE.md Validation section / stack-detected fallback / skipped — no manifest]
 Details: [which gate failed, if any]
 ```

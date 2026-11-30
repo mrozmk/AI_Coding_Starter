@@ -311,6 +311,16 @@ only for the static criteria the task ledger does not cite as `met`
 EOF
 lacks "$CMD" 'met (<file:line>)'; check $? "qa-verify still cites a file:line from Met: rows"
 lacks "$CMD" 'on a line or heading containing "sensitive"'; check $? "qa-verify still harvests any line that says sensitive"
+# The pre-merge record (#376): read first, validated, never a fallback to prose once it exists.
+has "$CMD" '.agents/qa/'; check $? "qa-verify: Step 0.75 does not read the pre-merge record"
+has "$CMD" '--diff-filter=d M^1...S'; check $? "qa-verify: record discovery is not pinned"
+has "$CMD" 'qa-ledger.sh check'; check $? "qa-verify: the record is not validated"
+has "$CMD" 'never a fallback to the PR text'; check $? "qa-verify: an invalid record falls back to prose"
+has "$CMD" 'only a confirmed absence'; check $? "qa-verify: an unread record falls back to prose"
+has "$CMD" 'record none — <reason>'; check $? "qa-verify: a refused record falls back to prose"
+has "$CMD" 'record pointer <path> · state <id> does not match'; check $? "qa-verify: a discovered record is not tied to the PR's pointer"
+has "$CMD" "by the record's own \`[<fp>]\`"; check $? "qa-verify: step 1c re-fingerprints record rows"
+has "$REG" '### 7d. The pre-merge ledger record'; check $? "registry: no §7d"
 
 # ---- modes, pool, groups ----------------------------------------------------------------------------
 cat > "$WORK/pool-pins.txt" <<'EOF'

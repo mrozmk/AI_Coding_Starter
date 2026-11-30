@@ -698,6 +698,7 @@ smoke_repos() {
     "$SEED/.claude/hooks/lib/"
   cp "$SRC/.claude/hooks/guard-team-egress.sh" "$SEED/.claude/hooks/"
   cp "$SRC/.claude/lib/notify.sh" "$SEED/.claude/lib/"  # lead_notify's sender (fixture HOME outbox)
+  cp "$SRC/.claude/lib/qa-ledger.sh" "$SEED/.claude/lib/"  # the QA validator checks a Record: line with it
   cp "$SRC/.claude/lib/worker-next.sh" "$SEED/.claude/lib/"
   cp "$SRC/.claude/lib/worker-lib.sh" "$SEED/.claude/lib/"
   cp "$SRC/.claude/lib/gate-lock.sh" "$SRC/.claude/lib/gate_lock.py" "$SRC/.claude/lib/batch-gate.sh" "$SEED/.claude/lib/"
