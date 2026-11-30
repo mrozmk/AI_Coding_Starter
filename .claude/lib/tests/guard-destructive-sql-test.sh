@@ -251,6 +251,65 @@ run deny "--query=value"                    'sqlcmd -S h --query="DROP TABLE t"'
 run ask  "--query=value with a write"       'sqlcmd --query="DELETE FROM dbo.X"'
 run deny "--input-file=file"                "sqlcmd --input-file=drop.sql"
 run ask  "unparsed long option asks"        'sqlcmd -S h --format vert -Q "SELECT 1"'
+# --- #409: info-only sqlcmd and shell syntax checks
+LIB="$PWD/.claude/hooks/lib"
+run_none() { # <description> <command> [cwd]: the hook stays silent and classify() itself says (None, "")
+  run none "$@"
+  # The hook wrapper can print nothing on a crash, which run() reads as none.
+  if python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import guard_destructive_sql as g
+sys.exit(0 if g.classify(sys.argv[2], sys.argv[3], "/nonexistent") == (None, "") else 1)' \
+      "$LIB" "$2" "${3:-$D}"; then echo "PASS direct: $1"; else echo "FAIL direct: $1"; fail=1; fi
+}
+run_none "sqlcmd --version"                 'sqlcmd --version'
+run_none "sqlcmd --help"                    'sqlcmd --help'
+run_none "sqlcmd -?"                        'sqlcmd -?'
+run_none "real form: version to head"       'sqlcmd --version 2>&1 | head -2'
+run_none "real form: version and help piped" 'sqlcmd --version 2>&1 | head -3; sqlcmd --help 2>&1 | rg -n -- "-h|headers|-W|-m|error" | head -20'
+run_none "attached dev-null redirect"       'sqlcmd --help >/dev/null'
+run ask  "info option plus a DELETE"        'sqlcmd --version -Q "DELETE FROM dbo.X"'
+run deny "info option plus a DROP"          'sqlcmd --help -Q "DROP TABLE dbo.X"'
+run deny "info option with a stdin DROP"    'sqlcmd --version < drop.sql'
+run ask  "option after a stderr redirect"   'sqlcmd --version 2>&1 --format vert'
+run ask  "info option with a here-string"   'sqlcmd --version <<< "SELECT 1"'
+run ask  "quoted redirect character"        'sqlcmd --version ">" --format vert'
+run ask  "option after a combined redirect" 'sqlcmd --version &>log --format vert'
+run ask  "info option through xargs"        'echo x | xargs sqlcmd --version'
+run ask  "quoted pipe after an info option" 'sqlcmd --help "|" --format vert'
+run ask  "quoted semicolon after an info option" 'sqlcmd --help ";" --format vert'
+run ask  "real pipe then an option keeps its own ask" 'sqlcmd --help | sqlcmd --format vert'
+run_none "syntax check of a DELETE script"  'bash -n del.sh'
+run_none "sh syntax check of a DELETE script" 'sh -n del.sh'
+run_none "zsh syntax check of a DELETE script" 'zsh -n del.sh'
+run_none "verbose syntax check cluster"     'bash -nv del.sh'
+run_none "syntax check with a separate -x"  'bash -n -x del.sh'
+run_none "syntax check of a DROP wrapper"   'bash -n other/del.sh'
+run_none "syntax check with stderr merged"  'bash -n del.sh 2>&1'
+run_none "syntax check piped to head"       'bash -n del.sh 2>&1 | head -5'
+run_none "syntax check piped to tail"       'bash -n other/del.sh 2>&1 | tail -3'
+run_none "syntax check with output discarded" 'bash -n del.sh >/dev/null 2>&1'
+run_none "syntax check with stderr discarded" 'sh -n del.sh 2>/dev/null'
+run ask  "merged syntax check then run"     'bash -n del.sh 2>&1 && bash del.sh'
+run deny "merged syntax check then run a DROP" 'bash -n other/del.sh 2>&1 && bash other/del.sh'
+run ask  "syntax check redirected to a file keeps the scan" 'bash -n del.sh >log'
+run ask  "syntax check with a combined redirect keeps the scan" 'bash -n del.sh &>log'
+run ask  "syntax check in the background keeps the scan" 'bash -n del.sh 2>&1 &'
+run ask  "word after the redirect keeps the scan" 'bash -n del.sh 2>&1 -i'
+run ask  "quoted redirect after the script keeps the scan" 'bash -n del.sh "2>&1"'
+run deny "verbose syntax check piped to a shell" 'bash -nv other/del.sh 2>&1 | bash'
+run deny "verbose syntax check in a subshell piped to a shell" '(bash -nv other/del.sh) 2>&1 | bash'
+run deny "verbose syntax check output evaluated" 'eval "$(bash -nv other/del.sh 2>&1)"'
+run deny "verbose syntax check of a subshell into a process substitution" '(bash -nv other/del.sh) 2> >(bash)'
+run_none "verbose syntax check with output discarded" 'bash -nv del.sh >/dev/null 2>/dev/null'
+run ask  "redirect between options keeps the scan" 'bash -n >/dev/null -i del.sh'
+run ask  "interactive flag keeps the scan"  'bash -in del.sh'
+run ask  "named option keeps the scan"      'zsh -n -o exec del.sh'
+run ask  "-o option keeps the scan"         'bash -o pipefail -n del.sh'
+run ask  "syntax check then run"            'bash -n del.sh && bash del.sh'
+run deny "syntax check then run a DROP"     'bash -n other/del.sh && bash other/del.sh'
+run ask  "-n after the script is its argument" 'bash del.sh -n'
+run ask  "+n cancels noexec"                'bash -n +n del.sh'
+run ask  "+o noexec cancels noexec"         'bash -n +o noexec del.sh'
+run ask  "-n with -c keeps the scan"        "bash -n -c 'sqlcmd -Q \"DELETE FROM dbo.X\"'"
 # An unreadable payload fails closed (S9): ask, never silence.
 for bad in 'not json' '[1,2]'; do
   out=$(printf '%s' "$bad" | (cd /tmp && CLAUDE_PROJECT_DIR=/nonexistent bash "$H"))
@@ -258,7 +317,7 @@ for bad in 'not json' '[1,2]'; do
   if [ "$got" = ask ]; then echo "PASS unreadable payload $bad asks"
   else echo "FAIL unreadable payload $bad (got $got, expected ask)"; fail=1; fi
 done
-# --- Unparsable scripts ask only when they name SQL or an unresolvable script
+# --- Unparsable scripts ask only where a line shows SQL or names a script that does not parse
 run none "unparsable script without SQL"        "bash unparsable.sh"
 run ask  "unparsable + read-only sqlcmd"        "bash unparsable-select.sh"
 run ask  "unparsable + sqlcmd DELETE"           "bash unparsable-delete.sh"
@@ -315,6 +374,119 @@ run ask  "backslash-quoted heredoc with a DROP line"     $'tee msg.txt <<\\EOF\n
 run ask  "hyphenated heredoc delimiter with a DROP line" $'cat > msg.txt <<\'END-NOTE\'\nfix: keep sqlcmd -Q "DROP TABLE dbo.X" denied when it\'s a tail\nEND-NOTE'
 run ask  "indented delimiter lookalike in a heredoc"     $'cat > msg.txt <<\'EOF\'\n  EOF\nsqlcmd -Q "DROP TABLE dbo.X"\nit\'s\nEOF'
 run none "<<\\EOF body of a cat is not sqlcmd input"     $'sqlcmd -Q "SELECT 1"; cat <<\\EOF\nDROP TABLE dbo.X\nEOF'
+# --- #409: an unparsable script asks only where a line shows SQL
+# The stub-test shape: a smoke script that puts a stub sqlcmd on PATH and never runs it; the sed
+# line does not parse, so the whole body takes the line-by-line path.
+mkdir -p "$D/tests"
+cat > "$D/tt.sh" <<'FIX'
+#!/usr/bin/env bash
+# Offline smoke: puts a stub sqlcmd on PATH, never runs it.
+# Usage:
+#   bash tt.sh [all]
+T="$(mktemp -d)"; PERMS=/nonexistent
+. "$PERMS/lib/denial.sh"
+mkdir -p "$T/bin"; printf '#!/bin/sh\nexit 0\n' > "$T/bin/sqlcmd"; chmod +x "$T/bin/sqlcmd"
+command -v sqlcmd >/dev/null || true
+bad="$(awk '/(^|[[:space:]])(az|sqlcmd)[[:space:]]/ \
+  && $1 != "echo"' "$T/st.txt")"
+echo "CREATE TABLE x (a int);" > "$T/b.sql"
+s="$(sed -E -e 's/--.*$//' -e "s/N?'[^']*'//g" "$1")"
+echo "usage: smoke.sh [all]"
+FIX
+cp "$D/tt.sh" "$D/tests/tt.sh"
+twin() { # <file> <line>…: the stub-test shape plus the given lines
+  { cat "$D/tt.sh"; printf '%s\n' "${@:2}"; } > "$D/$1"
+}
+UPD='sqlcmd -Q "UPDATE dbo.X SET A=1"'; SEL='sqlcmd -Q "SELECT 1"'; DRP='sqlcmd -Q "DROP TABLE dbo.X"'
+twin tt-upd.sh "$UPD"
+twin tt-sel.sh "$SEL"
+twin tt-hd.sh 'sqlcmd -S s <<EOF' 'UPDATE dbo.X SET A=1' 'EOF'
+twin tt-cont.sh 'sqlcmd -S s \' '  -Q "UPDATE dbo.X SET A=1"'
+twin tt-bad.sh "x=\"\$(sqlcmd -Q 'SELECT 1'"
+twin tt-pipe.sh "printf 'UPDATE dbo.X SET A=1\\n' |" 'sqlcmd -S s'
+twin tt-drop.sh "$DRP"
+twin tt-fwd.sh 'nt_attempt write sql -- sqlcmd -S s -i x.sql'
+twin tt-mid.sh 'sql\' 'cmd -Q "SELECT 1"'
+twin tt-two.sh 'cat <<A <<B' 'a' 'A' "# \$($UPD)" 'B'
+twin tt-eof.sh 'cat <<EOF' "# \$($UPD)"
+twin tt-eofhs.sh 'grep -q x <<< "$s"' 'cat <<EOF' "# \$($UPD)"
+twin tt-var.sh 'S=sqlcmd' '"$S" -Q "UPDATE dbo.X SET A=1"'
+twin tt-rgpre.sh 'rg --pre ./helper sqlcmd f'
+twin tt-sqlq.sh "sql''cmd -S s"
+twin tt-subst.sh "x=\"\$(bash -c \"bash -c 'bash -c \\\"sqlcmd -S s\\\"'\")\""
+twin tt-lkp.sh '"$(command -v sqlcmd)" -S s'
+twin tt-pipero.sh 'cat read.sql | sqlcmd -?'
+twin sp/tt-pipedoc.sh "cat <<'EOF' | bash" "bash './with space/danger.sh'" 'EOF'
+twin sp/tt-procsub.sh "tee >(bash) <<'EOF'" "bash './with space/danger.sh'" 'EOF'
+twin sp/tt-hashdoc.sh "cat # <<'EOF'" "bash './with space/danger.sh'" 'EOF'
+twin tt-var2.sh 'S="sqlcmd -S s"' '$S -Q "UPDATE dbo.X SET A=1"'
+twin tt-eval.sh "eval \"sqlcmd -Q 'UPDATE dbo.X SET A=1'\""
+twin tt-which.sh 'S=$(which sqlcmd)' '"$S" -Q "UPDATE dbo.X SET A=1"'
+twin tt-grep.sh 'n="$(grep -c sqlcmd notes.txt)"'
+twin tests/tt-echobash.sh "echo \"sqlcmd -Q 'DROP TABLE dbo.X'\" | bash"
+twin tests/tt-echobash2.sh "echo \"sqlcmd -Q 'DROP TABLE dbo.X'\" |" 'bash'
+twin tt-pipecomment.sh '# sqlcmd output | bash is never used here'
+twin tt-lookups.sh 'command -v az sqlcmd >/dev/null || exit 1'
+twin sp/tt-escdoc.sh "cat \\<<'EOF'" "bash './with space/danger.sh'" 'EOF'
+twin tt-vardef.sh 'SQLCMD="${SQLCMD:-/opt/mssql-tools18/bin/sqlcmd}"' '"$SQLCMD" -S h -Q "UPDATE dbo.X SET A=1"'
+twin tt-herestr.sh "bash <<< \"sqlcmd -Q 'UPDATE dbo.X SET A=1'\""
+twin tt-procin.sh "bash <(echo \"sqlcmd -Q 'UPDATE dbo.X SET A=1'\")"
+twin tt-iflookup.sh 'if command -v sqlcmd >/dev/null 2>&1; then echo ok; fi'
+twin tt-shs.sh "bash -s <<< \"sqlcmd -Q 'UPDATE dbo.X SET A=1'\""
+twin tt-spath.sh 'S="/opt/my tools/sqlcmd"' '"$S" -Q "UPDATE dbo.X SET A=1"'
+twin tt-defverb.sh '"${SQLCMD:-sqlcmd}" -Q "UPDATE dbo.X SET A=1"'
+twin tests/tt-doc.sh "tee notes.md <<'EOF'" "$DRP" 'EOF'
+twin tests/tt-docdrop.sh "tee notes.md <<'EOF'" "$DRP" 'EOF' "$DRP"
+twin tests/tt-seldrop.sh "$SEL" "$DRP"
+twin tests/tt-dropsel.sh "$DRP" "$SEL"
+printf 'bash ./deep2.sh\n' > "$D/deep1.sh"
+printf 'bash ./tt-sel.sh\n' > "$D/deep2.sh"
+printf '%s\n. "$X/lib/none.sh"\n' "$U" > "$D/tt-unres.sh"
+run_none "stub-test shape"                   "bash tt.sh"
+run_none "stub-test shape under tests/"      "bash ./tests/tt.sh"
+run ask  "stub-test + upd"                   "bash tt-upd.sh"
+run ask  "stub-test + sel"                   "bash tt-sel.sh"
+run ask  "stub-test + hd"                    "bash tt-hd.sh"
+run ask  "stub-test + cont"                  "bash tt-cont.sh"
+run ask  "stub-test + bad"                   "bash tt-bad.sh"
+run ask  "stub-test + pipe"                  "bash tt-pipe.sh"
+run ask  "stub-test + fwd"                   "bash tt-fwd.sh"
+run ask  "stub-test + mid"                   "bash tt-mid.sh"
+run ask  "stub-test + two"                   "bash tt-two.sh"
+run ask  "stub-test + eof"                   "bash tt-eof.sh"
+run ask  "stub-test + eofhs"                 "bash tt-eofhs.sh"
+run ask  "stub-test + rgpre"                 "bash tt-rgpre.sh"
+run ask  "stub-test + var"                   "bash tt-var.sh"
+run ask  "stub-test + sqlq"                  "bash tt-sqlq.sh"
+run ask  "stub-test + subst"                 "bash tt-subst.sh"
+run ask  "stub-test + lkp"                   "bash tt-lkp.sh"
+run ask  "stub-test + pipero"                "bash tt-pipero.sh"
+run ask  "stub-test + deep"                  "bash deep1.sh"
+run ask  "stub-test + doc"                   "bash ./tests/tt-doc.sh"
+run deny "stub-test + drop"                  "bash tt-drop.sh"
+run deny "stub-test + docdrop"               "bash ./tests/tt-docdrop.sh"
+run deny "stub-test + select then drop"      "bash ./tests/tt-seldrop.sh"
+run deny "stub-test + drop then select"      "bash ./tests/tt-dropsel.sh"
+run deny "stub-test + pipedoc"               "bash tt-pipedoc.sh" "$D/sp"
+run deny "stub-test + output process substitution on a heredoc" "bash tt-procsub.sh" "$D/sp"
+run deny "stub-test + heredoc opener behind a comment" "bash tt-hashdoc.sh" "$D/sp"
+run ask  "stub-test + variable holding a sqlcmd command" "bash tt-var2.sh"
+run ask  "stub-test + eval of a sqlcmd string" "bash tt-eval.sh"
+run ask  "stub-test + which lookup substituted" "bash tt-which.sh"
+run_none "stub-test + grep count of a mention substituted" "bash tt-grep.sh"
+run ask  "stub-test + sqlcmd text piped to a shell" "bash ./tests/tt-echobash.sh"
+run ask  "stub-test + sqlcmd text piped to a shell on the next line" "bash ./tests/tt-echobash2.sh"
+run_none "stub-test + pipe to a shell inside a comment" "bash tt-pipecomment.sh"
+run_none "stub-test + lookup of several tools" "bash tt-lookups.sh"
+run deny "stub-test + escaped heredoc opener" "bash tt-escdoc.sh" "$D/sp"
+run ask  "stub-test + variable defaulting to sqlcmd" "bash tt-vardef.sh"
+run ask  "stub-test + sqlcmd text in a here-string to a shell" "bash tt-herestr.sh"
+run ask  "stub-test + sqlcmd text in a process substitution to a shell" "bash tt-procin.sh"
+run_none "stub-test + lookup inside an if" "bash tt-iflookup.sh"
+run ask  "stub-test + sqlcmd text in a here-string to a shell with options" "bash tt-shs.sh"
+run ask  "stub-test + variable holding a sqlcmd path with a space" "bash tt-spath.sh"
+run ask  "stub-test + default expansion as the verb" "bash tt-defverb.sh"
+run_none "unresolvable script name in an unparsable script" "bash tt-unres.sh"
 # --- The repo's own TeamLead Bash guard parses cleanly: checking or running it never asks
 R="${H%/.claude/hooks/guard-destructive-sql.sh}"
 run none "syntax check of the lead runner naming the lead guard" "bash -n .claude/lib/team-run-lead.sh" "$R"

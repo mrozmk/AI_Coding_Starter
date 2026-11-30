@@ -4,11 +4,20 @@ Verdicts: DROP/TRUNCATE of a table, database or schema -> deny (never by an agen
 (DELETE, UPDATE, INSERT, MERGE, ALTER, CREATE, EXEC, GRANT, SELECT INTO, DROP of smaller objects) -> ask.
 Covered inputs: sqlcmd -Q/-q/--query, -i/--input-file, `< file`, `cat file |`, here-docs, scripts run by
 bash/sh/zsh/source/./x.sh, and the same forms nested in bash -c / tmux new-session / tmux send-keys
-/ `$(…)` / backticks. A sqlcmd long option this file does not parse -> ask.
+/ `$(…)` / backticks. A sqlcmd long option this file does not parse -> ask. A direct `sqlcmd` call
+with only --version / --help / -? (and /dev/null or 2>&1 redirects) runs no query: its options are
+not parsed (the command's heredocs are still scanned).
+`bash|sh|zsh -n <script>` (only n/v/x option clusters, then only /dev/null or 2>&1 redirects; with
+-v, which echoes the script, only /dev/null redirects anywhere in the command) does not run the
+script, so it is not scanned.
 A command that mentions sqlcmd or a .sql file but cannot be parsed -> ask (fail-closed). A script
 that cannot be parsed is retried once with the quotes of its documentation heredocs blanked, then
-classified line by line: it asks as unparsable when it mentions sqlcmd/.sql, when a line naming a
-script cannot be parsed, or when a script it names cannot be found. After an unparsable script the
+classified line by line: a line that mentions sqlcmd/.sql asks when it sits in a heredoc body, does
+not parse alone, is joined inside a word, pipes or feeds text into a shell or is read at the depth
+limit; a line asks when it runs sqlcmd (not info-only) or passes `sqlcmd` to a verb that may run it
+(a variable holding it, a lookup whose output is substituted); any mention asks when a line
+declares two heredocs or an opener has no closing line; a line naming a script that does not parse
+asks; a script name that cannot be found is skipped. After an unparsable script the
 scan continues from the start dir with every dir a read `cd` may have left it in as a candidate,
 scanning all of them; an unreadable `cd` asks. A candidate file that exists but cannot be read asks.
 A command or script the two `#` readings may cut differently (an escaped blank or separator before
@@ -139,6 +148,18 @@ HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n(.*?)^\s*\1\s*$", re.S | 
 # a line that is exactly the word (leading tabs allowed only for `<<-`).
 DATA_HEREDOC = re.compile(r"<<(-)?[ \t]*\\?(['\"]?)([^\s'\"\\;&|()<>]+)\2[^\n]*\n(.*?)^(?(1)\t*)\3$",
                           re.S | re.M)
+HEREDOC_OP = re.compile(r"(?<!<)<<(?!<)-?")  # a `<<<` here-string is no opener
+# Verbs that never execute a word they are handed: `sqlcmd` passed to one is data, so unparsable()
+# does not ask on it — outside a substitution, whose output can become a verb. No `rg`: its --pre
+# runs a program.
+NON_EXEC = {"echo", "printf", "cat", "tee", "chmod", "chown", "ln", "cp", "mv", "rm", "mkdir",
+            "touch", "test", "[", "[[", "grep", "egrep", "fgrep", "type", "which", "hash", "export",
+            "local", "declare", "readonly", "unset", ":", "true", "false"}
+LOOKUP_VERBS = {"which", "type", "hash"}  # data verbs that print a path to the name they get
+PIPE_TO_SHELL = re.compile(r"\|\s*(?:\S*/)?(?:bash|sh|zsh|eval|source|xargs)\b")
+# A shell or source fed a here-string or a process substitution runs that text.
+TEXT_TO_SHELL = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:bash|sh|zsh|source|\.)(?:\s+-\S+)*"
+                           r"\s+(?:<<<|<\s*<?\()")
 RANK = {"deny": 2, "ask": 1}
 MAX_CWDS = 8
 
@@ -146,6 +167,14 @@ MAX_CWDS = 8
 def worth_scanning(text):
     """Substituted text that may run SQL: it names sqlcmd, a .sql or a .sh file."""
     return bool(MENTIONS_SQL.search(text) or SCRIPT_REF.search(text))
+
+
+def starts_sqlcmd(word):
+    """True when <word>, or its first shell word, is sqlcmd (`sqlcmd`, `$B/sqlcmd`, `sqlcmd -S h`,
+    `/opt/my tools/sqlcmd`, a default `${S:-sqlcmd}`): a verb handed it, or a variable holding it,
+    may run it."""
+    return any(os.path.basename(re.sub(r"^\$\{\w+:?[-=]|\}$", "", w)) == "sqlcmd"
+               for w in [word] + word.split(None, 1)[:1])
 
 
 def shell_line_verdict(line):
@@ -345,17 +374,28 @@ def tokenize(cmd):
     return list(lex)
 
 
-def commands(tokens):
-    cur = []
-    for t in tokens:
+def command_spans(tokens):
+    """(index of the group's first token, group) per simple command; a `<` yields the group so far
+    and keeps it going from the same start."""
+    cur, start = [], None
+    for i, t in enumerate(tokens):
         if t and set(t) <= SEPARATORS | {"<"}:
             if cur:
-                yield cur
-            cur = [] if t != "<" else cur + ["<"]
+                yield start, cur
+            if t != "<":
+                cur, start = [], None
+            else:
+                cur, start = cur + ["<"], i if start is None else start
         else:
+            if start is None:
+                start = i
             cur.append(t)
     if cur:
-        yield cur
+        yield start, cur
+
+
+def commands(tokens):
+    return (cur for _, cur in command_spans(tokens))
 
 
 # A bash redirection word: optional fd (`2`, `{fd}`), the operator, then an attached target or none.
@@ -414,6 +454,100 @@ def unredirected(tokens, fds=True):
     return cmds + [cur] * bool(cur)
 
 
+INFO_ONLY = {"--version", "--help", "-?"}
+# The redirects an info-only sqlcmd call may carry, as tokenize() cuts them.
+INFO_REDIRECTS = (["2>", "&", "1"], [">/dev/null"], ["2>/dev/null"], [">", "/dev/null"],
+                  ["2>", "/dev/null"])
+
+
+def info_only_flags(tokens):
+    """One bool per group of commands(tokens) — both read command_spans(), so they align: True when
+    the group's whole simple-command span is `sqlcmd`, info options only, then only /dev/null or
+    2>&1 redirects, up to a real separator — no word there can carry a query or a file."""
+    return [_info_only_span(tokens, start) for start, _ in command_spans(tokens)]
+
+
+def _info_only_span(tokens, i):
+    if tokens[i] != "sqlcmd":
+        return False
+    i += 1
+    n = i
+    while i < len(tokens) and tokens[i] in INFO_ONLY:
+        i += 1
+    return i > n and _redirects_then_end(tokens, i)
+
+
+def _redirects_then_end(tokens, i):
+    """True when tokens[i:] holds only INFO_REDIRECTS forms up to the end or a real separator."""
+    while True:
+        form = next((f for f in INFO_REDIRECTS if tokens[i:i + len(f)] == f), None)
+        if not form:
+            break
+        i += len(form)
+    # A bare `&` (background, or the `&` of `&>f`) is not a separator this proof accepts.
+    return i == len(tokens) or tokens[i] == "&&" or bool(tokens[i]) and set(tokens[i]) <= set(";|)\n")
+
+
+def separators_real(tokens, cmd):
+    """True when every separator character tokenize() made a token of stands unquoted in <cmd>:
+    shlex turns a quoted `"|"` into the same token as a real pipe."""
+    seps = set(";&|()\n")
+    in_tokens = sum(c in seps for t in tokens if t and set(t) <= SEPARATORS | {"<"} for c in t)
+    text, quote, i, bare = strip_shell_comments(cmd), None, 0, 0
+    while i < len(text):
+        c = text[i]
+        if c == "\\" and quote != "'":
+            i += 2
+            continue
+        if quote:
+            if c == quote:
+                quote = None
+        elif c in "'\"":
+            quote = c
+        elif c in seps:
+            bare += 1
+        i += 1
+    return in_tokens == bare
+
+
+def syntax_check_flags(tokens):
+    """One bool per group of commands(tokens), aligned like info_only_flags(): True for
+    `bash|sh|zsh -n <script>` in a proven form — the bare shell as the first word, only `-` clusters
+    of n/v/x (one with n), one script word, then only the INFO_REDIRECTS forms up to a real
+    separator. Any other redirect could hide a later option (`-i`, `-o exec`, `+n` re-enable
+    execution)."""
+    return [_syntax_check_span(tokens, start) for start, _ in command_spans(tokens)]
+
+
+def _syntax_check_span(tokens, i):
+    if tokens[i] not in ("bash", "sh", "zsh"):
+        return False
+    i += 1
+    n = i
+    while i < len(tokens) and re.fullmatch(r"-[nvx]+", tokens[i]):
+        i += 1
+    if not any("n" in w for w in tokens[n:i]) or i == len(tokens):
+        return False
+    # `-v` echoes the script to stderr: any redirect but /dev/null (a merge, a file, a process
+    # substitution) or a `|&` anywhere in the command can hand its text to a shell.
+    if any("v" in w for w in tokens[n:i]) and not _only_devnull_redirects(tokens):
+        return False
+    script = tokens[i]
+    return (not script.startswith(("-", "+")) and not re.search(r"[<>]", script)
+            and not (script and set(script) <= SEPARATORS | {"<"})
+            and _redirects_then_end(tokens, i + 1))
+
+
+def _only_devnull_redirects(tokens):
+    for j, t in enumerate(tokens):
+        if t == "|&" or t == "|" and tokens[j + 1:j + 2] == ["&"]:
+            return False
+        if (">" in t and t not in (">/dev/null", "2>/dev/null")
+                and not (t in (">", "2>") and tokens[j + 1:j + 2] == ["/dev/null"])):
+            return False
+    return True
+
+
 def heredocs(cmd):
     """Bodies of `<<EOF ... EOF` / `<<'EOF'` / `<<-EOF` in the raw command text."""
     return [m.group(2) for m in HEREDOC.finditer(cmd)]
@@ -424,6 +558,23 @@ def heredoc_bodies_removed(cmd):
     commands, for a line-by-line read."""
     return DATA_HEREDOC.sub(lambda m: m.group(0)[:m.start(4) - m.start()]
                             + m.group(0)[m.end(4) - m.start():], cmd)
+
+
+def data_only_opener(joined, body):
+    """True when the line opening heredoc <body> (a DATA_HEREDOC match in <joined>) is one simple
+    command that only stores the body: a bare `cat`/`tee` with file or `>`/`>>` file words, a quoted
+    delimiter, nothing after it, and no pipe, list, substitution, process substitution or `#` (a
+    comment can hide the `<<`, leaving the body lines to run); no quote or backslash before the
+    `<<` either (`cat \<<'EOF'` is an input redirection, not a heredoc)."""
+    ls = joined.rfind("\n", 0, body.start()) + 1
+    le = joined.find("\n", body.start())
+    line = joined[ls:le if le >= 0 else len(joined)]
+    m = DOC_HEREDOC.match(line, body.start() - ls)
+    if (not m or line[m.end():].strip() or re.search(r"[|;&`#]|\$\(|[<>]\(", line)
+            or re.search(r"['\"\\]", line[:body.start() - ls])):
+        return False
+    words = line[:m.start()].split()
+    return bool(words) and words[0] in ("cat", "tee") and "<" not in line[:m.start()]
 
 
 def doc_heredocs_removed(text):
@@ -455,6 +606,11 @@ class Scan:
         # Other dirs an unparsable script may have left the shell in; `blind` names one whose cwd
         # effect is unknown.
         self.alt, self.blind = set(), ""
+        # Evidence read only by unparsable(): sqlcmd calls that are not info-only, `sqlcmd` handed
+        # as a word to a verb that may run it, and recursions skipped at the depth limit.
+        self.sqlcmd_runs = self.sqlcmd_words = self.truncated = 0
+        # Real paths of the script bodies being read right now (the union scan never re-enters one).
+        self.reading = set()
 
     def state(self):
         return self.cwd, set(self.alt), self.blind
@@ -472,24 +628,25 @@ class Scan:
         hits = [os.path.join(r, path) for r in roots if r and os.path.isfile(os.path.join(r, path))]
         return list(dict.fromkeys(hits)) if self.alt else hits[:1]
 
-    def read(self, f):
+    def read_paths(self, f):
+        """(path, body) of every file `f` may name."""
         if self.blind and not os.path.isabs(os.path.expanduser(f)):
             self.ask.append(f + " (cwd unknown after unparsable " + self.blind + ")")
         bodies = []
         for path in self.paths(f):
             try:
                 with open(path, encoding="utf-8", errors="replace") as fh:
-                    bodies.append(fh.read())
+                    bodies.append((path, fh.read()))
             except OSError:
                 # One readable namesake must not hide an unreadable one.
                 self.ask.append(f + " (unreadable " + path + ")")
         return bodies
 
     def sql_file(self, f, where):
-        bodies = self.read(f)
+        bodies = self.read_paths(f)
         if not bodies:
             self.ask.append(where + " (unreadable " + f + ")")
-        for body in bodies:
+        for _, body in bodies:
             self.sql(body, f)
 
     def sql(self, text, where):
@@ -547,34 +704,69 @@ class Scan:
         self.ask[found[1]:] = [w for w in self.ask[found[1]:] if w not in self.ask[:found[1]]]
 
     def unparsable(self, text, where, depth):
-        """A body shlex cannot read as a whole is classified line by line; it asks when it names
-        SQL, when a line naming a script cannot be followed, or when a script it names is not found.
-        The caller always continues from the start dir, with every dir the lines may have reached
-        as a candidate."""
-        # Whole text, comments included: a `#` line inside an expanding heredoc still runs.
-        if MENTIONS_SQL.search(text):
-            self.ask.append(where + " (unparsable)")
-            return
+        """A body shlex cannot read as a whole is classified line by line. A line that mentions
+        sqlcmd/.sql asks when it sits in a heredoc body, is joined inside a word, does not parse
+        alone, pipes into a shell, or is read at the depth limit; any line asks when its read runs sqlcmd (not
+        info-only), hands `sqlcmd` to a verb that may run it, or hits the depth limit on
+        SQL-looking text. Any mention asks when the heredocs cannot be paired. A line naming a
+        script that does not parse asks; an unfound script name reads nothing. The caller always
+        continues from the start dir, with every dir the lines may have reached as a candidate."""
+        def ask():
+            if where + " (unparsable)" not in self.ask:
+                self.ask.append(where + " (unparsable)")
+
         start, joined = self.cwd, re.sub(r"\\\n", " ", text)
+        chunks = re.sub(r"\\\n", "\x01", text).split("\n")
+        bodies = list(DATA_HEREDOC.finditer(joined))
+        # DATA_HEREDOC finds only the first body of a line, and an opener with no closing line runs
+        # to the end of the file: bodies cannot be told from commands then.
+        untrusted = (any(len(HEREDOC_OP.findall(line)) > 1 for line in joined.split("\n"))
+                     or {m.start() for m in HEREDOC_OP.finditer(joined)}
+                     != {m.start() for m in bodies})
+        if untrusted and MENTIONS_SQL.search(text):
+            ask()
         try:
-            for line in joined.splitlines():
-                before = {self.cwd} | self.alt
+            off = 0
+            for i, chunk in enumerate(chunks):
+                line, here = chunk.replace("\x01", " "), off
+                off += len(line) + 1
+                mention = MENTIONS_SQL.search(line) or MENTIONS_SQL.search(chunk.replace("\x01", ""))
+                body = next((m for m in bodies if m.start(4) <= here < m.end(4)), None)
+                # `echo "sqlcmd …" | bash`: the piped text runs where no word names a verb. A
+                # comment pipes nothing; a trailing `|` pipes into the next line.
+                code = strip_shell_comments(line)
+                if code.rstrip().endswith("|") and i + 1 < len(chunks):
+                    code += " " + chunks[i + 1].replace("\x01", " ")
+                if mention and (body or re.search(r"\S\x01", chunk) or depth + 1 >= 3
+                                or PIPE_TO_SHELL.search(code) or TEXT_TO_SHELL.search(code)):
+                    ask()
+                data = body is not None and data_only_opener(joined, body)
+                runs, words, cut = self.sqlcmd_runs, self.sqlcmd_words, self.truncated
+                found, before = (len(self.deny), len(self.ask)), {self.cwd} | self.alt
                 try:
                     self.command(line, where, depth + 1)
                 except ValueError:
                     if SCRIPT_REF.search(line):
-                        self.ask.append(where + " (unparsable)")
+                        ask()
                         return
                     if CD_WORD.search(line):
                         self.blind = self.blind or where
+                    if mention:
+                        ask()
+                else:
+                    if not data and (self.sqlcmd_runs > runs or self.sqlcmd_words > words
+                                     or self.truncated > cut):
+                        ask()
+                if data:
+                    # A documentation body is never run: a sqlcmd DROP quoted there is no deny.
+                    del self.deny[found[0]:], self.ask[found[1]:]
                 self.widen(before, where)
             # Line reading can apply a heredoc's literal `cd` or skip `then bash x.sh`, so every
-            # named script is also scanned from the starting directory (fail-closed union). The
-            # name regex stops at a space, so a name it cannot resolve asks instead of passing.
+            # named script is also scanned from the starting directory (fail-closed union).
             self.rebase(start)
             for f in dict.fromkeys(re.findall(r"[\w./~-]+\.sh\b", joined)):
-                if not self.paths(f):
-                    self.ask.append(where + " (unparsable, unresolved " + f + ")")
+                hits = [os.path.realpath(p) for p in self.paths(f)]
+                if hits and set(hits) <= self.reading:
                     continue
                 before = {self.cwd} | self.alt
                 self.script(f, depth + 1)
@@ -624,38 +816,75 @@ class Scan:
         for body in heredocs(cmd):
             self.sql(body, where + " <<heredoc")
 
-    def command(self, cmd, where, depth):
+    def descend(self, text, where, depth):
+        """Scans <text> one level down, or records that the depth limit skipped SQL-looking text."""
+        if depth < 3:
+            self.command(text, where, depth + 1)
+        else:
+            self.truncated += worth_scanning(text)
+
+    def command(self, cmd, where, depth, substituted=False):
+        """<substituted>: <cmd> is the text of a `$(…)` or backticks, whose output may become a verb."""
         if depth < 3:
             # Before tokenizing: shlex reads `"$(sqlcmd -Q "x")"` as two strings and splits x.
             for body in substitutions(strip_shell_comments(cmd)):
                 if worth_scanning(body):
-                    self.command(body, where + " subst", depth + 1)
+                    self.command(body, where + " subst", depth + 1, True)
+        else:
+            try:
+                self.truncated += any(worth_scanning(b) for b in substitutions(strip_shell_comments(cmd)))
+            except ValueError:
+                self.truncated += 1
         tokens = tokenize(cmd)
+        real = separators_real(tokens, cmd)
         piped_file = None
-        for raw in commands(tokens):
+        for raw, info_only, syntax_only in zip(commands(tokens), info_only_flags(tokens),
+                                               syntax_check_flags(tokens)):
             words = strip_wrappers(raw)
             if depth < 3:
                 # `$(…)`/backticks inside a quoted word or glued to it: scan the substituted text.
                 for k, w in enumerate(raw):
                     # `$(…)` is read from the raw text above; backticks only here.
                     if "`" in w and worth_scanning(w):
-                        self.command(SUBST.sub(" ; ", w), where + " subst", depth + 1)
+                        self.command(SUBST.sub(" ; ", w), where + " subst", depth + 1, True)
                     if "`" in w:
                         # An unquoted backtick spans words: `echo `sqlcmd -Q "…"`` runs the tail.
                         tail = shlex.join([w.split("`", 1)[1]] + raw[k + 1:])
                         if worth_scanning(tail):
-                            self.command(tail, where + " subst", depth + 1)
+                            self.command(tail, where + " subst", depth + 1, True)
+            else:
+                self.truncated += any("`" in w and worth_scanning(w) for w in raw)
+            # `S=sqlcmd` or `S="sqlcmd -S h"`, then `$S -Q …`: the variable runs it where the scanner
+            # cannot follow.
+            self.sqlcmd_words += sum(starts_sqlcmd(m.group(1))
+                                     for m in (re.match(r"^\w+=(.*)$", w, re.S) for w in raw) if m)
             if not words:
                 continue
             verb = os.path.basename(words[0].lstrip("`"))
+            # A literal `command -v sqlcmd` only looks it up — unless its output is substituted.
+            # `if command -v sqlcmd …`: the lookup may follow keywords.
+            k = next((j for j, w in enumerate(raw) if w not in KEYWORDS), len(raw))
+            lookup = (raw[k:k + 1] == ["command"] and raw[k + 1:k + 2] in (["-v"], ["-V"])
+                      and not substituted)
+            # A data verb's word is data, except a lookup's whose output a substitution may run.
+            data = words[0] in NON_EXEC and not (substituted and words[0] in LOOKUP_VERBS)
+            # `"${S:-sqlcmd}" -Q …` runs it as the verb itself.
+            if verb != "sqlcmd" and (starts_sqlcmd(words[0]) or not data and not lookup
+                                     and any(starts_sqlcmd(w) for w in words[1:])):
+                self.sqlcmd_words += 1
             if verb == "cd" and len(words) > 1:
                 d = os.path.expanduser(words[1])
                 self.cwd = os.path.join(self.cwd, d)
                 self.alt = {os.path.join(c, d) for c in self.alt} - {self.cwd}
+            elif verb == "sqlcmd" and lookup:
+                pass
             elif verb == "sqlcmd":
                 if piped_file:
                     words = words + ["<", piped_file]
-                self.sqlcmd(words, where + " sqlcmd", cmd)
+                # An info-only call runs no query: its options are not parsed and it is no run.
+                quiet = real and info_only and "<" not in words
+                self.sqlcmd(words[:1] if quiet else words, where + " sqlcmd", cmd)
+                self.sqlcmd_runs += not quiet
             elif verb == "cat" and len(words) > 1 and words[1].endswith(".sql"):
                 piped_file = words[1]
                 continue
@@ -663,27 +892,36 @@ class Scan:
                 self.script(words[0], depth)
             elif verb in RUNNERS:
                 nested = [w for w in words[1:] if w.endswith((".sh", ".sql"))][:1]
-                for f in nested:
-                    self.script(f, depth)
+                # A syntax check reads its script and runs nothing of it.
+                if not (real and syntax_only and raw[0] == verb):
+                    for f in nested:
+                        self.script(f, depth)
                 flag = next((i for i, w in enumerate(words[1:-1], 1) if SHELL_C.match(w)), 0)
-                if flag and depth < 3:
-                    self.command(words[flag + 1], where + " " + verb + " " + words[flag], depth + 1)
-            elif verb == "tmux" and depth < 3:
+                if flag:
+                    self.descend(words[flag + 1], where + " " + verb + " " + words[flag], depth)
+            elif verb == "tmux":
                 for w in words[1:]:
                     if MENTIONS_SQL.search(w):
-                        self.command(w, where + " tmux", depth + 1)
+                        self.descend(w, where + " tmux", depth)
             piped_file = None
 
     def script(self, f, depth):
         # Every namesake starts from the caller's dirs and any of their end dirs may be the real
         # one, so all stay candidates.
         start, ends = self.state(), set()
-        for body in self.read(f):
+        for path, body in self.read_paths(f):
             self.restore((start[0], start[1], self.blind))
-            if f.endswith(".sql"):
-                self.sql(body, f)
-            else:
-                self.shell_text(body, f, depth)
+            real = os.path.realpath(path)
+            outer = real in self.reading
+            self.reading.add(real)
+            try:
+                if f.endswith(".sql"):
+                    self.sql(body, f)
+                else:
+                    self.shell_text(body, f, depth)
+            finally:
+                if not outer:
+                    self.reading.discard(real)
             ends |= {self.cwd} | self.alt
         if ends:
             self.alt = ends - {self.cwd}
