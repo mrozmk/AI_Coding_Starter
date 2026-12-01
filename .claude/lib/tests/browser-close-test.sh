@@ -50,6 +50,7 @@ cat > "$WORK/inventory.txt" <<'EOF'
 .claude/commands/qa-verify.md closes — Driver mcp / subagent / light run close; the script skeleton closes itself (#306 inventory rows 2-4)
 .claude/commands/seo-geo-audit.md closes — Step 3 names mcp__playwright__browser_close (#306 inventory row 10)
 .claude/lib/design-render.sh closes — cleanup trap on INT/TERM/HUP (#306 inventory row 1)
+.claude/lib/regression/explore-browser.mjs closes — close() on a failed open, on the MCP transport's close and on SIGTERM/SIGINT (#337 explore lane)
 .claude/skills/wcag-audit/runner/lib/browser.mjs exempt — closes in finally + signal handlers (#306 inventory row 13)
 EOF
 git -C "$ROOT" ls-files .claude | grep -v '^\.claude/lib/tests/' | grep -v '/node_modules/' > "$WORK/tracked.txt"
