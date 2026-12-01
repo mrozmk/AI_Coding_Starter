@@ -362,11 +362,12 @@ they grant it; you both keep to it.
   earlier one, not the next: the Operator types a new mandate. (A timed mandate across runs is
   not supported; the standing form covers every active run.)
 - **The latest instruction governs** — one ordered pass over every `mandate`, `clearance` and
-  `delegate` instruction, per switch. A later `mandate …` or `delegate standing` naming a mandate
-  class replaces the earlier one. The typed message `revoke mandate` or `revoke delegation`
-  cancels it for good. Any other message starting with `mandate`, `revoke mandate`, `delegate` or
-  `revoke delegat` cancels it too — an unclear instruction grants nothing. A new Supervisor
-  session (a restart; `/clear` when it changes the session) ends it: the Operator types it again.
+  `delegate` instruction, per switch. A later `mandate …`, a later `delegate standing` naming a
+  mandate class, or a later /delegate line (above) replaces the earlier one. The typed message
+  `revoke mandate` or `revoke delegation` cancels it for good. Any other message starting with
+  `mandate`, `revoke mandate`, `delegate` or `revoke delegat` that is no grant cancels it too — an
+  unclear instruction grants nothing. A new Supervisor session (a restart; `/clear` when it changes
+  the session) ends it: the Operator types it again.
   A history that cannot be read whole (a read error, any record of your transcript that does
   not parse or is still being written, an instruction with no id or time) means no mandate at
   all — never the last grant that did read, because the part that failed may be the revoke.
