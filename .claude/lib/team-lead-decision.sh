@@ -895,7 +895,6 @@ decision_delegated() {
       || d_bad 2 "$id is bound to ask $ask — --ask, --attempt and --session are required"
     [ "$aask" = "$ask" ] || d_bad 7 "$id is bound to ask $ask, not $aask — nothing applied"
   else
-    # #437: a decision bound to no ask (an open item) — its call names no ask, attempt or session.
     [ -z "$aask$aatt$asess" ] || d_bad 7 "$id is bound to no ask — --ask, --attempt and --session do not apply"
     kind=unbound
   fi
@@ -965,8 +964,9 @@ decision_delegated() {
   else
     # A plain answer, never a control outcome: continue, close, more-revise and approve stay the
     # Operator's (a delegated answer carries no answer_outcome).
-    # The first word ends at any character that is no letter or hyphen (`Approve.`, `Continue,`).
-    aval="${text#"$id "}"; w="${aval#"${aval%%[![:space:]]*}"}"; w="${w%%[!A-Za-z-]*}"
+    # The first word starts at the first letter and ends at any character that is no letter or
+    # hyphen (`Approve.`, `Continue,`, `(approve)`, `- close`).
+    aval="${text#"$id "}"; w="${aval#"${aval%%[A-Za-z]*}"}"; w="${w%%[!A-Za-z-]*}"
     ! grep -qixE "($D_CONTROL_RE)" <<<"$w" \
       || d_bad 7 "$id: a control outcome ($w) is the Operator's — the Supervisor answers an unbound decision in plain words, or hands it back"
   fi

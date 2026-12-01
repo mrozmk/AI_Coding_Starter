@@ -13,7 +13,7 @@
 #   clearance part; both — all of it. `revoke delegation` ends it for good; any later instruction
 #   of the three families governs again.
 #   grant: reads that governing message and records both parts at once — mandate.json and, for
-#   permissions / both, clearance.json (no Operator team-clearance.sh grant, no shadow floor);
+#   permissions / both, clearance.json unless this line's is in force (no Operator grant, no floor);
 #   for questions it removes clearance.json. A later `clearance enforce …` governing the clearance
 #   switch keeps its own record: grant records the mandate part only and says so. Then prints show.
 #   show: the grant in force — what, term, teams, both parts — or why there is none.
@@ -90,8 +90,14 @@ case "$1" in
     else
       c="$(clearance_derive "$MAIN" 2> "$WHY")" && [ "$(jq -r '.form // ""' <<<"$c")" = grant ] \
         || die 4 "nothing recorded — the clearance part does not derive: $(head -n 1 "$WHY")"
-      lv="$(clearance_list_version "$MAIN")" && [ -n "$lv" ] || die 4 "nothing recorded — the list version cannot be computed"
-      clearance_record "$MAIN" "$c" "$lv"
+      # The switch in force is already this line's: rewriting it would change the record's bytes,
+      # and with them the seal every running stage was launched under (clearance_mode → shadow).
+      if v="$(clearance_verified "$MAIN" 2>/dev/null)" && [ "$(jq -r .id <<<"$v")" = "$(jq -r .id <<<"$c")" ]; then
+        echo "clearance part already recorded — its record is left as it is"
+      else
+        lv="$(clearance_list_version "$MAIN")" && [ -n "$lv" ] || die 4 "nothing recorded — the list version cannot be computed"
+        clearance_record "$MAIN" "$c" "$lv"
+      fi
     fi
     mandate_record "$MAIN" "$m"
     show_grant ;;

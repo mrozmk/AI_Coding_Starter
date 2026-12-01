@@ -639,7 +639,18 @@ if want delegate; then
   rm -f "$MAIN/.sup-alive"; TM show; o7="$(cat "$T/tm.out")"; touch "$MAIN/.sup-alive"
   ok 'grep -q "the timed /delegate grant m-.* (until .*) is recorded, but covers nothing" <<<"$o7" && ! grep -q "standing delegation" <<<"$o7"' \
     "#437 delegate: team-mandate.sh show names a timed grant of a Supervisor not alive ($o7)"
-  say_sup "revoke delegation" 6; rm -f "$MF" "$CJ"
+  # grant again for the line already in force keeps the clearance record's bytes, so the seal of a
+  # running stage holds
+  say_sup "delegate both for 1d team all" 6; DG grant; S8="$(seal)"; sleep 1; DG grant; g8="$DGRC"; o8="$(cat "$T/dg.out")"; m8="$(mode "$S8")"
+  ok '[ "$g8" = 0 ] && [ "$(seal)" = "$S8" ] && [ "$m8" = enforce ] && grep -q "clearance part already recorded" <<<"$o8"' \
+    "#437 delegate: grant again for the line in force leaves the clearance record and its seal as they are ($g8 $m8; $o8)"
+  # a timed grant of a replaced Supervisor session is named a timed grant by both shows
+  jq '.session_id = "sup-2"' "$MAIN/.agents/team/registry/Supervisor.json" > "$T/reg.json" && cp "$T/reg.json" "$MAIN/.agents/team/registry/Supervisor.json"
+  TM show; o9="$(cat "$T/tm.out")"; CL show; o9c="$(cat "$T/cl.out")"
+  jq '.session_id = "sup-1"' "$MAIN/.agents/team/registry/Supervisor.json" > "$T/reg.json" && cp "$T/reg.json" "$MAIN/.agents/team/registry/Supervisor.json"
+  ok 'grep -q "the timed /delegate grant m-.* (until .*) of Supervisor session sup-1 ended" <<<"$o9" && grep -q "the timed /delegate grant s-.* (until .*) of Supervisor session sup-1 ended" <<<"$o9c" && ! grep -q "standing delegation" <<<"$o9$o9c"' \
+    "#437 delegate: both shows name a timed grant of a replaced Supervisor session ($o9 / $o9c)"
+  say_sup "revoke delegation" 7; rm -f "$MF" "$CJ"
 fi
 
 if want T3; then

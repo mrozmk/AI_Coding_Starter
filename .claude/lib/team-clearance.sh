@@ -121,11 +121,7 @@ clearance_derive() {
   if p="$(grant_parse "$m")"; then
     [ "$(cut -f1 <<<"$p")" != questions ] || { echo "the governing /delegate line delegates questions only — no clearance" >&2; return 1; }
     jq -cen --argjson r "$last" --arg s "$sid" --arg h "$(cut -f2 <<<"$p")" --arg t "$(cut -f3 <<<"$p")" "$GRANT_JQ"'
-      grant_expiry($r.ts; $h) as $e
-      | select($e == null or $e > now)
-      | {id: ("s-" + $r.uuid), uuid: $r.uuid, session_id: $s, form: "grant", standing: ($h == "standing"),
-         hosts: ["claude"], teams: grant_teams($t), granted_at: $r.ts,
-         expires_at: (if $e == null then null else ($e | todateiso8601) end), words: $r.m}' 2>/dev/null \
+      grant_core($r; $s; $h; $t) + {id: ("s-" + $r.uuid), hosts: ["claude"]}' 2>/dev/null \
       || { echo "the Operator's latest clearance switch has expired" >&2; return 1; }
     return
   fi
@@ -439,7 +435,7 @@ case "$cmd" in
       sid="$(jq -r '.session_id // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null || true)"
       old="$(jq -r "$GRANT_JQ"'select(session_bound) | .session_id // empty' "$F" 2>/dev/null || true)"
       if [ -n "$old" ] && [ "$old" != "$sid" ]; then
-        echo "clearance: shadow — the standing delegation of Supervisor session $old ended with that session — the Operator types it again (list $lv)"
+        echo "clearance: shadow — $(jq -r "$GRANT_JQ"'grant_name' "$F") of Supervisor session $old ended with that session — the Operator types it again (list $lv)"
       else
         echo "clearance: shadow — $(cat "${TMPDIR:-/tmp}/clearance-why.$$" 2>/dev/null | head -n 1) (list $lv)"
       fi

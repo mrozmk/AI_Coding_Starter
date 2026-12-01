@@ -11,7 +11,8 @@ refused until a shadow line existed. A stop (text) ask and any decision bound to
 acceptance open item) were never delegable.
 
 **Now:** `/delegate` (Supervisor window) asks what, how long and which teams, and prints one line —
-`delegate <questions|permissions|both> for <N>h|<N>d|standing team <all|names>`. The Operator types
+`delegate <questions|permissions|both> for <N>h|<N>d team <all|names>` or
+`delegate <questions|permissions|both> standing team <all|names>`. The Operator types
 it; the Supervisor records both parts with `bash .claude/lib/team-delegate.sh grant` (no Operator
 clearance grant, no shadow floor). Under a grant naming questions the Supervisor also answers a
 stop and an unbound decision the lead escalated `no-rule` / `lead-unsure` (a lead launched with
