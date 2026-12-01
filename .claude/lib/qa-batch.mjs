@@ -113,17 +113,24 @@ function planOf(root, delivered, file) {
 
 function units(root, from) {
   const range = from ? `${from}..HEAD` : 'HEAD';
+  // One read for every unit: what each first-parent commit brought onto the line (its first parent
+  // against the commit itself), with its parents and date.
+  const log = git(root, ['log', '--first-parent', '--reverse', '--no-renames', '--diff-merges=first-parent',
+    '--name-status', '--format=%x01%H %P %cI', range]).out;
   const list = [];
-  for (const row of lines(git(root, ['rev-list', '--first-parent', '--reverse', '--parents', range]).out)) {
-    const [commit, parent, second] = row.split(' ');
+  for (const block of log.split('\x01').filter(Boolean)) {
+    const [head, ...rows] = lines(block);
+    const fields = head.split(' ');
+    const date = fields.pop();
+    const [commit, parent, second] = fields;
     if (!parent) continue; // a root commit delivered nothing to compare against
     const kind = second ? 'merge' : 'direct';
     const delivered = second ?? commit;
-    // What the commit brought onto the line: its first parent against the commit itself.
-    const files = lines(git(root, ['diff', '--name-only', '--no-renames', parent, commit]).out);
-    const added = lines(git(root, ['diff', '--name-only', '--no-renames', '--diff-filter=A', parent, commit, '--', '.agents/plans/done/']).out);
-    const plans = added.filter((f) => f.endsWith('.md')).map((f) => planOf(root, delivered, f));
-    const date = git(root, ['show', '-s', '--format=%cI', commit]).out;
+    const status = rows.map((row) => row.split('\t'));
+    const files = status.map(([, f]) => f);
+    const plans = status
+      .filter(([s, f]) => s === 'A' && f.startsWith('.agents/plans/done/') && f.endsWith('.md'))
+      .map(([, f]) => planOf(root, delivered, f));
     list.push({ commit, kind, parent, delivered, date, files, plans });
   }
   return list;
