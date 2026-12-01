@@ -1581,6 +1581,11 @@ jq -e 'map(.number) == [71, 72] and .[0].merge_commit == "aaa" and .[0].head_ref
 grep -Eq '^gh pr list .*--state merged' "$MG_LOG" || fail "merged: the list does not ask for merged PRs"
 grep -Eq '^gh pr list .*--base main' "$MG_LOG" || fail "merged: the list is not limited to the line"
 grep -Eq '^gh pr list .*--search merged:>=2026-11-01T00:00:00Z' "$MG_LOG" || fail "merged: the list does not filter by date"
+mg merged --base main --since 2026-11-01T10:00:00+01:00
+expect 0 "" "merged: a git ISO date with an offset (%cI) is accepted"
+grep -Fq -- '--search merged:>=2026-11-01T10:00:00+01:00' "$MG_LOG" || fail "merged: the offset date is not passed on"
+mg merged --base main --since 2026-11-01T10
+expect 2 "" "merged: a truncated time is a usage error"
 jq -n '[range(200)] | map({number: ., title: "x", mergeCommit: {oid: "c"}, headRefName: "x",
     baseRefName: "main", mergedAt: "2026-11-20T10:00:00Z", closingIssuesReferences: []})' > "$MG_FX"
 mg merged --base main --since 2026-11-01

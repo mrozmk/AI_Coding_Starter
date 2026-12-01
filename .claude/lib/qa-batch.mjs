@@ -26,14 +26,14 @@ class Refusal extends Error {
   constructor(code, line) { super(line); this.code = code; }
 }
 
-const FEATURE_MARKER = /^qa-verify:v1 feature run=([0-9]{8}T[0-9]{6}Z) .* to=([0-9a-f]{40}) /;
+const FEATURE_MARKER = /^qa-verify:v1 feature run=([0-9]{8}T[0-9]{6}Z) .* to=([0-9a-f]{40})(?= |$)/;
 
 function git(root, args) {
   const r = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  return { ok: r.status === 0, status: r.status, out: (r.stdout ?? '').trim() };
+  return { ok: r.status === 0, out: (r.stdout ?? '').trim() };
 }
 const lines = (s) => s.split('\n').filter(Boolean);
-const isAncestor = (root, a, b) => git(root, ['merge-base', '--is-ancestor', a, b]).status === 0;
+const isAncestor = (root, a, b) => git(root, ['merge-base', '--is-ancestor', a, b]).ok;
 
 function preflight(root) {
   if (fs.existsSync(path.join(root, '.agents/team/team.json'))) {
@@ -62,8 +62,8 @@ function fromRecords(root, dir) {
     if (!/^qa-feature-.*\.md$/.test(name)) continue;
     let text;
     try { text = fs.readFileSync(path.join(dir, name), 'utf8'); } catch { continue; }
-    const last = lines(text.split('\n').map((l) => l.trimEnd()).join('\n')).at(-1) ?? '';
-    const m = FEATURE_MARKER.exec(`${last} `);
+    const last = text.trimEnd().split('\n').at(-1);
+    const m = FEATURE_MARKER.exec(last);
     if (!m) continue;
     const [, run, to] = m;
     if (best && best.run >= run) continue;
@@ -146,7 +146,8 @@ function cmdResolve(a) {
     fs.writeFileSync(a.out, json);
   }
   if (a.count) {
-    const walk = list.filter((u) => u.plans.some((p) => p.walk === 'present')).length;
+    // Screen entries are skipped by the feature check (B5), so only flows and repros count.
+    const walk = list.filter((u) => u.plans.some((p) => p.walk === 'present' && p.walk_entries > 0)).length;
     process.stdout.write(`units=${list.length} walk=${walk} since=${from ? from.slice(0, 7) : '-'} (${from_source})\n`);
   } else if (a.out === undefined) process.stdout.write(json);
   return 0;

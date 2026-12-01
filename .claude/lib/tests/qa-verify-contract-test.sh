@@ -449,7 +449,6 @@ Follow-up of <parent> · origin <origin>
 A feature marker is never a record candidate
 EOF
 pins "$REG" "registry §7e" < "$WORK/batch-reg-pins.txt"
-# §7e follows §7d.
 L7=$(grep -n '^### 7[de]\.' "$ROOT/$REG" | cut -d: -f2 | cut -c1-6 | tr '\n' ' ')
 [ "$L7" = "### 7d ### 7e " ]; check $? "registry: ### 7e. does not follow ### 7d. (got: $L7)"
 

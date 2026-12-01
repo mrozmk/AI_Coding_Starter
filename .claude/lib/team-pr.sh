@@ -12,8 +12,8 @@
 #   files <pr>                → {pr, files, truncated}
 #   merged --base <branch> --since <ISO date> → [{number,merge_commit,head_ref,base_ref,closes,merged_at,title}]
 #   (prs, files and merged are read-only — the PR facts /qa-verify groups tickets by, `merged` for
-#   `/qa-verify batch`; `prs` also runs on a
-#   solo profile (no teams block) — the start's claim checks open PRs with it)
+#   `/qa-verify batch`; `prs` also runs on a solo profile (no teams block) — the start's claim
+#   checks open PRs with it)
 #   by-branch <b>                            → `none` or this repo's PR numbers of head <b>, any
 #                                              state (read-only; exit 4 on a failed lookup)
 #
@@ -375,7 +375,8 @@ op_files() {
 op_merged() {
   local base="$1" since="$2"
   [[ "$base" =~ ^[A-Za-z0-9._/-]+$ ]] || die 2 "merged: --base '$base' is not a branch name"
-  [[ "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9:]+Z)?$ ]] || die 2 "merged: --since '$since' is not an ISO date"
+  [[ "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2})?(Z|[+-][0-9]{2}:[0-9]{2}))?$ ]] \
+    || die 2 "merged: --since '$since' is not an ISO date"
   ghc pr list --repo "$TEAM_GH_REPO" --state merged --base "$base" --search "merged:>=$since" \
     --json number,title,mergeCommit,headRefName,baseRefName,mergedAt,closingIssuesReferences \
     --limit 200 > "$TMP/merged.json" 2>"$TMP/err" \

@@ -42,6 +42,7 @@ function resolved(root, extra = []) {
 const WALK_PRESENT = ['## RUNTIME WALK', '', '- F1 — command `echo hi` — action: → expect: exit 0 — edge: `false` → expect: exit 1', ''];
 const WALK_NONE = ['## RUNTIME WALK', '', '- none — docs only', ''];
 const WALK_BAD = ['## RUNTIME WALK', '', '- bad line', ''];
+const WALK_SCREENS = ['## RUNTIME WALK', '', '- S1 — screen `/orders` — unchanged', ''];
 
 function plan(spec, walk) {
   return ['# Feature: x', '', `**Source spec:** \`${spec}\``, '', ...walk, '## ACCEPTANCE CRITERIA', '', '- AC-1 — x', ''].join('\n');
@@ -221,6 +222,17 @@ test('--count prints one line', () => {
   assert.equal(both.status, 0, both.stderr);
   assert.match(both.stdout, /^units=2 walk=1 /);
   assert.equal(JSON.parse(fs.readFileSync(outFile, 'utf8')).units.length, 2);
+});
+
+test('--count leaves out a walk of screens only', () => {
+  const { root, base } = repo();
+  mergeBranch(root, 'feat/1-s', { '.agents/plans/done/s.md': plan('.agents/specs/x.md', WALK_SCREENS) });
+  const out = resolved(root, ['--from', base]);
+  assert.equal(out.units[0].plans[0].walk, 'present');
+  assert.equal(out.units[0].plans[0].walk_entries, 0);
+  const r = cli(['resolve', '--root', root, '--from', base, '--count']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^units=1 walk=0 /);
 });
 
 test('an empty batch is exit 0 with no units', () => {

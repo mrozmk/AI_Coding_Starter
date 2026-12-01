@@ -560,7 +560,7 @@ CLAUDE.md → Validation names no batch gate has no cadence; skip this section.
 - **Feature check.** When you report a batch point reached or record a green batch run of the
   trunk gate, run `node .claude/lib/qa-batch.mjs resolve --count` in the main checkout; with
   `walk=` ≥ 1, add to the same line `feature check: /qa-verify batch — <units> merges (<walk> with
-  a walk) since <date>`. A refusal or `walk=0` adds nothing. You run `/qa-verify batch` in your
+  a walk) since <sha7>` (`units=`, `walk=` and `since=` of its line). A refusal or `walk=0` adds nothing. You run `/qa-verify batch` in your
   own session only on the Operator's word — never in a role session or a team clone — and it never
   runs by itself (order: an automatic run is not ordered).
 
