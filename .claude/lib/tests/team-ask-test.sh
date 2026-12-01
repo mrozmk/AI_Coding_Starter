@@ -2054,10 +2054,14 @@ ok '[ -z "$SUBF" ]' "#437 coverage: human-only, plan gate, abandon, attention an
 # a control outcome is never a delegated answer, and no control verdict rides one
 mrun2 20990101-001013; GL "delegate both for 7d team all"; qrec qa-1-1.json
 TL decision open beta --source qa-1-1.json --question "open item AC-5: drop the retry" --reason no-rule; DC="$(did)"
-UREQ="$(udig qa-1-1.json "open item AC-5: drop the retry")"; ucall cc1 "$DC" "$DC close it, the order says so"; USD "$DC" "$DC close it, the order says so"; R1="$SDRC"
+UREQ="$(udig qa-1-1.json "open item AC-5: drop the retry")"; ucall cc1 "$DC" "$DC close it, the order says so"; USD "$DC" "$DC close it, the order says so"; R1="$SDRC"; S1="$(cat "$T/sd.out")"
+ucall cc2 "$DC" "$DC Close it"; USD "$DC" "$DC Close it"; R2="$SDRC"   # any case
+# a decision only a control outcome settles (the tracker-read one) is not routed, and a forged routing is refused
+TL decision open beta --source qa-1-1.json --question "Tracker read uncertain at the acceptance gate" --options "approve|close" --recommend approve --reason no-rule; DK="$(did)"; R3="$(dfm_t "$DK" delegate)"
+dforge "$DK"; UREQ="$(udig qa-1-1.json "Tracker read uncertain at the acceptance gate")"; ucall cc3 "$DK" "$DK go on"; USD "$DK" "$DK go on"; R4="$SDRC"
 printf -- '---\nid: d-90\nstatus: answered\nsource: qa-1-1.json\nanswer_outcome: close\nanswered_via: supervisor-delegated x\ncreated_at: 2099-01-01T00:00:00Z\n---\n## Question\nq\n' > "$RD/decisions/d-90.md"
 (cd "$CLONE" && env TEAM_SESSION_ROLE=TeamLead TEAM_RUN_TEAM=beta bash "$MAIN/.claude/lib/team-verdict.sh" decision close --for qa-1-1.json --decision d-90 --message "close") > "$T/v.out" 2>&1; VR=$?
-ok '[ "$R1" = 7 ] && grep -q "control outcome" "$T/sd.out" && [ "$(dst "$DC")" = pending ] && [ "$VR" != 0 ] && grep -q "needs the Operator" "$T/v.out" && [ "$(dst d-90)" = answered ]' \
+ok '[ "$R1" = 7 ] && grep -q "control outcome" <<<"$S1" && [ "$R2" = 7 ] && [ "$(dst "$DC")" = pending ] && [ -z "$R3" ] && [ "$R4" = 7 ] && [ "$(dst "$DK")" = pending ] && [ "$VR" != 0 ] && grep -q "needs the Operator" "$T/v.out" && [ "$(dst d-90)" = answered ]' \
   "#437 coverage: a delegated unbound reply with a control outcome is refused and team-verdict refuses a control verdict on a delegated decision ($(cat "$T/sd.out") / $(cat "$T/v.out"))"
 
 # a handed-back unbound decision: its source is the Operator's for good, however it is spelled

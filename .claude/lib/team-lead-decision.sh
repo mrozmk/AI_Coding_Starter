@@ -312,26 +312,31 @@ d_canon_source() {
 # sorted compact JSON {question, source} of its `source:` and its ## Question line — what the
 # Supervisor's delegated answer names in --request (#437).
 d_unbound_digest() {
-  local tmp out=""
-  tmp="$(mktemp "${TMPDIR:-/tmp}/d-unbound.XXXXXX")" || return 1
-  jq -n --arg s "$(dfm "$1" source)" --arg q "$(sed -n '/^## Question$/{n;p;q;}' "$1")" \
-    '{payload: {source: $s, question: $q}}' > "$tmp" && out="$(d_request_digest "$tmp")"
-  rm -f "$tmp"
+  local out
+  . "$LIB/team-evidence.sh" 2>/dev/null || return 1
+  out="$(jq -cnS --arg s "$(dfm "$1" source)" --arg q "$(sed -n '/^## Question$/{n;p;q;}' "$1")" \
+    '{source: $s, question: $q}' | team_evidence_sha)"
   [ -n "$out" ] && echo "$out"
 }
 
-# d_unbound_routable <decision file|-> <source> <touch reason> <gate> <notify> → 0 when a decision
+# The control outcomes — the Operator's alone, never a delegated answer to a decision bound to no ask.
+D_CONTROL_RE='continue|close|more-revise|approve'
+
+# d_unbound_routable <decision file|-> <source> <touch reason> [<options a|b>] → 0 when a decision
 # bound to no ask may go to the Supervisor (#437): a lead launched with the `Delegated beyond the
-# ask` rule; a run file as its source (never attention:<n> or a batch); no gate, no abandon
-# decision; a no-rule or lead-unsure escalation; and no decision on the same source the Supervisor
-# handed back (that source is the Operator's for good). Checked at open and again at the answer.
+# ask` rule; a run file as its source (never attention:<n> or a batch); no control outcome among its
+# options — the Supervisor may give none; a no-rule or lead-unsure escalation; and no decision on
+# the same source the Supervisor handed back (that source is the Operator's for good). Checked at
+# open (options as given) and again at the answer (options from the file's ## Options); a gate or
+# abandon decision is refused by both callers before.
 d_unbound_routable() {
-  local x
+  local x o
   d_lead_knows 'Delegated beyond the ask' || return 1
   case "$2" in ''|attention:*|batch|decisions/*|/*|*..*) return 1 ;; esac
   [ -f "$TD/runs/$RUN/$2" ] || return 1
   [ "$1" = - ] || [ "$(dfm "$1" kind)" != batch ] || return 1
-  [ -z "$4" ] && [ "$5" != abandon_decision ] || return 1
+  if [ "$1" = - ]; then o="$(tr '|' '\n' <<<"${4:-}")"; else o="$(sed -n '/^## Options$/,/^## /s/^- //p' "$1")"; fi
+  ! grep -qixE "[[:space:]]*($D_CONTROL_RE)[[:space:]]*" <<<"$o" || return 1
   [ -n "$(mandate_unbound_class "$3")" ] || return 1
   for x in "$DD"/d-*.md; do
     [ -f "$x" ] && [ "$(dfm "$x" delegate)" = handed-back ] && [ "$(dfm "$x" source)" = "$2" ] && return 1
@@ -339,7 +344,7 @@ d_unbound_routable() {
   return 0
 }
 
-# d_route <a-n|""> <touch reason> [<source>] [<notify>] [<gate>] → "<class>\t<mandate id>" when the
+# d_route <a-n|""> <touch reason> [<source>] [<options>] → "<class>\t<mandate id>" when the
 # Operator's mandate in force covers a decision on that ask — or, with no ask, an unbound decision
 # d_unbound_routable admits — for its kind; rc 1 otherwise (no mandate, no class, an older lead) —
 # the decision then goes to the Operator as before.
@@ -349,7 +354,7 @@ d_route() {
   team="$(jq -r .team "$TD/team.json")"
   if [ -z "$1" ]; then
     command -v mandate_unbound_class >/dev/null 2>&1 || return 1
-    d_unbound_routable - "${3:-}" "$2" "${5:-}" "${4:-}" || return 1
+    d_unbound_routable - "${3:-}" "$2" "${4:-}" || return 1
     c="$(mandate_unbound_class "$2")"
     m="$(mandate_covers "$MAIN" "$c" "$team" "$RUN" "" unbound)" && [ -n "$m" ] || return 1
     printf '%s\t%s\n' "$c" "$m"; return 0
@@ -457,7 +462,7 @@ ask_kind: $kind"
   fi
   # A class the Operator's mandate covers goes to the Supervisor first — never a gate or an
   # abandon decision, even one opened on an ask: those stay human-only.
-  if [ -z "$gate" ] && [ "$notify" != abandon_decision ] && dl="$(d_route "$ask" "$reason" "$src" "$notify" "$gate")"; then
+  if [ -z "$gate" ] && [ "$notify" != abandon_decision ] && dl="$(d_route "$ask" "$reason" "$src" "$opts")"; then
     dcls="${dl%%$'\t'*}"; dman="${dl#*$'\t'}"
   fi
   { echo "---"; echo "id: d-$n"; echo "status: pending"
@@ -931,7 +936,7 @@ decision_delegated() {
   else
     # Every routing condition again, now: the lead's rule, a run-file source never handed back, the
     # escalation reason (an attention source, human-only or a forged delegation fails here).
-    d_unbound_routable "$f" "$(dfm "$f" source)" "$(d_touch_reason "$f")" "$(dfm "$f" gate)" "$(dfm "$f" notify)" \
+    d_unbound_routable "$f" "$(dfm "$f" source)" "$(d_touch_reason "$f")" \
       || d_bad 7 "no mandate can cover $id — it is no delegable decision bound to no ask; hand it back to the Operator"
     [ "$areq" = "$(d_unbound_digest "$f")" ] \
       || d_bad 7 "--request is not the digest of $id's source and question — nothing applied"
@@ -961,9 +966,8 @@ decision_delegated() {
     # A plain answer, never a control outcome: continue, close, more-revise and approve stay the
     # Operator's (a delegated answer carries no answer_outcome).
     aval="${text#"$id "}"
-    case "${aval%%[[:space:]:]*}" in continue|close|more-revise|approve)
-      d_bad 7 "$id: a control outcome (${aval%%[[:space:]:]*}) is the Operator's — the Supervisor answers an unbound decision in plain words, or hands it back" ;;
-    esac
+    ! grep -qixE "($D_CONTROL_RE)" <<<"${aval%%[[:space:]:]*}" \
+      || d_bad 7 "$id: a control outcome (${aval%%[[:space:]:]*}) is the Operator's — the Supervisor answers an unbound decision in plain words, or hands it back"
   fi
   # The sender: the registered Supervisor session, and this very call in its own transcript under
   # the declared Claude profile (never the caller's environment).

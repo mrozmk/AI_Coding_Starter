@@ -620,8 +620,10 @@ if want delegate; then
   say_sup "revoke delegation" 1; DG show; o1="$(cat "$T/dg.out")"
   say_sup "delegate both for 7d team all" 1; DG grant; DG show; o2="$(cat "$T/dg.out")"; TM covers no-rule beta "$RUN"; c2="$TMRC"
   DG pause; o3="$(cat "$T/dg.out")"; TM covers no-rule beta "$RUN"; c3="$TMRC"; m3="$(mode)"
-  ok 'grep -q "no delegation in force — run /delegate" <<<"$o1" && grep -q "both until " <<<"$o2" && grep -q "team all" <<<"$o2" && grep -q "next launch" <<<"$o2" && [ "$c2" = 0 ] && grep -q "revoke delegation" <<<"$o3" && [ "$c3" = 1 ] && [ "$m3" = shadow ] && [ ! -e "$MF" ] && [ ! -e "$CJ" ]' \
-    "#437 delegate: show with none in force, show with a grant, pause ends both and prints revoke delegation ($o1 / $o2 / $o3 / $c2 $c3 $m3)"
+  # an older-form clearance switch (clearance enforce …, delegate standing …) ends with the pause too
+  echo '{"id": "s-older", "hosts": ["claude"], "standing": true}' > "$CJ"; DG pause; p4="$DGRC"
+  ok 'grep -q "no delegation in force — run /delegate" <<<"$o1" && grep -q "both until " <<<"$o2" && grep -q "team all" <<<"$o2" && grep -q "next launch" <<<"$o2" && [ "$c2" = 0 ] && grep -q "revoke delegation" <<<"$o3" && [ "$c3" = 1 ] && [ "$m3" = shadow ] && [ ! -e "$MF" ] && [ "$p4" = 0 ] && [ ! -e "$CJ" ]' \
+    "#437 delegate: show with none in force, show with a grant, pause ends both and prints revoke delegation ($o1 / $o2 / $o3 / $c2 $c3 $m3 $p4)"
   say_sup "revoke delegation" 1; rm -f "$MF" "$CJ"
 fi
 

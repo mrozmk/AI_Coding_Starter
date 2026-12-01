@@ -308,8 +308,8 @@ Every decision for the Operator goes one way:
   two more decisions may print `delegated: d-<n>` instead of `ask-operator: …`: a stage's stop
   (text) ask you escalate with `--reason no-rule|lead-unsure`, and a decision bound to no ask —
   an acceptance open item: `decision open {{TEAM}} --source <qa record> --reason no-rule|lead-unsure`
-  (never with `--gate`, `--notify abandon_decision`, an `attention:` source or `--reason
-  human-only`: those stay the Operator's). Raise no dialog. For a text ask, apply the relayed
+  (never with `--gate`, `--notify abandon_decision`, an `attention:` source, `--reason
+  human-only` or a control outcome among its `--options`: those stay the Operator's). Raise no dialog. For a text ask, apply the relayed
   answer as above: `team-answer.sh {{TEAM}} a-<n> --text "<the stored answer>" --authority
   delegated --decision …`. For a decision bound to no ask the doorbell reads `relayed: d-<n> — …
   apply the stored answer (no team-answer.sh: it is bound to no ask)`: complete its `tuning:

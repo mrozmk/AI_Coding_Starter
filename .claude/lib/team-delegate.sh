@@ -42,13 +42,11 @@ NEED="the Operator runs /delegate and types the line it prints, as a whole messa
 show_grant() {
   local m c sid old
   if m="$(mandate_verified "$MAIN" 2> "$WHY")" && [ "$(jq -r '.form // ""' <<<"$m")" = grant ]; then
-    jq -r '"delegation \(.id): \(.what) \(if .expires_at == null then "standing" else "until \(.expires_at)" end) team "
-      + (if (.teams | length) == 0 then "all" else (.teams | join(",")) end)
+    jq -r "$GRANT_JQ"'"delegation \(.id): \(.what) \(term) team \(team_names)"
       + "\nquestions: " + ([.kinds[] | select(. != "permission")] | if length == 0 then "off" else "covered — " + join(", ") end)
       + "\npermissions: " + (if (.kinds | index("permission")) != null then "lead-tier asks covered" else "off" end)' <<<"$m"
     if c="$(clearance_verified "$MAIN" 2> "$WHY")"; then
-      jq -r '"clearance: enforcing claude \(if .expires_at == null then "standing" else "until \(.expires_at)" end) team "
-        + (if ((.teams // []) | length) == 0 then "all" else (.teams | join(",")) end) + " — switch \(.id), list \(.list_version)"' <<<"$c"
+      jq -r "$GRANT_JQ$CLEARANCE_GRANT_LINE"'grant_line' <<<"$c"
       echo "clearance enforces in each stage from its next launch (the launch seal)"
     elif [ "$(jq -r .what <<<"$m")" = questions ]; then
       echo "clearance: off — the line delegates questions only"
@@ -62,7 +60,7 @@ show_grant() {
   fi
   echo "no delegation in force — run /delegate"
   sid="$(jq -r '.session_id // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null || true)"
-  old="$(jq -r 'select(.standing == true or .form == "grant") | .session_id // empty' "$MF" 2>/dev/null || true)"
+  old="$(jq -r "$GRANT_JQ"'select(session_bound) | .session_id // empty' "$MF" 2>/dev/null || true)"
   if [ -n "$old" ] && [ "$old" != "$sid" ]; then
     echo "the delegation of Supervisor session $old ended with that session — the Operator types it again"
   elif [ -n "${m:-}" ]; then
@@ -87,8 +85,8 @@ case "$1" in
     show_grant ;;
   show) show_grant ;;
   pause)
-    rm -f "$MF"
-    [ "$(jq -r '.form // ""' "$CF" 2>/dev/null || true)" != grant ] || rm -f "$CF"
+    # Both records, whatever their form: an older clearance switch left behind would keep enforcing.
+    rm -f "$MF" "$CF"
     echo "delegation paused — nothing is in force now. For the durable end the Operator types: revoke delegation" ;;
   teams)
     for f in "$MAIN"/.agents/team/anchors/*.json; do

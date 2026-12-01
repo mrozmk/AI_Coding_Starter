@@ -916,8 +916,10 @@ decision in plain text and the Operator types the reply.
   request's digest — but only for a lead whose prompt carries `Delegated beyond the ask`. A
   decision bound to no ask (`mandate_unbound_class`) has the class of its reason when that lead
   opened it on a run file (`--source`, canonical run-relative spelling) with no gate, no abandon,
-  never `attention:` or a batch, and no decision on the same source was handed back
-  (`d_unbound_routable`, checked at open and again at the answer). Any other reason has no class.
+  never `attention:` or a batch, no control outcome (`continue`, `close`, `more-revise`,
+  `approve`) among its options — the tracker-read decision stays the Operator's — and no decision
+  on the same source was handed back (`d_unbound_routable`, checked at open and again at the
+  answer). Any other reason has no class.
   No class, no delegation.
   **Routing.** `decision open --ask` (a lead whose prompt carries the delegation rule) asks the
   main checkout: covered → the decision gets `delegate: supervisor`, `delegate_class`,

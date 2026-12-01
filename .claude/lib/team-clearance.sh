@@ -50,6 +50,10 @@ CLEARANCE_HOSTS="claude"
 CLEARANCE_MAX_HOURS=168
 CLEARANCE_CODEX="Codex: no hook decision reaches approvals_reviewer, not a human — shadow only (#323)"
 CLEARANCE_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The status line of a /delegate line's clearance part (#437) — a jq def over a verified switch, on
+# top of team-mandate.sh's GRANT_JQ; shown by `show` here and by team-delegate.sh show.
+CLEARANCE_GRANT_LINE='def grant_line: "clearance: enforcing claude \(term) team \(team_names) — switch \(.id), list \(.list_version)";
+'
 
 clearance_file() { printf '%s/.agents/team/clearance.json' "$1"; }
 clearance_dir() { printf '%s/.agents/team/clearance' "$1"; }
@@ -116,11 +120,11 @@ clearance_derive() {
   fi
   if p="$(grant_parse "$m")"; then
     [ "$(cut -f1 <<<"$p")" != questions ] || { echo "the governing /delegate line delegates questions only — no clearance" >&2; return 1; }
-    jq -cen --argjson r "$last" --arg s "$sid" --arg h "$(cut -f2 <<<"$p")" --arg t "$(cut -f3 <<<"$p")" '
-      (if $h == "standing" then null else ($r.ts | fromdateiso8601) + ($h | tonumber) * 3600 end) as $e
+    jq -cen --argjson r "$last" --arg s "$sid" --arg h "$(cut -f2 <<<"$p")" --arg t "$(cut -f3 <<<"$p")" "$GRANT_JQ"'
+      grant_expiry($r.ts; $h) as $e
       | select($e == null or $e > now)
       | {id: ("s-" + $r.uuid), uuid: $r.uuid, session_id: $s, form: "grant", standing: ($h == "standing"),
-         hosts: ["claude"], teams: (if $t == "all" then [] else ($t | split(",")) end), granted_at: $r.ts,
+         hosts: ["claude"], teams: grant_teams($t), granted_at: $r.ts,
          expires_at: (if $e == null then null else ($e | todateiso8601) end), words: $r.m}' 2>/dev/null \
       || { echo "the Operator's latest clearance switch has expired" >&2; return 1; }
     return
@@ -140,15 +144,17 @@ clearance_derive() {
 # never read here.
 clearance_verified() {
   local d f lv; f="$(clearance_file "$1")"
+  # In this shell, not only in the derive's subshell: GRANT_JQ comes from team-mandate.sh.
+  clearance_libs || { echo "team-lib.sh, team-lead-lib.sh, team-evidence.sh or team-mandate.sh missing" >&2; return 1; }
   d="$(clearance_derive "$1")" || return 1
   lv="$(clearance_list_version "$1")" && [ -n "$lv" ] || { echo "the list version cannot be computed" >&2; return 1; }
   [ -f "$f" ] && [ ! -L "$f" ] && [ "$(jq -r '.id // ""' "$f" 2>/dev/null)" = "$(jq -r .id <<<"$d")" ] \
     && jq -e '(.paused // false) != true' "$f" >/dev/null 2>&1 \
     || { echo "the switch is not recorded (bash .claude/lib/team-clearance.sh grant, or team-delegate.sh grant for a /delegate line) or is paused" >&2; return 1; }
-  jq -e '.standing == true or .form == "grant"' <<<"$d" >/dev/null 2>&1 || [ "$(jq -r '.list_version // ""' "$f" 2>/dev/null)" = "$lv" ] \
+  jq -e "$GRANT_JQ"'session_bound' <<<"$d" >/dev/null 2>&1 || [ "$(jq -r '.list_version // ""' "$f" 2>/dev/null)" = "$lv" ] \
     || { echo "the class list or the trusted clearance code changed since the grant (list $lv)" >&2; return 1; }
-  jq -c --arg lv "$lv" --slurpfile f "$f" '. + {list_version: $lv}
-    + (if .standing == true or .form == "grant" then {recorded_list_version: ($f[0].list_version // "")} else {} end)' <<<"$d"
+  jq -c --arg lv "$lv" --slurpfile f "$f" "$GRANT_JQ"'. + {list_version: $lv}
+    + (if session_bound then {recorded_list_version: ($f[0].list_version // "")} else {} end)' <<<"$d"
 }
 
 # clearance_mode <host> <seal> <main> [<team>] → enforce | shadow. Enforce only for host claude, a
@@ -158,8 +164,8 @@ clearance_mode() {
   local f="$(clearance_file "$3")" v
   if [ "$1" = claude ] && [ -n "$2" ] && [ "$2" != off ] && [ -f "$f" ] && [ ! -L "$f" ] \
       && [ "$(clearance_seal "$3")" = "$2" ] && v="$(clearance_verified "$3" 2>/dev/null)" \
-      && jq -e --arg h "$1" --arg t "${4:-}" '(.hosts | index($h) != null)
-        and ((.teams // []) | length == 0 or ($t != "" and index($t) != null))' <<<"$v" >/dev/null 2>&1; then
+      && clearance_libs >/dev/null 2>&1 \
+      && jq -e --arg h "$1" --arg t "${4:-}" "$GRANT_JQ"'(.hosts | index($h) != null) and names_team($t)' <<<"$v" >/dev/null 2>&1; then
     echo enforce
   else
     echo shadow
@@ -424,16 +430,14 @@ case "$cmd" in
     [ $# -eq 0 ] || usage
     lv="$(clearance_list_version "$MAIN" || echo unknown)"
     if v="$(clearance_verified "$MAIN" 2> "${TMPDIR:-/tmp}/clearance-why.$$")"; then
-      jq -r 'if .form == "grant"
-        then "clearance: enforcing claude \(if .expires_at == null then "standing" else "until \(.expires_at)" end) team "
-          + (if (.teams | length) == 0 then "all" else (.teams | join(",")) end) + " — switch \(.id), list \(.list_version)"
+      jq -r "$GRANT_JQ$CLEARANCE_GRANT_LINE"'if .form == "grant" then grant_line
         elif .standing == true
         then "clearance: enforcing claude standing — switch \(.id), list \(.list_version) (granted under \(.recorded_list_version))"
         else "clearance: enforcing \(.hosts | join(",")) until \(.expires_at) — switch \(.id), list \(.list_version)" end
         + "\nwords: \(.words)"' <<<"$v"
     else
       sid="$(jq -r '.session_id // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null || true)"
-      old="$(jq -r 'select(.standing == true or .form == "grant") | .session_id // empty' "$F" 2>/dev/null || true)"
+      old="$(jq -r "$GRANT_JQ"'select(session_bound) | .session_id // empty' "$F" 2>/dev/null || true)"
       if [ -n "$old" ] && [ "$old" != "$sid" ]; then
         echo "clearance: shadow — the standing delegation of Supervisor session $old ended with that session — the Operator types it again (list $lv)"
       else
@@ -476,7 +480,7 @@ case "$cmd" in
     [ "$(jq -r .id <<<"$sw")" = "$(jq -r .switch_id <<<"$r")" ] && [ "$(jq -r .list_version <<<"$sw")" = "$(jq -r .list_version <<<"$r")" ] \
       || die 1 "$id was asked under another switch or list version"
     t="$(jq -r '.binding.team // ""' <<<"$r")"
-    jq -e --arg t "$t" '(.teams // []) | length == 0 or ($t != "" and index($t) != null)' <<<"$sw" >/dev/null 2>&1 \
+    jq -e --arg t "$t" "$GRANT_JQ"'names_team($t)' <<<"$sw" >/dev/null 2>&1 \
       || die 1 "$id was asked by team ${t:-(none)}, which the switch no longer names"
     jq -c .payload <<<"$r" > "$D/.answer-$$.json"
     why="$(clearance_rederive "$MAIN" "$id" "$D/.answer-$$.json" "$r")" && rc=0 || rc=$?; rm -f "$D/.answer-$$.json"
