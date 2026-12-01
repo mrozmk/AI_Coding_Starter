@@ -84,12 +84,15 @@ file stays English. Scratch files go to one `mktemp -d` directory, never into th
      nothing). They feed the report's `Mandate` line: the mandate in force and every answer the
      Supervisor gave as a delegate, kept apart from the Operator's own answers and from the
      Operator touches. A standing mandate (#421) comes from the same `show` output (its line
-     reads `standing`, with no expiry).
+     reads `standing`, with no expiry). A /delegate grant (#437) shows there as
+     `mandate m-…: <what> <until <UTC>|standing> team <all|names> — kinds …`; `team-delegate.sh
+     show` prints it whole (both parts).
    - **Supervisor clearance** (#323) — only with a `teams` block: run
      `bash .claude/lib/team-clearance.sh show` once (a missing script or a non-zero exit →
      nothing). It feeds the report's `Clearance` line with the `Supervisor clearances (no human)`
      and `Shadow` sections of the step 8 touch report; never an Operator touch. A standing switch
-     comes from the same `show` output (`enforcing claude standing`).
+     comes from the same `show` output (`enforcing claude standing`), a /delegate one as
+     `enforcing claude <until <UTC>|standing> team <all|names>`.
 
 7. **Recommend.** For every task and every "waiting" row write **Next action** yourself (main
    session, not the extractor): one concrete step toward Done, who does it, ≤ 15 words. Prefer, in
@@ -127,9 +130,9 @@ Environments: <busy>/<N> — <holder per busy slot: team/clone, since> (or `slot
 
 **Operator touches (7 days):** <header line count> — <up to 3 group rows, newest first>; recurring: <top Recurring line> — omit when the log is absent or the report says none recorded.
 
-**Mandate:** <classes> until <expiry> | <classes> standing (this Supervisor session) — <n> delegated answer(s): <team d-n → reply, newest first, up to 5> — omit when no mandate is in force and no delegated answer exists; the list is never cut when the Operator asks for the delegated answers.
+**Mandate:** <classes> until <expiry> | <classes> standing (this Supervisor session) | a /delegate grant (team-delegate.sh): <what> <until <UTC>|standing> team <all|names> — <n> delegated answer(s): <team d-n → reply, newest first, up to 5> — omit when no mandate is in force and no delegated answer exists; the list is never cut when the Operator asks for the delegated answers.
 
-**Clearance:** <shadow | enforcing <hosts> until <expiry> | enforcing claude standing (this Supervisor session)> — <n> cleared (7 d, by class) · <n> would clear — from `team-clearance.sh show` and the touch report's `Supervisor clearances (no human)` and `Shadow` sections; omit when there is nothing to show (no switch and no cleared or shadow line).
+**Clearance:** <shadow | enforcing <hosts> until <expiry> | enforcing claude standing (this Supervisor session) | enforcing claude <until <UTC>|standing> team <all|names>> — <n> cleared (7 d, by class) · <n> would clear — from `team-clearance.sh show` and the touch report's `Supervisor clearances (no human)` and `Shadow` sections; omit when there is nothing to show (no switch and no cleared or shadow line).
 
 <n> tasks · <k> extracted · <t> teams
 ```

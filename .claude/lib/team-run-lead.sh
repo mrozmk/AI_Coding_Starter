@@ -223,7 +223,7 @@ lead_poll() {
 # entry per failed try. The decision stays pending either way.
 LEAD_NOTIFIED=" " LEAD_NOTIFY_FAILS=" "
 lead_notify() {
-  local f d ev id q rc p h w k n
+  local f d ev id q rc p h w k n dk
   for f in "$TD/runs/$RUN"/teamlead-*-*.json; do
     [ -f "$f" ] || continue
     ev="$(rec "$f" notify)"; [ -n "$ev" ] || continue
@@ -233,13 +233,13 @@ lead_notify() {
     # Answered (a relay, a terminal) or withdrawn before the first tick: nothing to tell the Operator.
     if [ -f "$d" ] && [ "$(sed -n 's/^status: //p' "$d" | head -n 1)" != pending ]; then LEAD_NOTIFIED="$LEAD_NOTIFIED$k "; continue; fi
     # Delegated to the Supervisor under the Operator's mandate (team-mandate.sh): the Operator is
-    # not told while the mandate in force still covers its class. A mandate that ended or no
+    # not told while the mandate in force still covers its class and kind. A mandate that ended or no
     # longer names the class lapses the delegation, and the notification below goes out.
     if [ -f "$d" ] && [ "$(lfm "$d" delegate)" = supervisor ]; then
       command -v mandate_covers >/dev/null 2>&1 || . "$root/.claude/lib/team-mandate.sh" 2>/dev/null || true
-      if command -v mandate_covers >/dev/null 2>&1 \
-          && [ -n "$(lfm "$d" delegate_mandate)" ] \
-          && mandate_covers "$root" "$(lfm "$d" delegate_class)" "$TEAM" "$RUN" "$(lfm "$d" delegate_mandate)" >/dev/null 2>&1; then continue; fi
+      dk="$(lfm "$d" ask_kind)"; [ -n "$(lfm "$d" bind_ask)" ] || dk=unbound
+      if command -v mandate_covers >/dev/null 2>&1 && [ -n "$(lfm "$d" delegate_mandate)" ] \
+          && mandate_covers "$root" "$(lfm "$d" delegate_class)" "$TEAM" "$RUN" "$(lfm "$d" delegate_mandate)" "$dk" >/dev/null 2>&1; then continue; fi
       if ask_init "$TD" 2>/dev/null && ask_lock; then
         [ "$(lfm "$d" status)" != pending ] || [ "$(lfm "$d" delegate)" != supervisor ] || lfm_set "$d" delegate lapsed
         ask_unlock

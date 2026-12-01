@@ -23,6 +23,17 @@
 #   `revoke delegation` (both switches), `revoke mandate` (this part), a later instruction
 #   governing the mandate, or a new Supervisor session. Its `clearance` scope is the clearance
 #   switch's (team-clearance.sh).
+#   The /delegate line (#437) — the whole message, exactly:
+#       delegate <questions|permissions|both> for <N>h|<N>d team <all|name[,name…]>
+#       delegate <questions|permissions|both> standing team <all|name[,name…]>
+#   (same whole-message rule; at most 7 days; `all` only alone) governs both switches. Its mandate
+#   part covers classes no-rule and lead-unsure for the kinds its what names — questions:
+#   question, plan, text (a stop) and unbound (a decision bound to no ask: an open item);
+#   permissions: permission (a lead-tier ask); both: all five — on the active run of each team it
+#   names (all: every anchored team of this machine), runs started after it included, while the
+#   registered Supervisor session that holds it is alive and before its expiry. Its clearance
+#   part (permissions, both) is team-clearance.sh's. The Supervisor records it with
+#   team-delegate.sh grant; `grant` here refuses it (exit 7).
 #   One ordered pass over all three families (mandate, clearance, delegat) decides, per switch:
 #   the latest instruction governing the mandate wins — a later `mandate …` or `delegate standing`
 #   with a mandate class replaces an earlier one, the typed message `revoke mandate` or
@@ -50,6 +61,23 @@
 # Limit: the same-account model (.agents/reference/roles/supervisor.md → Mandate).
 MANDATE_CLASSES="no-rule lead-unsure"
 DELEGATE_SCOPES="$MANDATE_CLASSES clearance"
+# jq defs shared by the readers of a mandate or clearance record (#437): a record bound to the
+# registered Supervisor session (standing, or the /delegate line), a team it names (none named:
+# every team), its term, its teams and its name as shown; and, from grant_parse's fields, the line's expiry
+# (epoch seconds, null when standing), its team list and the record core both switches derive
+# from it (empty once expired).
+GRANT_JQ='def session_bound: .standing == true or .form == "grant";
+def grant_expiry($ts; $h): if $h == "standing" then null else ($ts | fromdateiso8601) + ($h | tonumber) * 3600 end;
+def grant_teams($t): if $t == "all" then [] else ($t | split(",")) end;
+def grant_core($r; $s; $h; $t): grant_expiry($r.ts; $h) as $e | select($e == null or $e > now)
+  | {uuid: $r.uuid, session_id: $s, form: "grant", standing: ($h == "standing"), teams: grant_teams($t),
+     granted_at: $r.ts, expires_at: (if $e == null then null else ($e | todateiso8601) end), words: $r.m};
+def names_team($t): (.teams // []) | length == 0 or ($t != "" and index($t) != null);
+def term: if .expires_at == null then "standing" else "until \(.expires_at)" end;
+def team_names: if ((.teams // []) | length) == 0 then "all" else (.teams | join(",")) end;
+def grant_name: if .form == "grant" and .expires_at != null then "the timed /delegate grant \(.id) (\(term))"
+  elif .form == "grant" then "the standing /delegate grant \(.id)" else "the standing delegation \(.id)" end;
+'
 MANDATE_MAX_HOURS=168
 MANDATE_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -91,6 +119,38 @@ delegate_parse() {
   printf '%s\n' "$(printf '%s\n' ${list//,/ } | sort -u | paste -sd, -)"
 }
 
+# grant_parse <message> → "<what>\t<hours|standing>\t<all|teams>" (teams a sorted comma list); rc 1
+# unless the WHOLE message, trimmed, is the /delegate line (#437): a known what, a term within the
+# cap or `standing`, `team all` or a team list without `all`, at most one final period.
+grant_parse() {
+  local lt re n unit hours teams t
+  case "$1" in *$'\n'*) return 1 ;; esac
+  lt="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  lt="${lt#"${lt%%[![:space:]]*}"}"; lt="${lt%"${lt##*[![:space:]]}"}"
+  re='^delegate[[:space:]]+(questions|permissions|both)[[:space:]]+(for[[:space:]]+([1-9][0-9]{0,3})(h|d)|standing)[[:space:]]+team[[:space:]]+(all|[a-z0-9-]+(,[a-z0-9-]+)*)\.?$'
+  [[ "$lt" =~ $re ]] || return 1
+  n="${BASH_REMATCH[3]}"; unit="${BASH_REMATCH[4]}"; teams="${BASH_REMATCH[5]}"
+  hours=standing
+  if [ -n "$n" ]; then
+    hours="$n"; [ "$unit" = h ] || hours=$(( n * 24 ))
+    [ "$hours" -le "$MANDATE_MAX_HOURS" ] || return 1
+  fi
+  if [ "$teams" != all ]; then
+    for t in ${teams//,/ }; do [ "$t" != all ] || return 1; done
+    teams="$(printf '%s\n' ${teams//,/ } | sort -u | paste -sd, -)"
+  fi
+  printf '%s\t%s\t%s\n' "${BASH_REMATCH[1]}" "$hours" "$teams"
+}
+
+# grant_kinds <what> → the decision kinds the line's mandate part covers (comma list).
+grant_kinds() {
+  case "$1" in
+    questions) echo question,plan,text,unbound ;;
+    permissions) echo permission ;;
+    both) echo question,plan,text,unbound,permission ;;
+  esac
+}
+
 # mandate_instruction <message> [<word>] → 0 when the message is an instruction about the mandate
 # (or the <word> switch, e.g. `clearance`) at all — it starts with `<word>` or `revoke <word>` —,
 # whether or not it is a valid grant.
@@ -102,8 +162,9 @@ mandate_instruction() {
 }
 
 # mandate_switches <message> → which switch(es) an instruction governs: `mandate`, `clearance`,
-# `mandate clearance` or nothing. `revoke delegat…` and a `delegate…` message that is no valid
-# grant govern both; a valid `delegate standing` governs the switch its scopes name.
+# `mandate clearance` or nothing. `revoke delegat…`, a /delegate line (grant_parse: its what decides
+# each part, `questions` turns clearance off) and a `delegate…` message that is no valid grant
+# govern both; a valid `delegate standing` governs the switch its scopes name.
 mandate_switches() {
   local lt p out=""
   lt="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"; lt="${lt#"${lt%%[![:space:]]*}"}"
@@ -115,7 +176,7 @@ mandate_switches() {
         [ "$p" = clearance ] || out=mandate
         case ",$p," in *,clearance,*) out="${out:+$out }clearance" ;; esac
         [ -z "$out" ] || echo "$out"
-      else echo "mandate clearance"; fi ;;
+      else echo "mandate clearance"; fi ;;  # the /delegate line and anything unclear: both
     *) if mandate_instruction "$1" mandate; then echo mandate
        elif mandate_instruction "$1" clearance; then echo clearance; fi ;;
   esac
@@ -241,6 +302,14 @@ mandate_derive() {
       teams: [], granted_at: $r.ts, expires_at: null, words: $r.m}'
     return
   fi
+  if p="$(grant_parse "$m")"; then
+    jq -cen --argjson r "$last" --arg s "$sid" --arg w "$(cut -f1 <<<"$p")" --arg h "$(cut -f2 <<<"$p")" \
+      --arg t "$(cut -f3 <<<"$p")" --arg k "$(grant_kinds "$(cut -f1 <<<"$p")")" "$GRANT_JQ"'
+      grant_core($r; $s; $h; $t)
+        + {id: ("m-" + $r.uuid), what: $w, classes: ["lead-unsure", "no-rule"], kinds: ($k | split(","))}' 2>/dev/null \
+      || { echo "the Operator's latest mandate has expired" >&2; return 1; }
+    return
+  fi
   p="$(mandate_parse "$m")" || { echo "the Operator's latest mandate instruction is no grant: $(printf '%s' "$m" | head -n 1 | cut -c1-120)" >&2; return 1; }
   jq -cen --argjson r "$last" --arg s "$sid" --arg c "$(cut -f1 <<<"$p")" --argjson h "$(cut -f2 <<<"$p")" \
     --arg t "$(cut -f3 <<<"$p")" '
@@ -261,8 +330,8 @@ mandate_verified() {
   [ -f "$f" ] && [ ! -L "$f" ] && [ "$(jq -r '.id // ""' "$f" 2>/dev/null)" = "$(jq -r .id <<<"$d")" ] \
     && jq -e '(.paused // false) != true' "$f" >/dev/null 2>&1 \
     || { echo "the mandate is not recorded (bash .claude/lib/team-mandate.sh grant) or is paused" >&2; return 1; }
-  jq -c --slurpfile f "$f" --arg reg "$reg" '. + {runs: (($f[0].runs // {}) | if type == "object" then . else {} end)}
-    + (if .standing == true then {registration: $reg} else {} end)' <<<"$d"
+  jq -c --slurpfile f "$f" --arg reg "$reg" "$GRANT_JQ"'. + {runs: (($f[0].runs // {}) | if type == "object" then . else {} end)}
+    + (if session_bound then {registration: $reg} else {} end)' <<<"$d"
 }
 
 # mandate_supervisor_live <main> → 0 when a Supervisor session is registered and alive.
@@ -277,13 +346,16 @@ mandate_supervisor_live() {
 # the message was typed. An earlier or a later run of the team is not this one. A standing
 # mandate is bound to the team's active run itself: not closed in the anchor, not finalized in
 # the clone, while the registered Supervisor is alive and the registration is still the one the
-# derive read (same bytes, same session).
+# derive read (same bytes, same session). A /delegate line (form grant) is bound the same way, to a
+# team it names (none named: every team) and before its expiry.
 mandate_bound() {
   local start a clone reg
   [ -n "$2" ] && [ -n "$3" ] && start="$(mandate_run_start "$3")" || return 1
   a="$1/.agents/team/anchors/$2.json"
   [ "$(jq -r '.run // empty' "$a" 2>/dev/null)" = "$3" ] || return 1
-  if jq -e '.standing == true' <<<"$4" >/dev/null 2>&1; then
+  if jq -e "$GRANT_JQ"'session_bound' <<<"$4" >/dev/null 2>&1; then
+    jq -e --arg t "$2" "$GRANT_JQ"'.form != "grant" or (names_team($t)
+      and (.expires_at == null or (.expires_at | fromdateiso8601) > now))' <<<"$4" >/dev/null 2>&1 || return 1
     [ "$(jq -r '(.closed | objects | .run) // empty' "$a" 2>/dev/null)" != "$3" ] || return 1
     clone="$(jq -r '.clone // empty' "$a" 2>/dev/null)"
     [ -n "$clone" ] && [ ! -e "$clone/.agents/team/runs/$3/finalized" ] || return 1
@@ -299,13 +371,16 @@ mandate_bound() {
 
 # mandate_covers <main> <class> <team> <run> [<mandate id>] → the id of the mandate in force when
 # it names that class and is bound to that team's run (mandate_bound: the exact run id, never the
-# start time alone); with an id, only that mandate. rc 1 otherwise.
+# start time alone); with an id, only that mandate; with a kind (question, plan, text, unbound,
+# permission), only a mandate whose kinds name it — a mandate without kinds covers every kind.
+# rc 1 otherwise.
 mandate_covers() {
   local m
   [ -n "$2" ] || return 1
   m="$(mandate_verified "$1" 2>/dev/null)" && mandate_bound "$1" "$3" "$4" "$m" || return 1
-  jq -er --arg c "$2" --arg i "${5:-}" '
-    select(($i == "" or .id == $i) and (.classes | index($c) != null)) | .id' <<<"$m" 2>/dev/null || return 1
+  jq -er --arg c "$2" --arg i "${5:-}" --arg k "${6:-}" '
+    select(($i == "" or .id == $i) and (.classes | index($c) != null)
+      and ($k == "" or .kinds == null or (.kinds | index($k) != null))) | .id' <<<"$m" 2>/dev/null || return 1
 }
 
 # mandate_run_capable <main> <team> <run> → 0 when the mandate in force is bound to that team's
@@ -322,7 +397,9 @@ mandate_run_capable() {
 # run, a delegated answer on record for it, a mandate bound to it now, or a grant in the
 # Supervisor session's history that names the team and was typed once the run had started
 # (recorded or not), or a standing grant (`delegate standing` with a mandate class) typed once the
-# run had started or still governing the mandate when it started. Uncertain, and counted the same:
+# run had started or still governing the mandate when it started, or a /delegate line naming the
+# team (or all) typed once the run had started or still governing, unexpired, when it started.
+# Uncertain, and counted the same:
 # no registered Supervisor session, no
 # transcript, a history that does not read whole, a run id with no start time, or a registered
 # session that began in the run's start second or later (a rotation: what the earlier session held is not
@@ -353,10 +430,21 @@ mandate_run_ever() {
     case " $(mandate_switches "$m") " in *" mandate "*) ;; *) continue ;; esac
     if [[ "$ts" < "$start" ]]; then
       pend=""; ! delegate_parse "$m" >/dev/null || pend=1
+      # A /delegate line naming the team (or all) that had not expired when the run started.
+      if p="$(grant_parse "$m")"; then
+        case ",$(cut -f3 <<<"$p")," in ",all,"|*",$team,"*)
+          if jq -en --arg ts "$ts" --arg s "$start" --arg h "$(cut -f2 <<<"$p")" \
+            "$GRANT_JQ"'grant_expiry($ts; $h) as $e | $e == null or $e > ($s | fromdateiso8601)' >/dev/null 2>&1; then pend=1; fi ;;
+        esac
+      fi
       continue
     fi
     [ -z "$pend" ] || return 0
     ! delegate_parse "$m" >/dev/null || return 0
+    if p="$(grant_parse "$m")"; then
+      case ",$(cut -f3 <<<"$p")," in ",all,"|*",$team,"*) return 0 ;; esac
+      continue
+    fi
     p="$(mandate_parse "$m")" || continue
     case ",$(cut -f3 <<<"$p")," in *",$team,"*) return 0 ;; esac
   done <<<"$rows"
@@ -378,15 +466,15 @@ mandate_ask_check() {
 
 # mandate_ask_class <main> <clone> <ask file> <touch reason> → the mandate class of a decision
 # bound to that ask, or nothing when no mandate can cover it. Only a lead-tier ask is delegable,
-# by the lead's escalation reason (no-rule, lead-unsure): a question or a plan; a permission only
-# when the main checkout's checker, run now on the filed request, says `tier: lead` (never the ask
-# file's own tier). Every operator-tier request and a stop (text) ask — which has no live input to
-# verify at delivery — are never delegable.
+# by the lead's escalation reason (no-rule, lead-unsure): a question, a plan or a stop (text) ask —
+# a text ask has no live input at delivery, so the stage hook verifies it by its filed request's
+# digest (#437); a permission only when the main checkout's checker, run now on the filed request,
+# says `tier: lead` (never the ask file's own tier). Every operator-tier request is never delegable.
 mandate_ask_class() {
   local out kind
   kind="$(jq -r '.kind // ""' "$3" 2>/dev/null)"
   case "$kind" in
-    question|plan) ;;
+    question|plan|text) ;;
     permission)
       out="$(mandate_ask_check "$1" "$2" "$3")"
       case "$(sed -n 1p <<<"$out")" in
@@ -395,13 +483,27 @@ mandate_ask_class() {
       esac ;;
     *) return 0 ;;
   esac
-  case "$4" in no-rule|lead-unsure) echo "$4" ;; esac
+  mandate_unbound_class "$4"
+}
+
+# mandate_unbound_class <touch reason> → the mandate class of a decision bound to no ask (an open
+# item, #437): the lead's escalation reason when it is no-rule or lead-unsure, else nothing.
+mandate_unbound_class() {
+  case "$1" in no-rule|lead-unsure) echo "$1" ;; esac
+}
+
+# mandate_record <main> <derived json> — writes <main>/.agents/team/mandate.json (mode 600) for a
+# record that binds no run (standing, the /delegate line): the derived mandate plus recorded_at.
+mandate_record() {
+  local f; f="$(mandate_file "$1")"
+  ( umask 077; mkdir -p "$(dirname "$f")"
+    jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '. + {recorded_at: $at}' <<<"$2" > "$f.tmp.$$" && mv "$f.tmp.$$" "$f" )
 }
 
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 set -euo pipefail
 
-usage() { sed -n '2,47p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,57p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
 [ $# -ge 1 ] || usage
 MAIN="$(git rev-parse --show-toplevel 2>/dev/null)" || die 2 "not inside a git checkout"
@@ -409,15 +511,19 @@ MAIN="$(git rev-parse --show-toplevel 2>/dev/null)" || die 2 "not inside a git c
 . "$MANDATE_LIB/team-lib.sh" && . "$MANDATE_LIB/team-lead-lib.sh" && . "$MANDATE_LIB/team-evidence.sh" \
   || die 4 "team-lib.sh, team-lead-lib.sh or team-evidence.sh missing"
 F="$(mandate_file "$MAIN")"
-NEED="the Operator types, as a whole message in the Supervisor window: mandate <class>[,<class>…] for <N>h|<N>d team <name>[,<name>…] (classes: $MANDATE_CLASSES; at most $(( MANDATE_MAX_HOURS / 24 )) days), or delegate standing <scope>[,<scope>…] (scopes: $DELEGATE_SCOPES)"
+NEED="the Operator types, as a whole message in the Supervisor window, the line /delegate prints (recorded with team-delegate.sh grant), or: mandate <class>[,<class>…] for <N>h|<N>d team <name>[,<name>…] (classes: $MANDATE_CLASSES; at most $(( MANDATE_MAX_HOURS / 24 )) days), or delegate standing <scope>[,<scope>…] (scopes: $DELEGATE_SCOPES)"
 
 # mandate_line < <mandate json> → the human lines of a mandate (grant and show).
 mandate_line() {
-  jq -r --arg s "standing — every team's active run on this machine, until revoked or this Supervisor session ends" '
+  jq -r --arg s "standing — every team's active run on this machine, until revoked or this Supervisor session ends" "$GRANT_JQ"'
+    if .form == "grant" then
+      "mandate \(.id): \(.what) \(term) team \(team_names) — kinds \(.kinds | join(","))"
+    else
     "mandate \(.id): \(.classes | join(",")) "
     + (if .standing == true then $s
        else "until \(.expires_at)\n"
          + ((.runs // {}) | to_entries | map("  team \(.key) → run \(.value) (this run only)") | join("\n")) end)
+    end
     + "\nwords: \(.words)"'
 }
 
@@ -429,9 +535,10 @@ case "$cmd" in
       why="$(cat "${TMPDIR:-/tmp}/mandate-why.$$" 2>/dev/null)"; rm -f "${TMPDIR:-/tmp}/mandate-why.$$"
       die 7 "no mandate written — $why. $NEED"; }
     rm -f "${TMPDIR:-/tmp}/mandate-why.$$"
+    [ "$(jq -r '.form // ""' <<<"$d")" != grant ] \
+      || die 7 "the governing instruction is a /delegate line — the Supervisor records it with: bash .claude/lib/team-delegate.sh grant"
     if jq -e '.standing == true' <<<"$d" >/dev/null 2>&1; then
-      ( umask 077; mkdir -p "$(dirname "$F")"
-        jq --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '. + {recorded_at: $at}' <<<"$d" > "$F.tmp.$$" && mv "$F.tmp.$$" "$F" )
+      mandate_record "$MAIN" "$d"
       mandate_line < "$F"
       exit 0
     fi
@@ -453,16 +560,16 @@ case "$cmd" in
     [ $# -eq 0 ] || usage
     if m="$(mandate_verified "$MAIN" 2> "${TMPDIR:-/tmp}/mandate-why.$$")"; then
       # A standing mandate covers nothing while its Supervisor session is not alive (mandate_bound).
-      if jq -e '.standing == true' <<<"$m" >/dev/null 2>&1 && ! mandate_supervisor_live "$MAIN"; then
-        echo "no mandate in force — the standing delegation $(jq -r .id <<<"$m") is recorded, but covers nothing while the registered Supervisor session is not alive"
+      if jq -e "$GRANT_JQ"'session_bound' <<<"$m" >/dev/null 2>&1 && ! mandate_supervisor_live "$MAIN"; then
+        echo "no mandate in force — $(jq -r "$GRANT_JQ"'grant_name' <<<"$m") is recorded, but covers nothing while the registered Supervisor session is not alive"
       else
         mandate_line <<<"$m"
       fi
     else
       sid="$(jq -r '.session_id // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null || true)"
-      old="$(jq -r 'select(.standing == true) | .session_id // empty' "$F" 2>/dev/null || true)"
+      old="$(jq -r "$GRANT_JQ"'select(session_bound) | .session_id // empty' "$F" 2>/dev/null || true)"
       if [ -n "$old" ] && [ "$old" != "$sid" ]; then
-        echo "no mandate in force — the standing delegation of Supervisor session $old ended with that session — the Operator types it again"
+        echo "no mandate in force — $(jq -r "$GRANT_JQ"'grant_name' "$F") of Supervisor session $old ended with that session — the Operator types it again"
       else
         echo "no mandate in force — $(cat "${TMPDIR:-/tmp}/mandate-why.$$" 2>/dev/null)"
       fi

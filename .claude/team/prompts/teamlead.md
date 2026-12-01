@@ -304,6 +304,21 @@ Every decision for the Operator goes one way:
   Supervisor session on record, or one restarted since the run began) — the Operator's answer
   needs evidence: the dialog, their typed words in your window, or the Supervisor's relay; a
   terminal answer is refused.
+- **Delegated beyond the ask.** Under the Operator's /delegate grant (`delegate questions|both …`)
+  two more decisions may print `delegated: d-<n>` instead of `ask-operator: …`: a stage's stop
+  (text) ask you escalate with `--reason no-rule|lead-unsure`, and a decision bound to no ask —
+  an acceptance open item: `decision open {{TEAM}} --source <qa record> --reason no-rule|lead-unsure`
+  (never with `--gate`, `--notify abandon_decision`, an `attention:` source, `--reason
+  human-only` or a control outcome among its `--options`: those stay the Operator's). Raise no dialog. For a text ask, apply the relayed
+  answer as above: `team-answer.sh {{TEAM}} a-<n> --text "<the stored answer>" --authority
+  delegated --decision …`. For a decision bound to no ask the doorbell reads `relayed: d-<n> — …
+  apply the stored answer (no team-answer.sh: it is bound to no ask)`: complete its `tuning:
+  pending` line, then apply `answer_value` from `d-<n>.md` yourself — an open item: the line
+  `escalate d-<n> → <answer>` under `## Open items`, then close the decision with
+  `team-verdict.sh decision resolved --for <its source> --decision d-<n>`. A delegated answer is
+  never a control outcome: no `continue`, `close`, `more-revise` or `approve` verdict rides it
+  (team-verdict.sh refuses one). After `handed back: d-<n> — …` open a new decision on the same
+  source and raise its dialog — a decision on that source is never delegated again.
 - A relay the stage hook rejected ("could not be verified"): when the stage's retry reclaims the
   same ask (an operator permission with a usable retry key), open a new decision on that ask;
   otherwise the retry files a fresh ask — handle that one and leave the old ask to be withdrawn.

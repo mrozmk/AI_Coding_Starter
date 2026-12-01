@@ -849,7 +849,19 @@ decision in plain text and the Operator types the reply.
   (`team-lead.sh end <team>`, then `team-lead.sh relaunch <team>`; a relaunch of a running lead
   replaces its identity while the old session keeps running, without authority).
 - **Delegated to the Supervisor** (`team-mandate.sh`, [roles/supervisor.md](roles/supervisor.md) →
-  Mandate). The Operator may grant the Supervisor a mandate. **Threat model (the Operator's
+  Mandate). **Who unblocks a team:** the TeamLead answers its team's questions; the Supervisor
+  answers clearable permission asks and, under the Operator's `/delegate` grant, the lead's
+  `no-rule` / `lead-unsure` escalations — a question, a stop (text) ask, an open item or another
+  decision bound to no ask, a lead-tier permission; unsure → `decision handback`, the Operator gets
+  a decision card; never the Supervisor's: an operator-tier request, a deny rule, a human-only
+  decision, a plan gate, abandon / stop / close and every control verdict.
+  **The /delegate line (#437)** — `delegate <questions|permissions|both> for <N>h|<N>d|standing team
+  <all|name[,name…]>` (`grant_parse`), recorded by the Supervisor with `team-delegate.sh grant`:
+  `form: grant`, `kinds` (questions: `question, plan, text, unbound`; permissions: `permission`;
+  both: all five), `teams` (`[]` = all), `expires_at` (null when standing). It is bound like the
+  standing form, to a named team only and before its expiry; `mandate_covers` takes the decision's
+  kind (a record without `kinds` covers every kind).
+  The Operator may grant the Supervisor a mandate. **Threat model (the Operator's
   decision, 2026-11-25): the same-account model** — every writer runs under the Operator's macOS
   account; the checks below are aimed at the clone-side roles (the lead, the stages) and at a
   Supervisor model that drifts while running ordinary commands; a same-account process that forges
@@ -899,14 +911,28 @@ decision in plain text and the Operator types the reply.
   egress exception went with #382 / #387 — every egress verdict is now a row of the guard's table):
   the lead's `decision open … --reason no-rule|lead-unsure` on one is refused (exit 2: "an
   operator-tier ask stays human-only"); without a reason an operator-tier ask keeps `human-only`,
-  and an explicit `human-only` is never overridden. A stop (`text`) ask — it has no live input to
-  verify at delivery — and any other reason have no class. No class, no delegation.
+  and an explicit `human-only` is never overridden. A stop (`text`) ask has the class of its
+  reason too (#437) — it has no live input at delivery, so the stage hook verifies it by its filed
+  request's digest — but only for a lead whose prompt carries `Delegated beyond the ask`. A
+  decision bound to no ask (`mandate_unbound_class`) has the class of its reason when that lead
+  opened it on a run file (`--source`, canonical run-relative spelling) with no gate, no abandon,
+  never `attention:` or a batch, no control outcome (`continue`, `close`, `more-revise`,
+  `approve`) among its options — the tracker-read decision stays the Operator's — and no decision
+  on the same source was handed back (`d_unbound_routable`, checked at open and again at the
+  answer). Any other reason has no class.
+  No class, no delegation.
   **Routing.** `decision open --ask` (a lead whose prompt carries the delegation rule) asks the
   main checkout: covered → the decision gets `delegate: supervisor`, `delegate_class`,
   `delegate_mandate`, an inbox message `delegated` to the Supervisor (§3) that prints the whole
   answer command, and the line `delegated: d-<n> — …` instead of `ask-operator: …`; the inbox
-  write failing sets `delegate: lapsed`. A decision bound to no ask (a gate, an abandon decision,
-  an attention line) and an ask the Supervisor handed back (`no_delegate`) are never routed; a
+  write failing sets `delegate: lapsed`. A gate, an abandon decision, an attention line, a source
+  or an ask the Supervisor handed back (`no_delegate`) are never routed; an unbound decision is
+  routed only as the class rule above says, and its delegated answer (`--delegated` without
+  `--ask/--attempt/--session`, `--request` = the digest of `{question, source}`) carries no
+  `answer_outcome`: a reply starting `continue`, `close`, `more-revise` or `approve` is refused
+  (7), and `team-verdict.sh` refuses a control verdict on a `supervisor-delegated` decision. The
+  lead applies it from the file (`relayed: d-<n> — … apply the stored answer (no team-answer.sh: it
+  is bound to no ask)`); a
   decision with `gate` or `notify: abandon_decision` is never routed even when opened on an ask,
   and a delegated answer to one is refused (7). While
   `delegate: supervisor` stands and that same mandate still covers class, team and run, the
@@ -1112,8 +1138,10 @@ stage clock is paused while the gate waits (`lead_waiting`).
     recommendation; the decision reaches the Operator through the lead's dialog and through
     the Supervisor (the `decision` event and its decision card, §3). A manual action for the
     Operator is the exception, named as one. The
-    decision is bound to no ask, so a Supervisor mandate never covers it: it stays the
-    Operator's, and the Supervisor may only relay the Operator's answer. `accept` waits until
+    decision is bound to no ask: under the Operator's `/delegate` grant (questions or both) an open
+    item escalated `no-rule` / `lead-unsure` may be delegated to the Supervisor (§7, Who unblocks a
+    team); a `human-only` one (a manual action) never — it stays the Operator's, and the
+    Supervisor may only relay the Operator's answer. `accept` waits until
     every escalation is answered; an answer that asks for proof or drops a criterion becomes a
     rework or a close.
   - **The record** is `## Open items` of the round's `acceptance-brief.md`, one line per item —

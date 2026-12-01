@@ -121,6 +121,17 @@ decision_file() {
   [[ "$1" =~ ^d-[0-9]+$ ]] && [ -f "$RD/decisions/$1.md" ] || bad "--decision $1: no runs/$RUN/decisions/$1.md"
   echo "$RD/decisions/$1.md"
 }
+# no_delegated_control <decision file> — a control verdict (continue, close, a more-revise grant, an
+# approve) never rides an answer the Supervisor gave as a delegate (#437): that needs the Operator's.
+no_delegated_control() {
+  case "$(fm "$1" answered_via)" in supervisor-delegated*)
+    bad "$DECISION was answered by the Supervisor as a delegate — a control verdict ($VERDICT) needs the Operator's answer" ;;
+  esac
+}
+# Every verdict that consumes an answered decision; `resolved` (a plain answer applied) stays allowed.
+if [ -n "$DECISION" ] && [ "$VERDICT" != resolved ] && [ -f "$RD/decisions/$DECISION.md" ]; then
+  no_delegated_control "$RD/decisions/$DECISION.md"
+fi
 
 if [ "$GATE" = event ]; then
   [ "$VERDICT" = collision ] && [ -n "$REF" ] || usage

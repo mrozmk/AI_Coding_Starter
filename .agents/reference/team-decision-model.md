@@ -57,14 +57,17 @@ history that cannot be read whole grants nothing), a grant covers each named tea
 run id it showed back, and a new Supervisor session ends it. The standing form, the whole message
 `delegate standing <scope>[,<scope>…]`, covers every anchored team's active run of the machine
 while the Supervisor session that holds it is alive, until `revoke delegation`
-([roles/supervisor.md](roles/supervisor.md) → Mandate). A pending decision bound to an ask whose class the mandate names goes to the Supervisor's
-inbox instead of notifying the Operator; the Supervisor answers it as a delegate, never as the
-Operator, or hands it back.
+([roles/supervisor.md](roles/supervisor.md) → Mandate). The usual grant (#437) is the line
+`/delegate` prints — `delegate <questions|permissions|both> for <N>h|<N>d|standing team
+<all|names>` — which the Supervisor records with `team-delegate.sh grant`, both switches at once.
+A pending decision whose class the mandate names (and whose kind its line names) goes to the
+Supervisor's inbox instead of notifying the Operator; the Supervisor answers it as a delegate,
+never as the Operator, or hands it back.
 
 | Class | Covers | Delegable |
 |---|---|---|
-| `no-rule`, `lead-unsure` | a question, a plan or a lead-tier prompt the lead escalated with that reason | when named |
-| — | every operator-tier request (a settings or profile edit, a production ask, an irreversible delete, egress — the #322 classifier's non-pass kinds), a deny rule, destructive SQL, a path outside the clone; a plan gate, an abandon decision, a stop, any decision bound to no ask; an escalation with another reason | never — a human-only gate is not overridden |
+| `no-rule`, `lead-unsure` | a question, a plan or a lead-tier prompt the lead escalated with that reason; for a lead with the #437 rule also a stop (text) ask and a decision bound to no ask on a run file (an acceptance open item) | when named |
+| — | every operator-tier request (a settings or profile edit, a production ask, an irreversible delete, egress — the #322 classifier's non-pass kinds), a deny rule, destructive SQL, a path outside the clone; a plan gate, an abandon decision, an `attention:` item, a batch, a source the Supervisor handed back, a control verdict on a delegated answer; an escalation with another reason | never — a human-only gate is not overridden |
 
 A delegated answer is refused wherever a binding cannot be established — the sender (the registered
 Supervisor session and its own standalone call, whose argv names the run, the decision, the ask,

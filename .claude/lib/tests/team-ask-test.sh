@@ -1954,6 +1954,147 @@ ok '[ "$R1" = 1 ] && grep -q "ended with that session" "$T/tm.out"' "#421 standi
 rm -f "$MF" "$GA" "$MAIN/.sup-alive"
 pkill -f "$MAIN/.claude/hooks/team-ask-hook.sh" 2>/dev/null; sleep 0.2
 
+# ---- one grant line (#437) ----------------------------------------------------------------------
+# `delegate <questions|permissions|both> for <N>h|<N>d|standing team <all|names>` governs both
+# switches; team-delegate.sh grant records it. The line is typed at 12:00 unless a case says else.
+DG() { (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor bash "$MAIN/.claude/lib/team-delegate.sh" "$@") > "$T/dg.out" 2>&1 < /dev/null; DGRC=$?; }
+GL() { GN=$((GN + 1)); say_sup "g$GN" "$1" "${2:-2099-01-01T12:00:00Z}"; DG grant; }   # GL <line> [timestamp]
+mrun2() { mrun "$1"; echo "- **Delegated beyond the ask.** apply it" >> "$RD/lead-1.prompt.md"; }   # a lead with the #437 rule
+LCOV() {  # LCOV <class> <team> <run> <kind> — mandate_covers with a kind, from the main checkout → LCRC
+  (cd "$MAIN" && . .claude/lib/team-lib.sh && . .claude/lib/team-lead-lib.sh && . .claude/lib/team-evidence.sh \
+    && . .claude/lib/team-mandate.sh && mandate_covers "$MAIN" "$1" "$2" "$3" "" "$4") > /dev/null 2>&1; LCRC=$?
+}
+udig() { jq -cnS --arg s "$1" --arg q "$2" '{source: $s, question: $q}' | shasum -a 256 | cut -d' ' -f1; }   # udig <source> <question>
+udargs() {  # udargs <d-n> <text> — the canonical argv of a delegated answer to a decision bound to no ask (UREQ, UCLS)
+  printf 'decision answer beta %s --delegated --run %s --request %s --mandate %s --class %s --text "%s" --why "inside the mandate"' \
+    "$1" "$RUN" "$UREQ" "${SDMAN-m-g$GN}" "${UCLS:-no-rule}" "$2"
+}
+ucall() { say_call "$1" "bash .claude/lib/team-lead.sh $(udargs "$2" "$3")"; }   # ucall <uuid> <d-n> <text>
+USD() {  # USD <d-n> <text> — the Supervisor's delegated answer to a decision bound to no ask
+  (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor CLAUDE_CODE_SESSION_ID=sup-1 TEAM_DELEGATE_WAIT_SECS=0 \
+    bash "$MAIN/.claude/lib/team-lead.sh" decision answer beta "$1" --delegated --run "$RUN" --request "$UREQ" \
+      --mandate "${SDMAN-m-g$GN}" --class "${UCLS:-no-rule}" --text "$2" --why "inside the mandate") > "$T/sd.out" 2>&1; SDRC=$?
+}
+qrec() { jq -n '{role: "qa", attempt: 1, verdict: "done", message: "m", written_at: "2099-01-01T00:00:00Z"}' > "$RD/$1"; }   # qrec <name>
+touch "$MAIN/.sup-alive"
+mrun 20990101-001001
+GL "delegate both for 7d team all"; R0="$DGRC"; TM covers no-rule beta "$RUN"; C0="$TMRC"
+GL "delegate both for 8d team all"; R1="$DGRC"; GL "delegate all for 7d team all"; R2="$DGRC"
+GL "delegate both for 7d"; R3="$DGRC"; GL "delegate both for 7d team all please"; R4="$DGRC"; TM covers no-rule beta "$RUN"
+ok '[ "$R0" = 0 ] && [ "$C0" = 0 ] && [ "$R1" = 7 ] && [ "$R2" = 7 ] && [ "$R3" = 7 ] && [ "$R4" = 7 ] && [ "$TMRC" = 1 ]' \
+  "#437 line: off-grammar lines grant nothing and cancel an earlier grant ($R0 $C0 $R1 $R2 $R3 $R4 $TMRC; $(cat "$T/dg.out"))"
+mrun 20990101-130000; gamma 20990101-130000; touch "$MAIN/.sup-alive"
+GL "delegate questions for 1d team all" 2099-01-01T12:00:00Z; TM covers no-rule gamma gamma-20990101-130000; R0="$TMRC"
+GL "delegate questions for 1d team beta" 2099-01-01T12:00:00Z; R1="$DGRC"; TM covers no-rule beta "$RUN"; R2="$TMRC"
+TM covers no-rule gamma gamma-20990101-130000
+ok '[ "$R0" = 0 ] && [ "$R1" = 0 ] && [ "$R2" = 0 ] && [ "$TMRC" = 1 ]' \
+  "#437 line: a team-scoped grant covers that team's run started after it and not another team (all→gamma $R0, beta $R2, gamma $TMRC)"
+mrun 20200101-000001; GL "delegate questions for 1h team all" 2020-01-01T12:00:00Z; R0="$DGRC"; TM covers no-rule beta "$RUN"
+ok '[ "$R0" = 7 ] && grep -q "expired" "$T/dg.out" && [ "$TMRC" = 1 ]' "#437 line: a timed grant past its term covers nothing ($(cat "$T/dg.out"))"
+mrun 20990101-001004; GL "delegate questions for 7d team all"
+LCOV no-rule beta "$RUN" question; R1="$LCRC"; LCOV no-rule beta "$RUN" permission; R2="$LCRC"
+GL "delegate permissions for 7d team all"; R0="$DGRC"
+LCOV no-rule beta "$RUN" question; R3="$LCRC"; LCOV no-rule beta "$RUN" permission; R4="$LCRC"
+ok '[ "$R1" = 0 ] && [ "$R2" = 1 ] && [ "$R0" = 0 ] && [ "$R3" = 1 ] && [ "$R4" = 0 ]' \
+  "#437 line: questions covers a question but not a lead-tier permission; permissions the reverse ($R1 $R2 / $R0 $R3 $R4; $(cat "$T/dg.out"))"
+say_sup grec "delegate both standing team all"; TM grant
+ok '[ "$TMRC" = 7 ] && grep -q "team-delegate.sh grant" "$T/tm.out"' \
+  "#437 recorders: team-mandate.sh grant on a governing new-form line names team-delegate.sh ($(cat "$T/tm.out"))"
+
+# an acceptance open item escalated lead-unsure: routed, answered as a delegate, listed, applied from the file
+mrun2 20990101-001010; GL "delegate both for 7d team all"; qrec qa-1-1.json; : > "$RINGS"
+UQ="open item AC-2: keep the legacy flag — the order is silent"
+TL decision open beta --source "qa-1-1.json" --question "$UQ" --options "keep|fix" --recommend keep --reason lead-unsure; DU="$(did)"; O1="$(cat "$T/tl.out")"
+UREQ="$(udig qa-1-1.json "$UQ")"; UCLS=lead-unsure
+ok '[ "$(dfm_t "$DU" delegate)" = supervisor ] && [ "$(dfm_t "$DU" delegate_class)" = lead-unsure ] && grep -q "^delegated: $DU " <<<"$O1" && grep -qF -- "--delegated --run $RUN --request $UREQ --mandate m-g$GN --class lead-unsure --text \"$DU <reply>\" --why \"<line>\"" "$SINBOX"/*beta-delegated*' \
+  "#437 coverage: an open item is routed with the unbound command in the Supervisor's inbox ($O1)"
+ucall cu1 "$DU" "$DU keep"; USD "$DU" "$DU keep"; R1="$SDRC"; TM answers; TL pending beta
+ok '[ "$R1" = 0 ] && [ -e "$DLG/beta-$RUN-$DU.json" ] && [ "$(dst "$DU")" = answered ] && [ "$(dfm_t "$DU" answer_value)" = keep ] && [ -z "$(dfm_t "$DU" answer_outcome)" ] && grep -qF " beta $RUN $DU [lead-unsure, m-g$GN] $DU keep — inside the mandate" "$T/tm.out" && grep -q "^relayed .agents/team/runs/$RUN/decisions/$DU.md — apply the stored answer (no team-answer.sh: it is bound to no ask)" "$T/tl.out" && ! grep "$DU.md" "$T/tl.out" | grep -q -- "--authority delegated" && grep -q "^beta-lead relayed: $DU — .*apply the stored answer" "$RINGS"' \
+  "#437 coverage: an acceptance open item escalated lead-unsure is delegated, answered and listed ($(cat "$T/sd.out"))"
+UCLS=""
+
+# a stage text ask (a plain stop) escalated no-rule: routed, answered, delivered at the next stop
+mrun2 20990101-001011; GL "delegate both for 7d team all"
+pl stop-plain; TO=16 H "$T/tx1.out"; TL decision open beta --ask a-1 --reason no-rule; DT="$(did)"; O1="$(cat "$T/tl.out")"
+dcall ct1 "$DT" a-1 "$DT go with v2, keep v1 read-only"; SD "$DT" a-1 "$DT go with v2, keep v1 read-only"; R1="$SDRC"
+L a-1 --text "go with v2, keep v1 read-only" --authority delegated --decision "$RD/decisions/$DT.md" --why "Supervisor (delegated)"; R2="$LRC"
+TO=16 H "$T/tx2.out"
+ok '[ "$(j "$AD/a-1.json" .kind)" = text ] && [ "$(dfm_t "$DT" delegate)" = supervisor ] && [ "$R1" = 0 ] && [ "$R2" = 0 ] && [ "$(j "$T/tx2.out" .decision)" = block ] && grep -q "go with v2, keep v1 read-only" "$T/tx2.out" && grep -q "ask a-1 .*\[authority supervisor (delegated)\] \[decision $DT\]" "$RD/answers.md"' \
+  "#437 coverage: a stage text ask escalated no-rule is delegated and delivered at the next stop ($O1 / $(cat "$T/sd.out") / $(cat "$T/l.out") / $(cat "$T/tx2.out"))"
+
+# what stays the Operator's under the same grant (the lead on the dialog path: each prints ask-operator)
+mrun2 20990101-001012; GL "delegate both for 7d team all"; qrec qa-1-1.json; tlj '.ask_operator = true'
+TL decision open beta --source qa-1-1.json --question "open item AC-3: a manual check" --options "done|skip" --recommend done --reason human-only; DH="$(did)"; O1="$(cat "$T/tl.out")"
+TL decision open beta --source qa-1-1.json --question "plan ok?" --gate plan --recommend approve --reason no-rule; DP="$(did)"; O2="$(cat "$T/tl.out")"
+TL decision open beta --source qa-1-1.json --question "abandon?" --notify abandon_decision --recommend continue --reason no-rule; DA="$(did)"; O3="$(cat "$T/tl.out")"
+TL decision open beta --source attention:1 --question "idle stage" --options "wait|close" --recommend wait --reason no-rule; DN="$(did)"; O4="$(cat "$T/tl.out")"
+perm "ssh h.example.invalid /x437"; TO=60 HB x437; wf "$AD/a-1.json"
+TL decision open beta --ask a-1 --recommend deny --reason no-rule; R5="$TLRC"; O5="$(cat "$T/tl.out")"
+TL decision open beta --ask a-1 --recommend deny; DO="$(did)"; O6="$(cat "$T/tl.out")"
+SUBF=""
+for x in "$DH:$O1" "$DP:$O2" "$DA:$O3" "$DN:$O4" "$DO:$O6"; do
+  d="${x%%:*}"; o="${x#*:}"
+  sub '[ -n "$d" ] && ! grep -q "^delegate" "$RD/decisions/$d.md" && grep -q "^ask-operator: " <<<"$o" && ! grep -q "^delegated:" <<<"$o"' "$d stays the Operator's ($o)"
+done
+sub '[ "$R5" = 2 ] && grep -q "an operator-tier ask stays human-only" <<<"$O5"' "an operator-tier ask opened no-rule ($O5)"
+tlj 'del(.ask_operator)'
+for d in "$DH" "$DN"; do
+  dforge "$d"; UREQ="$(udig "$(dfm_t "$d" source)" "$(sed -n '/^## Question$/{n;p;q;}' "$RD/decisions/$d.md")")"
+  ucall "cf-$d" "$d" "$d done"; USD "$d" "$d done"
+  sub '[ "$SDRC" = 7 ] && [ "$(dst "$d")" = pending ]' "a forged delegation of $d is refused ($(cat "$T/sd.out"))"
+done
+stopq "$HP"
+GL "delegate permissions for 7d team all"
+TL decision open beta --source qa-1-1.json --question "open item AC-4: which wording" --options "a|b" --reason no-rule; DW="$(did)"
+sub '! grep -q "^delegate" "$RD/decisions/$DW.md"' "a permissions grant routes no unbound decision"
+dforge "$DW"; UREQ="$(udig qa-1-1.json "open item AC-4: which wording")"; ucall "cf-$DW" "$DW" "$DW a"; USD "$DW" "$DW a"
+sub '[ "$SDRC" = 7 ] && grep -q "kind unbound" "$T/sd.out" && [ "$(dst "$DW")" = pending ]' "a forged unbound delegation under a permissions grant is refused ($(cat "$T/sd.out"))"
+ok '[ -z "$SUBF" ]' "#437 coverage: human-only, plan gate, abandon, attention and operator-tier stay the Operator's$SUBF"
+
+# a control outcome is never a delegated answer, and no control verdict rides one
+mrun2 20990101-001013; GL "delegate both for 7d team all"; qrec qa-1-1.json
+TL decision open beta --source qa-1-1.json --question "open item AC-5: drop the retry" --reason no-rule; DC="$(did)"
+UREQ="$(udig qa-1-1.json "open item AC-5: drop the retry")"; ucall cc1 "$DC" "$DC close it, the order says so"; USD "$DC" "$DC close it, the order says so"; R1="$SDRC"; S1="$(cat "$T/sd.out")"
+ucall cc2 "$DC" "$DC Close it"; USD "$DC" "$DC Close it"; R2="$SDRC"   # any case
+ucall cc5 "$DC" "$DC Approve."; USD "$DC" "$DC Approve."; R5="$SDRC"   # punctuation
+ucall cc6 "$DC" "$DC Continue, please"; USD "$DC" "$DC Continue, please"; R6="$SDRC"; S6="$(cat "$T/sd.out")"
+ucall cc7 "$DC" "$DC (approve)"; USD "$DC" "$DC (approve)"; R7="$SDRC"   # leading punctuation
+ucall cc8 "$DC" "$DC - close"; USD "$DC" "$DC - close"; R8="$SDRC"; S8="$(cat "$T/sd.out")"
+# a decision only a control outcome settles (the tracker-read one) is not routed, and a forged routing is refused
+TL decision open beta --source qa-1-1.json --question "Tracker read uncertain at the acceptance gate" --options "approve|close" --recommend approve --reason no-rule; DK="$(did)"; R3="$(dfm_t "$DK" delegate)"
+dforge "$DK"; UREQ="$(udig qa-1-1.json "Tracker read uncertain at the acceptance gate")"; ucall cc3 "$DK" "$DK go on"; USD "$DK" "$DK go on"; R4="$SDRC"
+printf -- '---\nid: d-90\nstatus: answered\nsource: qa-1-1.json\nanswer_outcome: close\nanswered_via: supervisor-delegated x\ncreated_at: 2099-01-01T00:00:00Z\n---\n## Question\nq\n' > "$RD/decisions/d-90.md"
+(cd "$CLONE" && env TEAM_SESSION_ROLE=TeamLead TEAM_RUN_TEAM=beta bash "$MAIN/.claude/lib/team-verdict.sh" decision close --for qa-1-1.json --decision d-90 --message "close") > "$T/v.out" 2>&1; VR=$?
+ok '[ "$R1" = 7 ] && grep -q "control outcome" <<<"$S1" && [ "$R2" = 7 ] && [ "$R5" = 7 ] && [ "$R6" = 7 ] && grep -q "control outcome (Continue)" <<<"$S6" && [ "$R7" = 7 ] && [ "$R8" = 7 ] && grep -q "control outcome (close)" <<<"$S8" && [ "$(dst "$DC")" = pending ] && [ -z "$R3" ] && [ "$R4" = 7 ] && [ "$(dst "$DK")" = pending ] && [ "$VR" != 0 ] && grep -q "needs the Operator" "$T/v.out" && [ "$(dst d-90)" = answered ]' \
+  "#437 coverage: a delegated unbound reply with a control outcome is refused and team-verdict refuses a control verdict on a delegated decision ($(cat "$T/sd.out") / $(cat "$T/v.out"))"
+
+# a handed-back unbound decision: its source is the Operator's for good, however it is spelled
+mrun2 20990101-001014; GL "delegate both for 7d team all"; qrec qa-1-1.json; qrec qa-1-2.json
+TL decision open beta --source qa-1-1.json --question "open item AC-6: rename it" --reason no-rule; DB="$(did)"; R0="$(dfm_t "$DB" delegate)"
+(cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor bash "$MAIN/.claude/lib/team-lead.sh" decision handback beta "$DB" --why "unsure") > "$T/sd.out" 2>&1; R1=$?
+SUBF=""
+for s in qa-1-1.json ".agents/team/runs/$RUN/qa-1-1.json" "$RD/qa-1-1.json"; do
+  TL decision open beta --source "$s" --question "open item AC-6: rename it, reworded" --reason no-rule; d="$(did)"
+  sub '[ "$TLRC" = 0 ] && ! grep -q "^delegate" "$RD/decisions/$d.md" && [ "$(dfm_t "$d" source)" = qa-1-1.json ]' "$s is not routed again ($(cat "$T/tl.out"))"
+done
+TL decision open beta --source qa-1-2.json --question "open item AC-7: another" --reason no-rule; d="$(did)"
+ok '[ "$R0" = supervisor ] && [ "$R1" = 0 ] && [ "$(dst "$DB")" = withdrawn ] && [ -z "$SUBF" ] && [ "$(dfm_t "$d" delegate)" = supervisor ] && grep -q "^beta-lead handed back: $DB .*never delegated again" "$RINGS"' \
+  "#437 coverage: a handed-back unbound decision blocks routing for the same source$SUBF"
+
+# a lead launched before #437 keeps the text ask and the unbound decision for the Operator
+mrun 20990101-001015; GL "delegate both for 7d team all"; qrec qa-1-1.json
+TL decision open beta --source qa-1-1.json --question "open item AC-8: old lead" --reason lead-unsure; DL="$(did)"
+qask old437 1
+ok '! grep -q "^delegate" "$RD/decisions/$DL.md" && [ "$(dfm_t d-2 delegate)" = supervisor ]' \
+  "#437 coverage: a lead without the new marker keeps text and unbound decisions for the Operator ($(cat "$T/tl.out"))"
+stopq "$HP1"
+
+vg "bash $MAIN/.claude/lib/team-delegate.sh grant"; R1="$VRC"; vg "bash .claude/lib/team-delegate.sh pause"; R2="$VRC"
+vg "bash $MAIN/.claude/lib/team-delegate.sh show"
+ok '[ "$R1" = 2 ] && [ "$R2" = 2 ] && [ "$VRC" = 0 ]' "#437 guard: a team clone cannot run team-delegate.sh grant or pause ($R1 $R2 $VRC)"
+rm -f "$MF" "$GA" "$MAIN/.sup-alive" "$MAIN/.agents/team/clearance.json"
+pkill -f "$MAIN/.claude/hooks/team-ask-hook.sh" 2>/dev/null; sleep 0.2
+
 # … and before a start: team-lead.sh preflight refuses an unclean profile with the cause and the fix
 # (the main checkout's profiles above name the clone and the fixture config dir)
 SUBF=""; jq 'del(.hooks.PreToolUse[] | select(.matcher == "AskUserQuestion")) | del(.hooks.PostToolUse[]? | select((.matcher // "") == ""))' "$T/local.keep" > "$CLONE/.claude/settings.local.json"

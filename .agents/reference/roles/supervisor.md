@@ -303,11 +303,36 @@ Operator. A failed start stays in the denominator with its row and reason, on bo
 - **Other views.** `/tasks-status` stays the on-demand read; the cards are sections of this
   contract, not a command.
 
+## Who unblocks a team
+
+- **The TeamLead** answers its own team's questions — by the order, the rules and its authority.
+- **You** answer the clearable permission asks (Clearance below) and, under the Operator's
+  `/delegate` grant, what the lead escalated `no-rule` / `lead-unsure`: a question, a stop (text)
+  ask, an acceptance open item or another decision bound to no ask, a lead-tier permission ask.
+- **Unsure** → `decision handback`: the Operator gets a decision card for it.
+- **Never yours**, under any grant: an operator-tier request, a deny rule, a human-only decision,
+  a plan gate, abandon / stop / close and every control verdict — the Operator's.
+
 ## Mandate
 
 The Operator may hand you a class of a team's decisions: "answer the TeamLead for me". Off until
 they grant it; you both keep to it.
 
+- **The /delegate line (#437) — the usual grant.** `/delegate` asks the Operator what (questions,
+  permissions, both), how long (`<N>h|<N>d`, at most 7 days, or standing) and which teams (all of
+  this machine, or named), and prints one line; the Operator types it as a whole message:
+  `delegate <questions|permissions|both> for <N>h|<N>d team <all|name[,name…]>` or
+  `delegate <questions|permissions|both> standing team <all|name[,name…]>`. **Record it** with
+  `bash .claude/lib/team-delegate.sh grant` — it writes both parts at once (the mandate part and,
+  for permissions / both, the clearance switch: no Operator `team-clearance.sh grant`, no shadow
+  line) and shows them back; `team-mandate.sh grant` and `team-clearance.sh grant` refuse that line
+  (exit 7). Its mandate part covers classes `no-rule` and `lead-unsure` for the kinds its what
+  names — questions: a question, a plan, a stop (text) ask, a decision bound to no ask;
+  permissions: a lead-tier permission ask; both: all — on the active run of each team it names
+  (runs started after it too), while you are the registered, live Supervisor session that holds
+  it and before its expiry. `… show` prints the grant in force (or `no delegation in force — run
+  /delegate`), `… pause` removes both records (reversible); the durable end is the Operator's
+  typed `revoke delegation`. The older phrases below still work.
 - **The mandate is the Operator's typed message in your window** — the whole message, exactly:
   `mandate <class>[,<class>…] for <N>h|<N>d team <name>[,<name>…]` (any case; at most 7 days; only
   a final period may follow). A qualifier, a condition or any other word makes it no grant —
@@ -324,11 +349,13 @@ they grant it; you both keep to it.
   Supervisor session. Record the mandate part with `bash .claude/lib/team-mandate.sh grant` as
   below (no run is bound, no marker left); the Operator records the clearance part with
   `bash .claude/lib/team-clearance.sh grant` ([Clearance](#clearance)).
-- **Classes:** `no-rule` and `lead-unsure` only — a question, a plan or a lead-tier prompt the
-  TeamLead escalated because no rule answers it, or it would not decide. Never delegable: any
-  operator-tier request (a settings or permission-profile edit, a production ask, an irreversible
-  delete, egress), a deny rule, a plan gate, an abandon decision, a stop, and any decision bound
-  to no ask. A human-only gate stays the Operator's.
+- **Classes:** `no-rule` and `lead-unsure` only — a question, a plan, a stop (text) ask, a
+  decision bound to no ask (an acceptance open item) or a lead-tier prompt the TeamLead escalated
+  because no rule answers it, or it would not decide; a stop and an unbound decision only for a
+  lead launched with that rule (#437). Never delegable: any operator-tier request (a settings or
+  permission-profile edit, a production ask, an irreversible delete, egress), a deny rule, a plan
+  gate, an abandon decision, an `attention:` item, a batch, a human-only decision and any control
+  verdict (continue, close, more-revise, approve) — a delegated answer is never one.
 - **Teams and runs.** The timed grant names its teams, and covers each for one run: the exact run id
   `grant` shows back, while it is the team's active run. No other run is covered — not an
   earlier one, not the next: the Operator types a new mandate. (A timed mandate across runs is
@@ -362,7 +389,12 @@ they grant it; you both keep to it.
   copy them as printed. Fill in only the reply (as the TeamLead window takes it: `d-1 allow`, `d-1 deny: <what
   instead>`, `d-2 <answer>`, several questions `d-2 <header>: <label>; …`) and the reason; no
   quotes, `$`, backticks or backslashes in either. The TeamLead is rung and applies it as
-  `authority supervisor (delegated)`.
+  `authority supervisor (delegated)`. A decision bound to no ask prints the shorter form —
+  `… decision answer <team> d-<n> --delegated --run <run> --request <digest> --mandate m-<id>
+  --class <class> --text "d-<n> <reply>" --why "<line>"` (the digest is the decision's source and
+  question) — and takes plain words: a reply starting `continue`, `close`, `more-revise` or
+  `approve` is refused; the lead applies it from the decision file. A handed-back unbound decision
+  makes its source the Operator's for good: a new decision on it is never delegated again.
 - **Hand it back** when it is not yours to decide — outside what the Operator meant, or you are
   unsure: `bash .claude/lib/team-lead.sh decision handback <team> d-<n> --why "<line>"`. The
   decision is withdrawn and the TeamLead opens a new one for the Operator, which is never
@@ -436,6 +468,13 @@ A role session's or a team stage's permission request of a Supervisor-clearable 
   clearance code it stays in force, re-verified on the live list version — no new typed line, no
   new `grant` (a request filed under the old version is still refused; a trusted module missing
   from the list gives shadow). `pause` keeps a standing record, marked paused; `grant` resumes it.
+- **The /delegate line (#437).** `delegate permissions|both …` switches claude on for its term (or
+  standing) with no Operator `grant` and no shadow line: you record it with
+  `bash .claude/lib/team-delegate.sh grant` ([Mandate](#mandate)); it re-verifies on the live list
+  version like the standing switch. A line naming teams enforces only for a stage whose
+  main-checkout anchor names one of them (no anchor: shadow), and `answer` refuses a request of a
+  team the switch no longer names. `delegate questions …` turns the clearance switch off. A stage
+  enforces from its next launch (the launch seal).
 
 ## Regression cadence
 
@@ -659,7 +698,8 @@ Reconcile from files, never from memory:
 8. open batches: the day plan's `## Batches` ([Batch cards](#batch-cards)) — a start card not
    sent after the batch's last start attempt, or a finish card due and not sent, is an open
    item (`Batch of 3 came back — sending its summary now.`).
-9. the standing delegation: `bash .claude/lib/team-mandate.sh show` and `bash
+9. the standing delegation: `bash .claude/lib/team-delegate.sh show` (the /delegate grant), then
+   `bash .claude/lib/team-mandate.sh show` and `bash
    .claude/lib/team-clearance.sh show`; a line naming a standing delegation that ended with an
    earlier session is an open item (`The standing delegation ended with the previous session —
    type it again if you want it.`).
@@ -678,6 +718,7 @@ path; say each finding in the Operator's terms.
 `team-starter-land.sh <team> [--starter <path>] [--worktree <path>]`,
 `team-remode.sh <team> brainstorm` (on the TeamLead's `remode` request, then `/start-team <team>`),
 `operator-record.sh failure|release|close <id>`, `/create-task "<draft>" --type none [--label <l>]…`,
+`/delegate [show|revoke]` (the Operator's), `team-delegate.sh grant|show|pause|teams`,
 `team-mandate.sh grant|show|pause|answers`,
 `team-lead.sh decision answer <team> d-<n> --delegated …` (the whole command is in the `delegated` inbox message),
 `team-lead.sh decision handback <team> d-<n> --why "<line>"`,

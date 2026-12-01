@@ -109,8 +109,14 @@ team_relay_pins() {
 # call must read, binding the run, the decision, the ask, the stage's attempt and session, the
 # request, the mandate it answers under (m-<uuid of the Operator's message>), the class and the
 # reply. One spelling
-# for the inbox message, the writer and the stage hook's re-check.
+# for the inbox message, the writer and the stage hook's re-check. An empty <ask> (a decision bound
+# to no ask, #437) leaves out --ask, --attempt and --session.
 team_delegate_args() {
+  if [ -z "$4" ]; then
+    printf 'decision answer %s %s --delegated --run %s --request %s --mandate %s --class %s --text "%s" --why "' \
+      "$1" "$2" "$3" "$7" "$9" "${10}" "$8"
+    return
+  fi
   printf 'decision answer %s %s --delegated --run %s --ask %s --attempt %s --session %s --request %s --mandate %s --class %s --text "%s" --why "' \
     "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$9" "${10}" "$8"
 }

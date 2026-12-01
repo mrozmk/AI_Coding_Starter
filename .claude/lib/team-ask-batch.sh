@@ -59,7 +59,8 @@ batch_claim() {
 # Supervisor's own call:
 # - the team and its active run from the main checkout's anchor;
 # - the live input of this very event (handle's payload: the question, the plan, the permission
-#   request) — an event with none refuses delegation — and its canonical digest;
+#   request) — an event with none refuses delegation — and its canonical digest; a stop (text)
+#   ask, delivered at a later Stop with no live input, its filed request's digest (#437);
 # - the stage's active run, session and attempt, read from session.json now (after the wait,
 #   never the values of this hook's entry), which must be the ask's;
 # - the governing instruction now, derived from the Operator's message in the registered
@@ -72,14 +73,23 @@ batch_claim() {
 # - that reply, parsed by the writer's parser, is this answer.
 # The ledger only says which reply, class and mandate to look for and stops a second answer.
 verify_delegated() {
-  local x team lf cfg t floor cls reply sid cwd dig args ssid att mid
+  local x team lf cfg t floor cls reply sid cwd dig args ssid att mid kind
   . "$LIB/team-mandate.sh" 2>/dev/null && command -v mandate_covers >/dev/null 2>&1 || return 1
   x="$(team_anchor_team "$MAIN" "$CLONE")" || return 1
   team="$(cut -f1 <<<"$x")"; [ "$(cut -f2 <<<"$x")" = "$RUN" ] || return 1
-  # Live input, for every event kind: the payload this hook process was given (handle's local).
-  [ -n "${LIVEP:-}" ] && jq -e 'type == "object"' <<<"$LIVEP" >/dev/null 2>&1 || return 1
-  dig="$(jq -cS . <<<"$LIVEP" 2>/dev/null | team_evidence_sha)" && [ -n "$dig" ] || return 1
-  [ "$dig" = "$(jq -cS .payload "$ASK_D/$1.json" 2>/dev/null | team_evidence_sha)" ] || return 1
+  kind="$(ask_get "$1" kind)"
+  if [ "$kind" = text ]; then
+    # A stop (text) ask has no live input at its Stop delivery: the filed request's digest is the
+    # one the Supervisor's call names (#437).
+    dig="$(jq -cS .payload "$ASK_D/$1.json" 2>/dev/null | team_evidence_sha)" && [ -n "$dig" ] || return 1
+    jq -c '{kind, payload}' "$ASK_D/$1.json" > "$TMP.mand" 2>/dev/null || return 1
+  else
+    # Live input, for every other event kind: the payload this hook process was given (handle's local).
+    [ -n "${LIVEP:-}" ] && jq -e 'type == "object"' <<<"$LIVEP" >/dev/null 2>&1 || return 1
+    dig="$(jq -cS . <<<"$LIVEP" 2>/dev/null | team_evidence_sha)" && [ -n "$dig" ] || return 1
+    [ "$dig" = "$(jq -cS .payload "$ASK_D/$1.json" 2>/dev/null | team_evidence_sha)" ] || return 1
+    jq -n --arg k "$kind" --argjson p "$LIVEP" '{kind: $k, payload: $p}' > "$TMP.mand" 2>/dev/null || return 1
+  fi
   # The stage's run, session and attempt as they are now, and they are the ask's.
   ssid="$(sj session_id)"; att="$(sj attempt)"
   [ "$(sj run)" = "$RUN" ] && [ -n "$ssid" ] && [ -n "$att" ] && [ "$(ask_get "$1" session_id)" = "$ssid" ] \
@@ -88,10 +98,10 @@ verify_delegated() {
   team_relay_pins "$lf" "$team" "$RUN" "$2" "$1" || return 1
   reply="$(jq -r '.reply // ""' "$lf")"; cls="$(jq -r '.class // ""' "$lf")"; mid="$(jq -r '.mandate // ""' "$lf")"
   [ -n "$reply" ] && [ -n "$cls" ] && [ -n "$mid" ] && [ "$mid" = "$(dfm_h delegate_mandate)" ] || return 1
-  # The class from the main checkout's checker on the live input; the answer's own mandate, in force.
-  jq -n --arg k "$(ask_get "$1" kind)" --argjson p "$LIVEP" '{kind: $k, payload: $p}' > "$TMP.mand" 2>/dev/null || return 1
+  # The class from the main checkout's checker on the live input (a text ask: the filed one); the
+  # answer's own mandate, in force for this kind.
   [ "$(mandate_ask_class "$MAIN" "$CLONE" "$TMP.mand" "$cls")" = "$cls" ] || return 1
-  [ "$(mandate_covers "$MAIN" "$cls" "$team" "$RUN" "$mid")" = "$mid" ] || return 1
+  [ "$(mandate_covers "$MAIN" "$cls" "$team" "$RUN" "$mid" "$kind")" = "$mid" ] || return 1
   sid="$(jq -r '.session_id // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null)"
   cwd="$(jq -r '.cwd // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null)"; cwd="${cwd:-$MAIN}"
   [ -n "$sid" ] || return 1
@@ -122,10 +132,13 @@ prior_answer() {
 # precedence that wins, any failure). Reads the hook's EV, TOOL, PAYLOAD, ROLE, ATTEMPT, ENTRY,
 # DEADLINE and out_refuse / out_perm_deny / STOP_MSG too.
 clearance_stage() {
-  local cls="$1" mode team who wl dl id v d what
+  local cls="$1" mode team ateam who wl dl id v d what
   . "$LIB/team-clearance.sh" 2>/dev/null || return 1
-  mode="$(clearance_mode claude "${TEAM_CLEARANCE_SEAL:-off}" "$MAIN")"
-  team="$(team_anchor_team "$MAIN" "$CLONE" 2>/dev/null | cut -f1)"; [ -n "$team" ] || team="$(jq -r '.team // ""' "$TD/team.json")"
+  # A team-scoped switch enforces only for the team the main checkout's anchor names; the clone's
+  # own team.json names the request, never the mode (#437).
+  ateam="$(team_anchor_team "$MAIN" "$CLONE" 2>/dev/null | cut -f1)"
+  mode="$(clearance_mode claude "${TEAM_CLEARANCE_SEAL:-off}" "$MAIN" "$ateam")"
+  team="$ateam"; [ -n "$team" ] || team="$(jq -r '.team // ""' "$TD/team.json")"
   what="$(clearance_what "$TMP.in")"
   if [ "$mode" != enforce ]; then
     clearance_log "$MAIN" shadow "$ROLE $STAGE_SID" "$what" "" "$(clearance_entry "$MAIN" would-clear "$cls" claude)"

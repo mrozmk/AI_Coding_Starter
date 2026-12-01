@@ -3,6 +3,26 @@
 Changes that need an action, or a second look, in a project that already runs the team layer.
 Newest first.
 
+## One /delegate line grants the Supervisor questions, permissions or both (#437)
+
+**Before:** the Operator typed `mandate …` (or `delegate standing …`) for the mandate and, for
+clearance, `clearance enforce claude for …` and then ran `team-clearance.sh grant` themselves —
+refused until a shadow line existed. A stop (text) ask and any decision bound to no ask (an
+acceptance open item) were never delegable.
+
+**Now:** `/delegate` (Supervisor window) asks what, how long and which teams, and prints one line —
+`delegate <questions|permissions|both> for <N>h|<N>d team <all|names>` or
+`delegate <questions|permissions|both> standing team <all|names>`. The Operator types
+it; the Supervisor records both parts with `bash .claude/lib/team-delegate.sh grant` (no Operator
+clearance grant, no shadow floor). Under a grant naming questions the Supervisor also answers a
+stop and an unbound decision the lead escalated `no-rule` / `lead-unsure` (a lead launched with
+the new `Delegated beyond the ask` rule); a delegated answer is never a control outcome. A
+team-scoped grant enforces clearance only for the named teams. The older phrases still work.
+
+**Do:**
+- Run `/setup:teams`: the manifest adds `team-delegate.sh` and `/delegate`.
+- A TeamLead launched before this keeps stops and open items for the Operator until its next launch.
+
 ## The egress guard is a short table of dangerous effects (#382)
 
 **Before:** the guard asked for every command that named a network-capable tool (`gh`, `curl`,
