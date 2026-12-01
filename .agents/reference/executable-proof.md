@@ -115,6 +115,7 @@ its ledger row, the scenario's status is evidence only.
 | `/quick-change` Phase 2 proof self-check | the same three checks, one line per criterion, with or without Codex |
 | `/execute` | writes the proofs with the change; a bug fix's repro test first, red before green |
 | `/gates:verify-implementation` §6 | `met` only through the entry point in this session's §3 run; `unconfirmed` (no executable proof) `BLOCK`; `unconfirmed` (declared manual) `WARN`; `unconfirmed — repro not shown red` `WARN`; `re-declare the proof` when the plan's own `Proof:` line is the cause |
+| `/gates:verify-implementation` §3 runtime walk | walks the plan's RUNTIME WALK flows and screens on a reserved slot (runtime-smoke.md); a FINDING is a gate finding; never a pass when nothing ran |
 | `/check-implementation` | loops on every `BLOCK` row; on a `re-declare the proof` row it may edit only the `Proof:` lines and the Level 1 invocation, never the criterion text |
 | QA record | carries each `WARN` row as `Warnings: AC <id> unconfirmed` with its manual check and reason (`team-mode.md` §7) |
 | TeamLead | decides each such open item at acceptance (`team-lead.md` §8) |

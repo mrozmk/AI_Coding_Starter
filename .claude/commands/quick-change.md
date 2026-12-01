@@ -63,6 +63,7 @@ mandatory. A worker handoff alone never means this workflow is complete.
   - `## Feature Description` (Cel) and `## Solution Statement` (Podejście + odrzucona alternatywa + Ryzyko + the `Reuse:` line)
   - `## STEP-BY-STEP TASKS` — one `### {ACTION} <path>` per file, each with `- [ ]`, `- **IMPLEMENT**:`, `- **EXPECT**:` (`present` / `contains` …) and `- **VALIDATE**:`
   - `## VALIDATION COMMANDS` (Level 1 = `CLAUDE.md → Validation`, plus the invocation that runs the criterion's entry-point proof when the normal test command excludes it)
+  - `## RUNTIME WALK` (as `/plan-feature`'s template — the flows, repros and screens QA walks, `.agents/reference/runtime-smoke.md` → The walk; `none — <why>` when nothing runs)
   - `## ACCEPTANCE CRITERIA` (the one-sentence "done", with the `Testy` line's `Proof:` line as a nested item under it — `- **AC-1** — <done>` then `  - Proof: <kind> — …`; a `test` proof is backed by a task whose `EXPECT` is `contains — <test file> :: <test name literal>`, unless that case already exists, and the task that writes or changes a proof test comes before the task that implements the behaviour it proves)
   - `## NOTES` with the Codex outcome line (`Codex: czysto` / the folded findings / `brak opinii — <reason>`), and, when `.claude/regression.json` exists, Phase 1's `Scenario:` line (regression.md §16.2)
 - **Never** add a `## Execution Plan` section — the runner refuses it. `/gates:verify-implementation` counts the `- [ ]` anchors and checks the `EXPECT` lines, so a plan without them fails QA's gate.

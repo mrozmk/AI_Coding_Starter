@@ -5,7 +5,8 @@
 #
 # Usage: bash .claude/lib/tests/qa-ledger-test.sh [root]   (default: this checkout)
 set -u
-ROOT="${1:-$(cd "$(dirname "$0")/../../.." && pwd)}"
+# Absolute before any case changes into its fixture repo — a relative root would resolve there.
+ROOT="$(cd "${1:-$(dirname "$0")/../../..}" && pwd)" || exit 1
 QL="$ROOT/.claude/lib/qa-ledger.sh"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -311,6 +312,28 @@ begin
 record "$CS" | sed 's/ — met — test — .claude\/lib\/tests\/x-test.sh :: case one$/ — met — static — .agents\/memory\/index.md:3/' > "$P"
 expect_invalid "check refuses a row citing the post-check set" "outside the tree state" "$P"
 done_case "check refuses a row citing the post-check set"
+
+walk_after() {  # walk_after <anchor regex> <extra line or empty> — a ### Runtime walk section after the anchor line
+  awk -v a="$1" -v x="$2" '{print} $0 ~ a {print ""; print "### Runtime walk"; print "- Walk: started — commands only"; if (x != "") print x; print "- Walk: summary — walked 1 flows · 0 screens · 0 findings"}'
+}
+
+begin
+record "$CS" | walk_after '^- Code gate: ' '' > "$P"
+out=$(ql check "$P"); rc=$?
+[ "$rc" -eq 0 ] && [ "$out" = "valid state=$CS" ]; t "check accepts a Runtime walk section of Walk lines" $?
+done_case "check accepts a Runtime walk section of Walk lines"
+
+begin
+record "$CS" | walk_after '^- Code gate: ' '- Runtime check: x' > "$P"
+expect_invalid "check refuses a Runtime walk section with another line" "Runtime walk section holds a line that is not '- Walk: …'" "$P"
+record "$CS" | walk_after '^- Code gate: ' 'foo' > "$P"
+expect_invalid "check refuses a Runtime walk section with another line: plain text" "Runtime walk section holds a line" "$P"
+done_case "check refuses a Runtime walk section with another line"
+
+begin
+record "$CS" | walk_after '^- AC-2 ' '' > "$P"
+expect_invalid "check refuses a Runtime walk section before Checks" "'### Runtime walk' must come after '### Checks'" "$P"
+done_case "check refuses a Runtime walk section before Checks"
 
 TOTAL=$N
 if [ "${#FAILS[@]}" -gt 0 ]; then

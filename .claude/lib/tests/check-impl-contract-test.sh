@@ -457,6 +457,16 @@ check(all(n in tm7 for n in ("Runtime check:", "Design comparison:", "Record:", 
       "team-mode §7 lacks the check lines")
 check("!.claude/lib/qa-ledger.sh" in man, "manifest does not keep qa-ledger.sh out of the team layer")
 
+# The runtime walk (#380): the Walk: block beside the three runtime lines, on every terminal path.
+check("the gate's `Walk:` lines" in c1c and "Runtime smoke:" in c1c,
+      "1c does not capture the Walk: lines with the runtime lines")
+check(re.search(r"- Runtime check: [^\n]*\n<[^\n]*`Walk:` block[^\n]*on every terminal path", rep) is not None,
+      "Step 3 report does not follow Runtime check with the Walk: block on every terminal path")
+check("walked <f> flows · <s> screens · <k> findings" in ci, "What ran does not map a walk's Runtime check")
+check("### Runtime walk" in s3a, "Step 3a does not write the Runtime walk section")
+check("Copy the final report's `Walk:` block" in qa and "verbatim" in qa, "qa prompt does not copy the Walk: block verbatim")
+check("`Walk:` block" in tm7, "team-mode §7 does not name the Walk: block")
+
 # Checks state (#385): the Checks line, its one generic call, the suffix rule; no project content.
 check("Bash(bash .claude/lib/checks-verification.sh:*)" in tools, "allowed-tools lacks checks-verification.sh")
 s3 = part(ci, "## Step 3 —", "## CRITICAL", CI + " Step 3")

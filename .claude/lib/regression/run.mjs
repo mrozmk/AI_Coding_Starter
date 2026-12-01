@@ -492,7 +492,7 @@ function runnerEnv(extra) {
 }
 
 /** One runner launch: manifest written, the old report deleted, the runner run, the report read. `env`: the lane's own variables. */
-async function runPass({ root, plan, manifest, manifestFile, command, reportFile, locks, env = {} }) {
+export async function runPass({ root, plan, manifest, manifestFile, command, reportFile, locks, env = {} }) {
   fs.mkdirSync(path.dirname(manifestFile), { recursive: true });
   fs.writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
   fs.rmSync(reportFile, { force: true });
@@ -874,7 +874,7 @@ async function cmdRun(args) {
 }
 
 /** The manifest of one runner pass; the visual passes spread a functional one with their own selection. */
-const manifestOf = (root, plan, dir, runId, nonce, selection, extra = {}) => ({
+export const manifestOf = (root, plan, dir, runId, nonce, selection, extra = {}) => ({
   run_id: runId, nonce, env: plan.env, kind: plan.kind, base_url: plan.base_url, mode: plan.mode,
   workers: plan.policy.workers, pacing: plan.policy.pacing, consent: plan.policy.consent,
   selection, policy: plan.policy.guard, run_dir: dir, accounts: [], root, ...extra,

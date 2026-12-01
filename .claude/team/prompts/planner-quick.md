@@ -33,7 +33,8 @@ when you hold evidence that a decided line cannot hold — then name the line an
 3. Run `/quick-change {{TRACKER_TASK}}` in its team planner variant: the Phase 0 guard and codex check,
    the Phase 1 short plan, the mandatory Phase 2 Codex review. Then write the reviewed plan to
    `.agents/plans/active/<slug>.md` and stop before any code (see that command's
-   "Team mode (quick planner)" section).
+   "Team mode (quick planner)" section). The plan names what QA walks in its `## RUNTIME WALK`
+   section (flows, repros, screens — or `none — <why>`).
 4. Run `/commit` for the plan file (and its `.ticket.json`, when written) only.
 5. Write the record (no spec in quick mode):
    `bash .claude/lib/team-record.sh --verdict done --artifacts <plan path>`

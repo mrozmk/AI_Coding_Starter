@@ -37,6 +37,8 @@
 # queue primitives the gate lock shares
 !.claude/lib/env-pool/**
 !.claude/lib/lockq/**
+# core, not team: the runtime walk runner the core code gate runs (#380)
+!.claude/lib/runtime-walk/**
 # core, not team: the opt-in remote build check (inert until workflow.remote_build)
 !.claude/lib/remote-build/**
 !.claude/lib/trunk-trust/**

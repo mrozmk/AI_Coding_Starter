@@ -808,5 +808,15 @@ git -C "$M27" checkout -q -- .claude/qa-env.json
 ep rel27 "$M27" "$M27" release "$TOKEN"
 check "$L" '[ "$RC" = 0 ] && slot_free 1 "$(rootof "$O27")"'
 
+# ---- 28. reserve --clone (the runtime walk's base worktree) ---------------------------------------
+L="reserve --clone serves the given checkout"
+M28="$WORK/m28"; mk_main "$M28" https://github.com/acme/m28.git 1
+C28="$WORK/c28"; mk_clone "$M28" "$C28"
+res_fg r28 "$M28" "$M28" --no-wait --clone "$C28"; T28=$TOKEN
+check "$L" '[ "$RC" = 0 ] && [ -n "$T28" ]'
+check "$L" 'grep "^start " "$M28/run/stub.log" | tail -1 | grep -qF "clone=$C28 "'
+ep rel28 "$M28" "$M28" release "$T28"
+check "$L (release)" '[ "$RC" = 0 ]'
+
 echo "env-pool-test: OK ($CHECKS checks)"
 exit 0
