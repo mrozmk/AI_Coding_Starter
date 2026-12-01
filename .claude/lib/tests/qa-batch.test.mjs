@@ -80,6 +80,10 @@ function direct(root, rel, text) {
 const marker = (run, from, to) =>
   `qa-verify:v1 feature run=${run} line=main from=${from} to=${to} group=x build=- pass=1 fail=0 env=0 needs-human=0`;
 
+/** A §7e feature record of group `n` of `of` in run `run`. */
+const record = (run, from, to, n = 1, of = 1) =>
+  `## QA feature check — group x\n\n- Run: 2026-12-01 · batch ${from.slice(0, 7)}..${to.slice(0, 7)} on main · group ${n} of ${of}\n\n${marker(run, from, to)}\n`;
+
 test('resolve lists merge and direct units with files and plans', () => {
   const { root, base } = repo();
   const { merge, tip } = mergeBranch(root, 'feat/1-a', {
@@ -143,12 +147,39 @@ test("default from is the newest feature record's to", () => {
   const off = direct(root, 'src/off.js', 'off\n');
   git(root, 'checkout', '-q', 'main');
   const records = tmp('qa-batch-records-');
-  write(records, 'qa-feature-20261130T100000Z-1.md', `## QA feature check — group x\n\n${marker('20261130T100000Z', base, base)}\n`);
-  write(records, 'qa-feature-20261201T100000Z-1.md', `## QA feature check — group x\n\n${marker('20261201T100000Z', base, first)}\n\n`);
-  write(records, 'qa-feature-20261202T100000Z-1.md', `## QA feature check — group x\n\n${marker('20261202T100000Z', base, off)}\n`);
+  write(records, 'qa-feature-20261130T100000Z-1.md', record('20261130T100000Z', base, base));
+  write(records, 'qa-feature-20261201T100000Z-1.md', `${record('20261201T100000Z', base, first, 1, 2)}\n`);
+  write(records, 'qa-feature-20261201T100000Z-2.md', record('20261201T100000Z', base, first, 2, 2));
+  write(records, 'qa-feature-20261202T100000Z-1.md', record('20261202T100000Z', base, off));
   const out = resolved(root, ['--records', records]);
   assert.equal(out.from, first);
   assert.equal(out.from_source, 'record');
+  assert.equal(out.units.length, 1);
+});
+
+test("a --spec run's record is not a baseline", () => {
+  const { root, base } = repo();
+  const { merge: first } = mergeBranch(root, 'feat/1-a', { 'src/a.js': 'a\n' });
+  const { merge: second } = mergeBranch(root, 'feat/2-b', { 'src/b.js': 'b\n' });
+  const records = tmp('qa-batch-records-');
+  write(records, 'qa-feature-20261201T100000Z-1.md', record('20261201T100000Z', base, first));
+  write(records, 'qa-feature-20261202T100000Z-1.md', record('20261202T100000Z', base, second).replace(`from=${base}`, 'from=-'));
+  const out = resolved(root, ['--records', records]);
+  assert.equal(out.from, first);
+  assert.equal(out.units.length, 1);
+});
+
+test('a run missing a group record is not a baseline', () => {
+  const { root, base } = repo();
+  const { merge: first } = mergeBranch(root, 'feat/1-a', { 'src/a.js': 'a\n' });
+  const { merge: second } = mergeBranch(root, 'feat/2-b', { 'src/b.js': 'b\n' });
+  const records = tmp('qa-batch-records-');
+  write(records, 'qa-feature-20261201T100000Z-1.md', record('20261201T100000Z', base, first));
+  write(records, 'qa-feature-20261202T100000Z-1.md', record('20261202T100000Z', first, second, 1, 2));
+  write(records, 'qa-feature-20261202T100000Z-3.md', record('20261202T100000Z', first, second, 3, 2));
+  write(records, 'qa-feature-20261203T100000Z-1.md', `## QA feature check — group x\n\n${marker('20261203T100000Z', first, second)}\n`);
+  const out = resolved(root, ['--records', records]);
+  assert.equal(out.from, first);
   assert.equal(out.units.length, 1);
 });
 
@@ -189,12 +220,24 @@ test('a dirty tree refuses with exit 3', () => {
   assert.match(r.stderr, /commit or stash first/);
 });
 
-test('a team clone refuses with exit 2', () => {
+test("the run's own feature records leave the tree clean", () => {
   const { root, base } = repo();
-  write(root, '.agents/team/team.json', '{}\n');
+  write(root, '.agents/handoffs/qa-feature-20261201T100000Z-1.md', record('20261201T100000Z', base, base));
+  assert.equal(resolved(root, ['--from', base]).from, base);
+  write(root, '.agents/handoffs/other.md', 'x\n');
   const r = cli(['resolve', '--root', root, '--from', base]);
-  assert.equal(r.status, 2);
-  assert.match(r.stderr, /run the feature check from the main checkout/);
+  assert.equal(r.status, 3);
+  assert.match(r.stderr, /commit or stash first/);
+});
+
+test('a team clone refuses with exit 2', () => {
+  for (const file of ['team.json', 'session.json']) {
+    const { root, base } = repo();
+    write(root, `.agents/team/${file}`, '{}\n');
+    const r = cli(['resolve', '--root', root, '--from', base]);
+    assert.equal(r.status, 2, file);
+    assert.match(r.stderr, /run the feature check from the main checkout/);
+  }
 });
 
 test('--spec selects the units whose plan names the spec', () => {

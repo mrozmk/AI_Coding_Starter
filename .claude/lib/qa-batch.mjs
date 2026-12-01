@@ -2,14 +2,16 @@
 // first-parent commits of `<from>..HEAD` as batch units — a merge (its second parent is what it
 // delivered) or a direct commit — with the files each unit brought in, the plans it added under
 // `.agents/plans/done/`, each plan's source spec, `## RUNTIME WALK` state and pre-merge record. It
-// writes nothing to git and spawns no shell. Node builtins and `./runtime-walk/walk.mjs` only.
+// writes nothing to git and spawns no shell. Node builtins, `./runtime-walk/walk.mjs` and the
+// team-clone check of `./regression/run.mjs` only.
 // Contract: .agents/reference/qa-evidence-families.md §7e and .claude/commands/qa-verify.md → Batch mode.
 //
 //   node .claude/lib/qa-batch.mjs resolve [--root <dir>] [--from <rev>] [--spec <path>]
 //                                         [--records <dir>] [--count] [--out <file>]
 //
-//   `from`: --from, else (with --spec) the whole first-parent history, else the newest feature
-//   record's `to=` in --records (default <root>/.agents/handoffs), else the newest tag of HEAD.
+//   `from`: --from, else (with --spec) the whole first-parent history, else the `to=` of the newest
+//   complete feature run in --records (default <root>/.agents/handoffs) — a run with a record for
+//   each of its approved groups and not a --spec run (`from=-`) —, else the newest tag of HEAD.
 //   --count prints `units=<n> walk=<k> since=<sha7|-> (<from_source>)`; the JSON goes to --out,
 //   else (without --count) to stdout.
 //
@@ -20,13 +22,18 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { sectionOf, parseSection } from './runtime-walk/walk.mjs';
+import { isTeamClone } from './regression/run.mjs';
 
 class UsageError extends Error {}
 class Refusal extends Error {
   constructor(code, line) { super(line); this.code = code; }
 }
 
-const FEATURE_MARKER = /^qa-verify:v1 feature run=([0-9]{8}T[0-9]{6}Z) .* to=([0-9a-f]{40})(?= |$)/;
+// A --spec run writes `from=-`, so only a range run's marker matches.
+const FEATURE_MARKER = /^qa-verify:v1 feature run=([0-9]{8}T[0-9]{6}Z) .* from=[0-9a-f]{40} to=([0-9a-f]{40})(?= |$)/;
+const GROUP_LINE = /^- Run: .* · group ([0-9]+) of ([0-9]+)$/m;
+// The run's own records: the clean-tree check never counts them (a clone without the handoffs exclude).
+const OWN_RECORDS = ':(exclude,glob).agents/handoffs/qa-feature-*.md';
 
 function git(root, args) {
   const r = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -36,12 +43,10 @@ const lines = (s) => s.split('\n').filter(Boolean);
 const isAncestor = (root, a, b) => git(root, ['merge-base', '--is-ancestor', a, b]).ok;
 
 function preflight(root) {
-  if (fs.existsSync(path.join(root, '.agents/team/team.json'))) {
-    throw new Refusal(2, 'qa-batch: run the feature check from the main checkout');
-  }
+  if (isTeamClone(root)) throw new Refusal(2, 'qa-batch: run the feature check from the main checkout');
   const inside = git(root, ['rev-parse', '--is-inside-work-tree']);
   if (!inside.ok || inside.out !== 'true') throw new Refusal(2, `qa-batch: ${root} is not a git work tree`);
-  const status = git(root, ['status', '--porcelain']);
+  const status = git(root, ['status', '--porcelain', '--untracked-files=all', '--', '.', OWN_RECORDS]);
   if (!status.ok || status.out) {
     throw new Refusal(3, 'qa-batch: the feature check reads the checkout — commit or stash first');
   }
@@ -53,22 +58,35 @@ function commitOf(root, rev) {
   return r.out;
 }
 
-/** The newest feature record's `to=` that HEAD contains, or null. */
+/**
+ * The `to=` of the newest complete feature run that HEAD contains, or null. A run is complete when
+ * it holds a record for each group 1..m of its `group <n> of <m>` lines, all with one `to=` — an
+ * interrupted run, or one whose group records disagree, leaves the baseline where it was.
+ */
 function fromRecords(root, dir) {
   let names;
   try { names = fs.readdirSync(dir); } catch { return null; }
-  let best = null;
+  const runs = new Map();
   for (const name of names) {
     if (!/^qa-feature-.*\.md$/.test(name)) continue;
     let text;
     try { text = fs.readFileSync(path.join(dir, name), 'utf8'); } catch { continue; }
-    const last = text.trimEnd().split('\n').at(-1);
-    const m = FEATURE_MARKER.exec(last);
-    if (!m) continue;
+    const m = FEATURE_MARKER.exec(text.trimEnd().split('\n').at(-1));
+    const g = GROUP_LINE.exec(text);
+    if (!m || !g) continue;
     const [, run, to] = m;
-    if (best && best.run >= run) continue;
-    if (!isAncestor(root, to, 'HEAD')) continue;
-    best = { run, to };
+    const [n, of] = [Number(g[1]), Number(g[2])];
+    const r = runs.get(run) ?? { to, of, groups: new Set(), mixed: false };
+    if (r.to !== to || r.of !== of) r.mixed = true;
+    r.groups.add(n);
+    runs.set(run, r);
+  }
+  let best = null;
+  for (const [run, r] of runs) {
+    const complete = !r.mixed && r.of > 0 && r.groups.size === r.of && [...r.groups].every((n) => n >= 1 && n <= r.of);
+    if (!complete || (best && best.run >= run)) continue;
+    if (!isAncestor(root, r.to, 'HEAD')) continue;
+    best = { run, to: r.to };
   }
   return best ? best.to : null;
 }

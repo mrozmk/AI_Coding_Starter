@@ -435,6 +435,8 @@ team-tracker.sh create-followup
 team-lineage.sh lineage
 no ticket <reason>
 bug #<n> (exists)
+the `to=` of the newest complete feature run
+whose records write `from=-`
 EOF
 BATCH_PINS=$(cat "$WORK/batch-pins.txt")
 pins "$CMD" "batch" <<< "$BATCH_PINS"
@@ -447,6 +449,8 @@ qa-verify:v1 feature run=<utc> line=<L> from=<40 hex> to=<40 hex> group=<id> bui
 qa-verify:v1 bug row=<row id> fp=<fp>
 Follow-up of <parent> · origin <origin>
 A feature marker is never a record candidate
+- Run: <UTC date> · batch <from sha7>..<to sha7> on <L> · group <n> of <m>
+run leaves the baseline where it was
 EOF
 pins "$REG" "registry §7e" < "$WORK/batch-reg-pins.txt"
 L7=$(grep -n '^### 7[de]\.' "$ROOT/$REG" | cut -d: -f2 | cut -c1-6 | tr '\n' ' ')

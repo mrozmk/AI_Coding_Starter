@@ -426,10 +426,10 @@ Rules:
 ### 7e. The feature-group record
 
 Written by `/qa-verify batch` (the feature check across merged tickets): one file per feature group
-per run, `.agents/handoffs/qa-feature-<run>-<n>.md` — `<n>` the group's ordinal at the gate; an
-existing file is never overwritten (`-2`, `-3` appended). The file is the record: nothing is posted
-on a ticket. It records flows walked on the merged build, not criteria — each ticket's criteria
-were proven before its merge.
+per run, `.agents/handoffs/qa-feature-<run>-<n>.md` — `<n>` the group's ordinal among the groups the
+gate approved, `<m>` (the `Run:` line) their number; an existing file is never overwritten (`-2`,
+`-3` appended). The file is the record: nothing is posted on a ticket. It records flows walked on
+the merged build, not criteria — each ticket's criteria were proven before its merge.
 
 ```markdown
 ## QA feature check — group <group id>
@@ -464,14 +464,18 @@ Rules:
   `.md`, else `c<sha7>` of the unit's commit. A unit with two plans keys its rows
   `<KEY>:<plan stem>:<F|R><n>`.
 - `group=` is 1–5 keys of `[A-Za-z0-9._-]` joined by `+`; `run=` is `YYYYMMDDTHHMMSSZ`; `from=` and
-  `to=` are full commit ids; `build=` is `-` or 7–40 lowercase hex digits.
+  `to=` are full commit ids — a `--spec` run has no range and writes `from=-` (and `-` for
+  `<from sha7>`); `build=` is `-` or 7–40 lowercase hex digits.
 - The verdict line: `Bugs to file: <n>` when `fail` > 0; `Not verifiable now — environment` when no
   `FAIL` and at least one `ENV`; otherwise `Nothing failed — the group holds together`. `<n>` in
   `Failed flows` is the `FAIL` rows of `### Flows` plus `### Feature path`.
 - The marker is the last line; its counts are the rows of `### Flows` plus `### Feature path` by
   disposition. **A feature marker is never a record candidate** — §7b selection takes only
   ` record ` markers, so a ticket's record history never sees it. The default `from` of the next
-  batch is the newest feature marker's `to=` on this machine (`.claude/lib/qa-batch.mjs`).
+  batch is the `to=` of this machine's newest complete run — a record for each group `1` to `<m>`,
+  one `to=` — that was not a `--spec` run (`.claude/lib/qa-batch.mjs`): an interrupted run or a
+  `--spec` run leaves the baseline where it was. The resolver's clean-tree check ignores these
+  records, so a clone without the handoffs exclude still runs the next batch.
 - **The walk-row evidence rule.** A walk observation's `expect` is a literal clause (a status,
   `exit <n>`, `contains`) and its result quotes the observed value. A failed observation runs once
   more — the ticket's walk again into a second results directory, a page script as `-2`. `FAIL`

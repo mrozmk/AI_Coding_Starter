@@ -45,11 +45,13 @@ root="$(git rev-parse --show-toplevel)"
 
 die() { echo "error: $2" >&2; exit "$1"; }
 
-# `prs` alone, read-only, runs on a solo profile (no teams block): the repo is the top-level
-# github.repo (whatever the tracker — op_coords then still refuses an origin that differs from it),
-# else origin's own owner/repo. Every other op, and prs with a teams block, needs the teams block.
+# `prs` and `merged` alone, read-only, run on a solo profile (no teams block): the repo is the
+# top-level github.repo (whatever the tracker — op_coords then still refuses an origin that differs
+# from it), else origin's own owner/repo. Every other op, and these two with a teams block, needs the
+# teams block.
 pf="$root/.claude/project-profile.json"
-if [ "${1:-}" = prs ] && ! { [ -f "$pf" ] && jq -e '.teams | type == "object"' "$pf" >/dev/null 2>&1; }; then
+case "${1:-}" in prs|merged) solo_op="$1" ;; *) solo_op= ;; esac
+if [ -n "$solo_op" ] && ! { [ -f "$pf" ] && jq -e '.teams | type == "object"' "$pf" >/dev/null 2>&1; }; then
   team_tracker_profile_load "$root"
   if [ -z "$TEAM_GH_REPO" ]; then
     solo_repo="$( [ ! -f "$pf" ] || jq -r '.github.repo // empty' "$pf" 2>/dev/null || true)"
@@ -65,7 +67,7 @@ if [ "${1:-}" = prs ] && ! { [ -f "$pf" ] && jq -e '.teams | type == "object"' "
         https://*@github.com/*) TEAM_GH_REPO="${solo_url#*@github.com/}" ;;
         git@github.com:*)       TEAM_GH_REPO="${solo_url#git@github.com:}" ;;
         ssh://git@github.com/*) TEAM_GH_REPO="${solo_url#ssh://git@github.com/}" ;;
-        *) die 2 "prs: origin is not a github.com repo — no GitHub PR layer" ;;
+        *) die 2 "$solo_op: origin is not a github.com repo — no GitHub PR layer" ;;
       esac
     fi
   fi

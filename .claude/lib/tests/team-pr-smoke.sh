@@ -1611,6 +1611,14 @@ ro prs 176
 expect 0 "" "prs: a solo profile lists a closing PR whose branch lacks the key"
 jq -e 'length == 1 and .[0].number == 70 and .[0].relation == "closes"' "$WORK/out" >/dev/null \
   || fail "prs: a solo profile lists a closing PR whose branch lacks the key (rows)"
+jq -n '[{number: 71, title: "A", mergeCommit: {oid: "aaa"}, headRefName: "feat/175-x", baseRefName: "main",
+   mergedAt: "2026-11-20T10:00:00Z", closingIssuesReferences: []}]' > "$MG_FX"
+mg merged --base main --since 2026-11-01
+expect 0 "" "merged: a solo profile lists the merged PRs of a line"
+jq -e 'length == 1 and .[0].number == 71' "$WORK/out" >/dev/null \
+  || fail "merged: a solo profile lists the merged PRs of a line (rows)"
+grep -Eq '^gh pr list .*--repo acme/widgets' "$MG_LOG" || fail "merged: a solo profile reads github.repo"
+rm -f "$MG_FX"
 run "$MAIN" $PR body-get 70
 expect 2 "" "prs: a write or other op on a solo profile still refuses"
 echo '{"schema": 1, "tracker": "github", "github": {"repo": "acme/other"}}' > "$P"
