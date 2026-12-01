@@ -271,6 +271,10 @@ once a path is exercised, and paste the response shape if it diverges.
 | Changed files | `team-pr.sh files <pr>` | `GET /pullrequests/{id}/diffstat` — **no helper — unavailable** | `GET /merge_requests/{iid}/diffs` — **no helper — unavailable** | `GET …/pullrequests/{id}/iterations/{id}/changes` — **no helper — unavailable** |
 | Description | `team-pr.sh body-get <pr>` | `GET /pullrequests/{id}` → `description` — **no helper — unavailable** | `description` — **no helper — unavailable** | `description` — **no helper — unavailable** |
 | Merge commit | `prs` → `merge_commit` | `merge_commit.hash` — **no helper — unavailable** | `merge_commit_sha` — **no helper — unavailable** | `lastMergeCommit.commitId` — **no helper — unavailable** |
+| Merged PRs of a line (batch) | `team-pr.sh merged --base <L> --since <ISO>` | — **no helper — unavailable** | — **no helper — unavailable** | — **no helper — unavailable** |
+
+`/qa-verify batch` maps its git units to tickets by `merge_commit`; any exit ≠ 0 leaves the batch
+without ticket keys (grouping by files and spec only).
 
 GitHub discovery (`prs`):
 

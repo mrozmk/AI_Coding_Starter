@@ -10,8 +10,10 @@
 #   publish <pr> · body-get <pr> · body-set <pr> <file>
 #   prs <issue number | KEY>  → [{number,title,state,merged_at,updated_at,merge_commit,head_ref,base_ref,url,relation}]
 #   files <pr>                → {pr, files, truncated}
-#   (prs and files are read-only — the PR facts /qa-verify groups tickets by; `prs` also runs on a
-#   solo profile (no teams block) — the start's claim checks open PRs with it)
+#   merged --base <branch> --since <ISO date> → [{number,merge_commit,head_ref,base_ref,closes,merged_at,title}]
+#   (prs, files and merged are read-only — the PR facts /qa-verify groups tickets by, `merged` for
+#   `/qa-verify batch`; `prs` also runs on a solo profile (no teams block) — the start's claim
+#   checks open PRs with it)
 #   by-branch <b>                            → `none` or this repo's PR numbers of head <b>, any
 #                                              state (read-only; exit 4 on a failed lookup)
 #
@@ -43,11 +45,13 @@ root="$(git rev-parse --show-toplevel)"
 
 die() { echo "error: $2" >&2; exit "$1"; }
 
-# `prs` alone, read-only, runs on a solo profile (no teams block): the repo is the top-level
-# github.repo (whatever the tracker — op_coords then still refuses an origin that differs from it),
-# else origin's own owner/repo. Every other op, and prs with a teams block, needs the teams block.
+# `prs` and `merged` alone, read-only, run on a solo profile (no teams block): the repo is the
+# top-level github.repo (whatever the tracker — op_coords then still refuses an origin that differs
+# from it), else origin's own owner/repo. Every other op, and these two with a teams block, needs the
+# teams block.
 pf="$root/.claude/project-profile.json"
-if [ "${1:-}" = prs ] && ! { [ -f "$pf" ] && jq -e '.teams | type == "object"' "$pf" >/dev/null 2>&1; }; then
+case "${1:-}" in prs|merged) solo_op="$1" ;; *) solo_op= ;; esac
+if [ -n "$solo_op" ] && ! { [ -f "$pf" ] && jq -e '.teams | type == "object"' "$pf" >/dev/null 2>&1; }; then
   team_tracker_profile_load "$root"
   if [ -z "$TEAM_GH_REPO" ]; then
     solo_repo="$( [ ! -f "$pf" ] || jq -r '.github.repo // empty' "$pf" 2>/dev/null || true)"
@@ -63,7 +67,7 @@ if [ "${1:-}" = prs ] && ! { [ -f "$pf" ] && jq -e '.teams | type == "object"' "
         https://*@github.com/*) TEAM_GH_REPO="${solo_url#*@github.com/}" ;;
         git@github.com:*)       TEAM_GH_REPO="${solo_url#git@github.com:}" ;;
         ssh://git@github.com/*) TEAM_GH_REPO="${solo_url#ssh://git@github.com/}" ;;
-        *) die 2 "prs: origin is not a github.com repo — no GitHub PR layer" ;;
+        *) die 2 "$solo_op: origin is not a github.com repo — no GitHub PR layer" ;;
       esac
     fi
   fi
@@ -368,18 +372,38 @@ op_files() {
     "$TMP/f.json" || die 4 "files of PR #$1 are not parseable"
 }
 
+# merged: the PRs merged into <base> since <date>, by merge commit — /qa-verify batch maps its git
+# units to tickets with it. A list at its limit, or any failed read, is exit 4, never a partial list.
+op_merged() {
+  local base="$1" since="$2"
+  [[ "$base" =~ ^[A-Za-z0-9._/-]+$ ]] || die 2 "merged: --base '$base' is not a branch name"
+  [[ "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2})?(Z|[+-][0-9]{2}:[0-9]{2}))?$ ]] \
+    || die 2 "merged: --since '$since' is not an ISO date"
+  ghc pr list --repo "$TEAM_GH_REPO" --state merged --base "$base" --search "merged:>=$since" \
+    --json number,title,mergeCommit,headRefName,baseRefName,mergedAt,closingIssuesReferences \
+    --limit 200 > "$TMP/merged.json" 2>"$TMP/err" \
+    || { sed 's/^/  | /' "$TMP/err" >&2; die 4 "merged PRs of $base cannot be read — recoverable"; }
+  local n
+  n="$(jq 'length' "$TMP/merged.json" 2>/dev/null)" || die 4 "merged PRs of $base are not parseable"
+  [ "$n" -lt 200 ] || die 4 "merged PR list of $base hit its limit"
+  jq --arg repo "$TEAM_GH_REPO" '[ .[] | {number, title, merge_commit: (.mergeCommit.oid // ""),
+      head_ref: .headRefName, base_ref: .baseRefName, merged_at: .mergedAt,
+      closes: [.closingIssuesReferences[]? | select((.repository.owner.login + "/" + .repository.name) == $repo) | .number]} ]
+    | sort_by(.merged_at)' "$TMP/merged.json" || die 4 "merged PRs of $base are not parseable"
+}
+
 # ---- dispatch -----------------------------------------------------------------------------------
 
 op="${1:-}"; [ $# -eq 0 ] || shift
 case "$op" in
-  coords|state|identity|readiness|create|publish|body-get|body-set|prs|files|by-branch) ;;
-  *) die 2 "usage: team-pr.sh coords|state|identity|readiness|create|publish|body-get|body-set|prs|files|by-branch …" ;;
+  coords|state|identity|readiness|create|publish|body-get|body-set|prs|files|merged|by-branch) ;;
+  *) die 2 "usage: team-pr.sh coords|state|identity|readiness|create|publish|body-get|body-set|prs|files|merged|by-branch …" ;;
 esac
 
 # Nothing talks to GitHub before origin is confirmed to be the profile's repo.
 op_coords
 
-MODE=""; HEAD=""; BASE=""; TITLE=""; BODY_FILE=""; POS=()
+MODE=""; HEAD=""; BASE=""; TITLE=""; BODY_FILE=""; SINCE=""; POS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --draft)     MODE=draft; shift ;;
@@ -388,6 +412,7 @@ while [ $# -gt 0 ]; do
     --base)      BASE="${2:-}"; shift 2 || die 2 "--base needs a branch" ;;
     --title)     TITLE="${2:-}"; shift 2 || die 2 "--title needs a value" ;;
     --body-file) BODY_FILE="${2:-}"; shift 2 || die 2 "--body-file needs a path" ;;
+    --since)     SINCE="${2:-}"; shift 2 || die 2 "--since needs a date" ;;
     -*)          die 2 "unknown option '$1'" ;;
     *)           POS+=("$1"); shift ;;
   esac
@@ -448,4 +473,9 @@ case "$op" in
   files)
     [ $# -eq 1 ] || die 2 "usage: files <pr>"
     norm_pr "$1"; op_files "$1" ;;
+  merged)
+    [ $# -eq 0 ] && [ -z "$MODE$HEAD$TITLE$BODY_FILE" ] || die 2 "usage: merged --base <branch> --since <ISO date>"
+    [ -n "$BASE" ] || die 2 "merged needs --base <branch>"
+    [ -n "$SINCE" ] || die 2 "merged needs --since <ISO date>"
+    op_merged "$BASE" "$SINCE" ;;
 esac

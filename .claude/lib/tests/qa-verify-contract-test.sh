@@ -52,7 +52,7 @@ EOF
 want1=$(cat "$WORK/want1.txt")
 cat > "$WORK/want2.txt" <<'EOF'
 <HARD-GATE>
-**QA never mutates.** No source edits. No mutating git. No editing the AC text — not to clarify it, not to fix a typo. No transitioning the issue's status. **On finding a defect, record a `FAIL` with a severity and keep verifying — never fix it.** A proposed fix appears only as text in the row's notes. The permitted outward writes are the run's tracker comments — records and deferral pointers — after explicit human approval, and the one-time `qa.pool_status` setting with its `decisions.md` entry, on the Operator's answer. This boundary has no exception: a QA run that repairs what it inspects has destroyed the evidence it exists to produce.
+**QA never mutates.** No source edits. No mutating git. No editing the AC text — not to clarify it, not to fix a typo. No transitioning the issue's status. **On finding a defect, record a `FAIL` with a severity and keep verifying — never fix it.** A proposed fix appears only as text in the row's notes. The permitted outward writes are the run's tracker comments — records and deferral pointers — and, in batch mode, the bug tickets of failed flows, each after explicit human approval, and the one-time `qa.pool_status` setting with its `decisions.md` entry, on the Operator's answer. This boundary has no exception: a QA run that repairs what it inspects has destroyed the evidence it exists to produce.
 </HARD-GATE>
 EOF
 want2=$(cat "$WORK/want2.txt")
@@ -413,6 +413,55 @@ grep -vF 'never merges them' "$ROOT/$CMD" > "$WORK/b/$CMD"
 ( ROOT=$WORK/b; FAILS=(); pins "$CMD" "pool" <<< "$POOL_PINS"; [ "${#FAILS[@]}" -gt 0 ] )
 check $? "break-check: a removed pool pin went unnoticed"
 
+# ---- batch mode ------------------------------------------------------------------------------------
+# The feature check across merged tickets (`## Batch mode`) and its record (registry §7e).
+cat > "$WORK/batch-pins.txt" <<'EOF'
+## Batch mode — the feature check
+| `batch [<rev>]` · `batch --spec <spec path>` | **batch**
+node .claude/lib/qa-batch.mjs resolve
+team-pr.sh merged --base
+every group is proposed
+in merge order
+walk.mjs run --walk
+walk.mjs skip
+the feature check walks flows, not screens
+host deployed
+flows write to <url>
+no reserved slot and no deployed host approved
+failed once of two runs
+passed at delivery
+.agents/handoffs/qa-feature-<run>-<n>.md
+team-tracker.sh create-followup
+team-lineage.sh lineage
+no ticket <reason>
+bug #<n> (exists)
+the `to=` of the newest complete feature run
+whose records write `from=-`
+EOF
+BATCH_PINS=$(cat "$WORK/batch-pins.txt")
+pins "$CMD" "batch" <<< "$BATCH_PINS"
+cat > "$WORK/batch-reg-pins.txt" <<'EOF'
+### 7e. The feature-group record
+## QA feature check — group <group id>
+### Flows
+### Outside the flows
+qa-verify:v1 feature run=<utc> line=<L> from=<40 hex> to=<40 hex> group=<id> build=<sha|-> pass=<n> fail=<n> env=<n> needs-human=<n>
+qa-verify:v1 bug row=<row id> fp=<fp>
+Follow-up of <parent> · origin <origin>
+A feature marker is never a record candidate
+- Run: <UTC date> · batch <from sha7>..<to sha7> on <L> · group <n> of <m>
+run leaves the baseline where it was
+EOF
+pins "$REG" "registry §7e" < "$WORK/batch-reg-pins.txt"
+L7=$(grep -n '^### 7[de]\.' "$ROOT/$REG" | cut -d: -f2 | cut -c1-6 | tr '\n' ' ')
+[ "$L7" = "### 7d ### 7e " ]; check $? "registry: ### 7e. does not follow ### 7d. (got: $L7)"
+
+# Break-check: a command without one batch pin must fail the same pins.
+mkdir -p "$WORK/bb/.claude/commands"
+grep -vF 'failed once of two runs' "$ROOT/$CMD" > "$WORK/bb/$CMD"
+( ROOT=$WORK/bb; FAILS=(); pins "$CMD" "batch" <<< "$BATCH_PINS"; [ "${#FAILS[@]}" -gt 0 ] )
+check $? "break-check: a removed batch pin went unnoticed"
+
 # ---- environment readiness --------------------------------------------------------------------------
 # The per-ticket host-and-build decision (Step 0.76), the ENV evidence rule (Phase 2.5 question 4) and
 # the probe lines /prime-qa transcribes. A plain heredoc file — bash 3.2, see the browser drivers note.
@@ -743,6 +792,9 @@ has .agents/reference/tracker-comments.md 'qa-verify:v1 deferral'; check $? "tra
 has .claude/lib/tracker-snapshot.mjs 'qa-verify:v1 deferral'; check $? "tracker-snapshot.mjs: ownMarker does not know the deferral pointer"
 has .claude/lib/team-tracker.sh 'op_pool'; check $? "team-tracker.sh: no pool op"
 has .claude/lib/team-pr.sh 'op_prs'; check $? "team-pr.sh: no prs op"
+has .claude/lib/team-pr.sh 'op_merged'; check $? "team-pr.sh: no merged op"
+has .claude/lib/qa-batch.mjs 'sectionOf'; check $? "qa-batch.mjs: does not read the walk section through walk.mjs"
+has .agents/reference/roles/supervisor.md 'feature check: /qa-verify batch'; check $? "supervisor: no feature check proposal"
 has .agents/reference/pr-host-api.md 'PR facts for `/qa-verify`'; check $? "pr-host-api: no PR facts section"
 has .claude/project-profile.json.example 'pool_status'; check $? "profile example: no qa.pool_status"
 has .claude/starter-sync-playbook.md 'pr-host-api.md'; check $? "sync playbook: pr-host-api §8 is not routed"
