@@ -22,7 +22,7 @@ command runs the specs with no model in the loop; that run is the only pass/fail
 | **Author** | Writes a spec per READY scenario without one. | Against the environment, by hand. |
 | **Heal** | Repairs a red spec behind a mechanical never-weaken check. | Against the environment, after a red run. |
 | **Visual** | Screenshot baselines per environment, compared in `run full` and `visual compare`; written only by `visual accept` (§13). | Against the environment. |
-| **Explore** | Optional, never a gate. | Against the environment. |
+| **Explore** | Optional, never a gate: charter agents with guarded browsers report bug and scenario candidates (§18). | Against the environment. |
 
 ## 3. Invariants
 
@@ -58,8 +58,9 @@ command runs the specs with no model in the loop; that run is the only pass/fail
 | `/regression-tests status` | The catalog status matrix and the newest run record per environment. | yes |
 | `/regression-tests heal` | A class per red spec after a critic-qualified probe; a `TEST` repair kept only behind `weaken-check`, 3 green passes and a critic (§17). | yes |
 | `/regression-tests author --refresh` | A stale spec header re-authored under the same checks; installed only when the scenario then computes `verified` (§17). | yes |
-| Pilot | `regression-pilot.md` (protocol, metrics, thresholds, record template) and `regression-runbook-existing-app.md`; explore waits for a GO record. | yes (template) |
+| Pilot | `regression-pilot.md` (protocol, metrics, thresholds, record template) and `regression-runbook-existing-app.md`. | yes (template) |
 | `/regression-tests visual compare \| update` | The visual lane on its own; `update` offers new baselines that only a human's `Accept baselines` writes (§13). | yes |
+| `/regression-tests explore` | Candidates and a cost block in a per-machine `explore-*` directory; never a run record (§18). | yes |
 | `/setup:regression`, Visual stage | The `visual` section; the visual config and spec from the templates. | yes |
 | `/release` | The release gate: a green full record from a test environment for the exact build. | (not yet shipped) |
 
@@ -91,6 +92,11 @@ The optional `visual` section (§13) turns the visual lane on: `config`, `spec`,
 environment, its host on that environment's `guard.hosts`). With it, environment keys and runner
 project names must be disk-safe (`[A-Za-z0-9-]`, unique case-insensitively) and no runner command
 may set `--output`/`-o`.
+
+The optional `explore` section (§18) tunes the explore lane: `max_agents` (3, at most 8 — the
+number of generated slot agents and the upper bound of the run's concurrency), `batch_size` (3
+pairs per agent spawn) and `devices.{desktop,mobile}` (the Playwright device names a slot's browser
+emulates, defaults `Desktop Chrome` / `Pixel 7`).
 
 ## 6. Scenario block
 
@@ -232,7 +238,24 @@ node .claude/lib/regression/heal.mjs discard <ID> --run <heal dir> [--root <dir>
   exit 0 ok · 1 refused / nothing eligible / a stop · 2 usage / config / no target (prints `environments:`) · 3 team clone
 node .claude/lib/regression/weaken-check.mjs <before> <after> [--refresh] [--json]
   exit 0 ok · 1 weakened · 2 usage / unreadable file
+node .claude/lib/regression/plan.mjs plan [<ID>…] [--area C[,C]] [--priority P0[,P1]] [--agents <n>] [--env <name>] [--json] [--root <dir>]
+  exit 0 at least one pair (or not adopted) · 1 zero pairs · 2 usage / config / invalid catalog / unknown id / no target
+node .claude/lib/regression/agents-gen.mjs write|check [--root <dir>]
+  exit 0 written / in sync / not adopted (silent) · 1 missing, drifted or extra agent files · 2 usage / config
+node .claude/lib/regression/explore.mjs start [<ID>…] [--area C] [--priority P] [--agents <n>] [--env <name>] [--confirm <token>] [--max-minutes <n>] [--root <dir>]
+node .claude/lib/regression/explore.mjs assign --run <dir> --wave <w> [--root <dir>]
+node .claude/lib/regression/explore.mjs result --run <dir> --spawn <id> --file <json> [--root <dir>]
+node .claude/lib/regression/explore.mjs repro|finish --run <dir> [--root <dir>]
+node .claude/lib/regression/explore.mjs report --run <dir> [--usage <spawn>=<tokens>:<ms>]… [--root <dir>]
+node .claude/lib/regression/explore.mjs status [--root <dir>]
+  exit 0 ok / COMPLETE · 1 nothing to explore / refused result / wave already assigned · 2 usage /
+  config / invalid catalog / no target (prints `environments:`) · 3 refused (team clone, an open
+  explore run, lock held, confirmation, agents drifted, @playwright/mcp missing or not pinned, run
+  not open or stopped) · 4 INCOMPLETE · 5 BLOCKED/ENV
 ```
+
+- `explore-browser.mjs --slot <k>` is the per-slot browser server Claude Code starts from a
+  generated agent's inline `mcpServers` entry (§18); it is not a command for people.
 
 - `walk.mjs` (the walk of one group, the route-list grammar) and `speclint.mjs` (the static spec
   scan shared with the run's pre-flight, and `lintSpec`) are libraries without a CLI.
@@ -280,6 +303,9 @@ Exact pins the kit relies on — re-check them on an upgrade, never float them:
 
 - `@playwright/mcp` in `.mcp.json` — an exact `@playwright/mcp@<x.y.z>`, never `@latest` or a range
   (`setup.mjs check` reports any other form).
+- `@playwright/mcp` as an exact devDependency of the project (the explore browser server imports
+  it, §18; `explore.mjs start` refuses a range) — re-check `createConnection`'s `contextGetter`
+  parameter on every upgrade.
 
 ## 10. Environments and selection
 
@@ -984,3 +1010,98 @@ a visual writer, never commits, and every command refuses in a team clone (exit 
   `verified` over the candidate's bytes (`automationState` with `ctx.specText`) before the rename.
   A refresh that would change anything but the header is a changed `Expected`: `Spec: —`, remove the
   spec, `author <ID>`.
+
+## 18. The explore lane
+
+**Purpose.** `/regression-tests explore` sends charter agents into the live app around READY
+scenarios, each through its own guarded browser, to find what the specs do not cover: reproduced
+bug candidates, unconfirmed FAIL claims and scenario candidates for paths the catalog lacks, with a
+cost block. It is optional and **never a gate**: no explore result changes a release decision, a
+verdict or the catalog. Scripts decide everything mechanical; the model explores and describes.
+
+**Plan** (`plan.mjs`, pure — the same config, catalog and arguments give the same plan and digest).
+Candidates: the named ids, the named areas, else every block. Filters, in order, each reported as
+`not run — <filter>: <ID> — <reason>`; an explicit id never waives one:
+1. **readiness** — not READY (only an explicit id is listed; the default selection counts BLOCKED
+   and DROPPED). A `Spec` is not required.
+2. **lane** — priority outside `--priority`; more than one `account:` key (an agent holds one
+   account); a device without a runner project or explore device (`no device <device>`, that
+   device only).
+3. **policy** — `exclusionReason` of §10, unchanged.
+
+A pair is (scenario, device). Pairs sort by id, then `desktop` before `mobile`; batches group pairs
+by (device, account) in order of first appearance, at most `batch_size` per batch. Concurrency =
+min(`--agents` or `max_agents`, the environment's `workers`, `max_agents`). Waves fill greedily in
+batch order: a batch goes to the first wave with fewer than `concurrency` batches and no batch of
+the same account — two agents never share an account. The digest binds the environment, the base
+URL, the arguments, the config and catalog digests, the pairs, the batches and the budget; the
+production confirmation (lane `explore`, `.confirm/<env>.explore.json`) binds that digest and
+covers the run's reproductions too.
+
+**Slot agents** (`agents-gen.mjs`). One project agent file per slot,
+`.claude/agents/regression-explorer-<k>.md` for k = 1..`max_agents`, each with an inline stdio server
+`explore-<k>` (`node .claude/lib/regression/explore-browser.mjs --slot <k>`) and only that server's
+browser tools — no script evaluation, upload, install, close, drag or PDF. Claude Code connects an
+inline server when the sub-agent starts and disconnects it when the agent ends, so one file per slot
+gives every agent its own browser. The agent has no file tools: the run contract and the charters
+(`.claude/skills/regression/references/run-contract.md`, `charters.md`) are inlined, so an edit of
+either is drift. `agents-gen.mjs write` regenerates (generated project files to commit); `check`
+reports `missing:` / `drifted:` / `extra:` and `explore.mjs start` refuses until they are in sync.
+
+**Browser server** (`explore-browser.mjs`). `@playwright/mcp`'s `createConnection(config,
+contextGetter)` with a getter that: refuses outside an open run (no `explore-current.json`, state
+not `open`, the holder process gone, no assignment for the slot); claims the slot
+(`slots/<k>.live`) and refuses past the run's `workers` live claims; claims the assignment's account
+(`accounts/<key>`), refusing one another slot holds; signs in through `runner.test_data.session` as
+the fixture does (`session-start`, the adapter with `REGRESSION_RUN` and `REGRESSION_TEST_ID =
+explore-<spawn>`; on production a `session` event from the guard's `attestSession` is required, else
+the run stops); then launches its own headless browser and returns `newGuardedContext` with the
+device descriptor and the storage state — never a plain context — and the consent cookies. Plain
+`--allowed-origins` flags were rejected: `@playwright/mcp` documents them as no security boundary,
+and they do not cover redirects. Budget, pacing and the stop live in the run directory's ledger
+files, so every slot shares one budget and one stop. stdout is the MCP protocol channel.
+
+**The run** (`explore.mjs`). `start` refuses (exit 3) in a team clone, while another explore run of
+the checkout is open, without an exactly pinned `@playwright/mcp`, with drifted agents, and on
+production until confirmed; zero pairs → exit 1, nothing opened. It then writes the run directory
+`.agents/regression/runs/explore-<env>-<UTC yyyymmddThhmmssZ>-<4 hex>/` and starts a detached
+`hold` process that takes the environment lock — the same `env-<h16(base URL)>` lock a run takes,
+so a run and an explore run never overlap on one environment — and holds it until `finish` or the
+deadline (`--max-minutes`, default 120; then the state is `interrupted`). `assign --wave w` gives
+each batch of the wave a slot and a spawn id (`s<n>`) and writes the slot's assignment and prompt
+(the run header and the batch's catalog blocks verbatim). `result` accepts one result per spawn:
+every pair of its batch exactly once, nothing outside it, `fail` only with a `bug` finding; every
+string is redacted with the environment's `redact` patterns before it is stored; bug findings get
+ids `F<n>`, path findings `P<n>`. `repro` allocates a fresh spawn per unreproduced bug finding —
+its prompt carries the scenario block, the claim's title, steps and expected behaviour, never what
+the finder observed. `report` and `finish` close the run; the command runs them on every stop.
+
+**Reproduction rule.** A FAIL claim is a bug candidate only when a different, fresh spawn recorded
+`reproduced: true` for it; a reproduction result under the finder's spawn is refused. Every other
+claim is listed as unconfirmed.
+
+**Scenario candidates.** A `path` finding becomes a draft block (`### <AREA>-??? — <title>`,
+`Priority: P2`, `Status: READY`, `Source: live`, `Spec: —`) in the report, for a human to take with
+`/brainstorm` or a manual edit. The lane never writes the catalog, a spec, `regression.json` or a
+ticket.
+
+**Valid inputs only.** On production an agent enters only valid inputs (the input charter's
+boundaries of accepted values) — never malformed, guessed or injected input; the guard still aborts
+any unnamed mutating request.
+
+**Outcome** (`report`, exit code): `BLOCKED/ENV` (5) on a guard stop or, on production, an
+`explore-*` sign-in without its attestation; `INCOMPLETE` (4) when a planned pair has no result
+(`stopped`, `agent result missing`, `not assigned`), the run was interrupted or its holder died
+while open; else `COMPLETE` (0). Every planned pair appears exactly once in the report, with its
+result or its reason.
+
+**Cost block.** Per spawn the tokens and duration the command read from the agent's completion
+notification (`--usage <spawn>=<tokens>:<ms>`), `unknown` when absent; the known total, agent time,
+`complete: yes|no` and the wall time; the guard's budget reserved against its ceiling.
+
+**Files** of the run directory (per machine, gitignored): `plan.json`, `manifest.json` (the guard
+manifest, `mode: explore`, the explore devices), `explore.json` (state, spawns, waves, findings,
+usage), `hold.json`, `slots/` (assignments, prompts, live claims), `accounts/`, `results/`,
+`report.json`, `report.md`, and the guard's `guard.jsonl`, `budget.json`, `pace.json`, `stop.json`.
+There is no run record: `run.mjs status` and the release gate never read an explore run;
+`explore.mjs status` prints the newest explore run per environment.

@@ -35,6 +35,13 @@
     }
   },
 
+  "explore": {
+    "_comment": "optional — /regression-tests explore (regression.md §18)",
+    "max_agents": 3,
+    "batch_size": 3,
+    "devices": { "desktop": "Desktop Chrome", "mobile": "Pixel 7" }
+  },
+
   "_visual_doc": "The visual lane (optional; /setup:regression Visual stage; recipe .claude/skills/regression/references/visual.md; contract .agents/reference/regression.md §13). Screenshots per environment, compared against that environment's own accepted baselines — never across environments. `config` / `spec`: the copied visual.config.ts / visual.spec.ts (the spec's `test` comes from the guarded fixtures). `command`: the plain runner command — no --update-snapshots, -u, --repeat-each, --grep, --project, --ignore-snapshots, --output, --workers or --retries: the run manifest drives them. `report`: the visual pass's JSON report. `baselines`: <baselines>/<env>/<project>/<source>--<id>.png plus <env>/index.json, committed; written ONLY by `run.mjs visual accept` with the token `visual update` issued, after a human answered `Accept baselines`. `policy`: warn (default — a difference is a warning) | block (a difference makes the run RED). `tolerance`: threshold (0.2) and max_diff_pixels (0) — no command widens it beyond the accepted index.json; a human edits index.json in a reviewed commit. `max_mask_ratio`: the share of a shot masks may cover (0.25). `timezone`: the browser's (UTC). `mask`: global {selector, reason} masks for volatile regions (prices, promotions, stock, banners) — never html, body, :root or *. `routes`: {id, path, title, devices (desktop, mobile), mask, full_page, wait_for}. `storybook`: per kind: test environment only — {url, ready (required: a selector present once render and play finished), error, exclude_tags, build_sha_url (the Storybook build; without it stories are compared but never offered)}; its host must be on the environment's guard.hosts.",
   "visual": {
     "config": "e2e/visual/visual.config.ts",

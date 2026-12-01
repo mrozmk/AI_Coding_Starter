@@ -222,6 +222,9 @@ function consumeToken(root, plan, token) {
 // ---------------------------------------------------------------------------------------------
 // Locks
 
+/** The environment lock every run and explore run takes: one of them per environment at a time. */
+export const envLockName = (baseUrl) => `env-${h16(baseUrl)}`;
+
 /** The checkout lock every run, apply and claim takes: one writer of the checkout at a time. */
 export function checkoutLockName(root) {
   let realRoot = root;
@@ -518,7 +521,7 @@ function printPlanSummary(plan) {
  * Production, before any lock or traffic: the two-phase confirmation, with the plan's own summary
  * and confirmation text. `{confirmed: true}` to go on, `{exit: 3}` to stop (a fresh token printed).
  */
-function confirmProduction(root, plan, token) {
+export function confirmProduction(root, plan, token) {
   const why = token ? consumeToken(root, plan, token) : null;
   if (token && !why) return { confirmed: true };
   if (why) console.error(`confirmation invalid: ${why}`);
@@ -768,7 +771,7 @@ function printVisual(block) {
  * The refusals every run and visual command shares (regression.md §12 step 1): `{cfg}` or `{exit}`.
  * A team clone is refused before anything else is read from the run's inputs.
  */
-function loadForRun(root) {
+export function loadForRun(root) {
   const loaded = loadConfig(root);
   if (!loaded.adopted) { console.error('regression not adopted'); return { exit: 2 }; }
   if (loaded.errors.length) {
@@ -784,7 +787,7 @@ function loadForRun(root) {
 /** The env and checkout locks of a run: `{locks}` or `{exit}`. */
 function takeRunLocks(root, plan) {
   const owner = { pid: process.pid, pgid: null, run_id: `${plan.env}-pending` };
-  const envLock = acquireLock(`env-${h16(plan.base_url)}`, owner);
+  const envLock = acquireLock(envLockName(plan.base_url), owner);
   if (envLock.error) { console.error(`refused: ${envLock.error}`); return { exit: 3 }; }
   const coLock = acquireLock(checkoutLockName(root), owner);
   if (coLock.error) { envLock.lock.release(); console.error(`refused: ${coLock.error}`); return { exit: 3 }; }
