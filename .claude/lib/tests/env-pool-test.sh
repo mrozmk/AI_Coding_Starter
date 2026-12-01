@@ -771,14 +771,51 @@ kill -TERM "$E24"
 wait_for "r24 exited" rc_set r24
 check "$L" 'rc_is r24 130 && slot_free 1 "$(rootof https://github.com/acme/m24.git)" && [ "$(stops "$M24")" -ge 1 ]'
 
-# ---- 25. reserve --clone (the runtime walk's base worktree) ---------------------------------------
+# ---- 25. proof record as a by-product (#385) -------------------------------------------------------
+# pj <proof.json> <python expression over `d`> — exit 0 iff the expression is true
+pj() { python3 -I -c 'import json,re,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>/dev/null; }
+L="by-product: held reservation writes last_ok with its label"
+O25=https://github.com/acme/m25.git; M25="$WORK/m25"; mk_main "$M25" "$O25" 1
+P25="$(rootof "$O25")/proof.json"; SHA25="$(git -C "$M25" rev-parse HEAD)"
+holder
+ep r25 "$M25" "$M25" reserve --wait 30 --holder-pid "$H" --what alfa-qa
+parse r25
+check "$L" '[ "$RC" = 0 ] && [ -f "$P25" ]'
+check "$L" 'pj "$P25" "d[\"schema\"] == 1 and d[\"last_ok\"][\"via\"] == \"alfa-qa\" and d[\"last_ok\"][\"path\"] == \"/ready.html\""'
+check "$L" 'pj "$P25" "d[\"last_ok\"][\"sha\"] == \"$SHA25\" and re.fullmatch(\"[0-9a-f]{64}\", d[\"last_ok\"][\"contract\"]) is not None"'
+check "$L" 'pj "$P25" "d[\"last_ok\"][\"mode\"].startswith(\"pool slot — start: \") and bool(d[\"last_ok\"][\"host\"]) and \"last_failed\" not in d"'
+ep rel25 "$M25" "$M25" release "$TOKEN"
+check "$L" '[ "$RC" = 0 ]'
+
+L="by-product: failing start writes last_failed step start, exit and output unchanged"
+O26=https://github.com/acme/m26.git; M26="$WORK/m26"; mk_main "$M26" "$O26" 1
+P26="$(rootof "$O26")/proof.json"
+touch "$M26/fail-start-1"
+holder
+ep r26 "$M26" "$M26" reserve --wait 30 --holder-pid "$H" --what alfa-qa
+check "$L" '[ "$RC" = 5 ] && has "environment did not start" "$WORK/r26.err" && [ ! -s "$WORK/r26.out" ]'
+check "$L" 'pj "$P26" "d[\"last_failed\"][\"step\"] == \"start\" and bool(d[\"last_failed\"][\"reason\"]) and d[\"last_failed\"][\"via\"] == \"alfa-qa\" and \"last_ok\" not in d"'
+check "$L" 'slot_free 1 "$(rootof "$O26")" && [ "$(status_of "$M26" | head -1)" = "environments: 0/1" ]'
+
+L="by-product: a contract unreadable after the start keeps the reservation and writes no proof"
+O27=https://github.com/acme/m27.git; M27="$WORK/m27"
+mk_main "$M27" "$O27" 1 "$(printf '%s' "$CONTRACT" | jq -c '.start = "sh stub-env.sh start && printf x >> .claude/qa-env.json"')"
+holder
+ep r27 "$M27" "$M27" reserve --wait 30 --holder-pid "$H" --what alfa-qa
+parse r27
+check "$L" '[ "$RC" = 0 ] && reserved r27 && [ ! -e "$(rootof "$O27")/proof.json" ] && grep -q "proof-unwritten slot=0 key=$(keyof "$O27") " "$ENV_POOL_LOG"'
+git -C "$M27" checkout -q -- .claude/qa-env.json
+ep rel27 "$M27" "$M27" release "$TOKEN"
+check "$L" '[ "$RC" = 0 ] && slot_free 1 "$(rootof "$O27")"'
+
+# ---- 28. reserve --clone (the runtime walk's base worktree) ---------------------------------------
 L="reserve --clone serves the given checkout"
-M25="$WORK/m25"; mk_main "$M25" https://github.com/acme/m25.git 1
-C25="$WORK/c25"; mk_clone "$M25" "$C25"
-res_fg r25 "$M25" "$M25" --no-wait --clone "$C25"; T25=$TOKEN
-check "$L" '[ "$RC" = 0 ] && [ -n "$T25" ]'
-check "$L" 'grep "^start " "$M25/run/stub.log" | tail -1 | grep -qF "clone=$C25 "'
-ep rel25 "$M25" "$M25" release "$T25"
+M28="$WORK/m28"; mk_main "$M28" https://github.com/acme/m28.git 1
+C28="$WORK/c28"; mk_clone "$M28" "$C28"
+res_fg r28 "$M28" "$M28" --no-wait --clone "$C28"; T28=$TOKEN
+check "$L" '[ "$RC" = 0 ] && [ -n "$T28" ]'
+check "$L" 'grep "^start " "$M28/run/stub.log" | tail -1 | grep -qF "clone=$C28 "'
+ep rel28 "$M28" "$M28" release "$T28"
 check "$L (release)" '[ "$RC" = 0 ]'
 
 echo "env-pool-test: OK ($CHECKS checks)"

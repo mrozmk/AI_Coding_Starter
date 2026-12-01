@@ -467,6 +467,20 @@ check("### Runtime walk" in s3a, "Step 3a does not write the Runtime walk sectio
 check("Copy the final report's `Walk:` block" in qa and "verbatim" in qa, "qa prompt does not copy the Walk: block verbatim")
 check("`Walk:` block" in tm7, "team-mode §7 does not name the Walk: block")
 
+# Checks state (#385): the Checks line, its one generic call, the suffix rule; no project content.
+check("Bash(bash .claude/lib/checks-verification.sh:*)" in tools, "allowed-tools lacks checks-verification.sh")
+s3 = part(ci, "## Step 3 —", "## CRITICAL", CI + " Step 3")
+check("- Checks: <in order | <label>: <state>[ · …]>" in s3, "Step 3 report lacks the Checks line")
+check("checks-verification.sh state --format line" in s3, "Step 3 lacks the checks state call")
+check(all(f"{a}` ↔ `{b}" in s3 for a, b in (("Code gate", "validation gates"),
+                                             ("Runtime check", "runtime environment"),
+                                             ("Design gate", "browser driver"),
+                                             ("Cross-model review", "cross-model reviewer"))),
+      "Step 3 lacks the gate line ↔ mechanism pairs")
+check("never stands alone beside" in s3, "Step 3 lacks the never-alone rule")
+check(not any(x in s3 for x in ("qa-env.json", "npm ", "localhost", "env_pool.start")),
+      "Step 3 carries project-specific content")
+
 for f in fails:
     print(f"FAIL [{f}]")
 if fails:
