@@ -313,18 +313,31 @@ they grant it; you both keep to it.
   a final period may follow). A qualifier, a condition or any other word makes it no grant —
   nothing they typed is ever dropped silently, so ask them to type the exact form. There is no
   terminal grant and no flag: your own words never grant, widen or renew a mandate.
+- **Standing form (#421).** The whole message `delegate standing <scope>[,<scope>…]` — scopes
+  `no-rule`, `lead-unsure`, `clearance` (same whole-message rule; `delegate standing no-rule,
+  lead-unsure` with a space, an unknown scope or any extra word grants nothing). Its mandate
+  classes cover every anchored team's active run on this machine — runs started after it too —
+  while you are the registered, live Supervisor session that holds it; never a run its anchor
+  records closed or its clone marks finalized. No expiry and no run binding. It ends with
+  `revoke delegation` (both parts), `revoke mandate` (the mandate part), `revoke clearance` (the
+  clearance part), any other message starting with `delegate` or `revoke delegat`, or a new
+  Supervisor session. Record the mandate part with `bash .claude/lib/team-mandate.sh grant` as
+  below (no run is bound, no marker left); the Operator records the clearance part with
+  `bash .claude/lib/team-clearance.sh grant` ([Clearance](#clearance)).
 - **Classes:** `no-rule` and `lead-unsure` only — a question, a plan or a lead-tier prompt the
   TeamLead escalated because no rule answers it, or it would not decide. Never delegable: any
   operator-tier request (a settings or permission-profile edit, a production ask, an irreversible
   delete, egress), a deny rule, a plan gate, an abandon decision, a stop, and any decision bound
   to no ask. A human-only gate stays the Operator's.
-- **Teams and runs.** The grant names its teams, and covers each for one run: the exact run id
+- **Teams and runs.** The timed grant names its teams, and covers each for one run: the exact run id
   `grant` shows back, while it is the team's active run. No other run is covered — not an
-  earlier one, not the next: the Operator types a new mandate. (A mandate across runs is not
-  supported.)
-- **The latest instruction governs.** A later `mandate …` replaces the earlier one. The typed
-  message `revoke mandate` cancels it for good. Any other message starting with `mandate` or
-  `revoke mandate` cancels it too — an unclear instruction grants nothing. A new Supervisor
+  earlier one, not the next: the Operator types a new mandate. (A timed mandate across runs is
+  not supported; the standing form covers every active run.)
+- **The latest instruction governs** — one ordered pass over every `mandate`, `clearance` and
+  `delegate` instruction, per switch. A later `mandate …` or `delegate standing` naming a mandate
+  class replaces the earlier one. The typed message `revoke mandate` or `revoke delegation`
+  cancels it for good. Any other message starting with `mandate`, `revoke mandate`, `delegate` or
+  `revoke delegat` cancels it too — an unclear instruction grants nothing. A new Supervisor
   session (a restart; `/clear` when it changes the session) ends it: the Operator types it again.
   A history that cannot be read whole (a read error, any record of your transcript that does
   not parse or is still being written, an instruction with no id or time) means no mandate at
@@ -370,9 +383,10 @@ they grant it; you both keep to it.
   never because delegation markers are absent; a terminal answer is refused there. The run counts
   as such by any one of: the marker `grant` left (`.agents/team/delegated/<team>-<run>.mandated`),
   a delegated answer on record, a mandate bound to it now, or a grant in your session's history
-  naming the team, typed once the run had started. Anything uncertain counts too: an unreadable
+  naming the team, typed once the run had started, or a standing grant typed once the run had
+  started or still governing when it started. Anything uncertain counts too: an unreadable
   history, no registered Supervisor session, no transcript, or a session of yours that began
-  after the run did (a restart mid-run). So after you restart, and in a checkout where no
+  in the run's start second or later (a restart mid-run). So after you restart, and in a checkout where no
   Supervisor session is registered, a terminal answer is not taken as the Operator's for the
   runs already going — they answer in the TeamLead's dialog or window, or through your relay.
 - **Threat model (the Operator's decision, 2026-11-25): the same-account model.** Every writer
@@ -416,6 +430,12 @@ A role session's or a team stage's permission request of a Supervisor-clearable 
   message in your window and run `bash .claude/lib/team-clearance.sh grant` themselves (your
   profile denies you `grant`); `revoke clearance` cancels for good. Codex is refused (shadow only).
   `show` prints the mode; `pause` removes the record.
+- **The standing switch (#421).** `delegate standing …,clearance` ([Mandate](#mandate)) switches
+  claude on with no expiry while you are the registered session that holds it; `revoke
+  delegation` or `revoke clearance` ends it. After a change of the class list or the trusted
+  clearance code it stays in force, re-verified on the live list version — no new typed line, no
+  new `grant` (a request filed under the old version is still refused; a trusted module missing
+  from the list gives shadow). `pause` keeps a standing record, marked paused; `grant` resumes it.
 
 ## Regression cadence
 
@@ -639,6 +659,10 @@ Reconcile from files, never from memory:
 8. open batches: the day plan's `## Batches` ([Batch cards](#batch-cards)) — a start card not
    sent after the batch's last start attempt, or a finish card due and not sent, is an open
    item (`Batch of 3 came back — sending its summary now.`).
+9. the standing delegation: `bash .claude/lib/team-mandate.sh show` and `bash
+   .claude/lib/team-clearance.sh show`; a line naming a standing delegation that ended with an
+   earlier session is an open item (`The standing delegation ended with the previous session —
+   type it again if you want it.`).
 
 **Report what waits on the Operator, not what was checked.** A check that found nothing is not
 reported. Name no command, no script output, no commit date, no ad-hoc session and no internal

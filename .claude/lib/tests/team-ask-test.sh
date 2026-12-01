@@ -42,6 +42,7 @@ sh_kill() { echo "KILL $1" >> "$STUB_RINGS"; }
 sh_hint() { echo "hint $1"; }
 sh_record_get() { :; }
 sh_reg_dir() { echo "$STUB_MAIN/.agents/team/registry"; }
+sh_alive() { [ -e "$STUB_MAIN/.sup-alive" ]; }
 EOF
 git -C "$MAIN" init -q && git -C "$MAIN" add -A >/dev/null && git -C "$MAIN" commit -qm main || die "main git"
 cat > "$T/bin/gh" <<'EOF' || die "gh stub"
@@ -1574,7 +1575,11 @@ SD() {  # SD <d-n> <a-n> <text> — the Supervisor's delegated answer (SDSID, SD
       --session sid-1 --request "${SDREQ-$(dig "$2")}" --mandate "${SDMAN-m-g$GN}" --class no-rule --text "$3" --why "inside the mandate") > "$T/sd.out" 2>&1; SDRC=$?
 }
 LD() { L "$1" --pick "Remove it" --authority delegated --decision "$RD/decisions/$2.md" --why "Supervisor (delegated)"; }
+dforge() {  # dforge <d-n> — the decision file claims a delegation to the Supervisor it never got
+  awk '{ print } /^status: pending$/ { print "delegate: supervisor"; print "delegate_class: no-rule"; print "delegate_mandate: m-g'"$GN"'" }' "$RD/decisions/$1.md" > "$T/$1.f" && cp "$T/$1.f" "$RD/decisions/$1.md"
+}
 mrun() { srun "$1"; echo "- **Delegated to the Supervisor.** apply it" >> "$RD/lead-1.prompt.md"; }
+mre() { (cd "$MAIN" && . .claude/lib/team-lib.sh && . .claude/lib/team-lead-lib.sh && . .claude/lib/team-evidence.sh && . .claude/lib/team-mandate.sh && mandate_run_ever "$MAIN" beta "$RUN") > /dev/null 2>&1; }
 qask() {  # qask <name> <n> — a waiting question ask a-<n> (lead tier) and its decision d-<n>, reason no-rule; HP<n>
   pl question-one; TO=90 HB "$1"; eval "HP$2=\$HP"; wf "$AD/a-$2.json"; TL decision open beta --ask "a-$2"
 }
@@ -1679,7 +1684,7 @@ ok '[ "$(dfm_t d-2 delegate)" = supervisor ] && [ "$R1" = 0 ] && [ "$(j "$T/m1p.
   "a lead-tier permission with no rule is routed, answered and delivered ($(cat "$T/sd.out") / $(cat "$T/l.out"))"
 perm "ssh h.example.invalid /m1e"; TO=60 HB m1e; wf "$AD/a-3.json"; TL decision open beta --ask a-3 --options "allow|deny"
 ok '[ "$TLRC" = 0 ] && ! grep -q "^delegate" "$RD/decisions/d-3.md" && ! grep -q "^delegated:" "$T/tl.out"' "an operator-tier request (egress) is never delegated: no mandate can name it"
-awk '{ print } /^status: pending$/ { print "delegate: supervisor"; print "delegate_class: no-rule"; print "delegate_mandate: m-g'"$GN"'" }' "$RD/decisions/d-3.md" > "$T/d3.f" && cp "$T/d3.f" "$RD/decisions/d-3.md"
+dforge d-3
 dcall cm1e d-3 a-3 "d-3 allow"; SD d-3 a-3 "d-3 allow"
 ok '[ "$SDRC" = 7 ] && grep -q "no mandate can cover d-3" "$T/sd.out" && [ "$(dst d-3)" = pending ]' "… even when the decision file claims the delegation ($(cat "$T/sd.out"))"
 stopq "$HP"
@@ -1842,7 +1847,7 @@ rot() {  # rot → mandate_run_ever's rc when the registry rotates to sup-2 righ
   cp "$T/sreg.keep" "$SREG"; rm -f "$(dirname "$SUPT")/sup-2.jsonl"
 }
 mrun 20990101-000027; say_sup s0 "hello" 2000-01-01T00:00:00Z
-(cd "$MAIN" && . .claude/lib/team-lib.sh && . .claude/lib/team-lead-lib.sh && . .claude/lib/team-evidence.sh && . .claude/lib/team-mandate.sh && mandate_run_ever "$MAIN" beta "$RUN") > /dev/null 2>&1; R0=$?
+mre; R0=$?
 rot; R1="$ROT"
 G "$M1"; TM pause; rm -f "$DLG/beta-$RUN.mandated"; rot
 ok '[ "$R0" = 1 ] && [ "$R1" = 0 ] && [ "$ROT" = 0 ]' \
@@ -1878,6 +1883,75 @@ ok '[ "$R1" = 2 ] && [ "$R2" = 2 ] && [ "$R3" = 2 ] && [ "$VRC" = 2 ]' "the verd
 pl edit-asks "$MF"; H "$T/g8.out"; pl edit-asks "$DLG/beta-x.json"; H "$T/g9.out"
 ok '[ "$(j "$T/g8.out" .hookSpecificOutput.permissionDecision)" = deny ] && [ "$(j "$T/g9.out" .hookSpecificOutput.permissionDecision)" = deny ]' "a stage's write of the mandate or the delegation ledger is refused"
 rm -f "$MF"
+pkill -f "$MAIN/.claude/hooks/team-ask-hook.sh" 2>/dev/null; sleep 0.2
+
+# ---- standing delegation (#421) ------------------------------------------------------------------
+# `delegate standing <scope>[,…]` covers every anchored team's active run of this machine while the
+# registered Supervisor session is alive; runs here start after the typed grant.
+touch "$MAIN/.sup-alive"; GA="$MAIN/.agents/team/anchors/gamma.json"; BA="$MAIN/.agents/team/anchors/beta.json"
+mkdir -p "$T/gclone/.agents/team/runs"
+gamma() { jq -n --arg r "gamma-$1" --arg c "$T/gclone" '{team: "gamma", run: $r, clone: $c}' > "$GA"; }
+S1="delegate standing no-rule"
+mrun 20990101-000102; gamma 20990101-000102; G "delegate standing no-rule,lead-unsure" 2099-01-01T00:00:30Z; R0="$TMRC"
+TM covers no-rule beta "$RUN"; R1="$TMRC"; O1="$(cat "$T/tm.out")"; TM covers lead-unsure gamma gamma-20990101-000102; O2="$(cat "$T/tm.out")"
+ok '[ "$R0" = 0 ] && [ "$R1" = 0 ] && [ "$TMRC" = 0 ] && [ "$O1" = "m-g$GN" ] && [ "$O2" = "m-g$GN" ] && [ "$(jq -r .standing "$MF")" = true ] && [ "$(jq -r .expires_at "$MF")" = null ]' \
+  "#421 standing: one typed grant covers both teams' runs started after it ($O1 / $O2)"
+qask s421 1; dcall cs421 d-1 a-1 "d-1 Remove it"; SD d-1 a-1 "d-1 Remove it"; R1="$SDRC"; LD a-1 d-1; wait "$HP1"
+ok '[ "$(dfm_t d-1 delegate)" = supervisor ] && [ "$(dfm_t d-1 delegate_mandate)" = "m-g$GN" ] && [ "$R1" = 0 ] && [ "$LRC" = 0 ] && ! grep -q "could not be verified" "$T/s421.out"' \
+  "#421 standing: a routed decision is answered and consumed under the standing mandate ($(cat "$T/sd.out") / $(cat "$T/l.out"))"
+TM answers
+ok 'grep -qF " beta $RUN d-1 [no-rule, m-g$GN] " "$T/tm.out"' "#421 standing: team-mandate.sh answers lists the standing answer ($(cat "$T/tm.out"))"
+mrun 20990101-000104; G "$S1" 2099-01-01T00:00:30Z; qask s421r 1; dcall cs421r d-1 a-1 "d-1 Remove it"; SD d-1 a-1 "d-1 Remove it"; R0="$SDRC"
+say_sup x421r "revoke delegation" 2099-01-01T13:00:00Z
+TM covers no-rule beta "$RUN"; R1="$TMRC"; gamma 20990101-000300; TM covers no-rule gamma gamma-20990101-000300; R2="$TMRC"
+LD a-1 d-1; wait "$HP1"
+ok '[ "$R0" = 0 ] && [ "$R1" = 1 ] && [ "$R2" = 1 ] && grep -q "could not be verified for a-1" "$T/s421r.out"' \
+  "#421 standing: revoke delegation ends it at once for the running and a new run"
+mrun 20990101-000105; G "delegate standing no-rule,lead-unsure" 2099-01-01T00:00:30Z
+perm "ssh h.example.invalid /s421e"; TO=60 HB s421e; wf "$AD/a-1.json"; TL decision open beta --ask a-1 --options "allow|deny"; R0="$TLRC"
+R1=0; ! grep -q "^delegate" "$RD/decisions/d-1.md" && ! grep -q "^delegated:" "$T/tl.out" || R1=1
+dforge d-1
+dcall cs421e d-1 a-1 "d-1 allow"; SD d-1 a-1 "d-1 allow"
+ok '[ "$R0" = 0 ] && [ "$R1" = 0 ] && [ "$SDRC" = 7 ] && grep -q "no mandate can cover d-1" "$T/sd.out" && [ "$(dst d-1)" = pending ]' \
+  "#421 standing: an operator-tier request stays the Operator's under the standing grant ($(cat "$T/sd.out"))"
+stopq "$HP"
+G "$S1"; R1="$TMRC"; G "$S1 please"; R2="$TMRC"; TM covers no-rule beta "$RUN"; R3="$TMRC"
+G "delegate standing no-rule, lead-unsure"; R4="$TMRC"; G "delegate standing settings"
+ok '[ "$R1" = 0 ] && [ "$R2" = 7 ] && [ "$R3" = 1 ] && [ "$R4" = 7 ] && [ "$TMRC" = 7 ]' \
+  "#421 standing: extra words after the grant text grant nothing and cancel the standing grant"
+mrun 20990101-000107; G "$S1" 2099-01-01T00:00:30Z; qask s421s 1; R0="$(dfm_t d-1 delegate)"
+rm -f "$MAIN/.sup-alive"; TM covers no-rule beta "$RUN"; R1="$TMRC"; TM show; O1="$(cat "$T/tm.out")"
+nstub; : > "$T/nres.log"; runner lead_notify; nrestore
+ok '[ "$R0" = supervisor ] && [ "$R1" = 1 ] && [[ "$O1" == "no mandate in force — "*"covers nothing while the registered Supervisor session is not alive" ]] && [ "$(dfm_t d-1 delegate)" = lapsed ] && grep -q "^human_decision .*--decision d-1" "$T/nres.log"' \
+  "#421 standing: a stopped Supervisor covers nothing and the pending decision lapses to the Operator ($(cat "$T/r.out"))"
+touch "$MAIN/.sup-alive"; stopq "$HP1"
+mrun 20990101-000108; G "$S1" 2099-01-01T00:00:30Z; cp "$BA" "$T/ba.keep"
+jq --arg r "$RUN" '.closed = {run: $r}' "$T/ba.keep" > "$BA"; TM covers no-rule beta "$RUN"; R1="$TMRC"; cp "$T/ba.keep" "$BA"
+touch "$RD/finalized"; TM covers no-rule beta "$RUN"; R2="$TMRC"; rm -f "$RD/finalized"; TM covers no-rule beta "$RUN"
+ok '[ "$R1" = 1 ] && [ "$R2" = 1 ] && [ "$TMRC" = 0 ]' "#421 standing: a closed or finalized run is not covered"
+mrun 20990101-000109; G "$S1" 2099-01-01T00:00:30Z
+pl question-one; TO=90 HB s421g; HPG="$HP"; wf "$AD/a-1.json"; TL decision open beta --ask a-1 --gate plan --reason no-rule; R1="$TLRC"
+pl question-one; TO=90 HB s421h; HPH="$HP"; wf "$AD/a-2.json"; TL decision open beta --ask a-2 --notify abandon_decision --reason no-rule; R2="$TLRC"
+dforge d-1
+dcall cs421g d-1 a-1 "d-1 Remove it"; SD d-1 a-1 "d-1 Remove it"
+ok '[ "$R1" = 0 ] && [ "$R2" = 0 ] && [ "$(grep -c "^delegate" "$RD/decisions/d-1.md")" = 3 ] && ! grep -q "^delegate" "$RD/decisions/d-2.md" && [ "$SDRC" = 7 ] && grep -q "never delegated" "$T/sd.out" && [ "$(dst d-1)" = pending ]' \
+  "#421 standing: a plan-gate or abandon decision with an ask is never delegated ($(cat "$T/sd.out"))"
+stopq "$HPG"; stopq "$HPH"
+mrun 20990101-000110; cp "$SREG" "$T/sreg.keep"; jq '.session_id = "sup-2"' "$T/sreg.keep" > "$SREG"
+jq -nc '{type: "user", uuid: "r1", timestamp: "2099-01-01T00:01:10Z", message: {role: "user", content: "hello"}}' > "$(dirname "$SUPT")/sup-2.jsonl"
+mre; R1=$?
+jq -nc '{type: "user", uuid: "r1", timestamp: "2099-01-01T00:01:09Z", message: {role: "user", content: "hello"}}' > "$(dirname "$SUPT")/sup-2.jsonl"
+mre; R2=$?; cp "$T/sreg.keep" "$SREG"; rm -f "$(dirname "$SUPT")/sup-2.jsonl"
+ok '[ "$R1" = 0 ] && [ "$R2" = 1 ]' "#421 standing: a rotation in the run's start second counts as possibly delegation-capable (same second $R1, a second earlier $R2)"
+mrun 20990101-000112; say_sup s0 "hello" 2000-01-01T00:00:00Z; G "$S1" 2099-01-01T00:01:20Z; say_sup x112 "revoke delegation" 2099-01-01T00:01:30Z
+mre; R1=$?
+mrun 20990101-000200; say_sup s0 "hello" 2000-01-01T00:00:00Z; say_sup g112 "$S1" 2099-01-01T00:01:20Z; say_sup x112 "revoke delegation" 2099-01-01T00:01:30Z
+mre; R2=$?
+ok '[ "$R1" = 0 ] && [ "$R2" = 1 ]' "#421 standing: a run under a standing grant stays delegation-capable after revoke delegation (typed in the run $R1, revoked before it $R2)"
+mrun 20990101-000111; G "$S1" 2099-01-01T00:00:30Z; cp "$SREG" "$T/sreg.keep"; jq '.session_id = "sup-2"' "$T/sreg.keep" > "$SREG"
+TM covers no-rule beta "$RUN"; R1="$TMRC"; TM show; cp "$T/sreg.keep" "$SREG"
+ok '[ "$R1" = 1 ] && grep -q "ended with that session" "$T/tm.out"' "#421 standing: a replaced Supervisor session holds no standing grant and show names the ended one ($(cat "$T/tm.out"))"
+rm -f "$MF" "$GA" "$MAIN/.sup-alive"
 pkill -f "$MAIN/.claude/hooks/team-ask-hook.sh" 2>/dev/null; sleep 0.2
 
 # … and before a start: team-lead.sh preflight refuses an unclean profile with the cause and the fix

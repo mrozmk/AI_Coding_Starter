@@ -54,7 +54,10 @@ records it in one local file in the main checkout, `.agents/team/mandate.json` �
 clone and outside git, a record and a cache: every use derives the mandate again from the message.
 The latest instruction governs (a later grant replaces, the typed `revoke mandate` cancels; a
 history that cannot be read whole grants nothing), a grant covers each named team for the exact
-run id it showed back, and a new Supervisor session ends it. A pending decision bound to an ask whose class the mandate names goes to the Supervisor's
+run id it showed back, and a new Supervisor session ends it. The standing form, the whole message
+`delegate standing <scope>[,<scope>…]`, covers every anchored team's active run of the machine
+while the Supervisor session that holds it is alive, until `revoke delegation`
+([roles/supervisor.md](roles/supervisor.md) → Mandate). A pending decision bound to an ask whose class the mandate names goes to the Supervisor's
 inbox instead of notifying the Operator; the Supervisor answers it as a delegate, never as the
 Operator, or hands it back.
 
