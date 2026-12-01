@@ -27,7 +27,12 @@ reset on every reservation and stopped afterwards — also when its holder dies 
   - `ready_timeout_s` (120, 1–3600; also the limit of `start` itself), `stop_timeout_s` (60),
     `max_hold_min` (30, 1–1440: a reservation ends by itself after it);
   - `needs_secret: true` → `SKIPPED` (secrets are not in v1). `start` set with `stop` or `url`
-    blank → refused (exit 6).
+    blank → refused (exit 6);
+  - optional, for `/maintain:checks-verification` only (the pool ignores them): `proof_path` — the
+    route its proof checks, same rule as `ready_path` (absent → the readiness route); `proof_expect`
+    — text the proof route's body must contain; `contract_files` — paths, relative to the main
+    checkout, whose change makes the proof `stale` (files the commands read implicitly, such as a
+    compose file) ([checks-verification.md](checks-verification.md) §4).
 - **`project-profile.json → workflow.env_pool.slots`** — N, the Operator's number (0 = off,
   absent = 1, at most 9); read from the main checkout too.
 - **Every command** runs with cwd = the bound main checkout and a minimal env: `PATH`, `HOME`,
@@ -113,6 +118,10 @@ with its start time, so a reused pid never counts as alive.
 - **The Supervisor is told.** An expired slot, a dead holder's slot stopped, an abandoned claim and
   every failed stop send an `environment` message to its inbox (`--from env-pool`, team-lead.md §3)
   and a log line; a blocked slot is an Operator line until it is free.
+- **Proof record.** `proof.json` in the state dir: `last_ok` on every reservation that reaches
+  `held` (`via` = its `--what` label), `last_failed` on a start, url or readiness failure and on a
+  stop that leaves the slot blocked — never a change to an exit code or message. Read by
+  `checks-verification.sh state` ([checks-verification.md](checks-verification.md) §5).
 
 ## 5. Project checklist
 

@@ -74,6 +74,7 @@ Never leave it implicit. `qa-contract` is told to **cite** this value instead of
 - `BASE_URL_REASON` — from `RESOLVED-REASON`. *Why* this host was chosen is the part a reviewer cannot reconstruct later.
 - `DEPLOYED_SHA` — the probe's `deployed-sha:` line, **verbatim**, in one of four forms: `<sha> (equal)`, `<sha> (differs)`, `not verified — <reason>`, `not applicable — no deployed host configured`. Do not normalise it into an enum of your own; Step 0.76 reads it per ticket.
 - `READINESS` — every `readiness …` / `readiness-checks: …` line of the probe, verbatim. Information for the gate and context for Phase 2.5 — never a gate itself.
+- `TRAPS` — before observing a live row, run `bash .claude/lib/checks-verification.sh traps --env <deployed | local | slot>` for the host that row uses (`deployed` for the deployed host, `local` for `local_url`, `slot` for an environment pool slot; the script absent → none): a `SKIPPED — trap: …` line routes that row to `NEEDS-HUMAN` with the trap quoted; the `trap:` lines are context for the verifiers ([checks-verification.md](../../.agents/reference/checks-verification.md) §7).
 
 > **Never collapse `not applicable` into a "may lag" warning.** `not applicable` stamps the local host (`verified against local <URL>`) — a warning that fires on the default configuration (`base_url: ""`) is one people stop reading. `prime-qa.md` puts the same rule the other way round: *unverified is not a match*. Both directions matter.
 

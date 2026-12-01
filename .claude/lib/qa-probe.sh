@@ -347,4 +347,15 @@ if [ -n "$ARTIFACTS" ]; then
   fi
 fi
 
+# --- Control mechanisms (information only, never a gate) -----------------------
+# The checkout's own checks state (.agents/reference/checks-verification.md): static, no network.
+if [ -f "$ROOT/.claude/lib/checks-verification.sh" ]; then
+  CHECKS=$(cd "$ROOT" && bash "$ROOT/.claude/lib/checks-verification.sh" state --format line 2>/dev/null </dev/null)
+  if [ -z "$CHECKS" ]; then
+    emit "checks: in order"
+  else
+    while IFS= read -r line; do [ -z "$line" ] || emit "checks $line"; done <<<"$CHECKS"
+  fi
+fi
+
 exit 0
