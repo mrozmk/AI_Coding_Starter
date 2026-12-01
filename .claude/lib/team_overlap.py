@@ -809,8 +809,8 @@ Disp = collections.namedtuple("Disp", "state index entry")
 
 def dispositions(entries):
     """→ {fingerprint: Disp}: of `entries` (run_entries()), the newest that judged a place decides
-    it — a manual entry its `fingerprints`, a reader entry its `judged`. State: `cleared` (manual,
-    reader clean), `findings` or `unresolved`."""
+    it — a manual entry (a deferral, record_defer, is one) its `fingerprints`, a reader entry its
+    `judged`. State: `cleared` (manual, reader clean), `findings` or `unresolved`."""
     out = {}
     for i, r in entries:
         rd = r.get("reader")

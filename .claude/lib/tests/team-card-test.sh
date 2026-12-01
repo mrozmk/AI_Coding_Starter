@@ -151,11 +151,12 @@ base=$(card finish b1 2>/dev/null | tail -n +2)
 { cat "$T/plan.orig"
   printf '%s\n' '## Pool decisions' '- 14:05 · order · #42 before #41 — #41 reads the rule #42 adds' \
     '- 14:20 · defer · #41 → #42 — the finding is for #42 once #41 is on the line' \
-    '- 14:30 · order · #44 before #45 — another batch'; } > "$P"
+    '- 14:30 · order · #44 before #45 — #45 reads the rule #41 added'; } > "$P"
 out=$(card finish b1 2>/dev/null); rz=$(grep "^\*\*Razem:\*\* " <<<"$out")
-ok 'grep -qxF "pool: 14:05 · order · #42 before #41 — #41 reads the rule #42 adds" <<<"$out" && grep -qxF "pool: 14:20 · defer · #41 → #42 — the finding is for #42 once #41 is on the line" <<<"$out" && ! grep -q "#44" <<<"$out" && grep -qF "brak wspólnych miejsc" <<<"$rz" && grep -qF "kolejność zmieniona: " <<<"$rz" && grep -qF "odroczone: " <<<"$rz" && [ "$(sed "/^-- fill from/,\$d" <<<"$out" | grep -c "^pool:")" = 0 ]' \
+ok 'grep -qxF "pool: 14:05 · order · #42 before #41 — #41 reads the rule #42 adds" <<<"$out" && grep -qxF "pool: 14:20 · defer · #41 → #42 — the finding is for #42 once #41 is on the line" <<<"$out" && ! grep -q "#44" <<<"$out" && grep -qF "brak wspólnych miejsc" <<<"$rz" && grep -qF "kolejność zmieniona: " <<<"$rz" && grep -qF "odroczone: " <<<"$rz" && [ "$(before_card "$out" | grep -c "^pool:")" = 0 ]' \
   "finish card carries the batch's pool decisions into Razem and the fill-from block"
-{ cat "$T/plan.orig"; printf '%s\n' '## Pool decisions' '- 14:30 · order · #44 before #45 — another batch'; } > "$P"
+# A line whose head names other tickets stays off this card even when its reason names a member.
+{ cat "$T/plan.orig"; printf '%s\n' '## Pool decisions' '- 14:30 · order · #44 before #45 — #45 reads the rule #41 added'; } > "$P"
 o1=$(card finish b1 2>/dev/null | tail -n +2)
 cp "$T/plan.orig" "$P"
 o2=$(card finish b1 2>/dev/null)

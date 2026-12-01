@@ -257,10 +257,11 @@ def load_plan(path):
 
 
 def pool_lines(lines, b):
-    """The `## Pool decisions` lines that name a member of the batch as `#<key>`."""
+    """The `## Pool decisions` lines whose head (before ` — <why>`) names a member of the batch as
+    `#<key>` — a reason that mentions a member does not make another pair's decision this batch's."""
     keys = [m["key"] for m in b["members"] if not m["key"].startswith("(")]
     return [ln[2:].strip() for ln in lines if ln.startswith("- ")
-            and any(re.search(rf"#{re.escape(k)}(?![\w-])", ln) for k in keys)]
+            and any(re.search(rf"#{re.escape(k)}(?![\w-])", ln.split(" — ", 1)[0]) for k in keys)]
 
 
 def find_batch(batches, bid, path):
@@ -405,18 +406,18 @@ def render_finish(b, a, tmap, batches, marks, pool):
             res = f"czeka na {split_owner(batches, m)} — wydzielone, dalej osobno"
         out.append(f"| {label(m, tmap)} | {cell(res)} | {last} |")
     testy, gfill = testy_calosci(a.gates_json, merged, marks, dict(r.split("=", 1) for r in a.gate_repo))
-    pool = pool_lines(pool, b)
+    decisions = pool_lines(pool, b)
     razem = ("**Razem:** ‹brak wspólnych miejsc | wspólne: ‹obszar› — przeczytane razem, zgodne |"
              " znalezione: ‹jedna linia› — poprawia ‹zespół› | nierozstrzygnięte — ‹dlaczego› |"
              " nie sprawdzono — ‹powód››")
-    if pool:
+    if decisions:
         razem += ("; ‹jedna klauzula na każdą linię pool: kolejność zmieniona: ‹#a przed #b› — ‹dlaczego› |"
                   " odroczone: ‹#a› → popraw w ‹#b››")
     out += ["", razem, "", f"**Testy całości:** {testy}", "",
             "**Od Ciebie:** ‹nic | jedna linia na sprawę; wybór przychodzi osobną kartą decyzji›", "", FILL]
     if b["finish"] != "none":
         out.append(f"note: already sent at {b['finish']}")
-    out += [member_fill(m, tmap) for m in b["members"]] + gfill + [f"pool: {p}" for p in pool]
+    out += [member_fill(m, tmap) for m in b["members"]] + gfill + [f"pool: {p}" for p in decisions]
     return "\n".join(out)
 
 
