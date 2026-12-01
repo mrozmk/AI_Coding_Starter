@@ -12,8 +12,9 @@ The inputs JSON is written by team-overlap.sh (the CLI); every revision in it is
 Exit: 0 none / not applicable / reviewed (record: written) · 2 usage · 3 review due (record:
 refused) · 4 unresolved. `pack`: 0 written · 2 usage, --out exists · 3 refused (digest, nothing
 due) · 4 git failure. `record --reader`: 0 clean · 3 findings or refused · 4 unresolved · 2 usage
-or Codex required. `record --defer-to`: 0 written · 3 refused. Read-only except `record` (the ledger), `check --save-list` (a snapshot of the
-list), both under the ledger dir of the main checkout, and `pack` (its --out directory only).
+or Codex required. `record --defer-to`: 0 written · 3 refused. Read-only except `record` (the
+ledger), `check --save-list` (a snapshot of the list), both under the ledger dir of the main
+checkout, and `pack` (its --out directory only).
 """
 import argparse
 import collections
@@ -575,11 +576,15 @@ def places_between(repo, cand, other, base, cache):
             + contract_places(repo, cand, other))
 
 
+def place_canon(place, side_view):
+    """→ the canonical JSON of a place: kind, name and its sides through `side_view`, sorted by id."""
+    sides = sorted((side_view(s) for s in place["sides"]), key=lambda s: s["id"])
+    return json.dumps({"kind": place["kind"], "name": place["name"], "sides": sides},
+                      sort_keys=True, separators=(",", ":"))
+
+
 def fingerprint(place):
-    sides = sorted(({k: v for k, v in s.items() if k != "loc"} for s in place["sides"]),
-                   key=lambda s: s["id"])
-    canon = json.dumps({"kind": place["kind"], "name": place["name"], "sides": sides},
-                       sort_keys=True, separators=(",", ":"))
+    canon = place_canon(place, lambda s: {k: v for k, v in s.items() if k != "loc"})
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()
 
 
@@ -651,6 +656,11 @@ def line_delta(path, parts, tgt, own):
     return out
 
 
+def peer_sid(rn, team):
+    """→ the side id of a peer team in repo `rn` (`<repo>:peer:<team>`, as pack.json lists it)."""
+    return "%s:peer:%s" % (rn, team)
+
+
 def peer_side(repo, p, half):
     """→ the peer's Side in this repo, or None when its tip is already on the target; a git
     failure raises GitFail."""
@@ -665,8 +675,7 @@ def peer_side(repo, p, half):
         return None
     mb = merge_base(path, ptip, tgt, alt=alt)
     pe = delta(path, mb, ptip, alt=alt)
-    sid = "peer:%s" % p["team"]
-    return Side(repo, "%s:%s" % (rn, sid), sid, ptip, drop_union(path, tgt, pe), alt,
+    return Side(repo, peer_sid(rn, p["team"]), "peer:%s" % p["team"], ptip, drop_union(path, tgt, pe), alt,
                 parts=[(mb, ptip)], clone=p.get("clone"), ticket=p.get("ticket"))
 
 
@@ -776,13 +785,17 @@ def list_path(inp, dg):
     return os.path.join(inp["ledger_dir"], "%s-%s.list-%s.json" % (inp["team"], inp["run"], dg))
 
 
-def read_ledger(inp):
+def read_ledger_file(path):
     try:
-        with open(ledger_path(inp), encoding="utf-8") as fh:
+        with open(path, encoding="utf-8") as fh:
             v = json.load(fh)
     except (OSError, ValueError):
         return {"reviews": []}
     return v if isinstance(v, dict) and isinstance(v.get("reviews"), list) else {"reviews": []}
+
+
+def read_ledger(inp):
+    return read_ledger_file(ledger_path(inp))
 
 
 def run_entries(inp):
@@ -838,13 +851,8 @@ def ledger_files(inp):
     for n in names:
         if not n.endswith(".json") or n.endswith(".starter.json") or ".list-" in n:
             continue
-        try:
-            with open(os.path.join(inp["ledger_dir"], n), encoding="utf-8") as fh:
-                v = json.load(fh)
-        except (OSError, ValueError):
-            continue
-        if isinstance(v, dict) and isinstance(v.get("reviews"), list):
-            out.append((n, [r for r in v["reviews"] if isinstance(r, dict)]))
+        reviews = read_ledger_file(os.path.join(inp["ledger_dir"], n))["reviews"]
+        out.append((n, [r for r in reviews if isinstance(r, dict)]))
     return out
 
 
@@ -866,7 +874,7 @@ def open_deferrals(inp):
     return sorted(out, key=lambda x: x[0])
 
 
-def due_state(inp, res, order, disp, opened):
+def due_state(res, order, disp, opened):
     """→ (due places, due unresolved entries): with an open deferral every place and entry is due."""
     if opened:
         return list(res["places"]), list(res["unresolved"])
@@ -995,7 +1003,7 @@ def report(inp, res):
     disp = dispositions(entries)
     order = planned_order(entries, res)
     opened = open_deferrals(inp)
-    due_p, due_u = due_state(inp, res, order, disp, opened)
+    due_p, due_u = due_state(res, order, disp, opened)
     due_fp = {p["fingerprint"] for p in due_p}
     due_ufp = {u["fingerprint"] for u in due_u}
     for p in res["places"]:
@@ -1180,14 +1188,14 @@ def record_defer(inp, a):
         return 3
     pt = a.defer_to.strip()
     p = next((x for x in inp.get("peers", []) if x.get("team") == pt and not x.get("problem")), None)
-    psides = {sid for sid in res["side_objs"] if sid.endswith(":peer:" + pt)}
+    psides = {sid for sid, s in res["side_objs"].items() if s.label == "peer:" + pt}
     if p is None or not psides:
         print("refused: %s is not a peer of this list" % pt)
         return 3
     entries = run_entries(inp)
     disp = dispositions(entries)
     order = planned_order(entries, res)
-    due, due_u = due_state(inp, res, order, disp, [])
+    due, due_u = due_state(res, order, disp, [])
     if due_u:
         print("refused: unresolved entry still due — %s" % due_u[0]["reason"])
         return 3
@@ -1197,12 +1205,14 @@ def record_defer(inp, a):
             print("refused: %s has no reader finding — read it first" % place_line(pl))
             return 3
     deciding = {disp[pl["fingerprint"]].index: disp[pl["fingerprint"]].entry for pl in due}
+    due_fps = {pl["fingerprint"] for pl in due}
     out, rids = [], []
     for i in sorted(deciding):
         e = deciding[i]
         for f in e["reader"].get("findings") or []:
-            fd = disp.get(f.get("fingerprint")) if isinstance(f, dict) else None
-            if fd is not None and fd.index == i:
+            fp = f.get("fingerprint") if isinstance(f, dict) else None
+            fd = disp.get(fp)
+            if fd is not None and fd.index == i and fp in due_fps:  # a place gone from the list is moot
                 out.append((e.get("id"), f))
                 if e.get("id") not in rids:
                     rids.append(e.get("id"))
@@ -1222,14 +1232,14 @@ def record_defer(inp, a):
             print("refused: %s has not taken finding %s" % (pt, rid))
             return 3
     led = read_ledger(inp)
-    rid = "r%d" % (len(led["reviews"]) + 1)
+    nid = "r%d" % (len(led["reviews"]) + 1)
     led["reviews"].append(dict(
-        entry_base(inp, res, order, a), id=rid, fingerprints=sorted(pl["fingerprint"] for pl in due),
+        entry_base(inp, res, order, a), id=nid, fingerprints=sorted(due_fps),
         deferred={"team": pt, "ticket": p.get("ticket"), "run": p.get("run"), "entries": rids,
                   "findings": [f for _r, f in out]}))
     write_atomic(ledger_path(inp), led)
     print("recorded: deferred %s → %s (#%s) · findings %d → %s" % (
-        rid, pt, p.get("ticket"), len(out), os.path.relpath(ledger_path(inp), inp["main_root"])))
+        nid, pt, p.get("ticket"), len(out), os.path.relpath(ledger_path(inp), inp["main_root"])))
     return 0
 
 
@@ -1461,7 +1471,7 @@ def pack_prelude(inp, a, res):
     if goals is None:
         print("error: %s" % err, file=sys.stderr)
         return None, None, None, 2
-    due = due_state(inp, res, order, dispositions(run_entries(inp)), open_deferrals(inp))[0]
+    due = due_state(res, order, dispositions(run_entries(inp)), open_deferrals(inp))[0]
     return order, due, goals, None
 
 
@@ -1602,56 +1612,54 @@ def read_verdict(path, res, who, order, evidence):
     return validate_reader(obj, res, who, order, evidence) + (notes,)
 
 
-def drift_key(place):
+def is_peer(res, sid):
+    return res["side_objs"][sid].label.startswith("peer:")
+
+
+def drift_key(res, place):
     """→ the fingerprint's canonical form with a peer side cut to its id and path: two places with
     one key differ at most in what that peer committed to the place."""
-    sides = sorted(({k: v for k, v in s.items() if k in ("id", "path")} if ":peer:" in s["id"]
-                    else {k: v for k, v in s.items() if k != "loc"} for s in place["sides"]),
-                   key=lambda s: s["id"])
-    return json.dumps({"kind": place["kind"], "name": place["name"], "sides": sides},
-                      sort_keys=True, separators=(",", ":"))
+    return place_canon(place, lambda s: {k: v for k, v in s.items() if k in ("id", "path")}
+                       if is_peer(res, s["id"]) else {k: v for k, v in s.items() if k != "loc"})
 
 
 def reproduce(inp, a, res):
     """→ (the list the reader read, its fingerprint → current fingerprint, moved places) when the
     reader's list `a.list` comes back from the peer tips its pack.json pinned and differs from the
     current list only in peer blobs of the same places; else None after printing the refusal."""
-    why = ""
+    def refuse(why):
+        refuse_digest(inp, res, a.list)
+        print("not a peer-only change: " + why)
+
     try:
         with open(os.path.join(os.path.dirname(os.path.abspath(a.reader)), "pack.json"), encoding="utf-8") as fh:
             pk = json.load(fh)
     except (OSError, ValueError):
         pk = None
     if not (isinstance(pk, dict) and pk.get("digest") == a.list and isinstance(pk.get("sides"), list)):
-        why = "no pack.json for list %s beside the reader" % a.list
-    else:
-        tips = {s.get("id"): s.get("tip") for s in pk["sides"] if isinstance(s, dict)}
-        inp2 = copy.deepcopy(inp)
-        for p in inp2.get("peers", []):
-            for r in inp2["repos"]:
-                half, t = p.get(r["name"]), tips.get("%s:peer:%s" % (r["name"], p.get("team")))
-                if isinstance(half, dict) and not half.get("error") and isinstance(t, str) and t:
-                    half["tip"] = t
-        try:
-            rr = compute(inp2)
-        except GitFail:
-            rr = None
-        if rr is None or digest(rr) != a.list:
-            why = "the pack's pinned peers do not reproduce list %s" % a.list
-        else:
-            rk, ck = collections.defaultdict(list), collections.defaultdict(list)
-            for pl in rr["places"]:
-                rk[drift_key(pl)].append(pl)
-            for pl in res["places"]:
-                ck[drift_key(pl)].append(pl)
-            if {k: len(v) for k, v in rk.items()} != {k: len(v) for k, v in ck.items()}:
-                why = "places differ beyond peer blobs"
-            elif {u["fingerprint"] for u in rr["unresolved"]} != {u["fingerprint"] for u in res["unresolved"]}:
-                why = "unresolved entries differ"
-    if why:
-        refuse_digest(inp, res, a.list)
-        print("not a peer-only change: " + why)
-        return None
+        return refuse("no pack.json for list %s beside the reader" % a.list)
+    tips = {s.get("id"): s.get("tip") for s in pk["sides"] if isinstance(s, dict)}
+    inp2 = copy.deepcopy(inp)
+    for p in inp2.get("peers", []):
+        for r in inp2["repos"]:
+            half, t = p.get(r["name"]), tips.get(peer_sid(r["name"], p.get("team")))
+            if isinstance(half, dict) and not half.get("error") and isinstance(t, str) and t:
+                half["tip"] = t
+    try:
+        rr = compute(inp2)
+    except GitFail:
+        rr = None
+    if rr is None or digest(rr) != a.list:
+        return refuse("the pack's pinned peers do not reproduce list %s" % a.list)
+    rk, ck = collections.defaultdict(list), collections.defaultdict(list)
+    for pl in rr["places"]:
+        rk[drift_key(rr, pl)].append(pl)
+    for pl in res["places"]:
+        ck[drift_key(res, pl)].append(pl)
+    if {k: len(v) for k, v in rk.items()} != {k: len(v) for k, v in ck.items()}:
+        return refuse("places differ beyond peer blobs")
+    if {u["fingerprint"] for u in rr["unresolved"]} != {u["fingerprint"] for u in res["unresolved"]}:
+        return refuse("unresolved entries differ")
     fpmap, moved = {}, []
     for k, rl in rk.items():
         for rp, cp in zip(rl, ck[k]):
@@ -1659,7 +1667,7 @@ def reproduce(inp, a, res):
             now = {s["id"]: s for s in cp["sides"]}
             for s in rp["sides"]:
                 c = now.get(s["id"])
-                if ":peer:" in s["id"] and c is not None and c["blob"] != s["blob"]:
+                if is_peer(rr, s["id"]) and c is not None and c["blob"] != s["blob"]:
                     moved.append({"place": place_line(cp), "side": s["id"], "path": c["path"],
                                   "blob_read": s["blob"], "blob_now": c["blob"]})
     return rr, fpmap, moved

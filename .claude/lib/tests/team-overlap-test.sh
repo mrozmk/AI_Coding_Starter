@@ -90,8 +90,7 @@ rdr() { rj "$1" --slurpfile pk "$P/pack.json" "\$pk[0] as \$p | $BASE | ${2:-.}"
 FIND='{question: 1, fingerprint: $p.places[0].fingerprint, tickets: ["394", "PR #9"], places: [{side: "project:cand", loc: "cmd.md:4"}, {side: "project:line:main", loc: "cmd.md:8"}], condition: "A says always", effect: "B says never"}'
 FIND0='{question: 2, fingerprint: $p.places[0].fingerprint, tickets: [$p.places[0].sides[] | .id as $i | ($p.sides[] | select(.id == $i) | .ticket) // "PR #1"], places: [$p.places[0].sides[] | {side: .id, loc: .path}], condition: "c", effect: "e"}'
 jt() { jq -e "$1" "${2:-$P/pack.json}" >/dev/null 2>&1; }
-led() { echo "$M/.agents/team/overlap/alfa-alfa-run1.json"; }
-ledb() { echo "$M/.agents/team/overlap/$1-$1-run1.json"; }
+led() { echo "$M/.agents/team/overlap/${1:-alfa}-${1:-alfa}-run1.json"; }
 # route <team> <ticket> <entry id> → an overlap-finding of alfa's ledger in <team>'s inbox (prints its new/ path).
 IB="$SRC/.claude/lib/team-inbox.sh"
 route() {
@@ -969,8 +968,8 @@ TM=beta chk; ok "$L65" 3 "deferred: 394 r2 — " "deferred findings 1" && no "$L
 TM=beta chk; db="$(dig)"; P="$D/packb"; TM=beta pk --list "$db" --out "$P"; rdr "$D/rb.json"
 TM=beta rec --list "$db" --by op --note reader --reader "$D/rb.json"
 ok "$L65" 0 "settled: deferred 394 r2" || r65=1
-jt '.reviews[-1].settles == ["alfa-alfa-run1.json#r2"]' "$(ledb beta)" \
-  || { r65=1; bad "$L65" "settles: $(cat "$(ledb beta)" 2>&1)"; }
+jt '.reviews[-1].settles == ["alfa-alfa-run1.json#r2"]' "$(led beta)" \
+  || { r65=1; bad "$L65" "settles: $(cat "$(led beta)" 2>&1)"; }
 TM=beta chk; ok "$L65" 0 && no "$L65" "deferred:" || r65=1
 fx c65b; clone alfa 394; clone beta 395
 put "$(cl alfa)" x.txt 'a\n'; put "$(cl beta)" x.txt 'b\n'
@@ -1001,6 +1000,11 @@ rec --list "$d" --by Supervisor --note n --defer-to beta; ok "$L66" 3 "refused: 
 jt '.reviews | length == 1' "$(led)" || { r66=1; bad "$L66" "a refused deferral wrote"; }
 rec --list "$d" --by op --note n --defer-to beta --reader "$D/r.json"; ok "$L66" 2 || r66=1
 rec --list "$d" --by op --note n --defer-to zeta; ok "$L66" 3 "not a peer" || r66=1
+# the third ticket's place leaves the list: its finding is moot and no longer refuses the deferral
+git -C "$(cl gamma)" rm -q x.txt || die "c66 rm"
+git -C "$(cl gamma)" commit -qm drop || die "c66 commit"
+chk; rec --list "$(dig)" --by Supervisor --note n --defer-to beta
+ok "$L66" 0 "recorded: deferred r2 → beta (#395) · findings 1" || r66=1
 [ "$r66" = 1 ] || pass "$L66"
 
 # 67 — a peer that commits to a listed place during the read: the read is reproduced from the
