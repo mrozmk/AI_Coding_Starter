@@ -253,7 +253,14 @@ def load_plan(path):
     secs = sections(read_text(path))
     if "Batches" not in secs:
         raise Unreadable(f"no ## Batches in {path}")
-    return parse_batches(secs["Batches"]), merge_marks(secs.get("Tickets", []))
+    return parse_batches(secs["Batches"]), merge_marks(secs.get("Tickets", [])), secs.get("Pool decisions", [])
+
+
+def pool_lines(lines, b):
+    """The `## Pool decisions` lines that name a member of the batch as `#<key>`."""
+    keys = [m["key"] for m in b["members"] if not m["key"].startswith("(")]
+    return [ln[2:].strip() for ln in lines if ln.startswith("- ")
+            and any(re.search(rf"#{re.escape(k)}(?![\w-])", ln) for k in keys)]
 
 
 def find_batch(batches, bid, path):
@@ -377,7 +384,7 @@ def testy_calosci(text, keys, marks, repos):
     return " · ".join(parts), fill
 
 
-def render_finish(b, a, tmap, batches, marks):
+def render_finish(b, a, tmap, batches, marks, pool):
     open_ = [m["key"] for m in b["members"] if not ended(m)]
     if open_:
         raise NotDue(f"finish card not due: not ended {' '.join(open_)}")
@@ -398,21 +405,26 @@ def render_finish(b, a, tmap, batches, marks):
             res = f"czeka na {split_owner(batches, m)} — wydzielone, dalej osobno"
         out.append(f"| {label(m, tmap)} | {cell(res)} | {last} |")
     testy, gfill = testy_calosci(a.gates_json, merged, marks, dict(r.split("=", 1) for r in a.gate_repo))
-    out += ["", "**Razem:** ‹brak wspólnych miejsc | wspólne: ‹obszar› — przeczytane razem, zgodne |"
-            " znalezione: ‹jedna linia› — poprawia ‹zespół› | nierozstrzygnięte — ‹dlaczego› |"
-            " nie sprawdzono — ‹powód››", "", f"**Testy całości:** {testy}", "",
+    pool = pool_lines(pool, b)
+    razem = ("**Razem:** ‹brak wspólnych miejsc | wspólne: ‹obszar› — przeczytane razem, zgodne |"
+             " znalezione: ‹jedna linia› — poprawia ‹zespół› | nierozstrzygnięte — ‹dlaczego› |"
+             " nie sprawdzono — ‹powód››")
+    if pool:
+        razem += ("; ‹jedna klauzula na każdą linię pool: kolejność zmieniona: ‹#a przed #b› — ‹dlaczego› |"
+                  " odroczone: ‹#a› → popraw w ‹#b››")
+    out += ["", razem, "", f"**Testy całości:** {testy}", "",
             "**Od Ciebie:** ‹nic | jedna linia na sprawę; wybór przychodzi osobną kartą decyzji›", "", FILL]
     if b["finish"] != "none":
         out.append(f"note: already sent at {b['finish']}")
-    out += [member_fill(m, tmap) for m in b["members"]] + gfill
+    out += [member_fill(m, tmap) for m in b["members"]] + gfill + [f"pool: {p}" for p in pool]
     return "\n".join(out)
 
 
 def cmd_batch(a):
-    batches, marks = load_plan(a.plan)
+    batches, marks, pool = load_plan(a.plan)
     b = find_batch(batches, a.batch, a.plan)
     tmap = titles(a.clone)
-    print(render_start(b, a, tmap) if a.verb == "start" else render_finish(b, a, tmap, batches, marks))
+    print(render_start(b, a, tmap) if a.verb == "start" else render_finish(b, a, tmap, batches, marks, pool))
 
 
 # ---- due --------------------------------------------------------------------------------------
@@ -437,7 +449,7 @@ def due(a):
         else:
             lines.append(f"card due: decision {sender} — {n} (no decision id)")
     try:
-        batches, _ = load_plan(a.plan)
+        batches, _, _ = load_plan(a.plan)
     except Unreadable:
         batches = []
     for b in batches:
