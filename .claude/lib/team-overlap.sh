@@ -7,7 +7,7 @@
 #        bash .claude/lib/team-overlap.sh record <team> [<pins>] --list <digest> --by <who>
 #                                         --note "<text>" [--order <id,…>]
 #            [--reader <json> | --reader-failed "<why>"] [--codex <json> | --codex-absent "<why>"]
-#            [--goal <side id>=<file>]…
+#            [--goal <side id>=<file>]… | [--defer-to <peer team>]
 #        bash .claude/lib/team-overlap.sh pack <team> [<pins>] --list <digest> --out <new dir>
 #                                         [--order <id,…>] [--goal <side id>=<file>]…
 #   <pins> = [--source <sha> --target <sha>] [--starter <path>] [--worktree <path>]
@@ -26,9 +26,10 @@
 #   refused) · 4 unresolved
 #   pack: 0 written · 2 usage, --out exists · 3 refused (digest, nothing due) · 4 git failure
 #   record with a reader: 0 clean · 3 findings or refused · 4 unresolved · 2 usage, Codex required
+#   record --defer-to: 0 written · 3 refused
 set -euo pipefail
 
-usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
 
 [ $# -ge 2 ] || usage
@@ -47,7 +48,7 @@ while [ $# -gt 0 ]; do
     --save-list)      [ "$VERB" = check ] || usage; PASS+=("$1"); shift ;;
     --list|--order|--goal)
       [ "$VERB" != check ] && [ $# -ge 2 ] || usage; PASS+=("$1" "$2"); shift 2 ;;
-    --by|--note|--reader|--reader-failed|--codex|--codex-absent)
+    --by|--note|--reader|--reader-failed|--codex|--codex-absent|--defer-to)
       [ "$VERB" = record ] && [ $# -ge 2 ] || usage; PASS+=("$1" "$2"); shift 2 ;;
     --out)
       [ "$VERB" = pack ] && [ $# -ge 2 ] || usage; PASS+=("$1" "$2"); shift 2 ;;

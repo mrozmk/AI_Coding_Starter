@@ -76,10 +76,11 @@ cl() { echo "$D/main-$1"; }
 # line <file> <text> → a commit on origin main by the line worker (a solo push).
 line() { git -C "$LW" pull -q --ff-only origin main; put "$LW" "$1" "$2" "line $1"; git -C "$LW" push -q origin main || die "push"; }
 fetch() { git -C "$(cl "${1:-alfa}")" fetch -q origin || die "fetch"; }
-chk() { OUT="$(cd "$M" && bash "$CLI" check alfa "$@" 2>&1)"; RC=$?; checks=$((checks + 1)); }
-rec() { OUT="$(cd "$M" && bash "$CLI" record alfa "$@" 2>&1)"; RC=$?; checks=$((checks + 1)); }
+# chk/rec/pk run for team ${TM:-alfa}: a case sets TM=<peer> for the peer's own calls.
+chk() { OUT="$(cd "$M" && bash "$CLI" check "${TM:-alfa}" "$@" 2>&1)"; RC=$?; checks=$((checks + 1)); }
+rec() { OUT="$(cd "$M" && bash "$CLI" record "${TM:-alfa}" "$@" 2>&1)"; RC=$?; checks=$((checks + 1)); }
 dig() { printf '%s\n' "$OUT" | sed -n 's/^list: //p'; }
-pk() { OUT="$(cd "$M" && bash "$CLI" pack alfa "$@" 2>&1)"; RC=$?; checks=$((checks + 1)); }
+pk() { OUT="$(cd "$M" && bash "$CLI" pack "${TM:-alfa}" "$@" 2>&1)"; RC=$?; checks=$((checks + 1)); }
 # rj <file> [jq options…] <filter> → a reader JSON fixture; the filter comes last.
 rj() { local f="$1"; shift; jq -n "$@" > "$f" || die "reader fixture $f"; }
 # rdr <file> [<update>] → a reader output over the pack at $P: clean by default, then <update>
@@ -90,6 +91,13 @@ FIND='{question: 1, fingerprint: $p.places[0].fingerprint, tickets: ["394", "PR 
 FIND0='{question: 2, fingerprint: $p.places[0].fingerprint, tickets: [$p.places[0].sides[] | .id as $i | ($p.sides[] | select(.id == $i) | .ticket) // "PR #1"], places: [$p.places[0].sides[] | {side: .id, loc: .path}], condition: "c", effect: "e"}'
 jt() { jq -e "$1" "${2:-$P/pack.json}" >/dev/null 2>&1; }
 led() { echo "$M/.agents/team/overlap/alfa-alfa-run1.json"; }
+ledb() { echo "$M/.agents/team/overlap/$1-$1-run1.json"; }
+# route <team> <ticket> <entry id> → an overlap-finding of alfa's ledger in <team>'s inbox (prints its new/ path).
+IB="$SRC/.claude/lib/team-inbox.sh"
+route() {
+  bash "$IB" --main "$M" write "$1" overlap-finding --from Supervisor --ticket "$2" --run "$1-run1" \
+    --ref ".agents/team/overlap/alfa-alfa-run1.json" --message "entry $3: x" 2>/dev/null
+}
 # c1s <name> → case 1's tree: alfa and the line edit different sections of cmd.md.
 c1s() {
   fx "$1"; clone alfa 394
@@ -939,6 +947,105 @@ else
   bad "slash heading packed" "$(cat "$P/pack.json" 2>&1)"
 fi
 
+# 65 — a deferral to the peer that took the finding clears the candidate; the peer's check prints
+#      it and stays due until its whole list is read clean (or, with no shared place left, ruled).
+r65=0; L65="deferral clears the candidate"
+fx c65; clone alfa 394; clone beta 395
+put "$(cl alfa)" x.txt 'a\n'; put "$(cl beta)" x.txt 'b\n'
+chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"
+rdr "$D/r.json" ".verdict = \"findings\" | .findings = [$FIND0]"
+rec --list "$d" --by op --note reader --reader "$D/r.json"; ok "$L65" 3 "recorded: reader findings r1" || r65=1
+f="$(route beta 395 r1)"
+rec --list "$d" --by Supervisor --note "beta adds the read" --defer-to beta
+ok "$L65" 3 "refused: beta has not taken finding r1" || r65=1
+jt '.reviews | length == 1' "$(led)" || { r65=1; bad "$L65" "a refused deferral wrote: $(cat "$(led)")"; }
+bash "$IB" --main "$M" done beta "$f" >/dev/null || die "c65 done"
+rec --list "$d" --by Supervisor --note "beta adds the read" --defer-to beta
+ok "$L65" 0 "recorded: deferred r2 → beta (#395) · findings 1" || r65=1
+jt '.reviews[-1].deferred.ticket == "395" and (.reviews[-1].deferred.entries == ["r1"])' "$(led)" \
+  || { r65=1; bad "$L65" "deferral entry: $(cat "$(led)")"; }
+chk; ok "$L65" 0 "overlap: reviewed" || r65=1
+TM=beta chk; ok "$L65" 3 "deferred: 394 r2 — " "deferred findings 1" && no "$L65" "[reviewed]" || r65=1
+TM=beta chk; db="$(dig)"; P="$D/packb"; TM=beta pk --list "$db" --out "$P"; rdr "$D/rb.json"
+TM=beta rec --list "$db" --by op --note reader --reader "$D/rb.json"
+ok "$L65" 0 "settled: deferred 394 r2" || r65=1
+jt '.reviews[-1].settles == ["alfa-alfa-run1.json#r2"]' "$(ledb beta)" \
+  || { r65=1; bad "$L65" "settles: $(cat "$(ledb beta)" 2>&1)"; }
+TM=beta chk; ok "$L65" 0 && no "$L65" "deferred:" || r65=1
+fx c65b; clone alfa 394; clone beta 395
+put "$(cl alfa)" x.txt 'a\n'; put "$(cl beta)" x.txt 'b\n'
+chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"
+rdr "$D/r.json" ".verdict = \"findings\" | .findings = [$FIND0]"
+rec --list "$d" --by op --note reader --reader "$D/r.json"
+f="$(route beta 395 r1)"; bash "$IB" --main "$M" done beta "$f" >/dev/null || die "c65b done"
+rec --list "$d" --by Supervisor --note "beta adds the read" --defer-to beta; ok "$L65" 0 "recorded: deferred r2" || r65=1
+git -C "$(cl beta)" rm -q x.txt || die "c65b rm"
+git -C "$(cl beta)" commit -qm drop || die "c65b commit"
+TM=beta chk; ok "$L65" 3 "deferred findings 1 · no shared place left" "list: " || r65=1
+TM=beta rec --list "$(dig)" --by Advisor --note "ruling: moot"; ok "$L65" 0 "settled: deferred 394 r2" || r65=1
+TM=beta chk; ok "$L65" 0 || r65=1
+[ "$r65" = 1 ] || pass "$L65"
+
+# 66 — a deferral is refused when a finding names a third ticket, with a reader, or to a non-peer.
+r66=0; L66="deferral refusals"
+FINDS='def fs($s): ($p.places[] | select(.sides | map(.id) | index($s) != null)) as $q
+  | {question: 2, fingerprint: $q.fingerprint, tickets: [$q.sides[] | .id as $i | ($p.sides[] | select(.id == $i) | .ticket)],
+     places: [$q.sides[] | {side: .id, loc: .path}], condition: "c", effect: "e"};'
+fx c66; clone alfa 394; clone beta 395; clone gamma 396
+put "$(cl alfa)" x.txt 'a\n'; put "$(cl beta)" x.txt 'b\n'; put "$(cl gamma)" x.txt 'g\n'
+chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"
+rdr "$D/r.json" "$FINDS .verdict = \"findings\" | .findings = [fs(\"project:peer:beta\"), fs(\"project:peer:gamma\")]"
+rec --list "$d" --by op --note reader --reader "$D/r.json"; ok "$L66" 3 "recorded: reader findings r1" || r66=1
+f="$(route beta 395 r1)"; bash "$IB" --main "$M" done beta "$f" >/dev/null || die "c66 done"
+rec --list "$d" --by Supervisor --note n --defer-to beta; ok "$L66" 3 "refused: finding r1" "396" || r66=1
+jt '.reviews | length == 1' "$(led)" || { r66=1; bad "$L66" "a refused deferral wrote"; }
+rec --list "$d" --by op --note n --defer-to beta --reader "$D/r.json"; ok "$L66" 2 || r66=1
+rec --list "$d" --by op --note n --defer-to zeta; ok "$L66" 3 "not a peer" || r66=1
+[ "$r66" = 1 ] || pass "$L66"
+
+# 67 — a peer that commits to a listed place during the read: the read is reproduced from the
+#      pack's pinned peers and recorded against the current list, the moved place named.
+r67=0; L67="peer-only drift accepted"
+fx c67; clone alfa 394; clone beta 395
+put "$(cl alfa)" x.txt 'a\n'; put "$(cl beta)" x.txt 'b\n'
+chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"; rdr "$P/claude.json"
+put "$(cl beta)" x.txt 'b2\n'
+rec --list "$d" --by op --note reader --reader "$P/claude.json"
+ok "$L67" 0 "drift: file: x.txt" "project:peer:beta" "recorded: reader clean r1" || r67=1
+jt '.reviews[-1].drift.read_digest == "'"$d"'"' "$(led)" || { r67=1; bad "$L67" "drift: $(cat "$(led)" 2>&1)"; }
+chk; ok "$L67" 0 "overlap: reviewed" || r67=1
+fx c67b; clone alfa 394; clone beta 395
+put "$(cl alfa)" x.txt 'a\n'; put "$(cl beta)" x.txt 'b\n'
+chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"
+rdr "$P/claude.json" ".verdict = \"findings\" | .findings = [$FIND0]"
+put "$(cl beta)" x.txt 'b2\n'
+rec --list "$d" --by op --note reader --reader "$P/claude.json"; ok "$L67" 3 "recorded: reader findings r1" || r67=1
+chk; ok "$L67" 3 "reader findings 1" || r67=1
+[ "$r67" = 1 ] || pass "$L67"
+
+# 68 — any other change during the read is still refused: a new place, the candidate's side, or a
+#      reader with no pack.json beside it.
+r68=0; L68="drift refusals"
+fx c68; clone alfa 394; clone beta 395
+put "$(cl alfa)" x.txt 'a\n'; put "$(cl alfa)" y.txt 'a\n'; put "$(cl beta)" x.txt 'b\n'
+chk --save-list; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"; rdr "$P/claude.json"
+put "$(cl beta)" y.txt 'b\n'
+rec --list "$d" --by op --note reader --reader "$P/claude.json"
+ok "$L68" 3 "refused: digest" "not a peer-only change" "new: file: y.txt" || r68=1
+[ ! -f "$(led)" ] || { r68=1; bad "$L68" "new place: a ledger was written"; }
+fx c68b; clone alfa 394; clone beta 395
+put "$(cl alfa)" x.txt 'a\n'; put "$(cl beta)" x.txt 'b\n'
+chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"; rdr "$P/claude.json"
+put "$(cl alfa)" x.txt 'a2\n'
+rec --list "$d" --by op --note reader --reader "$P/claude.json"
+ok "$L68" 3 "refused: digest" "not a peer-only change" || r68=1
+fx c68c; clone alfa 394; clone beta 395
+put "$(cl alfa)" x.txt 'a\n'; put "$(cl beta)" x.txt 'b\n'
+chk; d="$(dig)"; P="$D/pack"; pk --list "$d" --out "$P"; rdr "$P/claude.json"
+put "$(cl beta)" x.txt 'b2\n'; cp "$P/claude.json" "$D/r.json"
+rec --list "$d" --by op --note reader --reader "$D/r.json"; ok "$L68" 3 "refused: digest" || r68=1
+[ "$r68" = 1 ] || pass "$L68"
+
 # 55 — the contract text carries the reader step, its routing and the lead's reactions.
 checks=$((checks + 1)); why=""
 for l in '### Cross-run reader' 'team-overlap.sh pack' 'subagent_type: overlap-reader' '--reader-failed' \
@@ -964,6 +1071,17 @@ for l in 'overlap finding answered — close' 'overlap finding answered — merg
   grep -qF -- "$l" "$SRC/.agents/reference/roles/supervisor.md" || why="$why supervisor.md lacks '$l';"
 done
 [ -z "$why" ] && pass "reader contract text" || bad "reader contract text" "$why"
+
+# 69 — the pool rule and the two record forms (deferral, peer-only drift) are in the contract.
+checks=$((checks + 1)); why=""
+for l in '## Pool' '## Pool decisions' '--defer-to' 'an Advisor first' 'drift: ' 'deferred: ' 'Razem'; do
+  grep -qF -- "$l" "$SRC/.agents/reference/roles/supervisor.md" || why="$why supervisor.md lacks '$l';"
+done
+for l in '--defer-to' 'deferred: ' 'drift: '; do
+  grep -qF -- "$l" "$SRC/.agents/reference/team-pipeline.md" || why="$why team-pipeline.md lacks '$l';"
+done
+grep -qF -- '--defer-to' "$SRC/.agents/reference/team-lead.md" || why="$why team-lead.md lacks '--defer-to';"
+[ -z "$why" ] && pass "pool contract text" || bad "pool contract text" "$why"
 
 # 52 — the reader agent is pinned, read-only, its schema closed, both files team-owned.
 A="$SRC/.claude/agents/overlap-reader.md"; SCH="$SRC/.claude/team/overlap-reader.schema.json"

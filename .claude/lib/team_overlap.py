@@ -5,17 +5,19 @@ Usage: python3 -I team_overlap.py check <inputs.json> [--save-list]
                                   [--order <id,…>]
                                   [--reader <json> | --reader-failed <why>]
                                   [--codex <json> | --codex-absent <why>] [--goal <side>=<file>]…
+                                  | [--defer-to <peer team>]
        python3 -I team_overlap.py pack <inputs.json> --list <digest> --out <new dir> [--order <id,…>]
                                   [--goal <side>=<file>]…
 The inputs JSON is written by team-overlap.sh (the CLI); every revision in it is a pinned sha.
 Exit: 0 none / not applicable / reviewed (record: written) · 2 usage · 3 review due (record:
 refused) · 4 unresolved. `pack`: 0 written · 2 usage, --out exists · 3 refused (digest, nothing
 due) · 4 git failure. `record --reader`: 0 clean · 3 findings or refused · 4 unresolved · 2 usage
-or Codex required. Read-only except `record` (the ledger), `check --save-list` (a snapshot of the
+or Codex required. `record --defer-to`: 0 written · 3 refused. Read-only except `record` (the ledger), `check --save-list` (a snapshot of the
 list), both under the ledger dir of the main checkout, and `pack` (its --out directory only).
 """
 import argparse
 import collections
+import copy
 import datetime
 import hashlib
 import json
@@ -826,6 +828,63 @@ def due_places(res, order, disp):
     return due
 
 
+def ledger_files(inp):
+    """→ [(file name, reviews)] of every run ledger under the ledger dir (no receipt, no saved list)."""
+    out = []
+    try:
+        names = sorted(os.listdir(inp["ledger_dir"]))
+    except OSError:
+        return out
+    for n in names:
+        if not n.endswith(".json") or n.endswith(".starter.json") or ".list-" in n:
+            continue
+        try:
+            with open(os.path.join(inp["ledger_dir"], n), encoding="utf-8") as fh:
+                v = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if isinstance(v, dict) and isinstance(v.get("reviews"), list):
+            out.append((n, [r for r in v["reviews"] if isinstance(r, dict)]))
+    return out
+
+
+def open_deferrals(inp):
+    """→ [(key, entry)] of the deferrals to this ticket no ledger entry `settles` yet; key is
+    `<ledger file>#<entry id>`. Keyed by ticket: a restarted run of the ticket inherits them."""
+    files = ledger_files(inp)
+    settled = {k for _n, rs in files for r in rs
+               for k in (r.get("settles") if isinstance(r.get("settles"), list) else []) if isinstance(k, str)}
+    me = norm_ticket(str(inp["ticket"]))
+    out = []
+    for n, rs in files:
+        for r in rs:
+            df = r.get("deferred")
+            if isinstance(df, dict) and isinstance(df.get("ticket"), str) and norm_ticket(df["ticket"]) == me:
+                key = "%s#%s" % (n, r.get("id"))
+                if key not in settled:
+                    out.append((key, r))
+    return sorted(out, key=lambda x: x[0])
+
+
+def due_state(inp, res, order, disp, opened):
+    """→ (due places, due unresolved entries): with an open deferral every place and entry is due."""
+    if opened:
+        return list(res["places"]), list(res["unresolved"])
+    cleared = cleared_fps(disp)
+    return due_places(res, order, disp), [u for u in res["unresolved"] if u["fingerprint"] not in cleared]
+
+
+def finding_line(f):
+    t, ps = f["tickets"], f["places"]
+    return "%s × %s — %s: %s · %s: %s — %s → %s" % (
+        t[0], t[1], ps[0]["side"], ps[0]["loc"], ps[1]["side"], ps[1]["loc"], f["condition"], f["effect"])
+
+
+def print_settled(opened):
+    for _k, r in opened:
+        print("settled: deferred %s %s" % (r.get("ticket"), r.get("id")))
+
+
 def default_order(res):
     """→ the side ids in the planned merge order by default: the line sides (merged) first, then the
     candidates, then the peers."""
@@ -935,16 +994,19 @@ def report(inp, res):
     entries = run_entries(inp)
     disp = dispositions(entries)
     order = planned_order(entries, res)
-    due_p = due_places(res, order, disp)
+    opened = open_deferrals(inp)
+    due_p, due_u = due_state(inp, res, order, disp, opened)
     due_fp = {p["fingerprint"] for p in due_p}
-    cleared = cleared_fps(disp)
-    due_u = [u for u in res["unresolved"] if u["fingerprint"] not in cleared]
+    due_ufp = {u["fingerprint"] for u in due_u}
     for p in res["places"]:
         print(place_line(p) + ("" if p["fingerprint"] in due_fp else " [reviewed]"))
     for u in res["unresolved"]:
-        print("unresolved: %s%s" % (u["reason"], " [reviewed]" if u["fingerprint"] in cleared else ""))
+        print("unresolved: %s%s" % (u["reason"], "" if u["fingerprint"] in due_ufp else " [reviewed]"))
+    for _k, r in opened:
+        for f in r["deferred"].get("findings") or []:
+            print("deferred: %s %s — %s" % (r.get("ticket"), r.get("id"), finding_line(f)))
     n = len(res["places"])
-    if n or res["unresolved"]:
+    if n or res["unresolved"] or opened:
         print("list: " + digest(res))
     rel = os.path.relpath(ledger_path(inp), inp["main_root"])
     if due_u:
@@ -957,6 +1019,14 @@ def report(inp, res):
         newest = max(unres, key=lambda d: d.index)
         print("overlap: unresolved — reader: %s" % newest.entry["reader"].get("why", ""))
         return 4
+    if opened:
+        k = sum(len(r["deferred"].get("findings") or []) for _k, r in opened)
+        if not due_p:
+            print("overlap: review due — deferred findings %d · no shared place left: a manual record "
+                  "settles them" % k)
+        else:
+            print("overlap: review due — %d places · deferred findings %d" % (len(due_p), k))
+        return 3
     fnd = {d.index: d.entry for d in decided if d.state == "findings"}
     if fnd:
         k = sum(len(e["reader"].get("findings") or []) for e in fnd.values())
@@ -1043,6 +1113,9 @@ def entry_base(inp, res, order, a):
 
 def cmd_record(inp, a):
     reader = a.reader is not None or a.reader_failed is not None
+    if a.defer_to is not None and (reader or a.codex is not None or a.codex_absent is not None):
+        print("error: --defer-to takes no reader", file=sys.stderr)
+        return 2
     if (a.codex is not None or a.codex_absent is not None) and not reader:
         print("error: --codex / --codex-absent need --reader or --reader-failed", file=sys.stderr)
         return 2
@@ -1051,18 +1124,112 @@ def cmd_record(inp, a):
         return 2
     if reader:
         return record_reader(inp, a)
+    if a.defer_to is not None:
+        return record_defer(inp, a)
     res = compute(inp)
-    if not (res["places"] or res["unresolved"]):
+    opened = open_deferrals(inp)
+    if not (res["places"] or res["unresolved"] or opened):
         print("overlap: nothing to review — refused, no record written")
         return 3
     if refuse_digest(inp, res, a.list):
         return 3
     order = [s.strip() for s in a.order.split(",") if s.strip()] if a.order else [s["id"] for s in res["sides"]]
     led = read_ledger(inp)
-    led["reviews"].append(dict(entry_base(inp, res, order, a), fingerprints=fingerprints(res)))
+    entry = dict(entry_base(inp, res, order, a), fingerprints=fingerprints(res))
+    if opened:
+        entry["settles"] = [k for k, _r in opened]
+    led["reviews"].append(entry)
     write_atomic(ledger_path(inp), led)
     print("recorded: %d places, %d unresolved → %s" % (
         len(res["places"]), len(res["unresolved"]), os.path.relpath(ledger_path(inp), inp["main_root"])))
+    print_settled(opened)
+    return 0
+
+
+def inbox_taken(inp, peer, rid):
+    """→ whether the peer's lead moved the `overlap-finding` item for entry `rid` of this ledger to
+    its inbox's done/ (team-inbox.sh frontmatter, then the `entry <rid>:` message line)."""
+    rel = os.path.relpath(ledger_path(inp), inp["main_root"])
+    want = {"event": "overlap-finding", "ref": rel, "run": str(peer.get("run") or "")}
+    d = os.path.join(inp["main_root"], ".agents", "team", "inbox", peer["team"], "done")
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return False
+    for n in names:
+        raw = read_file(os.path.join(d, n)) if n.endswith(".md") else None
+        if raw is None:
+            continue
+        lines = raw.decode("utf-8", "replace").split("\n")
+        marks = [i for i, l in enumerate(lines) if l == "---"][:2]
+        if len(marks) < 2 or marks[0] != 0:
+            continue
+        head = dict(l.split(": ", 1) for l in lines[1:marks[1]] if ": " in l)
+        if all(head.get(k) == v for k, v in want.items()) \
+                and any(l.startswith("entry %s:" % rid) for l in lines[marks[1] + 1:]):
+            return True
+    return False
+
+
+def record_defer(inp, a):
+    """Clears the candidate's list on the outstanding reader findings when every one names the peer
+    `--defer-to` and that peer's lead has taken it; the deferral stays open against the peer's
+    ticket until its own list is read clean or ruled (open_deferrals)."""
+    res = compute(inp)
+    if refuse_digest(inp, res, a.list):
+        return 3
+    pt = a.defer_to.strip()
+    p = next((x for x in inp.get("peers", []) if x.get("team") == pt and not x.get("problem")), None)
+    psides = {sid for sid in res["side_objs"] if sid.endswith(":peer:" + pt)}
+    if p is None or not psides:
+        print("refused: %s is not a peer of this list" % pt)
+        return 3
+    entries = run_entries(inp)
+    disp = dispositions(entries)
+    order = planned_order(entries, res)
+    due, due_u = due_state(inp, res, order, disp, [])
+    if due_u:
+        print("refused: unresolved entry still due — %s" % due_u[0]["reason"])
+        return 3
+    for pl in due:
+        d = disp.get(pl["fingerprint"])
+        if d is None or d.state != "findings":
+            print("refused: %s has no reader finding — read it first" % place_line(pl))
+            return 3
+    deciding = {disp[pl["fingerprint"]].index: disp[pl["fingerprint"]].entry for pl in due}
+    out, rids = [], []
+    for i in sorted(deciding):
+        e = deciding[i]
+        for f in e["reader"].get("findings") or []:
+            fd = disp.get(f.get("fingerprint")) if isinstance(f, dict) else None
+            if fd is not None and fd.index == i:
+                out.append((e.get("id"), f))
+                if e.get("id") not in rids:
+                    rids.append(e.get("id"))
+    if not out:
+        print("refused: no outstanding finding")
+        return 3
+    want = norm_ticket(str(p.get("ticket") or ""))
+    for rid, f in out:
+        t = [norm_ticket(str(x)) for x in f.get("tickets") or []]
+        sides = {x.get("side") for x in f.get("places") or [] if isinstance(x, dict)}
+        if want not in t or not sides & psides:
+            tt = (list(f.get("tickets") or []) + ["?", "?"])[:2]
+            print("refused: finding %s names %s × %s, not %s (#%s)" % (rid, tt[0], tt[1], pt, p.get("ticket")))
+            return 3
+    for rid in rids:
+        if not inbox_taken(inp, p, rid):
+            print("refused: %s has not taken finding %s" % (pt, rid))
+            return 3
+    led = read_ledger(inp)
+    rid = "r%d" % (len(led["reviews"]) + 1)
+    led["reviews"].append(dict(
+        entry_base(inp, res, order, a), id=rid, fingerprints=sorted(pl["fingerprint"] for pl in due),
+        deferred={"team": pt, "ticket": p.get("ticket"), "run": p.get("run"), "entries": rids,
+                  "findings": [f for _r, f in out]}))
+    write_atomic(ledger_path(inp), led)
+    print("recorded: deferred %s → %s (#%s) · findings %d → %s" % (
+        rid, pt, p.get("ticket"), len(out), os.path.relpath(ledger_path(inp), inp["main_root"])))
     return 0
 
 
@@ -1294,7 +1461,8 @@ def pack_prelude(inp, a, res):
     if goals is None:
         print("error: %s" % err, file=sys.stderr)
         return None, None, None, 2
-    return order, due_places(res, order, dispositions(run_entries(inp))), goals, None
+    due = due_state(inp, res, order, dispositions(run_entries(inp)), open_deferrals(inp))[0]
+    return order, due, goals, None
 
 
 def cmd_pack(inp, a):
@@ -1434,12 +1602,83 @@ def read_verdict(path, res, who, order, evidence):
     return validate_reader(obj, res, who, order, evidence) + (notes,)
 
 
+def drift_key(place):
+    """→ the fingerprint's canonical form with a peer side cut to its id and path: two places with
+    one key differ at most in what that peer committed to the place."""
+    sides = sorted(({k: v for k, v in s.items() if k in ("id", "path")} if ":peer:" in s["id"]
+                    else {k: v for k, v in s.items() if k != "loc"} for s in place["sides"]),
+                   key=lambda s: s["id"])
+    return json.dumps({"kind": place["kind"], "name": place["name"], "sides": sides},
+                      sort_keys=True, separators=(",", ":"))
+
+
+def reproduce(inp, a, res):
+    """→ (the list the reader read, its fingerprint → current fingerprint, moved places) when the
+    reader's list `a.list` comes back from the peer tips its pack.json pinned and differs from the
+    current list only in peer blobs of the same places; else None after printing the refusal."""
+    why = ""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(a.reader)), "pack.json"), encoding="utf-8") as fh:
+            pk = json.load(fh)
+    except (OSError, ValueError):
+        pk = None
+    if not (isinstance(pk, dict) and pk.get("digest") == a.list and isinstance(pk.get("sides"), list)):
+        why = "no pack.json for list %s beside the reader" % a.list
+    else:
+        tips = {s.get("id"): s.get("tip") for s in pk["sides"] if isinstance(s, dict)}
+        inp2 = copy.deepcopy(inp)
+        for p in inp2.get("peers", []):
+            for r in inp2["repos"]:
+                half, t = p.get(r["name"]), tips.get("%s:peer:%s" % (r["name"], p.get("team")))
+                if isinstance(half, dict) and not half.get("error") and isinstance(t, str) and t:
+                    half["tip"] = t
+        try:
+            rr = compute(inp2)
+        except GitFail:
+            rr = None
+        if rr is None or digest(rr) != a.list:
+            why = "the pack's pinned peers do not reproduce list %s" % a.list
+        else:
+            rk, ck = collections.defaultdict(list), collections.defaultdict(list)
+            for pl in rr["places"]:
+                rk[drift_key(pl)].append(pl)
+            for pl in res["places"]:
+                ck[drift_key(pl)].append(pl)
+            if {k: len(v) for k, v in rk.items()} != {k: len(v) for k, v in ck.items()}:
+                why = "places differ beyond peer blobs"
+            elif {u["fingerprint"] for u in rr["unresolved"]} != {u["fingerprint"] for u in res["unresolved"]}:
+                why = "unresolved entries differ"
+    if why:
+        refuse_digest(inp, res, a.list)
+        print("not a peer-only change: " + why)
+        return None
+    fpmap, moved = {}, []
+    for k, rl in rk.items():
+        for rp, cp in zip(rl, ck[k]):
+            fpmap[rp["fingerprint"]] = cp["fingerprint"]
+            now = {s["id"]: s for s in cp["sides"]}
+            for s in rp["sides"]:
+                c = now.get(s["id"])
+                if ":peer:" in s["id"] and c is not None and c["blob"] != s["blob"]:
+                    moved.append({"place": place_line(cp), "side": s["id"], "path": c["path"],
+                                  "blob_read": s["blob"], "blob_now": c["blob"]})
+    return rr, fpmap, moved
+
+
 def record_reader(inp, a):
     res = compute(inp)
     if not (res["places"] or res["unresolved"]):
         print("overlap: nothing to review — refused, no record written")
         return 3
-    order, due, goals, rc = pack_prelude(inp, a, res)
+    # A peer that committed to a listed place during the read: validate against the list the reader
+    # read, record against the current one (the peer's own merge check reads its newer change).
+    rres, fpmap, moved = res, None, []
+    if a.reader is not None and a.list != digest(res):
+        got = reproduce(inp, a, res)
+        if got is None:
+            return 3
+        rres, fpmap, moved = got
+    order, due, goals, rc = pack_prelude(inp, a, rres)
     if rc is not None:
         return rc
     if not due:
@@ -1455,7 +1694,7 @@ def record_reader(inp, a):
     def evidence():
         if "v" not in cache:
             with tempfile.TemporaryDirectory() as tmp:
-                cache["v"] = build_pack(inp, res, order, due, tmp, goals)[0]["evidence"]
+                cache["v"] = build_pack(inp, rres, order, due, tmp, goals)[0]["evidence"]
         return cache["v"]
 
     try:
@@ -1463,7 +1702,7 @@ def record_reader(inp, a):
         if a.reader_failed is not None:
             cv, cwhy, valid, rejected = None, a.reader_failed.strip() or "reader failed", [], []
         else:
-            cv, cwhy, valid, rejected, notes = read_verdict(a.reader, res, "claude", order, evidence)
+            cv, cwhy, valid, rejected, notes = read_verdict(a.reader, rres, "claude", order, evidence)
             if cv == "incomplete":
                 cv, cwhy = None, "reader incomplete: %s" % cwhy
         cstat = cv or "none — %s" % cwhy
@@ -1471,7 +1710,7 @@ def record_reader(inp, a):
         if a.codex_absent is not None:
             xabsent = a.codex_absent.strip() or "no reason given"
         elif a.codex is not None:
-            xv, xwhy, xvalid, xrej, xnotes = read_verdict(a.codex, res, "codex", order, evidence)
+            xv, xwhy, xvalid, xrej, xnotes = read_verdict(a.codex, rres, "codex", order, evidence)
             if xv == "incomplete":
                 xincomplete, xv = xwhy.strip() or "no reason given", None
                 xstat = "incomplete — %s" % xincomplete
@@ -1499,28 +1738,40 @@ def record_reader(inp, a):
         outcome, why = "unresolved", "every finding rejected"
     else:
         outcome, why = "clean", ""
-    judged = sorted(p["fingerprint"] for p in due if packable(p))  # an unpacked place stays due
+    if fpmap is not None:
+        valid = [dict(f, fingerprint=fpmap.get(f["fingerprint"], f["fingerprint"]),
+                      fingerprint_read=f["fingerprint"]) for f in valid]
+    cur = (lambda fp: fpmap.get(fp, fp)) if fpmap is not None else (lambda fp: fp)
+    judged = sorted(cur(p["fingerprint"]) for p in due if packable(p))  # an unpacked place stays due
+    opened = open_deferrals(inp)
+    settles = opened and outcome == "clean" and {p["fingerprint"] for p in res["places"]} <= set(judged)
     led = read_ledger(inp)
     rid = "r%d" % (len(led["reviews"]) + 1)
-    led["reviews"].append(dict(
+    entry = dict(
         entry_base(inp, res, order, a), id=rid, fingerprints=judged if outcome == "clean" else [],
         judged=judged, listed=fingerprints(res),
         reader={"outcome": outcome, "why": why, "claude": cstat, "codex": xstat,
-                "findings": valid, "rejected": rejected, "notes": notes}))
+                "findings": valid, "rejected": rejected, "notes": notes})
+    if fpmap is not None:
+        entry["drift"] = {"read_digest": a.list, "places": moved}
+    if settles:
+        entry["settles"] = [k for k, _r in opened]
+    led["reviews"].append(entry)
     write_atomic(ledger_path(inp), led)
     for r in rejected:
         print("rejected: %s finding %d — %s" % (r["reader"], r["index"], r["why"]))
     for f in valid:
-        t, ps = f["tickets"], f["places"]
-        print("finding: %s × %s — %s: %s · %s: %s — %s → %s (%s)" % (
-            t[0], t[1], ps[0]["side"], ps[0]["loc"], ps[1]["side"], ps[1]["loc"],
-            f["condition"], f["effect"], f["reader"]))
+        print("finding: %s (%s)" % (finding_line(f), f["reader"]))
+    for m in moved:
+        print("drift: %s — %s %s→%s" % (m["place"], m["side"], m["blob_read"][:7], m["blob_now"][:7]))
     line = "recorded: reader %s %s" % (outcome, rid)
     if why:
         line += " — " + why
     if xabsent is not None:
         line += ", codex " + xstat
     print(line + " → " + os.path.relpath(ledger_path(inp), inp["main_root"]))
+    if settles:
+        print_settled(opened)
     cleared = cleared_fps(dispositions(run_entries(inp)))
     left = [u for u in res["unresolved"] if u["fingerprint"] not in cleared]
     if outcome == "clean" and left:
@@ -1564,6 +1815,7 @@ def main(argv):
     xg.add_argument("--codex")
     xg.add_argument("--codex-absent")
     r.add_argument("--goal", action="append")
+    r.add_argument("--defer-to")
     pk = sub.add_parser("pack")
     pk.add_argument("inputs")
     pk.add_argument("--list", required=True)

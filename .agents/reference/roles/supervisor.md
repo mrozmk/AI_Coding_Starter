@@ -267,7 +267,8 @@ Operator. A failed start stays in the denominator with its row and reason, on bo
   `(drugi czytelnik niedostępny — <why>)` when the Codex reader was absent); reader findings →
   `znalezione: <one line> — poprawia <team>`; `unresolved — reader: <why>` →
   `nierozstrzygnięte — <why>` (the merge stays refused; the member's row is `czeka na …`);
-  `not checked` (another provider) → `nie sprawdzono — <reason>`. "Testy całości":
+  `not checked` (another provider) → `nie sprawdzono — <reason>`; plus one clause per
+  `## Pool decisions` line of the batch's runs ([Pool](#pool)). "Testy całości":
   `batch-gate.sh due --format json`, per gate. Read them; never ask the team.
 - **Scalone means landed.** A member is `merged` only once its merge has landed on the line (with
   a batch gate, the moment you write its merge mark), never on the acceptance brief alone: the
@@ -572,6 +573,32 @@ green|red [<failed steps>]`) is read once per gate as that gate's first baseline
 satisfied for each of its gates, with its tickets' merge marks, and each gate's `## Batch runs`
 line until that gate has a record (git cannot recover either).
 
+## Pool
+
+A **pool** is every run of a batch the Operator ordered ([Batch cards](#batch-cards)) plus the
+tickets of the accepted day plan ([Regression cadence](#regression-cadence)). The Operator
+accepted that set; how its runs land is yours.
+
+- **Your own calls, never asked:** the merge order inside the pool, any change to it (also
+  against the order the accepted day plan names), and the routing of reader findings between its
+  runs — a deferral included ([Cross-run reader](#cross-run-reader) → Defer).
+- **Write each as it happens** to the day plan's `## Pool decisions` section, one line each.
+  Like `## Batches`, it may be written before the day's plan is accepted and does not make the
+  file a plan:
+
+  ```
+  ## Pool decisions
+  - 14:05 · order · #385 before #380 — #380 reads the rule #385 adds
+  - 14:20 · defer · #385 → #380 — the finding is #380's to fix once #385 is on the line
+  ```
+
+  The kind is `order`, `route` or `defer`.
+- **Report them** in the finish card's **Razem:** line, one clause each (`kolejność zmieniona:
+  #385 przed #380 — <why>`, `odroczone: #385 → popraw w #380`) — no new card field.
+- **A manual record that needs a ruling** goes to an Advisor first (Does → its own questions to
+  an Advisor); the Operator only when no Advisor runs. The Operator gets only what is theirs:
+  someone else's uncommitted work, operator-tier asks, human-only gates and ticket scope.
+
 ## Cross-run reader
 
 ### Cross-run reader
@@ -584,10 +611,13 @@ yourself — the pinned `overlap-reader` agent does (#395), and a script records
   `overlap:` line says (`review due`, `unresolved — reader: …`, or `unresolved — <side>` on a
   mixed list). Read the places first. An unreadable side is then fixed at its cause, or accounted
   for by a manual record **only after** the reader has settled every readable place (the manual
-  form clears the whole list), or on the Operator's word for the whole list.
+  form clears the whole list), or on the Operator's word for the whole list. Lines
+  `deferred: <ticket> r<n> — …` mean another run's merge was deferred to this run (Defer,
+  below): read its whole list (pack, reader, record) — a clean record settles it
+  (`settled: deferred …`); with no shared place left, a manual record by an Advisor's ruling.
 - **Pack.** `bash .claude/lib/team-overlap.sh pack <team> <the printed pins> --list <digest> --out
   <scratchpad>/overlap-<team>-<n> [--order <side ids in the planned merge order>]`. You own the
-  order; the default puts the merged line first, then the candidate, then the peers. Pass the same
+  order ([Pool](#pool)); the default puts the merged line first, then the candidate, then the peers. Pass the same
   `--order` to `record`; a later change of the planned order needs a new read. A read in an order
   that lands another unmerged run before the candidate keeps the check at `review due — … merge it
   first` until that run has landed (the list then changes and is read again). Note the `codex:`
@@ -618,7 +648,11 @@ yourself — the pinned `overlap-reader` agent does (#395), and a script records
     unresolved again → one Operator question (retry later, or close and restart the ticket), and
     the batch member's end is `waits: Operator — overlap unresolved` (its finish-card row
     `czeka na Ciebie — nierozstrzygnięte`);
-  - `refused: digest …` (a side moved during the read) → `check`, `pack` and read again;
+  - `drift: <place> — <peer side> <old>→<new>` lines before `recorded:` — a peer committed to a
+    listed place during the read; the record holds (the peer's own merge check reads its newer
+    change);
+  - `refused: digest …` (the candidate, the line or the set of places moved during the read;
+    `not a peer-only change: <why>` says which) → `check`, `pack` and read again;
     `nothing due` → rerun the merge path; `refused: codex reader required` → run the Codex reader
     or pass `--codex-absent`. None of them routes anything.
 - **Route a finding** to the run not yet merged: the line side is always merged, so the candidate
@@ -630,6 +664,14 @@ yourself — the pinned `overlap-reader` agent does (#395), and a script records
   cannot be reopened, so its lead escalates (a `decision` event: close and restart, or merge with a
   follow-up). A run with no live TeamLead (mode `cli`) gets no inbox message: put those two choices
   to the Operator yourself as one question.
+- **Defer** the candidate's merge to the routed run when that run can adapt only after the
+  candidate lands, and its lead has taken the finding (its inbox item is in `done/`):
+  `bash .claude/lib/team-overlap.sh record <team> <pins> --list <digest> --by Supervisor --note
+  "<why>" --defer-to <peer team>`. It is refused unless every outstanding finding of the list names
+  that peer (its ticket and side) and the peer took each entry. The candidate's list is then
+  cleared and it merges; the peer's check prints `deferred: <ticket> r<n> — <finding>` and refuses
+  until the peer's own list is read clean (When, above). Write a `defer` line in
+  `## Pool decisions`.
 - **The answer** of a ready run arrives as a `collision` event whose message starts
   `overlap finding answered — close` or `overlap finding answered — merge-with-follow-up` (`ref` = the
   lead's decision file; the decision is already `resolved` — the lead does nothing more); your own
@@ -661,7 +703,7 @@ yourself — the pinned `overlap-reader` agent does (#395), and a script records
   repair the side and run `check` again, or ask the Operator for the whole list. With any finding
   upheld, the run adapts or escalates.
 - **Never** read the diffs yourself instead of the reader. A manual record without a reader is
-  only for an Advisor's ruling or the Operator's typed word.
+  only for an Advisor's ruling — an Advisor first — or the Operator's typed word.
 
 ## Inbox
 
@@ -729,7 +771,9 @@ path; say each finding in the Operator's terms.
 `team-overlap.sh pack <team> --list <digest> --out <dir> [--order …] [--goal <side>=<file>]`,
 `team-overlap.sh record <team> --list <digest> --by Supervisor --note "overlap-reader" --reader
 <json> | --reader-failed "<why>" [--codex <json> | --codex-absent "<why>"] [--order …]`
-([Cross-run reader](#cross-run-reader)); the manual
+([Cross-run reader](#cross-run-reader)),
+`team-overlap.sh record <team> --list <digest> --by Supervisor --note "<why>" --defer-to <peer team>`
+(Cross-run reader → Defer); the manual
 `team-overlap.sh record <team> --list <digest> --by <who> --note "<ruling>"` only for an Advisor's
 ruling or the Operator's word (the refusal prints it with its pins).
 
