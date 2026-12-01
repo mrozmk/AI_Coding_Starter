@@ -1,6 +1,6 @@
 ---
-description: 'Verify the acceptance criteria of a ticket — classify each into an evidence family, dispatch its verifier, grill the findings, decide them in one pass and leave a fingerprinted record on the ticket (re-checks a ticket that already has one); with no argument it reads the QA pool, groups the tickets into features and verifies a group together'
-argument-hint: '[none = the QA pool | 2–5 keys = one group | tracker key | GitHub issue number | path to spec | backlog task id]'
+description: 'Verify the acceptance criteria of a ticket — classify each into an evidence family, dispatch its verifier, grill the findings, decide them in one pass and leave a fingerprinted record on the ticket (re-checks a ticket that already has one); with no argument it reads the QA pool, groups the tickets into features and verifies a group together; with batch [<rev>] it walks the flows of the merged tickets since its last run, grouped into features, and opens a bug per failed flow'
+argument-hint: '[none = the QA pool | 2–5 keys = one group | tracker key | GitHub issue number | path to spec | backlog task id | batch [<rev>] | batch --spec <spec path>]'
 ---
 
 # /qa-verify — Acceptance-Criteria Verification Router
@@ -14,7 +14,7 @@ Read a task's acceptance criteria, assign each a stable id, classify each into a
 </HARD-GATE>
 
 <HARD-GATE>
-**QA never mutates.** No source edits. No mutating git. No editing the AC text — not to clarify it, not to fix a typo. No transitioning the issue's status. **On finding a defect, record a `FAIL` with a severity and keep verifying — never fix it.** A proposed fix appears only as text in the row's notes. The permitted outward writes are the run's tracker comments — records and deferral pointers — after explicit human approval, and the one-time `qa.pool_status` setting with its `decisions.md` entry, on the Operator's answer. This boundary has no exception: a QA run that repairs what it inspects has destroyed the evidence it exists to produce.
+**QA never mutates.** No source edits. No mutating git. No editing the AC text — not to clarify it, not to fix a typo. No transitioning the issue's status. **On finding a defect, record a `FAIL` with a severity and keep verifying — never fix it.** A proposed fix appears only as text in the row's notes. The permitted outward writes are the run's tracker comments — records and deferral pointers — and, in batch mode, the bug tickets of failed flows, each after explicit human approval, and the one-time `qa.pool_status` setting with its `decisions.md` entry, on the Operator's answer. This boundary has no exception: a QA run that repairs what it inspects has destroyed the evidence it exists to produce.
 </HARD-GATE>
 
 ---
@@ -89,6 +89,7 @@ Never leave it implicit. `qa-contract` is told to **cite** this value instead of
 
 | `$ARGUMENTS` | Mode |
 |---|---|
+| `batch [<rev>]` · `batch --spec <spec path>` | **batch** — the feature check (`## Batch mode — the feature check`); none of Steps 0.2–0.75 or Phase 0.5 apply |
 | empty | **pool** (Step 0.2) — tracker `jira` or `github`; tracker `none` → Step 0 item 7 |
 | 2–5 whitespace-separated arguments | **group** — each argument resolved by Step 0 items 1–6; the group is those tickets |
 | more than 5 arguments | Stop: "a group is capped at 5 tickets — split the list". The cap is never applied silently |
@@ -825,6 +826,35 @@ The command never transitions a ticket.
 
 ---
 
+## Batch mode — the feature check
+
+**What it is.** `/qa-verify batch` verifies flows across tickets already merged to the line, not criteria — each ticket's criteria were proven before its merge, and this run checks that the merged tickets still work together. Every other mode is unchanged. It runs in the main checkout only; the Supervisor proposes it at batch points, the Operator starts it.
+
+**B0 — Preflight.** Step 0 as written: the registry check (§7e is required too; missing → "registry §7e is missing — sync `.agents/reference/qa-evidence-families.md` from the starter"), the tracker, `GATE_STATUS`, the fresh probe run, `L` (Step 0.76 → Inputs) and `TRAPS`.
+
+**B1 — The batch.** Run `node .claude/lib/qa-batch.mjs resolve [--from <rev> | --spec <path>] --out <scratchpad>/batch.json` (`<rev>` from `$ARGUMENTS`; without one the script takes the newest feature record's `to=`, else the newest tag). Exit 2 or 3 → quote its `qa-batch:` line and stop. `units: []` → print `no merges since <from>` and stop. Print `line behind origin/<L> by <n> — git pull, then re-run` when `git rev-list --count HEAD..origin/<L>` is above 0 (a read only; the command never fetches).
+
+**B2 — Tickets.** Tracker `none` → no lookup. Otherwise run `bash .claude/lib/team-pr.sh merged --base <L> --since <date of from>` once; exit ≠ 0 → print `PR data unavailable — <its line>` once and go on without ticket keys. A unit maps to a PR by `merge_commit`; its key is the first of `closes`, else the `[0-9]+` or `[A-Z]+-[0-9]+` token after the type prefix of `head_ref` (`<type>/<key>-<slug>`); none → the §7e fallback key. A direct commit has no PR.
+
+**B3 — Groups.** Step 0.8 unchanged, with batch inputs: `files` edges from each unit's `files` (complete — never `?`), link and epic edges from `team-tracker.sh show <n>` (GitHub mentions) or the Jira read (links, parent), `spec` edges from `plans[].spec`. Where `.claude/regression.json` exists, two tickets whose backlog Tasks one catalog scenario cites (`node .claude/lib/regression/catalog.mjs --json`) get a `spec`-level edge, and the scenario is listed for each under `### Outside the flows`. Rank keys 2 and 6 read `0` (no ledger, no pool); every group is proposed.
+
+**B4 — The gate.** Phase 1's rules hold — nothing runs before approval, no table is truncated. Print `BATCH: <from sha7>..<to sha7> on <L> (<from_source>) — <n> units`, the B0 environment lines, per unit its commit, ticket, plans and walk state, the groups with their edges and rank lines, per group its flows in merge order (`<KEY>:<id> — <surface> <entry>`) and its feature path (Phase 0 step 5) classified per family, and `HOST: <slot (pool contract) | deployed <url> — flows write to <url> | commands only — no reserved slot and no deployed host approved>`. The Operator may remove a ticket or a group, regroup, or answer `host deployed` — accepted only when every unit's merge is contained in `D` (Step 0.76 containment, per unit); otherwise refused with the lacking merge named.
+
+**B5 — Walk.** Per group, in gate order; B5 and B6 finish before the next group starts. Reserve the walk artifacts directory `A` as "Before the first browser row" steps 1–2. Per ticket, in merge order: `git show <delivered>:<plan> > A/<KEY>/plan.md`, then `node .claude/lib/runtime-walk/walk.mjs parse --plan A/<KEY>/plan.md --out A/<KEY>/walk.json` (exit 4 → the ticket's `no walk` line under `### Outside the flows`; exit 3 → one `NEEDS-HUMAN` row quoting the malformed line), `node .claude/lib/runtime-walk/walk.mjs skip --walk A/<KEY>/walk.json --results A/<KEY>/results --keys look --reason "the feature check walks flows, not screens"`, then the command flows `node .claude/lib/runtime-walk/walk.mjs run --walk A/<KEY>/walk.json --results A/<KEY>/results --root <this checkout>`.
+Page and endpoint flows of the whole group run inside **one** reservation, every ticket in merge order. A slot → `bash "$P" reserve --clone <this checkout> --what qa-feature-<run>` (runtime-smoke.md step 4: page scripts per Page flows, `walk.mjs run … --url <slot url>`, `held`, `release` on every exit). `host deployed` → the same with `--url <deployed url>`, and Step 0.76 → Build drift around the observation. Neither → `node .claude/lib/runtime-walk/walk.mjs skip --walk A/<KEY>/walk.json --results A/<KEY>/results --keys app --reason "no reserved slot and no deployed host approved"`.
+Then `walk.mjs verdict --walk … --results …` per ticket. **Rerun:** a ticket with a `FINDING` key walks once more into `A/<KEY>/results-2` (same host, same reservation; a page script as `-2`). Rows follow §7e's walk-row evidence rule — `FAIL` only when both runs fail the same clause, one failure of two is `NEEDS-HUMAN — failed once of two runs` — and quote the pre-merge record's `### Runtime walk` line (`passed at delivery <S7>` / `not walked at delivery`). One row per entry: `F1` takes its action and edge keys; the merge order is `FAIL` › `ENV` › `NEEDS-HUMAN` › `PASS`.
+The feature path of a group of two or more: Phase 0 steps 2–5 and the Phase 2 lanes on the group's host (Lane P on the checkout); Phase 2.5 for every `FAIL` (a walk row answers question 1 by §7e; questions 2–4 as written).
+
+**B6 — Decide, record, open bugs.** Phase 3 step 2's one list, with a recommended bug per `FAIL`: `Crosses:` = the flow's own ticket plus the group tickets whose unit `files` hold a path the entry's command, route or endpoint names (a feature-path row: the existing charge rule); the parent is the flow's own ticket, or the first charged one. The allowed changes add `no ticket <reason>`. Write the record (registry §7e) to `.agents/handoffs/qa-feature-<run>-<n>.md` — the git-exclusion warning of Phase 3 step 4 applies. One approval per group (`Post` / `Do not post`), showing every bug body in full. On `Post`, per bug:
+
+- **GitHub** — the origin from `bash .claude/lib/team-lineage.sh lineage <parent>`; the body to `<scratchpad>/qa-bug-<n>.md` (Write tool); `bash .claude/lib/team-tracker.sh create-followup --marker "<marker>" --title "<title>" --body-file <file>`. `created <n>` and `exists <n>` are both recorded on the row, as `bug #<n>` and `bug #<n> (exists)`; exit 4 → reported, the draft kept in the working file. Then `bash .claude/lib/team-tracker.sh add-labels <n> bug` (exit ≠ 0 → one warning line).
+- **Jira** — search the marker (`text ~ "<marker>"`); create a Bug in the parent's project only when it is absent on a complete read, then one `relates to` link per crossed ticket.
+- **Tracker `none`** — no ticket; the draft stays in the working file.
+
+The record file is rewritten once with the bug numbers. End lines per group: the verdict text, `<row id> → bug #<n>` per bug, `check <ids> yourself` for `NEEDS-HUMAN` rows, and the Environment defects block (Phase 3 step 6). The command never transitions a ticket.
+
+---
+
 ## Reading the output
 
 | What you see | What it means |
@@ -844,6 +874,8 @@ The command never transitions a ticket.
 | `NEEDS-HUMAN` — *downgraded* | Something looked like a defect on one method only. Look at it yourself before believing or dismissing it |
 | `family: (unclassifiable)` | The criterion carries no evidence family at all. A judgment call, not a check |
 | A matrix that is entirely `NEEDS-HUMAN` | A **correct** outcome, reported plainly. It means this repo cannot currently observe any of these criteria |
+| `qa-verify:v1 feature` record | One feature group of a batch: its flows walked on the merged build; a file, never a ticket's record |
+| `bug #<n>` / `bug #<n> (exists)` | The failed flow's bug ticket — opened by this run, or already open or closed from an earlier one |
 
 ---
 
@@ -865,6 +897,8 @@ The command never transitions a ticket.
 - **Never write browser evidence into a committable directory.**
 - **Never cite a family other than `contract / type / boundary`, never cite an unmerged PR's ledger, and never let a passing test stand in for an observation.**
 - **Never write `ENV` without its evidence** (Phase 2.5 question 4, Step 0.76 row 3 or the feature-path rule), **and never stamp a build the observation did not run on.**
+- **Never open a bug ticket without the group's approval, and never a second one for a row whose marker exists.**
+- **Never walk a page or endpoint flow on an app this run did not reserve, unless the Operator answered `host deployed`.**
 
 ---
 

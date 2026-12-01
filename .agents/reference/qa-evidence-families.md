@@ -422,3 +422,80 @@ Rules:
   no `Record:` line — falls back to the prose reader.
 - Citation is unchanged: `CITED` stays limited by §7a, and a record's `met` row is cited exactly as a
   prose `met` row. A `qa-ledger` row is a pre-merge check of the checkout, never a QA observation.
+
+### 7e. The feature-group record
+
+Written by `/qa-verify batch` (the feature check across merged tickets): one file per feature group
+per run, `.agents/handoffs/qa-feature-<run>-<n>.md` — `<n>` the group's ordinal at the gate; an
+existing file is never overwritten (`-2`, `-3` appended). The file is the record: nothing is posted
+on a ticket. It records flows walked on the merged build, not criteria — each ticket's criteria
+were proven before its merge.
+
+```markdown
+## QA feature check — group <group id>
+
+- Run: <UTC date> · batch <from sha7>..<to sha7> on <L> · group <n> of <m>
+- Environment: <host stamp> · build: <sha | skew state>
+- Tickets: <KEY> (<plan basename>, merge <sha7>)[, …] — in merge order
+
+### Flows
+- <KEY>:<F|R><n> [<fp>] — <PASS | FAIL / <severity> | ENV | NEEDS-HUMAN> — <family> — <observed, one line>[ — bug #<n>[ (exists)]]
+
+### Feature path
+- F<n> — <disposition>[ / <severity>] — <steps, one line> (<from spec <path> | from epic <KEY> | derived>)[ — charged to <KEY>[+<KEY>…] (group <id>)][ — bug #<n>[ (exists)]]
+
+### Outside the flows
+- <KEY>: no walk — <none — <why> | no RUNTIME WALK section | malformed: <line> | no plan>
+- scenario <ID> covers <KEY> — /regression-tests run
+
+**Failed flows: <n>.** <Nothing failed — the group holds together | Bugs to file: <n> | Not verifiable now — environment>
+qa-verify:v1 feature run=<utc> line=<L> from=<40 hex> to=<40 hex> group=<id> build=<sha|-> pass=<n> fail=<n> env=<n> needs-human=<n>
+```
+
+Rules:
+
+- Headings and one-level bullets only (§7b). The three `###` sections are always present; an empty
+  one holds `- none`.
+- Dispositions are `PASS`, `FAIL`, `ENV` and `NEEDS-HUMAN` only — no `CITED`, no `DEFERRED`, no
+  carried form: a batch observes, it never cites or defers.
+- `<fp>` is §7c over the walk entry bullet verbatim; a feature-path row is fingerprinted over its
+  steps text where a bug needs it.
+- `<KEY>` is the ticket key (a GitHub issue as its bare number), else the plan's basename without
+  `.md`, else `c<sha7>` of the unit's commit. A unit with two plans keys its rows
+  `<KEY>:<plan stem>:<F|R><n>`.
+- `group=` is 1–5 keys of `[A-Za-z0-9._-]` joined by `+`; `run=` is `YYYYMMDDTHHMMSSZ`; `from=` and
+  `to=` are full commit ids; `build=` is `-` or 7–40 lowercase hex digits.
+- The verdict line: `Bugs to file: <n>` when `fail` > 0; `Not verifiable now — environment` when no
+  `FAIL` and at least one `ENV`; otherwise `Nothing failed — the group holds together`. `<n>` in
+  `Failed flows` is the `FAIL` rows of `### Flows` plus `### Feature path`.
+- The marker is the last line; its counts are the rows of `### Flows` plus `### Feature path` by
+  disposition. **A feature marker is never a record candidate** — §7b selection takes only
+  ` record ` markers, so a ticket's record history never sees it. The default `from` of the next
+  batch is the newest feature marker's `to=` on this machine (`.claude/lib/qa-batch.mjs`).
+- **The walk-row evidence rule.** A walk observation's `expect` is a literal clause (a status,
+  `exit <n>`, `contains`) and its result quotes the observed value. A failed observation runs once
+  more — the ticket's walk again into a second results directory, a page script as `-2`. `FAIL`
+  only when both runs fail the same clause; this meets Phase 2.5 question 1 for a walk row. One
+  failure of two is `NEEDS-HUMAN — failed once of two runs`. The pre-merge record's
+  `### Runtime walk` line for the same key is quoted as `passed at delivery <S7>` or
+  `not walked at delivery` — context, never a verdict.
+- **The bug ticket** of a `FAIL` row, opened only after the group's approval:
+
+  ```markdown
+  QA feature check (/qa-verify batch) — run <run> on <L> at <to sha7>, group <group id>.
+
+  Flow: <the walk entry bullet verbatim | F<n>: <steps>>
+  Expected: <clause> · Observed (twice): <observed>
+  Host: <stamp> · build: <sha|->
+  Crosses: <#n, #n | KEY-1, KEY-2>
+  Record: <working file path> (local to the machine that ran it)
+
+  Follow-up of <parent> · origin <origin>
+  qa-verify:v1 bug row=<row id> fp=<fp>
+  ```
+
+  `<row id>` is `<KEY>:<F|R><n>`, or `F<n>@<group id>` for a feature-path row. The marker is
+  run-independent and the last line: `team-tracker.sh create-followup` matches it over every issue,
+  open and closed, so a second run over the same failure finds `exists #<n>` instead of opening
+  another. The `Follow-up of` line is omitted when the parent is not a tracker key. Title:
+  `QA feature check: <row id> fails on <L> — <entry, ≤ 60 chars>`.

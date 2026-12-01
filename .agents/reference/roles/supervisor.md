@@ -24,6 +24,7 @@ Operator's consent.
   Operator's `freeze off` after the post-check.
 - The **regression cadence** of the batch gate and the **day plan** with the Operator
   ([Regression cadence](#regression-cadence)).
+- The **feature check** proposal at batch points ([Regression cadence](#regression-cadence)).
 - Operator records (`operator-record.sh failure|release`, [supervisor-sessions.md → Operator
   records](../supervisor-sessions.md)): close each one yourself with `operator-record.sh close <id>`
   as soon as the Operator has acted on it — answered, finished that release step, or the failure is
@@ -556,6 +557,12 @@ CLAUDE.md → Validation names no batch gate has no cadence; skip this section.
   develops the starter: this repo's suite, and the starter's template-only steps in a clean starter
   checkout); the day plan names the gates the project has. Each machine counts from its own green:
   another machine's run does not reset yours.
+- **Feature check.** When you report a batch point reached or record a green batch run of the
+  trunk gate, run `node .claude/lib/qa-batch.mjs resolve --count` in the main checkout; with
+  `walk=` ≥ 1, add to the same line `feature check: /qa-verify batch — <units> merges (<walk> with
+  a walk) since <date>`. A refusal or `walk=0` adds nothing. You run `/qa-verify batch` in your
+  own session only on the Operator's word — never in a role session or a team clone — and it never
+  runs by itself (order: an automatic run is not ordered).
 
 **The signal.** `bash .claude/lib/batch-gate.sh due` computes the rule above from git, the record
 `.agents/team/batch-gate.json` (per machine), the day plan and the hold; its line shows at your

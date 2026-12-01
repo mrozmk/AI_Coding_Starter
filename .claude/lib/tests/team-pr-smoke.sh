@@ -1550,6 +1550,51 @@ grep -q 'issues/175/timeline' "$RO_LOG" || fail "the read stub saw no prs call"
 ! grep -E 'api -X|--method|pr (create|edit|ready|merge)' "$RO_LOG" || fail "a read op made a write call"
 
 # ================================================================================================
+# (E2) merged — the merged PRs of a line, by merge commit (/qa-verify batch maps units to tickets)
+# ================================================================================================
+export MG_LOG="$WORK/mg.log" MG_FX="$WORK/mg.json"
+mkdir -p "$WORK/bin-mg"
+: > "$MG_LOG"
+cat > "$WORK/bin-mg/gh" <<'STUB'
+#!/usr/bin/env bash
+echo "gh $*" >> "$MG_LOG"
+case "${1:-} ${2:-}" in
+  "pr list") [ -f "$MG_FX" ] || { echo "mg stub: no fixture" >&2; exit 1; }; cat "$MG_FX" ;;
+  *) echo "mg stub: gh $*" >&2; exit 1 ;;
+esac
+STUB
+chmod +x "$WORK/bin-mg/gh"
+mg() { PATH="$WORK/bin-mg:$PATH" run "$MAIN" $PR "$@"; }
+jq -n '[
+  {number: 72, title: "B", mergeCommit: {oid: "bbb"}, headRefName: "fix/ABC-9-y", baseRefName: "main",
+   mergedAt: "2026-11-21T10:00:00Z", closingIssuesReferences: []},
+  {number: 71, title: "A", mergeCommit: {oid: "aaa"}, headRefName: "feat/175-x", baseRefName: "main",
+   mergedAt: "2026-11-20T10:00:00Z", closingIssuesReferences: [
+     {number: 175, repository: {name: "widgets", owner: {login: "acme"}}},
+     {number: 9, repository: {name: "widgets", owner: {login: "other"}}}]}]' > "$MG_FX"
+mg merged --base main --since 2026-11-01T00:00:00Z
+expect 0 "" "merged: two PRs"
+jq -e 'map(.number) == [71, 72] and .[0].merge_commit == "aaa" and .[0].head_ref == "feat/175-x"
+    and .[0].closes == [175] and .[0].merged_at == "2026-11-20T10:00:00Z" and .[0].base_ref == "main"
+    and .[1].closes == [] and .[1].merge_commit == "bbb"' "$WORK/out" >/dev/null \
+  || fail "merged: rows (merge commit, head, closes of this repo only, sorted by merged_at)"
+grep -Eq '^gh pr list .*--state merged' "$MG_LOG" || fail "merged: the list does not ask for merged PRs"
+grep -Eq '^gh pr list .*--base main' "$MG_LOG" || fail "merged: the list is not limited to the line"
+grep -Eq '^gh pr list .*--search merged:>=2026-11-01T00:00:00Z' "$MG_LOG" || fail "merged: the list does not filter by date"
+jq -n '[range(200)] | map({number: ., title: "x", mergeCommit: {oid: "c"}, headRefName: "x",
+    baseRefName: "main", mergedAt: "2026-11-20T10:00:00Z", closingIssuesReferences: []})' > "$MG_FX"
+mg merged --base main --since 2026-11-01
+expect 4 "hit its limit" "merged: a list at its limit is exit 4"
+rm -f "$MG_FX"
+mg merged --base main --since 2026-11-01
+expect 4 "recoverable" "merged: a failed list is exit 4"
+mg merged --base 'main;rm' --since x
+expect 2 "" "merged: a base of another shape is a usage error"
+mg merged --base main
+expect 2 "" "merged: a missing --since is a usage error"
+! grep -E 'pr (create|edit|ready|merge)|api ' "$MG_LOG" || fail "merged made a write call"
+
+# ================================================================================================
 # (E1b) prs on a solo profile (no teams block): the claim's PR check works without teams
 # ================================================================================================
 echo '{"schema": 1, "tracker": "github", "github": {"repo": "acme/widgets"}}' > "$P"
