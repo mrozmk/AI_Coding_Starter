@@ -125,6 +125,11 @@ ok '[ "$r2" = 3 ] && grep -q "44" "$T/e2"' "a batch with pending members has no 
 sed 's/ · waits: Operator — decyzja d-1$//' "$T/plan.orig" > "$P"
 card finish b1 >/dev/null 2>"$T/e3"; r3=$?
 ok '[ "$r3" = 3 ] && grep -q "42" "$T/e3"' "a batch with running members has no finish card yet"
+sed 's/ · waits: Operator — decyzja d-1$/ · waits: beta — merge refused/' "$T/plan.orig" > "$P"
+card finish b1 >/dev/null 2>"$T/e4"; r4=$?
+dw=$(card due 2>/dev/null)
+ok '[ "$r4" = 3 ] && grep -q "42" "$T/e4" && ! grep -q "finish b1" <<<"$dw"' \
+  "a member waiting on someone else keeps the batch open"
 cp "$T/plan.orig" "$P"
 card start b9 >/dev/null 2>&1; r9=$?
 sed 's/^  - 43 · — · failed: brak klonu$/  - garbage/' "$T/plan.orig" > "$P"
@@ -135,6 +140,10 @@ cp "$M/.claude/project-profile.json" "$T/profile.orig"
 jq '.teams.batch_gate = {line: "main", gates: {here: {repo: "."}}}' "$T/profile.orig" > "$M/.claude/project-profile.json"
 out=$(card finish b1 2>/dev/null)
 ok 'grep -q "^\*\*Testy całości:\*\* here: " <<<"$out"' "testy calosci names each gate"
+jq '.teams.batch_gate = {line: "main", gates: {here: {repo: "nosuch"}}}' "$T/profile.orig" > "$M/.claude/project-profile.json"
+out=$(card finish b1 2>/dev/null)
+ok 'grep -qxF "**Testy całości:** here: nie wiadomo — ‹dlaczego, prosto›" <<<"$out" && grep -q "^gate here: state unknown · .* · line batch gate (here): " <<<"$out"' \
+  "an unknown gate leaves its reason to the fill-from block"
 cp "$T/profile.orig" "$M/.claude/project-profile.json"
 
 # ---- due and the Supervisor prompt hook ----------------------------------------------------------

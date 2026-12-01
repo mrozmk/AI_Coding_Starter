@@ -64,7 +64,7 @@ n=0
 for m in "$MAIN/.agents/team/inbox/$ia/new"/*.md; do [ -f "$m" ] && n=$((n + 1)); done
 [ "$n" -eq 0 ] || echo "inbox: $n waiting — .agents/team/inbox/$ia/new"
 # #432: the Operator cards due now; the grep guard keeps Python off ordinary prompts.
-if [ "$ra" = Supervisor ] && { grep -qlx 'event: decision' "$MAIN/.agents/team/inbox/Supervisor/new"/*.md 2>/dev/null \
+if [ "$ra" = Supervisor ] && { grep -qx 'event: decision' "$MAIN/.agents/team/inbox/Supervisor/new"/*.md 2>/dev/null \
   || grep -qx '## Batches' "$MAIN/.agents/team/day-plan.md" 2>/dev/null; }; then
   bash "$(dirname "$0")/../lib/team-card.sh" --main "$MAIN" due 2>/dev/null || true
 fi

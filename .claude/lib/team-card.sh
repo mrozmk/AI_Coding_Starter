@@ -65,11 +65,8 @@ case "$VERB" in
     while IFS= read -r d; do
       [ -n "$d" ] && ARGS+=(--clone "$d")
     done < <( { . "$HERE/team-lib.sh" && team_clone_dirs "$MAIN"; } 2>/dev/null || true)
-    TMPD="$(mktemp -d)"
-    trap 'rm -rf "$TMPD"' EXIT
     if [ "$VERB" = finish ]; then
-      bash "$HERE/batch-gate.sh" -C "$MAIN" due --format json > "$TMPD/gates.json" 2>/dev/null || true
-      ARGS+=(--gates-json "$TMPD/gates.json")
+      ARGS+=(--gates-json "$(bash "$HERE/batch-gate.sh" -C "$MAIN" due --format json 2>/dev/null || true)")
       while IFS='=' read -r g repo; do
         [ -n "$g" ] || continue
         case "$repo" in /*) ;; *) repo="$MAIN/$repo" ;; esac
@@ -77,8 +74,6 @@ case "$VERB" in
       done < <(jq -r '.teams.batch_gate.gates // {} | to_entries[] | "\(.key)=\(.value.repo // "")"' \
         "$MAIN/.claude/project-profile.json" 2>/dev/null || true)
     fi
-    rc=0
-    python3 -I "$PY" "$VERB" "${ARGS[@]}" || rc=$?
-    exit "$rc" ;;
+    exec python3 -I "$PY" "$VERB" "${ARGS[@]}" ;;
   *) usage ;;
 esac
