@@ -558,7 +558,7 @@ case "$cmd" in
     if m="$(mandate_verified "$MAIN" 2> "${TMPDIR:-/tmp}/mandate-why.$$")"; then
       # A standing mandate covers nothing while its Supervisor session is not alive (mandate_bound).
       if jq -e "$GRANT_JQ"'session_bound' <<<"$m" >/dev/null 2>&1 && ! mandate_supervisor_live "$MAIN"; then
-        echo "no mandate in force — the standing delegation $(jq -r .id <<<"$m") is recorded, but covers nothing while the registered Supervisor session is not alive"
+        echo "no mandate in force — $(jq -r "$GRANT_JQ"'if .form == "grant" and .expires_at != null then "the timed /delegate grant \(.id) (\(term))" elif .form == "grant" then "the standing /delegate grant \(.id)" else "the standing delegation \(.id)" end' <<<"$m") is recorded, but covers nothing while the registered Supervisor session is not alive"
       else
         mandate_line <<<"$m"
       fi

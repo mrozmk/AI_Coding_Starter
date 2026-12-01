@@ -869,7 +869,7 @@ d_request_digest() {
 decision_delegated() {
   local id="$1" text="$2" why="$3" run="$4" aask="$5" aatt="$6" asess="$7" areq="$8" aman="$9" acls="${10}"
   local f team ask kind lf u sid cwd cfg tx floor uuid="" p cls m x i=0 tmp args mainp
-  local outcome="" aval="" amap="" wait="${TEAM_DELEGATE_WAIT_SECS:-6}"
+  local outcome="" aval="" amap="" w="" wait="${TEAM_DELEGATE_WAIT_SECS:-6}"
   d_supervisor_caller || d_bad 3 "a delegated answer is the Supervisor's, from the main checkout"
   one_line "$text" && one_line "$why" || d_bad 2 "decision answer --delegated needs a one-line --text and --why"
   # The call's own text is the evidence, so every value is passed exactly as typed: nothing a
@@ -965,9 +965,10 @@ decision_delegated() {
   else
     # A plain answer, never a control outcome: continue, close, more-revise and approve stay the
     # Operator's (a delegated answer carries no answer_outcome).
-    aval="${text#"$id "}"
-    ! grep -qixE "($D_CONTROL_RE)" <<<"${aval%%[[:space:]:]*}" \
-      || d_bad 7 "$id: a control outcome (${aval%%[[:space:]:]*}) is the Operator's — the Supervisor answers an unbound decision in plain words, or hands it back"
+    # The first word ends at any character that is no letter or hyphen (`Approve.`, `Continue,`).
+    aval="${text#"$id "}"; w="${aval#"${aval%%[![:space:]]*}"}"; w="${w%%[!A-Za-z-]*}"
+    ! grep -qixE "($D_CONTROL_RE)" <<<"$w" \
+      || d_bad 7 "$id: a control outcome ($w) is the Operator's — the Supervisor answers an unbound decision in plain words, or hands it back"
   fi
   # The sender: the registered Supervisor session, and this very call in its own transcript under
   # the declared Claude profile (never the caller's environment).

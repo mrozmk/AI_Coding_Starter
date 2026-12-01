@@ -14,7 +14,8 @@
 #   of the three families governs again.
 #   grant: reads that governing message and records both parts at once — mandate.json and, for
 #   permissions / both, clearance.json (no Operator team-clearance.sh grant, no shadow floor);
-#   for questions it removes clearance.json. Then prints show.
+#   for questions it removes clearance.json. A later `clearance enforce …` governing the clearance
+#   switch keeps its own record: grant records the mandate part only and says so. Then prints show.
 #   show: the grant in force — what, term, teams, both parts — or why there is none.
 #   pause: removes both records (reversible: grant records the same message again); the durable
 #   end is the Operator's typed `revoke delegation`.
@@ -46,7 +47,13 @@ show_grant() {
       + "\nquestions: " + ([.kinds[] | select(. != "permission")] | if length == 0 then "off" else "covered — " + join(", ") end)
       + "\npermissions: " + (if (.kinds | index("permission")) != null then "lead-tier asks covered" else "off" end)' <<<"$m"
     if c="$(clearance_verified "$MAIN" 2> "$WHY")"; then
-      jq -r "$GRANT_JQ$CLEARANCE_GRANT_LINE"'grant_line' <<<"$c"
+      if [ "$(jq -r .uuid <<<"$c")" = "$(jq -r .uuid <<<"$m")" ]; then
+        jq -r "$GRANT_JQ$CLEARANCE_GRANT_LINE"'grant_line' <<<"$c"
+      else
+        jq -r '"clearance: a later instruction governs it — "
+          + (if .standing == true then "enforcing claude standing" else "enforcing \(.hosts | join(",")) until \(.expires_at)" end)
+          + " — switch \(.id): \(.words)"' <<<"$c"
+      fi
       echo "clearance enforces in each stage from its next launch (the launch seal)"
     elif [ "$(jq -r .what <<<"$m")" = questions ]; then
       echo "clearance: off — the line delegates questions only"
@@ -73,7 +80,12 @@ case "$1" in
     m="$(mandate_derive "$MAIN" 2> "$WHY")" || die 7 "nothing recorded — $(head -n 1 "$WHY"). $NEED"
     [ "$(jq -r '.form // ""' <<<"$m")" = grant ] \
       || die 7 "nothing recorded — the governing instruction is no /delegate line ($(jq -r .words <<<"$m" | cut -c1-120)): record it with team-mandate.sh grant / team-clearance.sh grant, or $NEED"
-    if [ "$(jq -r .what <<<"$m")" = questions ]; then
+    # A later instruction of another form governing the clearance switch (`clearance enforce …`)
+    # replaces only that switch: its record stays, and only the mandate part is recorded here.
+    cl="$(mandate_governing "$MAIN" clearance 2>/dev/null)" || cl=""
+    if [ -n "$cl" ] && [ "$(jq -r .uuid <<<"$cl")" != "$(jq -r .uuid <<<"$m")" ]; then
+      echo "recorded: the mandate part ($(jq -r .what <<<"$m")) only — not recorded: the clearance part, governed by a later instruction ($(jq -r .m <<<"$cl" | head -n 1 | cut -c1-120)); its own record is left as it is"
+    elif [ "$(jq -r .what <<<"$m")" = questions ]; then
       rm -f "$CF"
     else
       c="$(clearance_derive "$MAIN" 2> "$WHY")" && [ "$(jq -r '.form // ""' <<<"$c")" = grant ] \

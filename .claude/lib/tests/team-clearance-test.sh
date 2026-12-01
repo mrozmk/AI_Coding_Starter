@@ -624,7 +624,22 @@ if want delegate; then
   echo '{"id": "s-older", "hosts": ["claude"], "standing": true}' > "$CJ"; DG pause; p4="$DGRC"
   ok 'grep -q "no delegation in force — run /delegate" <<<"$o1" && grep -q "both until " <<<"$o2" && grep -q "team all" <<<"$o2" && grep -q "next launch" <<<"$o2" && [ "$c2" = 0 ] && grep -q "revoke delegation" <<<"$o3" && [ "$c3" = 1 ] && [ "$m3" = shadow ] && [ ! -e "$MF" ] && [ "$p4" = 0 ] && [ ! -e "$CJ" ]' \
     "#437 delegate: show with none in force, show with a grant, pause ends both and prints revoke delegation ($o1 / $o2 / $o3 / $c2 $c3 $m3 $p4)"
-  say_sup "revoke delegation" 1; rm -f "$MF" "$CJ"
+  # a later `clearance enforce …` replaces only its own switch: grant leaves its record in force
+  say_sup "delegate questions standing team all" 1; DG grant; DG pause
+  rm -f "$MAIN"/.agents/touches/*.jsonl; shadow_line; say_sup "clearance enforce claude for 2d" 2; CL grant; c5="$CLRC"; S5="$(j "$CJ" .id)"
+  DG grant; g5="$DGRC"; o5="$(cat "$T/dg.out")"; m5="$(mode)"
+  ok '[ "$c5" = 0 ] && [ "$g5" = 0 ] && [ "$(j "$CJ" .id)" = "$S5" ] && [ "$m5" = enforce ] && [ "$(j "$MF" .what)" = questions ] && grep -q "not recorded: the clearance part" <<<"$o5" && grep -q "^clearance: a later instruction governs it" <<<"$o5"' \
+    "#437 delegate: a questions grant under a later clearance enforce leaves that switch in force ($c5 $g5 $m5; $o5)"
+  say_sup "delegate permissions for 1d team beta" 3; shadow_line; say_sup "clearance enforce claude for 2d" 4; CL grant; S6="$(j "$CJ" .id)"
+  DG grant; g6="$DGRC"; o6="$(cat "$T/dg.out")"
+  ok '[ "$g6" = 0 ] && [ "$(j "$CJ" .id)" = "$S6" ] && [ "$(j "$CJ" .form)" != grant ] && [ "$(j "$MF" .what)" = permissions ] && grep -q "recorded: the mandate part (permissions) only — not recorded: the clearance part" <<<"$o6"' \
+    "#437 delegate: a permissions grant under a later clearance enforce names what was and was not recorded ($g6; $o6)"
+  # a timed grant of a Supervisor that is not alive is named a timed grant, not the standing delegation
+  say_sup "delegate questions for 1d team all" 5; DG grant
+  rm -f "$MAIN/.sup-alive"; TM show; o7="$(cat "$T/tm.out")"; touch "$MAIN/.sup-alive"
+  ok 'grep -q "the timed /delegate grant m-.* (until .*) is recorded, but covers nothing" <<<"$o7" && ! grep -q "standing delegation" <<<"$o7"' \
+    "#437 delegate: team-mandate.sh show names a timed grant of a Supervisor not alive ($o7)"
+  say_sup "revoke delegation" 6; rm -f "$MF" "$CJ"
 fi
 
 if want T3; then
