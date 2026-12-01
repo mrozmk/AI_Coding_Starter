@@ -222,6 +222,9 @@ that is not browser-observable carries no tag. Form: directly after the id separ
   - *Given the READY P0/P1 scenarios of `<areas>`, when their specs run against the test
     environment, then each passes repeated runs with zero retries on every device project of its
     scenario.*
+
+  Optional step (never a criterion): one `/regression-tests explore --area <areas>` run on the test
+  environment; its candidates go to the Task's notes and its outcome never decides the Task.
 - **Regression smoke** — the baseline template, for the scenarios of the catalog's `smoke`
   priorities.
 

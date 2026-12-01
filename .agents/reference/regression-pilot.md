@@ -14,8 +14,9 @@ without a human reading every spec? It is answered by numbers, not by impression
 
 - **Pre-registered:** the record freezes the thresholds before run 1; a threshold changed afterwards
   voids the window. A changed number is the Operator's decision, made visibly in a new record.
-- **Merging this kit is not a GO.** Explore (task 8) stays unbuilt until a project's own record says
-  GO.
+- **Merging this kit is not a GO.**
+- Explore (`/regression-tests explore`, regression.md §18) is optional and never a gate; it is not
+  part of the pilot's metrics.
 - GO = every metric measured and every threshold met; anything else is NO-GO naming the metrics.
 
 ## 2. The window
@@ -198,5 +199,5 @@ Total: <tokens> · production stops (budget reached / permanent error): <n>
 - Thresholds not met:
 - Conditions / next step:
 
-Explore (task 8) may start only when this section reads GO.
+Explore is optional and never part of this decision.
 ```
