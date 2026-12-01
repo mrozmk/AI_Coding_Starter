@@ -313,6 +313,12 @@ test('server-log lines matching the pattern are findings; unset is not watched',
   assert.match(r.stdout, /^Runtime smoke: FAIL$/m, r.out);
   assert.ok(r.stdout.includes('server log: ERROR boom'), r.out);
   assert.ok(!r.stdout.includes('ERROR before the walk'), r.out);
+  const qaEnv = path.join(root, 'qa-env.json');
+  fs.writeFileSync(qaEnv, JSON.stringify({ runtime_walk: { ignore_errors: ['boom'] } }));
+  r = await verdict(root, walk, results, ['--qa-env', qaEnv]);
+  assert.match(r.stdout, /^Runtime smoke: PASS$/m, r.out);
+  assert.match(r.stdout, /server log 0 errors; ignored 1 \(runtime_walk\.ignore_errors\)/, r.out);
+  assert.match(r.stdout, /^Walk: ignored — ERROR boom$/m, r.out);
 });
 
 test('delta compares the working tree with the base, uncommitted changes included', async () => {

@@ -874,7 +874,7 @@ async function cmdRun(args) {
 }
 
 /** The manifest of one runner pass; the visual passes spread a functional one with their own selection. */
-const manifestOf = (root, plan, dir, runId, nonce, selection, extra = {}) => ({
+export const manifestOf = (root, plan, dir, runId, nonce, selection, extra = {}) => ({
   run_id: runId, nonce, env: plan.env, kind: plan.kind, base_url: plan.base_url, mode: plan.mode,
   workers: plan.policy.workers, pacing: plan.policy.pacing, consent: plan.policy.consent,
   selection, policy: plan.policy.guard, run_dir: dir, accounts: [], root, ...extra,

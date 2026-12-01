@@ -477,7 +477,9 @@ function cmdVerdict(a) {
   }
 
   const log = readJson(path.join(a.results, 'server-log.json'));
-  const logErrors = log && log.walk === walk.id && Array.isArray(log.errors) ? log.errors : null;
+  const logRead = log && log.walk === walk.id && Array.isArray(log.errors) ? log.errors : null;
+  const logErrors = logRead ? [] : null; // null: the log was not watched
+  for (const err of logRead ?? []) (ignore.some((rx) => rx.test(String(err.text))) ? ignored : logErrors).push(err);
   const errorRows = [];
   for (const err of counted) errorRows.push(`Walk: error — ${err.text}`);
   for (const err of logErrors ?? []) {

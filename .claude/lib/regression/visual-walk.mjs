@@ -27,7 +27,7 @@ import { loadConfig, visualSettings, runnerDevices } from './config.mjs';
 import { classifyPass, readEvidence, readVisualReport, fingerprintDiff } from './visual.mjs';
 import { createLedger } from './guard.mjs';
 import { canonicalJson, digestJson, expandTargets } from './policy.mjs';
-import { runPass, acquireLock, checkoutLockName } from './run.mjs';
+import { runPass, manifestOf, acquireLock, checkoutLockName } from './run.mjs';
 
 class UsageError extends Error {}
 class Stop extends Error {
@@ -114,19 +114,22 @@ async function runLook(a, ctx, pass) {
     } else fs.mkdirSync(snapshot, { recursive: true });
     const nonce = randomBytes(8).toString('hex');
     const qaEnv = a['qa-env'] ? readJson(a['qa-env']) : null;
-    const manifest = {
-      run_id: `walk-${pass}-${new Date().toISOString().replace(/[-:.]/g, '')}`, nonce, env: 'walk', kind: 'test', base_url: origin, mode: 'visual',
-      workers: 1, pacing: {}, consent: {}, selection: cases,
-      policy: { hosts: Array.isArray(qaEnv?.runtime_walk?.asset_hosts) ? qaEnv.runtime_walk.asset_hosts : [], origins: [origin] },
-      run_dir: pdir, accounts: [], root,
+    const plan = {
+      env: 'walk', kind: 'test', base_url: origin, mode: 'visual',
+      policy: {
+        workers: 1, pacing: {}, consent: {},
+        guard: { hosts: Array.isArray(qaEnv?.runtime_walk?.asset_hosts) ? qaEnv.runtime_walk.asset_hosts : [], origins: [origin] },
+      },
+    };
+    const manifest = manifestOf(root, plan, pdir, `walk-${pass}-${new Date().toISOString().replace(/[-:.]/g, '')}`, nonce, cases, {
       visual: {
         pass, repeat_each: 1, targets, tolerance: s.tolerance, mask: s.mask, max_mask_ratio: s.max_mask_ratio, timezone: s.timezone,
         policy: 'block', snapshot_dir: snapshot, output_dir: path.join(pdir, 'output'),
         config_dir: path.dirname(path.resolve(root, s.config)), spec_abs: path.resolve(root, s.spec),
       },
-    };
+    });
     const r = await runPass({
-      root, plan: { env: 'walk', kind: 'test', base_url: origin }, manifest, manifestFile: path.join(pdir, 'manifest.json'),
+      root, plan, manifest, manifestFile: path.join(pdir, 'manifest.json'),
       command: s.command, reportFile, locks: [lock.lock],
     });
     const evidence = readEvidence(pdir, nonce);
