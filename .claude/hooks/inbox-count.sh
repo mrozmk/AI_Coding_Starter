@@ -8,6 +8,8 @@
 # TeamLead <team>-lead reads the team's inbox <team>). Runs on every prompt, so it stays cheap: no
 # git, no hc, one jq write at most. For the Supervisor with a teams.batch_gate block, once a day
 # while today has no accepted day plan: `day plan: none for <date>` (one jq read, a stamp file).
+# For the Supervisor, after the inbox line: one `card due: <card> — <render command>` line per
+# Operator card due now (team-card.sh due), only when a decision message or `## Batches` exists.
 # Silent otherwise; always exits 0.
 
 cat >/dev/null 2>&1
@@ -61,4 +63,9 @@ if [[ "$ra" == *-lead && "$ra" != *:* && "$ra" != adhoc-* ]]; then ia="${ra%-lea
 n=0
 for m in "$MAIN/.agents/team/inbox/$ia/new"/*.md; do [ -f "$m" ] && n=$((n + 1)); done
 [ "$n" -eq 0 ] || echo "inbox: $n waiting — .agents/team/inbox/$ia/new"
+# #432: the Operator cards due now; the grep guard keeps Python off ordinary prompts.
+if [ "$ra" = Supervisor ] && { grep -qlx 'event: decision' "$MAIN/.agents/team/inbox/Supervisor/new"/*.md 2>/dev/null \
+  || grep -qx '## Batches' "$MAIN/.agents/team/day-plan.md" 2>/dev/null; }; then
+  bash "$(dirname "$0")/../lib/team-card.sh" --main "$MAIN" due 2>/dev/null || true
+fi
 exit 0

@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# Offline test of .claude/lib/team-card.sh (#432): the decision, start and finish card skeletons
+# and the `due` reminder lines, through the command itself and the Supervisor's prompt hook, on a
+# fixture main checkout and fixture clones. Expected strings come from roles/supervisor.md →
+# Decision cards, Batch cards — never from the renderer's own output.
+set -u
+LIB="$(cd "$(dirname "$0")/.." && pwd)"
+HOOK="$(cd "$LIB/../hooks" && pwd)/inbox-count.sh"
+[ -f "$LIB/team-card.sh" ] || { echo "team-card-test: FAIL — $LIB/team-card.sh missing"; exit 1; }
+T=$(mktemp -d "${TMPDIR:-/tmp}/team card.XXXXXX") || { echo "team-card-test: FAIL — mktemp"; exit 1; }
+trap 'rm -rf "$T"' EXIT
+die() { echo "team-card-test: FAIL — fixture setup: $1"; exit 1; }
+n=0; fail=0
+ok() { n=$((n + 1)); if ! eval "$1"; then echo "FAIL [$2]"; fail=1; fi; }
+
+# ---- fixture: main checkout, two clones ---------------------------------------------------------
+M="$T/main"
+mkdir -p "$M/.agents/team" "$M/.claude" || die "main dirs"
+PROFILE='{"teams":{"tracker":"none","pr_provider":"none","gates":"auto","trunk":"main","build_check":"none",'
+PROFILE="$PROFILE"'"test_gate":"none","env_file_required":false,"clone_parent":"'"$T"'","clone_name":"clone-{team}",'
+PROFILE="$PROFILE"'"branch_types":["fix"],"required_tools":["git"]}}'
+printf '%s\n' "$PROFILE" > "$M/.claude/project-profile.json" || die "profile"
+{ git -C "$M" init -q -b main && echo x > "$M/README" && git -C "$M" add README \
+  && git -C "$M" -c user.name=t -c user.email=t@t commit -q -m init; } || die "main git"
+
+C="$T/clone-theta/.agents/team"; R="$C/runs/theta-r1/decisions"
+mkdir -p "$R" || die "theta clone"
+echo '{"team":"theta","ticket":"432","mode":"brainstorm"}' > "$C/team.json"
+echo theta-r1 > "$C/run"
+echo '{"role":"coder"}' > "$C/session.json"
+echo '{"title":"Render Operator cards"}' > "$C/ticket.json"
+A="$T/clone-alfa/.agents/team"
+mkdir -p "$A" && echo '{"team":"alfa","ticket":"41","mode":"brainstorm"}' > "$A/team.json" \
+  && echo '{"title":"Alpha thing"}' > "$A/ticket.json" || die "alfa clone"
+
+dec() {  # dec <n> <frontmatter extra lines> <question> <recommendation> <dialog json or ""> [<options>]
+  { printf -- '---\nid: d-%s\n' "$1"
+    printf '%s\n' "$2"
+    printf 'source: ask a-%s\ncreated_at: 2026-12-01T10:00:00Z\n---\n## Question\n%s\n' "$1" "$3"
+    [ -z "${6:-}" ] || printf '\n## Options\n%s\n' "$6"
+    printf '\n## Recommendation\n%s\n' "$4"
+    [ -z "$5" ] || printf '\n## Dialog\n%s\n' "$5"; } > "$R/d-$1.md" || die "d-$1"
+}
+DQ='{"questions":[{"question":"d-1 coder: Which store?","header":"d-1","multiSelect":false,"options":[{"label":"Redis (Recommended)","description":"fast"},{"label":"SQLite","description":"local"},{"label":"Files","description":"plain"}]}]}'
+DG='{"questions":[{"question":"d-2 plan gate","header":"d-2","multiSelect":false,"options":[{"label":"approve","description":"approve the plan"},{"label":"revise","description":"send the plan back"},{"label":"close","description":"close the run"}]}]}'
+PEND=$'status: pending\nstage: coder\nattempt: 1\nnotify: decision'
+dec 1 "$PEND"$'\nask_kind: question' "Which store?" "Redis" "$DQ"
+dec 2 "$PEND"$'\ngate: plan' "Approve the plan?" "approve" "$DG"
+dec 3 "$PEND"$'\nask_kind: text' "The coder stopped." "approve" "$DG"
+dec 4 $'status: pending\nstage: coder\nattempt: 1\nnotify: abandon_decision' "Abandon?" "approve" "$DG"
+dec 5 $'status: answered\nstage: coder\nattempt: 1\nnotify: decision' "Old?" "approve" "$DG"
+dec 6 "$PEND"$'\ndelegate: supervisor' "Delegated?" "approve" "$DG"
+dec 7 "$PEND"$'\nask_kind: permission' "May the coder run it?" "allow" "" $'- allow\n- deny'
+
+card() { bash "$LIB/team-card.sh" --main "$M" "$@"; }
+before_card() { sed '/^-- fill from (not part of the card) --$/,$d' <<<"$1" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'; }
+snap() { (cd "$T" && find clone-theta clone-alfa main/.agents main/.claude -type f | LC_ALL=C sort | xargs shasum) | shasum; }
+
+# ---- decision card -------------------------------------------------------------------------------
+out=$(card decision theta d-1 2>"$T/err"); rc=$?
+ok '[ "$rc" = 0 ] && [ "$(head -n 1 <<<"$out")" = "## 🟡 theta · #432 · decyzja d-1" ]' \
+  "decision card has the yellow head"
+ok 'grep -qxF -- "**Etap:** planner → \`▶ coder\` → QA → wrapup" <<<"$out"' "decision card marks the running stage"
+l1=$(grep -nF '| ✅ | **1. Redis (Recommended)** | ‹' <<<"$out" | cut -d: -f1)
+l2=$(grep -nF '| | 2. SQLite | ‹' <<<"$out" | cut -d: -f1)
+l3=$(grep -nF '| | 3. Files | ‹' <<<"$out" | cut -d: -f1)
+ok '[ -n "$l1" ] && [ -n "$l2" ] && [ -n "$l3" ] && [ "$l1" -lt "$l2" ] && [ "$l2" -lt "$l3" ] && grep -qxF "| | Opcja | Skutek |" <<<"$out"' \
+  "decision card lists the dialog options in order"
+body=$(before_card "$out")
+ok '[ "$(tail -n 1 <<<"$body")" = "**Wybierz:** 1. Redis (Recommended)" ] && grep -q "^\*\*Polecam 1:\*\* ‹" <<<"$body"' \
+  "decision card ends with the pick line"
+ok 'grep -q "^\*\*Zadanie:\*\* ‹" <<<"$body" && grep -q "^> \*\*Pytanie:\*\* ‹" <<<"$body" && grep -q "^\*\*Dlaczego pyta:\*\* ‹" <<<"$body"' \
+  "decision card keeps the contract's plain-language lines as placeholders"
+red=1
+for d in d-2 d-3 d-4; do
+  o=$(card decision theta "$d" 2>/dev/null) && [[ "$(head -n 1 <<<"$o")" == "## 🔴 theta · #432 · decyzja $d" ]] || red=0
+done
+ok '[ "$red" = 1 ]' "gate stop and abandon decisions get the red head"
+o5=$(card decision theta d-5 2>"$T/e5"); r5=$?
+o6=$(card decision theta d-6 2>"$T/e6"); r6=$?
+ok '[ "$r5" = 3 ] && [ -z "$o5" ] && grep -q "is answered" "$T/e5" && [ "$r6" = 3 ] && [ -z "$o6" ] && grep -q "delegated" "$T/e6"' \
+  "a non-pending or delegated decision gets no card"
+o7=$(card decision theta d-7 2>/dev/null); b7=$(before_card "$o7")
+ok '[[ "$(tail -n 1 <<<"$b7")" == "**Wpisz:** theta d-7 ‹"* ]] && grep -qF "| ✅ | **1. allow** |" <<<"$b7" && grep -qF "| | 2. deny |" <<<"$b7" && head -n 1 <<<"$b7" | grep -q "^## 🟡"' \
+  "a decision without a dialog ends with the reply line"
+fl=$(grep -nxF -- "-- fill from (not part of the card) --" <<<"$out" | cut -d: -f1)
+ok '[ -n "$fl" ] && [ "$fl" -gt "$l3" ] && grep -qxF "question: Which store?" <<<"$out" && grep -qxF "ticket: Render Operator cards" <<<"$out" && grep -qxF "option 2: SQLite — local" <<<"$out"' \
+  "fill-from block follows the card"
+card decision nosuch d-1 >/dev/null 2>&1; ra=$?
+card decision theta d-99 >/dev/null 2>&1; rb=$?
+ok '[ "$ra" = 1 ] && [ "$rb" = 1 ]' "unknown team or decision exits 1"
+bash "$LIB/team-card.sh" --main "$M" >/dev/null 2>"$T/eu"; ru=$?
+card decision theta x-1 >/dev/null 2>&1; rx=$?
+ok '[ "$ru" = 2 ] && grep -q usage "$T/eu" && [ "$rx" = 2 ]' "no verb or a bad decision id is usage, exit 2"
+
+# ---- batch cards ---------------------------------------------------------------------------------
+P="$M/.agents/team/day-plan.md"
+cat > "$P" <<'EOF' || die "day plan"
+date: 2026-11-30
+## Tickets
+- 41 · alfa · 1 · merged here 1a2b3c4
+## Batches
+- b1 · ordered 13:40 · start card none · finish card none
+  - 41 · alfa · started · merged
+  - 42 · beta · started · waits: Operator — decyzja d-1
+  - 43 · — · failed: brak klonu
+- b2 · ordered 14:00 · start card none · finish card none
+  - 44 · gamma · pending
+- b3 · ordered 14:10 · start card 13:58 · finish card none
+  - 45 · delta · started · effect: a widget appears · check: open X → see Y
+EOF
+cp "$P" "$T/plan.orig" || die "plan copy"
+out=$(card start b1 2>"$T/err"); rc=$?
+r41=$(grep -F '| alfa · #41 Alpha thing |' <<<"$out"); r43=$(grep -F '#43' <<<"$out")
+ok '[ "$rc" = 0 ] && head -n 1 <<<"$out" | grep -Eq "^## ▶️ Start · 2/3 · [0-9]{2}:[0-9]{2}$" && grep -qxF "| Zespół · zadanie | Co się zmieni | Jak sprawdzisz sam (plan) |" <<<"$out" && [ "$(grep -c "^| [^|]* · #4[123] " <<<"$out")" = 3 ] && [ "$r43" = "| — · #43 ‹krótki tytuł› | nie wystartowało — brak klonu | — |" ] && [ -n "$r41" ] && grep -q "^\*\*Możliwe kolizje:\*\* " <<<"$out" && grep -q "^\*\*Od Ciebie teraz:\*\* " <<<"$out"' \
+  "start card has the fixed head and one row per member"
+o3=$(card start b3 2>/dev/null)
+ok 'grep -qF "| delta · #45 ‹krótki tytuł› | a widget appears | open X → see Y |" <<<"$o3" && grep -qxF "note: already sent at 13:58" <<<"$o3"' \
+  "start card reuses recorded cells and notes a card already sent"
+out=$(card finish b1 2>"$T/err"); rc=$?
+ok '[ "$rc" = 0 ] && head -n 1 <<<"$out" | grep -q "^## 🏁 Wynik · 1/3 · " && grep -qxF "| Zespół · zadanie | Wynik i różnica wobec startu | Jak sprawdzisz teraz |" <<<"$out" && grep "#41" <<<"$out" | grep -qF "scalone · ‹" && grep "#42" <<<"$out" | grep -qF "czeka na Ciebie — decyzja d-1" && grep "#43" <<<"$out" | grep -qF "nie wystartowało — brak klonu" && grep -q "^\*\*Razem:\*\* " <<<"$out" && grep -qxF "**Testy całości:** ten projekt nie ma testu całości" <<<"$out" && grep -q "^\*\*Od Ciebie:\*\* " <<<"$out"' \
+  "finish card counts merged members and shows waits and failed starts"
+card start b2 >/dev/null 2>"$T/e2"; r2=$?
+ok '[ "$r2" = 3 ] && grep -q "44" "$T/e2"' "a batch with pending members has no start card yet"
+sed 's/ · waits: Operator — decyzja d-1$//' "$T/plan.orig" > "$P"
+card finish b1 >/dev/null 2>"$T/e3"; r3=$?
+ok '[ "$r3" = 3 ] && grep -q "42" "$T/e3"' "a batch with running members has no finish card yet"
+cp "$T/plan.orig" "$P"
+card start b9 >/dev/null 2>&1; r9=$?
+sed 's/^  - 43 · — · failed: brak klonu$/  - garbage/' "$T/plan.orig" > "$P"
+card start b1 >/dev/null 2>"$T/eg"; rg=$?
+ok '[ "$r9" = 1 ] && [ "$rg" = 1 ] && grep -q "garbage" "$T/eg"' "an unknown batch or a broken member line exits 1"
+cp "$T/plan.orig" "$P"
+cp "$M/.claude/project-profile.json" "$T/profile.orig"
+jq '.teams.batch_gate = {line: "main", gates: {here: {repo: "."}}}' "$T/profile.orig" > "$M/.claude/project-profile.json"
+out=$(card finish b1 2>/dev/null)
+ok 'grep -q "^\*\*Testy całości:\*\* here: " <<<"$out"' "testy calosci names each gate"
+cp "$T/profile.orig" "$M/.claude/project-profile.json"
+
+# ---- due and the Supervisor prompt hook ----------------------------------------------------------
+I="$M/.agents/team/inbox/Supervisor/new"
+mkdir -p "$I" && printf -- '---\nid: x\nfrom: theta\nto: Supervisor\nevent: decision\nticket: 432\nrun: theta-r1\nref: %s\n---\ndecision from theta\n' \
+  "$R/d-1.md" > "$I/20261201T100000Z-theta-decision.md" || die "inbox"
+out=$(card due 2>&1); rc=$?
+ok '[ "$rc" = 0 ] && grep -qxF "card due: decision theta d-1 — bash .claude/lib/team-card.sh decision theta d-1" <<<"$out"' \
+  "due names a pending decision message"
+ok 'grep -qxF "card due: start b1 — bash .claude/lib/team-card.sh start b1" <<<"$out" && grep -qxF "card due: finish b1 — bash .claude/lib/team-card.sh finish b1" <<<"$out" && ! grep -q "b2\|b3" <<<"$out"' \
+  "due names start and finish cards by the day plan"
+hk=$(echo '{}' | env CLAUDE_PROJECT_DIR="$M" HARNESS_ADDRESS=Supervisor HARNESS_MAIN="$M" bash "$HOOK" 2>&1)
+ok '[ "$(head -n 1 <<<"$hk")" = "inbox: 1 waiting — .agents/team/inbox/Supervisor/new" ] && grep -qxF "card due: decision theta d-1 — bash .claude/lib/team-card.sh decision theta d-1" <<<"$hk"' \
+  "prompt hook prints the card lines for the Supervisor"
+mkdir -p "$M/.agents/team/inbox/theta/new" && cp "$I"/*.md "$M/.agents/team/inbox/theta/new/" || die "lead inbox"
+hk=$(echo '{}' | env CLAUDE_PROJECT_DIR="$M" HARNESS_ADDRESS=theta-lead HARNESS_MAIN="$M" bash "$HOOK" 2>&1)
+ok '[ "$hk" = "inbox: 1 waiting — .agents/team/inbox/theta/new" ]' "prompt hook prints no card lines for another address"
+sed 's/^  - 43 · — · failed: brak klonu$/  - garbage/' "$T/plan.orig" > "$P"
+out=$(card due 2>&1); rc=$?
+ok '[ "$rc" = 0 ] && ! grep -q "b1" <<<"$out" && grep -q "decision theta d-1" <<<"$out"' "due is silent on a broken day plan"
+cp "$T/plan.orig" "$P"
+S1=$(snap)
+card decision theta d-1 >/dev/null 2>&1; card start b1 >/dev/null 2>&1; card finish b1 >/dev/null 2>&1
+card due >/dev/null 2>&1
+ok '[ "$(snap)" = "$S1" ]' "team-card.sh writes nothing"
+
+[ "$fail" -eq 0 ] || { echo "team-card-test: FAIL ($n checks)"; exit 1; }
+echo "team-card-test: OK ($n checks)"

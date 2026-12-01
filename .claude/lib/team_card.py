@@ -1,0 +1,470 @@
+"""Operator card skeletons for the Supervisor (team-card.sh is the entry point).
+
+Verbs: decision, start, finish, due. Read-only. Exit codes: 0 card printed, 1 unreadable input,
+2 usage, 3 no card due. Contract: .agents/reference/roles/supervisor.md -> Decision cards, Batch cards.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+FILL = "-- fill from (not part of the card) --"
+STAGE_NAMES = {"qa": "QA"}
+BATCH_RE = re.compile(
+    r"^- (b\d+) · (?:ordered (\d\d:\d\d)|split from (b\d+)) · start card (none|\d\d:\d\d)"
+    r" · finish card (none|\d\d:\d\d)$")
+MEMBER_RE = re.compile(
+    r"^  - (\S+(?: \S+)*?) · (\S+) · (pending|started|failed: .+?)"
+    r"(?: · effect: (.*?) · check: (.*?))?"
+    r"(?: · (merged|closed: .+|waits: .+|split → b\d+))?$")
+
+
+class Unreadable(Exception):
+    pass
+
+
+class NotDue(Exception):
+    pass
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError as e:
+        raise Unreadable(f"cannot read {path}: {e.strerror}")
+
+
+def frontmatter(text):
+    """The `key: value` lines between the first two `---` lines, and the body after them."""
+    lines = text.split("\n")
+    if not lines or lines[0].strip() != "---":
+        return {}, text
+    fm = {}
+    for i, line in enumerate(lines[1:], 1):
+        if line.strip() == "---":
+            return fm, "\n".join(lines[i + 1:])
+        k, sep, v = line.partition(":")
+        if sep:
+            fm[k.strip()] = v.strip()
+    return fm, ""
+
+
+def sections(body):
+    out, cur = {}, None
+    for line in body.split("\n"):
+        if line.startswith("## "):
+            cur = line[3:].strip()
+            out[cur] = []
+        elif cur is not None:
+            out[cur].append(line)
+    return {k: "\n".join(v).strip() for k, v in out.items()}
+
+
+def cell(s):
+    return s.replace("|", "\\|")
+
+
+def one_line(s):
+    return " ".join(s.split())
+
+
+def ticket_title(path):
+    try:
+        return json.loads(read_text(path)).get("title") or ""
+    except (Unreadable, ValueError, AttributeError):
+        return ""
+
+
+# ---- decision card ----------------------------------------------------------------------------
+
+def stage_line(stages, running, frontmatter_stage, mode):
+    names = stages.split()
+    if mode == "lead" or not names:
+        return "**Etap:** ▶ wybór trybu"
+    mark = running if running in names else (frontmatter_stage if frontmatter_stage in names else "")
+    shown = [f"`▶ {STAGE_NAMES.get(s, s)}`" if s == mark else STAGE_NAMES.get(s, s) for s in names]
+    return "**Etap:** " + " → ".join(shown)
+
+
+def option_rows(options, rec):
+    """Table rows for one question's options; returns (rows, recommended index or 0)."""
+    pick = 0
+    for i, o in enumerate(options, 1):
+        if rec and o["label"] in (rec, rec + " (Recommended)"):
+            pick = i
+            break
+    rows = ["| | Opcja | Skutek |", "|---|---|---|"]
+    for i, o in enumerate(options, 1):
+        if i == pick:
+            rows.append(f"| ✅ | **{i}. {cell(o['label'])}** | ‹skutek, gdy wybrane› |")
+        else:
+            rows.append(f"| | {i}. {cell(o['label'])} | ‹skutek, gdy wybrane› |")
+    return rows, pick
+
+
+def render_decision(fm, sec, a, title):
+    status = fm.get("status", "")
+    if status != "pending":
+        raise NotDue(f"no card: {a.team} {a.id} is {status or 'without a status'}")
+    if fm.get("delegate") == "supervisor":
+        raise NotDue(f"no card: {a.team} {a.id} is delegated to the Supervisor")
+    red = bool(fm.get("gate")) or fm.get("notify") == "abandon_decision" or fm.get("ask_kind") == "text"
+    rec = sec.get("Recommendation", "").split("\n")[0].strip()
+    questions = None
+    if sec.get("Dialog"):
+        first = next((l for l in sec["Dialog"].split("\n") if l.strip()), "")
+        try:
+            questions = json.loads(first)["questions"]
+            for q in questions:
+                q["options"] = [{"label": str(o["label"]), "description": str(o.get("description", ""))}
+                                for o in q["options"]]
+        except (ValueError, KeyError, TypeError) as e:
+            raise Unreadable(f"unreadable ## Dialog in {a.file}: {e}")
+    ticket = f"#{a.ticket}" if a.ticket else "#?"
+    out = [f"## {'🔴' if red else '🟡'} {a.team} · {ticket} · decyzja {a.id}", "",
+           "**Zadanie:** ‹co zadanie dostarcza, jedna prosta linia›", "",
+           stage_line(a.stages, a.running, fm.get("stage", ""), a.mode), "",
+           "> **Pytanie:** ‹pytanie w jednym-dwóch prostych zdaniach, bez id i nazw plików›", "",
+           "**Dlaczego pyta:** ‹co czyni to decyzją Operatora, najwyżej dwa zdania›", ""]
+    fill = [FILL, f"question: {one_line(sec.get('Question', ''))}", f"recommendation: {rec}"]
+    if questions:
+        pick, pick_label = 0, ""
+        for qi, q in enumerate(questions):
+            if len(questions) > 1:
+                out += [f"**{q.get('header') or qi + 1}:**", ""]
+            rows, p = option_rows(q["options"], rec if qi == 0 else "")
+            out += rows + [""]
+            if qi == 0 and p:
+                pick, pick_label = p, q["options"][p - 1]["label"]
+            for i, o in enumerate(q["options"], 1):
+                pre = f"option {i}" if len(questions) == 1 else f"option {qi + 1}.{i}"
+                fill.append(f"{pre}: {o['label']} — {o['description']}")
+        n = str(pick) if pick else "‹n›"
+        out += [f"**Polecam {n}:** ‹jedna linia dlaczego›", ""]
+        out.append(f"**Wybierz:** {pick}. {pick_label}" if pick
+                   else "**Wybierz:** ‹n›. ‹etykieta opcji, jak pokazuje ją dialog zespołu›")
+    else:
+        labels = [l[2:].strip() for l in sec.get("Options", "").split("\n") if l.startswith("- ")]
+        opts = [{"label": l} for l in labels] or [{"label": "allow"}, {"label": "deny: ‹co zamiast›"}]
+        rows, pick = option_rows(opts, rec)
+        n = str(pick) if pick else "‹n›"
+        out += rows + ["", f"**Polecam {n}:** ‹jedna linia dlaczego›", "",
+                       f"**Wpisz:** {a.team} {a.id} ‹odpowiedź dokładnie tak, jak przyjmuje ją okno TeamLeada›"]
+        fill += [f"option {i}: {o['label']}" for i, o in enumerate(opts, 1)]
+    fill += [f"ticket: {title or '?'}", f"source: {fm.get('source', '?')}"]
+    return "\n".join(out + [""] + fill)
+
+
+def cmd_decision(a):
+    fm, body = frontmatter(read_text(a.file))
+    if not fm:
+        raise Unreadable(f"no frontmatter in {a.file}")
+    print(render_decision(fm, sections(body), a, ticket_title(a.ticket_json)))
+
+
+# ---- day plan: ## Batches and ## Tickets --------------------------------------------------------
+
+def plan_sections(text):
+    out, cur = {}, None
+    for line in text.split("\n"):
+        line = line.rstrip("\r")
+        if line.startswith("## "):
+            cur = line[3:].strip()
+            out.setdefault(cur, [])
+        elif cur is not None:
+            out[cur].append(line)
+    return out
+
+
+def parse_batches(lines):
+    """Batches in order: {id, start, finish, split_from, members, error}."""
+    batches, cur = [], None
+    for line in lines:
+        if not line.strip():
+            continue
+        if line.startswith("- "):
+            m = BATCH_RE.match(line)
+            if m:
+                cur = {"id": m.group(1), "split_from": m.group(3), "start": m.group(4),
+                       "finish": m.group(5), "members": [], "error": None}
+            else:
+                bid = re.match(r"^- (b\d+)\b", line)
+                cur = {"id": bid.group(1) if bid else None, "split_from": None, "start": "none",
+                       "finish": "none", "members": [], "error": f"unreadable batch line: {line}"}
+            batches.append(cur)
+            continue
+        if cur is None:
+            continue
+        m = MEMBER_RE.match(line)
+        if not m:
+            cur["error"] = cur["error"] or f"unreadable member line: {line.strip()}"
+            continue
+        cur["members"].append({"key": m.group(1), "team": m.group(2), "outcome": m.group(3),
+                               "effect": m.group(4), "check": m.group(5), "end": m.group(6)})
+    return batches
+
+
+def merge_marks(lines):
+    """{ticket key: [(gate, sha), …]} from the `## Tickets` lines' `merged <gate> <sha>` fields."""
+    marks = {}
+    for line in lines:
+        if not line.startswith("- "):
+            continue
+        f = [x.strip() for x in line[2:].split(" · ")]
+        for x in f[1:]:
+            if x.startswith("merged "):
+                w = x[7:].split()
+                if len(w) == 2:
+                    marks.setdefault(f[0], []).append((w[0], w[1]))
+    return marks
+
+
+def ended(m):
+    return m["outcome"].startswith("failed:") or m["end"] is not None
+
+
+def start_due(b):
+    return bool(b["members"]) and b["start"] == "none" and all(m["outcome"] != "pending" for m in b["members"])
+
+
+def finish_due(b):
+    return bool(b["members"]) and b["finish"] == "none" and all(ended(m) for m in b["members"])
+
+
+def load_plan(path):
+    secs = plan_sections(read_text(path))
+    if "Batches" not in secs:
+        raise Unreadable(f"no ## Batches in {path}")
+    return parse_batches(secs["Batches"]), merge_marks(secs.get("Tickets", []))
+
+
+def find_batch(batches, bid, path):
+    for b in batches:
+        if b["id"] == bid:
+            if b["error"]:
+                raise Unreadable(f"{bid}: {b['error']}")
+            return b
+    raise Unreadable(f"no batch {bid} in {path}")
+
+
+def titles(clones):
+    out = {}
+    for d in clones:
+        try:
+            tj = json.loads(read_text(os.path.join(d, "team.json")))
+        except (Unreadable, ValueError):
+            continue
+        if isinstance(tj, dict) and tj.get("team") and tj.get("ticket"):
+            out[(tj["team"], str(tj["ticket"]))] = ticket_title(os.path.join(d, "ticket.json"))
+    return out
+
+
+def label(m, tmap):
+    if m["key"].startswith("(") and m["key"].endswith(")"):
+        return cell(f"{m['team']} · {m['key'][1:-1]}")
+    t = tmap.get((m["team"], m["key"])) or "‹krótki tytuł›"
+    return cell(f"{m['team']} · #{m['key']} {t}")
+
+
+def member_fill(m, tmap):
+    s = f"{m['key']}: {m['team']} · {m['outcome']}"
+    if m["effect"] is not None:
+        s += f" · effect: {m['effect']} · check: {m['check']}"
+    if m["end"]:
+        s += f" · {m['end']}"
+    t = tmap.get((m["team"], m["key"]))
+    return s + (f" · title: {t}" if t else "")
+
+
+def render_start(b, a, tmap):
+    if not b["members"]:
+        raise Unreadable(f"{b['id']} has no members")
+    pending = [m["key"] for m in b["members"] if m["outcome"] == "pending"]
+    if pending:
+        raise NotDue(f"start card not due: pending {' '.join(pending)}")
+    started = sum(1 for m in b["members"] if m["outcome"] == "started")
+    out = [f"## ▶️ Start · {started}/{len(b['members'])} · {a.now}", "",
+           "| Zespół · zadanie | Co się zmieni | Jak sprawdzisz sam (plan) |", "|---|---|---|"]
+    for m in b["members"]:
+        if m["outcome"].startswith("failed:"):
+            out.append(f"| {label(m, tmap)} | nie wystartowało — {cell(m['outcome'][8:].strip())} | — |")
+        else:
+            eff = cell(m["effect"]) if m["effect"] else "‹jeden obserwowalny efekt›"
+            chk = cell(m["check"]) if m["check"] else "‹działanie → oczekiwany wynik›"
+            out.append(f"| {label(m, tmap)} | {eff} | {chk} |")
+    out += ["", "**Możliwe kolizje:** ‹wspólna reguła lub obszar i numery zadań — przypuszczenie z treści"
+            " zadań | na tym etapie żadnej nie widać›", "", "**Od Ciebie teraz:** ‹nic | ta jedna rzecz›",
+            "", FILL]
+    if b["start"] != "none":
+        out.append(f"note: already sent at {b['start']}")
+    out += [member_fill(m, tmap) for m in b["members"]]
+    return "\n".join(out)
+
+
+def owner_word(o):
+    return "Ciebie" if o == "Operator" else o
+
+
+def gate_text(g, keys, marks, repos):
+    name = g.get("gate", "?")
+    mk = [sha for k in keys for (gate, sha) in marks.get(k, []) if gate == name]
+    if not mk:
+        return "nic z tych zmian tu nie trafiło"
+    st = g.get("state")
+    if st == "ok":
+        repo, base = repos.get(name), g.get("baseline")
+        if not repo or not os.path.isdir(repo):
+            return f"nie wiadomo — brak repozytorium {name}"
+        if base and all(subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", s, base],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+                        for s in mk):
+            return "przeszły po tych zmianach"
+        return "pełny test jeszcze niewymagany — nie objął jeszcze tych zmian"
+    fixed = {"due": "należą się — ‹kiedy je uruchomisz›", "held": "wstrzymane przez Ciebie od ‹data›",
+             "running": "w toku", "red": "czerwone — ‹co padło, prosto›"}
+    if st in fixed:
+        return fixed[st]
+    return "nie wiadomo — " + ("; ".join(g.get("reasons") or []) or str(st))
+
+
+def testy_calosci(path, keys, marks, repos):
+    try:
+        data = json.loads(read_text(path)) if path else None
+    except (Unreadable, ValueError):
+        data = None
+    if not isinstance(data, dict):
+        return "ten projekt nie ma testu całości", []
+    if data.get("invalid"):
+        return "nie wiadomo — zła konfiguracja testu całości", [f"gate config invalid: {data['invalid']}"]
+    gates = data.get("gates") or []
+    if not gates:
+        return "ten projekt nie ma testu całości", []
+    parts = [f"{g.get('gate', '?')}: {gate_text(g, keys, marks, repos)}" for g in gates]
+    fill = [f"gate {g.get('gate')}: state {g.get('state')} · baseline {g.get('baseline')} · "
+            f"reasons {'; '.join(g.get('reasons') or []) or '-'}" for g in gates]
+    return " · ".join(parts), fill
+
+
+def render_finish(b, a, tmap, batches, marks):
+    if not b["members"]:
+        raise Unreadable(f"{b['id']} has no members")
+    open_ = [m["key"] for m in b["members"] if not ended(m)]
+    if open_:
+        raise NotDue(f"finish card not due: not ended {' '.join(open_)}")
+    merged = [m["key"] for m in b["members"] if m["end"] == "merged"]
+    out = [f"## 🏁 Wynik · {len(merged)}/{len(b['members'])} · {a.now}", "",
+           "| Zespół · zadanie | Wynik i różnica wobec startu | Jak sprawdzisz teraz |", "|---|---|---|"]
+    for m in b["members"]:
+        end, last = m["end"] or "", "—"
+        if m["outcome"].startswith("failed:"):
+            res = f"nie wystartowało — {m['outcome'][8:].strip()}"
+        elif end == "merged":
+            res, last = "scalone · ‹rzeczywisty efekt; różnica wobec startu›", "‹działanie → wynik›"
+        elif end.startswith("closed: "):
+            res = f"zamknięte bez scalenia — {end[8:]}"
+        elif end.startswith("waits: "):
+            owner, _, what = end[7:].partition(" — ")
+            res = f"czeka na {owner_word(owner.strip())} — {what.strip() or '‹co, jedna linia›'}"
+        else:
+            to = end.split("→")[-1].strip()
+            owner = "‹kto›"
+            for o in batches:
+                if o["id"] == to:
+                    for c in o["members"]:
+                        if c["key"] == m["key"] and (c["end"] or "").startswith("waits: "):
+                            owner = owner_word(c["end"][7:].partition(" — ")[0].strip())
+            res = f"czeka na {owner} — wydzielone, dalej osobno"
+        out.append(f"| {label(m, tmap)} | {cell(res)} | {last} |")
+    testy, gfill = testy_calosci(a.gates_json, merged, marks, dict(r.split("=", 1) for r in a.gate_repo))
+    out += ["", "**Razem:** ‹brak wspólnych miejsc | wspólne: ‹obszar› — przeczytane razem, zgodne |"
+            " znalezione: ‹jedna linia› — poprawia ‹zespół› | nierozstrzygnięte — ‹dlaczego› |"
+            " nie sprawdzono — ‹powód››", "", f"**Testy całości:** {testy}", "",
+            "**Od Ciebie:** ‹nic | jedna linia na sprawę; wybór przychodzi osobną kartą decyzji›", "", FILL]
+    if b["finish"] != "none":
+        out.append(f"note: already sent at {b['finish']}")
+    out += [member_fill(m, tmap) for m in b["members"]] + gfill
+    return "\n".join(out)
+
+
+def cmd_batch(a):
+    batches, marks = load_plan(a.plan)
+    b = find_batch(batches, a.batch, a.plan)
+    tmap = titles(a.clone)
+    print(render_start(b, a, tmap) if a.verb == "start" else render_finish(b, a, tmap, batches, marks))
+
+
+# ---- due --------------------------------------------------------------------------------------
+
+def due(a):
+    lines = []
+    try:
+        names = sorted(n for n in os.listdir(a.inbox) if n.endswith(".md"))
+    except OSError:
+        names = []
+    for n in names:
+        try:
+            fm, _ = frontmatter(read_text(os.path.join(a.inbox, n)))
+        except Unreadable:
+            continue
+        if fm.get("event") != "decision":
+            continue
+        sender, ref = fm.get("from", "?"), os.path.basename(fm.get("ref", ""))
+        if re.fullmatch(r"d-\d+\.md", ref) and re.fullmatch(r"[a-z0-9-]+", sender):
+            d = ref[:-3]
+            lines.append(f"card due: decision {sender} {d} — bash .claude/lib/team-card.sh decision {sender} {d}")
+        else:
+            lines.append(f"card due: decision {sender} — {n} (no decision id)")
+    try:
+        batches, _ = load_plan(a.plan)
+    except Unreadable:
+        batches = []
+    for b in batches:
+        if b["error"] or not b["id"]:
+            continue
+        if start_due(b):
+            lines.append(f"card due: start {b['id']} — bash .claude/lib/team-card.sh start {b['id']}")
+        if finish_due(b):
+            lines.append(f"card due: finish {b['id']} — bash .claude/lib/team-card.sh finish {b['id']}")
+    if lines:
+        print("\n".join(lines))
+
+
+def main():
+    p = argparse.ArgumentParser(prog="team_card.py")
+    sub = p.add_subparsers(dest="verb", required=True)
+    d = sub.add_parser("decision")
+    for k in ("file", "team", "id", "ticket", "ticket-json", "mode", "stages", "running"):
+        d.add_argument(f"--{k}", required=k in ("file", "team", "id"), default="")
+    for v in ("start", "finish"):
+        s = sub.add_parser(v)
+        s.add_argument("--plan", required=True)
+        s.add_argument("--batch", required=True)
+        s.add_argument("--now", required=True)
+        s.add_argument("--clone", action="append", default=[])
+        s.add_argument("--gates-json", default="")
+        s.add_argument("--gate-repo", action="append", default=[])
+    u = sub.add_parser("due")
+    u.add_argument("--inbox", required=True)
+    u.add_argument("--plan", required=True)
+    a = p.parse_args()
+    try:
+        if a.verb == "decision":
+            cmd_decision(a)
+        elif a.verb == "due":
+            due(a)
+        else:
+            cmd_batch(a)
+    except Unreadable as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    except NotDue as e:
+        print(str(e), file=sys.stderr)
+        return 3
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -44,7 +44,7 @@ Operator's consent.
   4. a dead stage or TeamLead session → restart it;
   5. `decision`: a TeamLead's decision that waits for the Operator → show it to them as a
      decision card and relay their typed answer ([Decision cards](#decision-cards)). It never
-     decides it.
+     decides it (render: `team-card.sh decision`).
 
   Waiting and progress never reach it: it pulls team state on demand. While a mandate is in
   force a further event arrives, `delegated`: a team's pending decision the mandate covers
@@ -158,6 +158,10 @@ through you: one card per decision, in their language, in this exact shape —
 **Wybierz:** <n>. <the option's label, as the team's dialog shows it>
 ```
 
+- **Render it:** `bash .claude/lib/team-card.sh decision <team> d-<n>` prints this card with
+  every number, label, head and stage filled from the sources below; you fill only the `‹…›`
+  cells, from its `fill from` block, and send the card without that block. Exit 3 = no card (not
+  pending, delegated).
 - **Sources:** the decision file (question, options, recommendation, dialog), the evidence it
   names, the ticket title, and `team-run.sh <team> status` for the stage (`▶` marks the running
   one; the stages of the run's mode, a `cli` run has one). Read them; never ask the team.
@@ -215,6 +219,11 @@ and a real choice arrives as its own decision card.
   batch (finish card `none`) is carried into a new day's plan.
 - **After a restart** the members, their outcomes, which cards went out and the start card's
   cells are read from this section, never from memory.
+- **Render them:** `bash .claude/lib/team-card.sh start b<n>` after the last start attempt,
+  `bash .claude/lib/team-card.sh finish b<n>` when every member has ended (exit 3 names what is
+  still open); the rows, heads, counts and "Testy całości" come from the day plan and
+  `batch-gate.sh due`; you fill the `‹…›` cells. Your prompt hook names a due card as
+  `card due: …`.
 
 ### Start card — after the last start attempt of the batch
 

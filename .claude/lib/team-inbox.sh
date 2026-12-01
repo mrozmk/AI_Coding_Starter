@@ -18,12 +18,13 @@
 #   request team-clearance.sh files for the Supervisor), a role or adhoc-* sender also
 #   message|advice|clearance, env-pool only environment (no --ticket/--run), an unknown sender
 #   refused. Role/team address: any event.
+#   Supervisor decision: the doorbell names the card's render command (team-card.sh).
 #   e.g. bash .claude/lib/team-inbox.sh --main ~/src/app write Supervisor accepted --from alfa \
 #          --ticket 7 --run alfa-20261114-090000 --ref runs/alfa-20261114-090000/acceptance-brief.md
 # Contract: .agents/reference/team-lead.md §3
 set -euo pipefail
 
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 LIB="$(cd "$(dirname "$0")" && pwd)"
 MAIN=""
 if [ "${1:-}" = --main ]; then [ $# -ge 2 ] || usage; MAIN="$2"; shift 2; fi
@@ -98,10 +99,15 @@ write() {
   echo "$D/new/$f.md"
   # The doorbell: the address's session (sh_inbox_session) through the driver. Blocked (9), gone (3)
   # or skipped (10) loses nothing — the file is in new/ and the prompt hook counts it.
-  local s rc=0
+  local s rc=0 card="" b
+  # #432: a decision card survives compaction only if the doorbell names its render command.
+  b="$(basename "$ref")"
+  if [ "$addr" = Supervisor ] && [ "$event" = decision ] && [[ "$b" =~ ^d-[0-9]+\.md$ ]]; then
+    card=" — card: bash .claude/lib/team-card.sh decision $from ${b%.md}"
+  fi
   if [ -f "$LIB/session-host.sh" ] && . "$LIB/session-host-lib.sh" 2>/dev/null; then
     if s="$(sh_inbox_session "$MAIN" "$addr")"; then
-      bash "$LIB/session-host.sh" send "$s" "inbox: $event $from ${ticket:-?} — $D/new/$f.md" --main "$MAIN" \
+      bash "$LIB/session-host.sh" send "$s" "inbox: $event $from ${ticket:-?} — $D/new/$f.md$card" --main "$MAIN" \
         >/dev/null 2>&1 || rc=$?
     else rc=3; fi
   else rc=127; fi
