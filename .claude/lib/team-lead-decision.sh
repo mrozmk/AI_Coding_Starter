@@ -14,6 +14,10 @@
 #   decision relay <team> d-<n> --text "<team> d-<n> <reply>"   (the Supervisor, main checkout)
 #   decision answer <team> d-<n> --delegated --run <run> --ask a-<n> --attempt <n> --session <sid>
 #     --request <digest> --mandate m-<uuid> --class <class> --text "d-<n> <reply>" --why "<line>"
+#   decision answer <team> d-<n> --delegated --run <run> --request <digest> --mandate m-<uuid>
+#     --class <class> --text "d-<n> <reply>" --why "<line>"   (#437: a decision bound to no ask;
+#     <digest> = sha256 of the sorted compact JSON {question, source} — its ## Question line and
+#     its source: — d_unbound_digest; the reply is plain words, never a control outcome)
 #   decision handback <team> d-<n> --why "<line>"     (both: the Supervisor, main checkout)
 #   decision withdraw <team> d-<n> --why "<line>"     decision list <team> [--pending]
 #   decision open <team> --batch <file> [--question "<line>"] [--recommend allow|deny] [--source …]
@@ -29,6 +33,11 @@
 # no operator touch, no touch-log entry, no dialog evidence — pinned once in
 # <main>/.agents/team/delegated/<team>-<run>-d-<n>.json and re-verified by the stage hook.
 # handback returns a delegated decision to the Operator.
+# #437, for a lead launched with the `Delegated beyond the ask` rule: a stop (text) ask and a
+# decision bound to no ask (an open item: --source <run file>, --reason no-rule|lead-unsure, no gate,
+# no abandon, never attention:<n> or a batch) route the same way when the mandate's kinds name
+# them (text, unbound). An unbound delegated answer carries no answer_outcome; the lead applies it
+# from the file. A source a handed-back unbound decision named is never delegated again.
 # A lead launched with teamlead.json ask_operator (the new path; an older lead keeps the contract
 # below unchanged): open needs the Operator's choices — --options "a|b" (2–4), derived for an ask
 # (permission/plan allow|deny, a question its labels), for --notify abandon_decision
@@ -284,24 +293,82 @@ d_lead_knows() {
   [ -n "$pl" ] && grep -q "$1" "$rd/lead-$pl.prompt.md" 2>/dev/null
 }
 
-# d_route <a-n> <touch reason> → "<class>\t<mandate id>" when the Operator's mandate in force
-# covers a decision on that ask; rc 1 otherwise (no mandate, no class, an older lead) — the
-# decision then goes to the Operator as before.
+# d_canon_source <source> → the run-relative path of an unbound decision's source file (the
+# spelling team-verdict.sh's decision gate uses: no runs/<run>/ prefix, a bare record name of a
+# rework round under its r<n>/), so one record has one spelling; attention:<n> and a batch copy
+# pass unchanged. rc 2 for an absolute, empty or `..` path or a file that is not there.
+d_canon_source() {
+  local s="$1" ref
+  case "$s" in attention:*|batch|decisions/*.batch.json) echo "$s"; return 0 ;; esac
+  s="${s#"$TD/runs/$RUN/"}"; s="${s#.agents/team/runs/"$RUN"/}"; s="${s#./}"
+  case "$s" in ''|/*|*..*) return 2 ;; esac
+  ref="$(team_run_ref "$TD" "$RUN")"
+  case "$s" in */*) ;; *) [ "$ref" = "$RUN" ] || [ ! -f "$TD/runs/$ref/$s" ] || s="${ref#"$RUN"/}/$s" ;; esac
+  [ -f "$TD/runs/$RUN/$s" ] || return 2
+  echo "$s"
+}
+
+# d_unbound_digest <decision file> → the sha256 of an unbound decision's request, canonical: the
+# sorted compact JSON {question, source} of its `source:` and its ## Question line — what the
+# Supervisor's delegated answer names in --request (#437).
+d_unbound_digest() {
+  local tmp out=""
+  tmp="$(mktemp "${TMPDIR:-/tmp}/d-unbound.XXXXXX")" || return 1
+  jq -n --arg s "$(dfm "$1" source)" --arg q "$(sed -n '/^## Question$/{n;p;q;}' "$1")" \
+    '{payload: {source: $s, question: $q}}' > "$tmp" && out="$(d_request_digest "$tmp")"
+  rm -f "$tmp"
+  [ -n "$out" ] && echo "$out"
+}
+
+# d_unbound_routable <decision file|-> <source> <touch reason> <gate> <notify> → 0 when a decision
+# bound to no ask may go to the Supervisor (#437): a lead launched with the `Delegated beyond the
+# ask` rule; a run file as its source (never attention:<n> or a batch); no gate, no abandon
+# decision; a no-rule or lead-unsure escalation; and no decision on the same source the Supervisor
+# handed back (that source is the Operator's for good). Checked at open and again at the answer.
+d_unbound_routable() {
+  local x
+  d_lead_knows 'Delegated beyond the ask' || return 1
+  case "$2" in ''|attention:*|batch|decisions/*|/*|*..*) return 1 ;; esac
+  [ -f "$TD/runs/$RUN/$2" ] || return 1
+  [ "$1" = - ] || [ "$(dfm "$1" kind)" != batch ] || return 1
+  [ -z "$4" ] && [ "$5" != abandon_decision ] || return 1
+  [ -n "$(mandate_unbound_class "$3")" ] || return 1
+  for x in "$DD"/d-*.md; do
+    [ -f "$x" ] && [ "$(dfm "$x" delegate)" = handed-back ] && [ "$(dfm "$x" source)" = "$2" ] && return 1
+  done
+  return 0
+}
+
+# d_route <a-n|""> <touch reason> [<source>] [<notify>] [<gate>] → "<class>\t<mandate id>" when the
+# Operator's mandate in force covers a decision on that ask — or, with no ask, an unbound decision
+# d_unbound_routable admits — for its kind; rc 1 otherwise (no mandate, no class, an older lead) —
+# the decision then goes to the Operator as before.
 d_route() {
-  local c m
-  [ -n "$1" ] && [ -n "${MAIN:-}" ] && command -v mandate_ask_class >/dev/null 2>&1 || return 1
+  local c m kind team
+  [ -n "${MAIN:-}" ] && command -v mandate_ask_class >/dev/null 2>&1 || return 1
+  team="$(jq -r .team "$TD/team.json")"
+  if [ -z "$1" ]; then
+    command -v mandate_unbound_class >/dev/null 2>&1 || return 1
+    d_unbound_routable - "${3:-}" "$2" "${5:-}" "${4:-}" || return 1
+    c="$(mandate_unbound_class "$2")"
+    m="$(mandate_covers "$MAIN" "$c" "$team" "$RUN" "" unbound)" && [ -n "$m" ] || return 1
+    printf '%s\t%s\n' "$c" "$m"; return 0
+  fi
   d_lead_knows 'Delegated to the Supervisor' || return 1
   # An ask the Supervisor handed back is the Operator's for good.
   [ -z "$(ask_get "$1" no_delegate)" ] || return 1
+  kind="$(ask_get "$1" kind)"
+  # A stop (text) ask is answered by the lead with --text: a rule a lead learns with #437.
+  [ "$kind" != text ] || d_lead_knows 'Delegated beyond the ask' || return 1
   c="$(mandate_ask_class "$MAIN" "${TD%/.agents/team}" "$ASK_D/$1.json" "$2")"
   [ -n "$c" ] || return 1
-  m="$(mandate_covers "$MAIN" "$c" "$(jq -r .team "$TD/team.json")" "$RUN")" && [ -n "$m" ] || return 1
+  m="$(mandate_covers "$MAIN" "$c" "$team" "$RUN" "" "$kind")" && [ -n "$m" ] || return 1
   printf '%s\t%s\n' "$c" "$m"
 }
 
 decision_open() {
   local src="" q="" opts="" rec="" notify=human_decision gate="" ask="" n f tmp v rel bind="" kind=""
-  local reply="" reason="" new="" qgiven="" dq="" dialog="" dl="" dcls="" dman="" batch="" bo="" bsha="" block=""
+  local reply="" reason="" new="" qgiven="" dq="" dialog="" dl="" dcls="" dman="" batch="" bo="" bsha="" block="" dargs=""
   while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage
     case "$1" in
@@ -357,6 +424,11 @@ ask_kind: $kind"
     esac
   fi
   [ -n "$src" ] && one_line "$q" || d_bad 2 "decision open needs --source and a one-line --question"
+  # One spelling per source (#437: a decision on a handed-back source is never delegated again); a
+  # source it cannot place stays as given — the escalate verdict judges it, and it is never routed.
+  if [ -z "$ask$batch" ]; then
+    v="$(d_canon_source "$src")" && src="$v"
+  fi
   [ -n "$reason" ] || reason="$(d_reason_default "$ask" "$gate" "$notify")"
   mkdir -p "$DD"
   n="$(ls "$DD" 2>/dev/null | sed -n 's/^d-\([0-9]*\)\.md$/\1/p' | sort -n | tail -n 1)"
@@ -385,7 +457,7 @@ ask_kind: $kind"
   fi
   # A class the Operator's mandate covers goes to the Supervisor first — never a gate or an
   # abandon decision, even one opened on an ask: those stay human-only.
-  if [ -z "$gate" ] && [ "$notify" != abandon_decision ] && dl="$(d_route "$ask" "$reason")"; then
+  if [ -z "$gate" ] && [ "$notify" != abandon_decision ] && dl="$(d_route "$ask" "$reason" "$src" "$notify" "$gate")"; then
     dcls="${dl%%$'\t'*}"; dman="${dl#*$'\t'}"
   fi
   { echo "---"; echo "id: d-$n"; echo "status: pending"
@@ -431,9 +503,15 @@ ask_kind: $kind"
   # The Supervisor's inbox instead of the Operator: a message that cannot be filed hands the
   # decision straight back, so it is never left waiting on nobody.
   if [ -n "$dcls" ]; then
+    # An unbound decision's call names no ask, attempt or session; its request is the decision's own.
+    if [ -n "$ask" ]; then
+      dargs="$(team_delegate_args "$(jq -r .team "$TD/team.json")" "d-$n" "$RUN" "$ask" "$(ask_get "$ask" attempt)" "$(ask_get "$ask" session_id)" "$(d_request_digest "$ASK_D/$ask.json")" "d-$n <reply>" "$dman" "$dcls")"
+    else
+      dargs="$(team_delegate_args "$(jq -r .team "$TD/team.json")" "d-$n" "$RUN" "" "" "" "$(d_unbound_digest "$f")" "d-$n <reply>" "$dman" "$dcls")"
+    fi
     if ! bash "$MAIN/.claude/lib/team-inbox.sh" --main "$MAIN" write Supervisor delegated \
         --from "$(jq -r .team "$TD/team.json")" --ticket "$(jq -r '.ticket // ""' "$TD/team.json")" \
-        --run "$RUN" --ref "$f" --message "d-$n [$dcls, mandate $dman]: ${q:0:120} — answer, from the main checkout, as one standalone command: bash .claude/lib/team-lead.sh $(team_delegate_args "$(jq -r .team "$TD/team.json")" "d-$n" "$RUN" "$ask" "$(ask_get "$ask" attempt)" "$(ask_get "$ask" session_id)" "$(d_request_digest "$ASK_D/$ask.json")" "d-$n <reply>" "$dman" "$dcls")<line>\"" >/dev/null 2>&1; then
+        --run "$RUN" --ref "$f" --message "d-$n [$dcls, mandate $dman]: ${q:0:120} — answer, from the main checkout, as one standalone command: bash .claude/lib/team-lead.sh $dargs<line>\"" >/dev/null 2>&1; then
       dfm_set "$f" delegate lapsed; dcls=""
     fi
   fi
@@ -794,8 +872,8 @@ decision_delegated() {
   for x in "$text" "$why"; do
     case "$x" in *'"'*|*'$'*|*'`'*|*'\'*|" "*|*" ") d_bad 2 "--text and --why of a delegated answer take no quotes, \$, backticks or backslashes and no padding" ;; esac
   done
-  [ -n "$run" ] && [ -n "$aask" ] && [ -n "$aatt" ] && [ -n "$asess" ] && [ -n "$areq" ] && [ -n "$aman" ] && [ -n "$acls" ] \
-    || d_bad 2 "decision answer --delegated needs --run, --ask, --attempt, --session, --request, --mandate and --class (the delegated inbox message prints the command)"
+  [ -n "$run" ] && [ -n "$areq" ] && [ -n "$aman" ] && [ -n "$acls" ] \
+    || d_bad 2 "decision answer --delegated needs --run, --request, --mandate and --class, and --ask, --attempt and --session for a decision bound to an ask (the delegated inbox message prints the command)"
   # The run the inbox message named: a d-<n> of the team's next run is never answered by an
   # answer meant for the last one.
   [ "$run" = "$RUN" ] || d_bad 4 "team $(jq -r .team "$TD/team.json") is on run $RUN, not $run — nothing applied"
@@ -806,9 +884,16 @@ decision_delegated() {
   x="$(team_anchor_team "$MAIN" "${TD%/.agents/team}")" && [ "$x" = "$team"$'\t'"$RUN" ] \
     || d_bad 4 "team $team is not on run $RUN"
   ask="$(dfm "$f" bind_ask)"; kind="$(dfm "$f" ask_kind)"
-  [ -n "$ask" ] && [ -f "$ASK_D/$ask.json" ] \
-    || d_bad 7 "$id is bound to no ask — only the Operator answers it"
-  [ "$aask" = "$ask" ] || d_bad 7 "$id is bound to ask $ask, not $aask — nothing applied"
+  if [ -n "$ask" ]; then
+    [ -f "$ASK_D/$ask.json" ] || d_bad 7 "$id is bound to ask $ask, which is not filed — nothing applied"
+    [ -n "$aask" ] && [ -n "$aatt" ] && [ -n "$asess" ] \
+      || d_bad 2 "$id is bound to ask $ask — --ask, --attempt and --session are required"
+    [ "$aask" = "$ask" ] || d_bad 7 "$id is bound to ask $ask, not $aask — nothing applied"
+  else
+    # #437: a decision bound to no ask (an open item) — its call names no ask, attempt or session.
+    [ -z "$aask$aatt$asess" ] || d_bad 7 "$id is bound to no ask — --ask, --attempt and --session do not apply"
+    kind=unbound
+  fi
   lf="$MAIN/.agents/team/delegated/$team-$RUN-$id.json"
   # A committed answer retried (a lost ring): no new evidence, the same text only.
   u="$(dfm "$f" answered_via)"
@@ -816,7 +901,7 @@ decision_delegated() {
     if [ "${u%% *}" = supervisor-delegated ] && team_relay_pins "$lf" "$team" "$RUN" "$id" "$ask" "${u#supervisor-delegated }"; then
       [ "$text" = "$(jq -r .reply "$lf")" ] \
         || d_bad 4 "$id is already answered with \"$(jq -r .reply "$lf")\" — a new answer needs a new decision"
-      d_delegated_ring "$id" "$(jq -r .mandate "$lf")"
+      d_delegated_ring "$id" "$(jq -r .mandate "$lf")" "$ask"
       x="$(dfm "$f" answer_outcome)"; echo "answered: $id${x:+ ($x)} via supervisor-delegated"; return 0
     fi ;;
   esac
@@ -825,39 +910,61 @@ decision_delegated() {
     || d_bad 7 "$id is not delegated to the Supervisor — the Operator answers it"
   d_lead_knows 'Delegated to the Supervisor' \
     || d_bad 4 "team $team's TeamLead was launched before delegation existed — hand $id back: bash .claude/lib/team-lead.sh decision handback $team $id --why \"<line>\""
-  # The ask's session and attempt: the ones the call names, the ones the decision recorded at
-  # open, and still the stage's active ones (a replaced attempt is not answered).
-  [ "$aatt" = "$(ask_get "$ask" attempt)" ] && [ "$asess" = "$(ask_get "$ask" session_id)" ] \
-    && [ "$aatt" = "$(dfm "$f" bind_attempt)" ] && [ "$asess" = "$(dfm "$f" bind_session_id)" ] \
-    || d_bad 7 "$id is not bound to session $asess, attempt $aatt of ask $ask — nothing applied"
-  [ "$asess" = "$(jq -r '.session_id // ""' "$TD/session.json" 2>/dev/null)" ] \
-    && [ "$aatt" = "$(jq -r '.attempt // "" | tostring' "$TD/session.json" 2>/dev/null)" ] \
-    || d_bad 4 "ask $ask belongs to a replaced session or attempt — nothing applied"
-  # The request the answer is for: the digest the call names is the filed request's.
-  [ "$areq" = "$(d_request_digest "$ASK_D/$ask.json")" ] \
-    || d_bad 7 "--request is not the digest of ask $ask's request — nothing applied"
   [ -z "$(dfm "$f" gate)" ] && [ "$(dfm "$f" notify)" != abandon_decision ] \
     || d_bad 7 "$id is a gate or abandon decision — never delegated; hand it back"
-  # The class (the main checkout's checker, now) and the mandate: the very one the decision was
-  # routed under, derived again from the Operator's message, naming the class, the team and this run.
-  cls="$(mandate_ask_class "$MAIN" "${TD%/.agents/team}" "$ASK_D/$ask.json" "$(d_touch_reason "$f")")"
+  if [ -n "$ask" ]; then
+    [ "$kind" != text ] || d_lead_knows 'Delegated beyond the ask' \
+      || d_bad 4 "team $team's TeamLead was launched before a stop could be delegated — hand $id back: bash .claude/lib/team-lead.sh decision handback $team $id --why \"<line>\""
+    # The ask's session and attempt: the ones the call names, the ones the decision recorded at
+    # open, and still the stage's active ones (a replaced attempt is not answered).
+    [ "$aatt" = "$(ask_get "$ask" attempt)" ] && [ "$asess" = "$(ask_get "$ask" session_id)" ] \
+      && [ "$aatt" = "$(dfm "$f" bind_attempt)" ] && [ "$asess" = "$(dfm "$f" bind_session_id)" ] \
+      || d_bad 7 "$id is not bound to session $asess, attempt $aatt of ask $ask — nothing applied"
+    [ "$asess" = "$(jq -r '.session_id // ""' "$TD/session.json" 2>/dev/null)" ] \
+      && [ "$aatt" = "$(jq -r '.attempt // "" | tostring' "$TD/session.json" 2>/dev/null)" ] \
+      || d_bad 4 "ask $ask belongs to a replaced session or attempt — nothing applied"
+    # The request the answer is for: the digest the call names is the filed request's.
+    [ "$areq" = "$(d_request_digest "$ASK_D/$ask.json")" ] \
+      || d_bad 7 "--request is not the digest of ask $ask's request — nothing applied"
+    # The class (the main checkout's checker, now).
+    cls="$(mandate_ask_class "$MAIN" "${TD%/.agents/team}" "$ASK_D/$ask.json" "$(d_touch_reason "$f")")"
+  else
+    # Every routing condition again, now: the lead's rule, a run-file source never handed back, the
+    # escalation reason (an attention source, human-only or a forged delegation fails here).
+    d_unbound_routable "$f" "$(dfm "$f" source)" "$(d_touch_reason "$f")" "$(dfm "$f" gate)" "$(dfm "$f" notify)" \
+      || d_bad 7 "no mandate can cover $id — it is no delegable decision bound to no ask; hand it back to the Operator"
+    [ "$areq" = "$(d_unbound_digest "$f")" ] \
+      || d_bad 7 "--request is not the digest of $id's source and question — nothing applied"
+    cls="$(mandate_unbound_class "$(d_touch_reason "$f")")"
+  fi
   [ -n "$cls" ] || d_bad 7 "no mandate can cover $id — hand it back to the Operator"
   [ "$cls" = "$(dfm "$f" delegate_class)" ] \
     || d_bad 7 "$id was routed as class $(dfm "$f" delegate_class) but now reads $cls — hand it back"
-  m="$(mandate_covers "$MAIN" "$cls" "$team" "$RUN" "$(dfm "$f" delegate_mandate)")" && [ -n "$m" ] \
-    || d_bad 7 "the mandate $id was routed under ($(dfm "$f" delegate_mandate)) is no longer in force for class $cls, team $team, run $RUN (bash .claude/lib/team-mandate.sh show) — hand $id back"
+  # The mandate: the very one the decision was routed under, derived again from the Operator's
+  # message, naming the class, the kind, the team and this run.
+  m="$(mandate_covers "$MAIN" "$cls" "$team" "$RUN" "$(dfm "$f" delegate_mandate)" "$kind")" && [ -n "$m" ] \
+    || d_bad 7 "the mandate $id was routed under ($(dfm "$f" delegate_mandate)) is no longer in force for class $cls, kind $kind, team $team, run $RUN (bash .claude/lib/team-mandate.sh show) — hand $id back"
   # The mandate and the class the call itself names: the Supervisor's own argv attests which
   # grant it answers under, and it is the governing one.
   [ "$aman" = "$m" ] && [ "$acls" = "$cls" ] \
     || d_bad 7 "--mandate $aman --class $acls are not the mandate in force ($m) and the class ($cls) of $id — nothing applied"
-  # The permitted resolution: only a reply the ask's own parser accepts.
-  if ! p="$(ask_parse_reply "$ask" "$id" "$text")"; then
-    case "$kind" in
-      permission|plan) d_bad 7 "reply must read $id allow|deny" ;;
-      *) d_bad 7 "reply must read $id $(if [ "$(jq -r '.payload.tool_input.questions // [] | length' "$ASK_D/$ask.json" 2>/dev/null)" -gt 1 ]; then d_reply_shape "$ask"; else echo '<answer>'; fi)" ;;
+  if [ -n "$ask" ]; then
+    # The permitted resolution: only a reply the ask's own parser accepts.
+    if ! p="$(ask_parse_reply "$ask" "$id" "$text")"; then
+      case "$kind" in
+        permission|plan) d_bad 7 "reply must read $id allow|deny" ;;
+        *) d_bad 7 "reply must read $id $(if [ "$(jq -r '.payload.tool_input.questions // [] | length' "$ASK_D/$ask.json" 2>/dev/null)" -gt 1 ]; then d_reply_shape "$ask"; else echo '<answer>'; fi)" ;;
+      esac
+    fi
+    outcome="$(jq -r .outcome <<<"$p")"; aval="$(jq -r .value <<<"$p")"; amap="$(jq -c '.map // empty' <<<"$p")"
+  else
+    # A plain answer, never a control outcome: continue, close, more-revise and approve stay the
+    # Operator's (a delegated answer carries no answer_outcome).
+    aval="${text#"$id "}"
+    case "${aval%%[[:space:]:]*}" in continue|close|more-revise|approve)
+      d_bad 7 "$id: a control outcome (${aval%%[[:space:]:]*}) is the Operator's — the Supervisor answers an unbound decision in plain words, or hands it back" ;;
     esac
   fi
-  outcome="$(jq -r .outcome <<<"$p")"; aval="$(jq -r .value <<<"$p")"; amap="$(jq -c '.map // empty' <<<"$p")"
   # The sender: the registered Supervisor session, and this very call in its own transcript under
   # the declared Claude profile (never the caller's environment).
   sid="$(jq -r '.session_id // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null || true)"
@@ -882,8 +989,10 @@ decision_delegated() {
   d_lock
   [ "$(dfm "$f" status)" = pending ] && [ "$(dfm "$f" delegate)" = supervisor ] \
     || { ask_unlock; d_bad 4 "$id is $(dfm "$f" status), no longer delegated — nothing applied"; }
-  case "$(d_ask_state "$ask")" in waiting|timed-out) ;;
-    *) ask_unlock; d_bad 4 "ask $ask is $(ask_get "$ask" state), not open — nothing applied" ;; esac
+  if [ -n "$ask" ]; then
+    case "$(d_ask_state "$ask")" in waiting|timed-out) ;;
+      *) ask_unlock; d_bad 4 "ask $ask is $(ask_get "$ask" state), not open — nothing applied" ;; esac
+  fi
   for x in "$MAIN"/.agents/team/delegated/*.json; do
     [ -f "$x" ] && [ "$x" != "$lf" ] || continue
     ! jq -e --arg u "$uuid" '.uuid == $u' "$x" >/dev/null 2>&1 \
@@ -915,11 +1024,16 @@ decision_delegated() {
   # Never the Operator's answer: no operator touch and no touch-log entry. Its held notification
   # (none was sent while it was delegated) is resolved all the same.
   d_resolve "$f"
-  d_delegated_ring "$id" "$m"
+  d_delegated_ring "$id" "$m" "$ask"
   echo "answered: $id${outcome:+ ($outcome)} via supervisor-delegated"
 }
 
+# d_delegated_ring <d-n> <mandate id> <ask|""> — the lead's doorbell for a delegated answer; one
+# bound to no ask is applied from the decision file (no team-answer.sh).
 d_delegated_ring() {
+  [ -n "${3:-}" ] || {
+    team_session_doorbell "$TD" lead "relayed: $1 — the Supervisor answered under the Operator's mandate $2; apply the stored answer (no team-answer.sh: it is bound to no ask)"
+    return; }
   team_session_doorbell "$TD" lead "relayed: $1 — the Supervisor answered under the Operator's mandate $2; apply it with --authority delegated"
 }
 
@@ -942,7 +1056,11 @@ decision_handback() {
   printf '\n## Handed back\n%s\n' "$why" >> "$f"
   ask_unlock
   d_resolve "$f"
-  team_session_doorbell "$TD" lead "handed back: $id — the Supervisor returns it to the Operator; open a new decision on ${ask:-its source} and raise its dialog"
+  if [ -n "$ask" ]; then
+    team_session_doorbell "$TD" lead "handed back: $id — the Supervisor returns it to the Operator; open a new decision on $ask and raise its dialog"
+  else
+    team_session_doorbell "$TD" lead "handed back: $id — the Supervisor returns it to the Operator; open a new decision on $(dfm "$f" source) and raise its dialog — a decision on the same source is never delegated again"
+  fi
   echo "handed back: $id — withdrawn; the lead opens a new decision for the Operator"
 }
 

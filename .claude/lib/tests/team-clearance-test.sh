@@ -8,7 +8,7 @@
 # Supervisor whose transcript the test appends typed messages and tool calls to and `gh` a stub.
 # No screen, no session, no network.
 # Usage: bash team-clearance-test.sh [--section <name>]…   (checker classes pass rules shadow enforce
-#   refusals switch seal ledger stage standing write-guard T3 log profiles; default: all)
+#   refusals switch seal ledger stage standing delegate write-guard T3 log profiles; default: all)
 # Exit 1 on any FAIL, on a fixture setup error, or when the selected sections ran no PASS (R1-12).
 set -u
 SRC="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -580,6 +580,49 @@ if want standing; then
   ok '[ "$SHOUT" = allow ] && [[ "$SID10" == s-* ]] && [ -n "$CID" ] && [ "$(j "$MAIN/.agents/team/clearance/requests/$CID.json" .switch_id)" = "$SID10" ]' \
     "#421 standing clearance: a cleared request writes the cleared line with authority supervisor (cleared) ($SID10 / $CID; $(cat "$T/s421.out" | head -c 200))"
   say_sup "revoke delegation" 2; rm -f "$MF"; CL pause
+fi
+
+# #437: the /delegate line — team-delegate.sh grant records both parts; no Operator grant here and
+# no shadow floor; a team-scoped switch enforces for its teams only.
+if want delegate; then
+  DG() { (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor bash "$MAIN/.claude/lib/team-delegate.sh" "$@") > "$T/dg.out" 2>&1 < /dev/null; DGRC=$?; }
+  CJ="$MAIN/.agents/team/clearance.json"; BANC="$MAIN/.agents/team/anchors/beta.json"
+  rm -f "$MAIN"/.agents/touches/*.jsonl "$CJ"; touch "$MAIN/.sup-alive"
+  say_sup "delegate both standing team all" 1; DG grant; g1="$DGRC"; CL show; m1="$(mode)"
+  ok '[ "$g1" = 0 ] && grep -q "^clearance: enforcing" "$T/cl.out" && [ "$m1" = enforce ] && [ "$(shadows)" = 0 ] && [ "$(j "$CJ" .form)" = grant ]' \
+    "#437 clearance: one line with both enforces with no team-clearance.sh grant and no shadow line ($g1 $m1; $(cat "$T/dg.out"))"
+  SSEAL="$(seal)"; echo allow > "$T/sup-verdict"; rm -f "$T"/seen.*; suploop & SUPLOOP=$!
+  r0="$(reqs)"; sp Edit "$(jq -nc --arg f "$WT/README.md" '{file_path: $f, old_string: "starter", new_string: "starter (437)"}')"; STO=90 SH s437
+  kill "$SUPLOOP" 2>/dev/null; wait "$SUPLOOP" 2>/dev/null; SUPLOOP=""
+  ok '[ "$(reqs)" = $((r0 + 1)) ] && [ "$SHOUT" = allow ]' \
+    "#437 clearance: a clearable stage permission files a request for the Supervisor under the line (reqs ${r0} to $(reqs), $SHOUT; $(head -c 200 "$T/s437.out"))"
+  say_sup "delegate permissions for 1d team beta" 1; DG grant; g3="$DGRC"; S3="$(seal)"
+  LIBRUN clearance_mode claude "$S3" "$MAIN" beta; m3b="$(cat "$T/lr.out")"
+  LIBRUN clearance_mode claude "$S3" "$MAIN" gamma; m3g="$(cat "$T/lr.out")"
+  LIBRUN clearance_mode claude "$S3" "$MAIN" ""; m3e="$(cat "$T/lr.out")"
+  say_sup "delegate permissions for 1d team gamma" 1; DG grant; SSEAL="$(seal)"
+  r0="$(reqs)"; s0="$(shadows)"; sp Edit "$(jq -nc --arg f "$WT/README.md" '{file_path: $f, old_string: "starter", new_string: "starter (437 gamma)"}')"; STO=8 SH s437g
+  r1="$(reqs)"; s1="$(shadows)"
+  say_sup "delegate permissions for 1d team beta" 1; DG grant; SSEAL="$(seal)"; mv "$BANC" "$T/beta-anchor.keep"
+  sp Edit "$(jq -nc --arg f "$WT/README.md" '{file_path: $f, old_string: "starter", new_string: "starter (437 no anchor)"}')"; STO=8 SH s437a
+  # With no anchor the stage's starter worktree is unknown, so the edit is no clearable class and
+  # carrier B is not even reached: no request either way (the mode itself: the "" case above).
+  r2="$(reqs)"; mv "$T/beta-anchor.keep" "$BANC"
+  ok '[ "$g3" = 0 ] && [ "$m3b" = enforce ] && [ "$m3g" = shadow ] && [ "$m3e" = shadow ] && [ "$r1" = "$r0" ] && [ "$s1" = $((s0 + 1)) ] && [ "$r2" = "$r0" ]' \
+    "#437 clearance: a team-scoped grant enforces for its team only and an empty anchor stays shadow (beta $m3b, gamma $m3g, none $m3e; reqs $r0/$r1/$r2, shadows $s0/$s1)"
+  say_sup "delegate both standing team all" 1; DG grant; say_sup "delegate questions standing team all" 1; DG grant; g4="$DGRC"
+  m4="$(mode)"; CL show
+  ok '[ "$g4" = 0 ] && [ "$m4" = shadow ] && [ ! -e "$CJ" ] && head -n 1 "$T/cl.out" | grep -q "^clearance: shadow"' \
+    "#437 clearance: questions turns an earlier clearance switch off ($g4 $m4; $(cat "$T/cl.out"))"
+  say_sup "delegate both for 1d team all" 1; CL grant
+  ok '[ "$CLRC" = 7 ] && grep -q "team-delegate.sh grant" "$T/cl.out"' \
+    "#437 clearance: team-clearance.sh grant on a new-form line names team-delegate.sh ($(cat "$T/cl.out"))"
+  say_sup "revoke delegation" 1; DG show; o1="$(cat "$T/dg.out")"
+  say_sup "delegate both for 7d team all" 1; DG grant; DG show; o2="$(cat "$T/dg.out")"; TM covers no-rule beta "$RUN"; c2="$TMRC"
+  DG pause; o3="$(cat "$T/dg.out")"; TM covers no-rule beta "$RUN"; c3="$TMRC"; m3="$(mode)"
+  ok 'grep -q "no delegation in force — run /delegate" <<<"$o1" && grep -q "both until " <<<"$o2" && grep -q "team all" <<<"$o2" && grep -q "next launch" <<<"$o2" && [ "$c2" = 0 ] && grep -q "revoke delegation" <<<"$o3" && [ "$c3" = 1 ] && [ "$m3" = shadow ] && [ ! -e "$MF" ] && [ ! -e "$CJ" ]' \
+    "#437 delegate: show with none in force, show with a grant, pause ends both and prints revoke delegation ($o1 / $o2 / $o3 / $c2 $c3 $m3)"
+  say_sup "revoke delegation" 1; rm -f "$MF" "$CJ"
 fi
 
 if want T3; then

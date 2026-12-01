@@ -260,7 +260,7 @@ n_open = len(fails)
 for needle in ("- **Open items.**", "**prove**", "**settle**", "**escalate**",
                "prove or escalate, never settle",
                "a future reader — a queue, a ticket — is never the reason on its own",
-               "` · qa-queue`", "a Supervisor mandate never covers it",
+               "` · qa-queue`", "a `human-only` one (a manual action) never",
                "a `prove` item whose closing state is not reached means `rework`, never `accept`",
                "order lists the open items of that round's QA report",
                "the session's author decides each open item"):

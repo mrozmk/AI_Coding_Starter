@@ -137,7 +137,8 @@ pending() {
       for f in "$TD/runs/$RUN"/decisions/d-*.md; do
         [ -f "$f" ] && relayed_unapplied "$f" || continue
         a="$(dfm "$f" bind_ask)"
-        case "$(dfm "$f" answered_via)" in
+        case "$(dfm "$f" answered_via):$a" in
+          supervisor-delegated*:) l="apply the stored answer (no team-answer.sh: it is bound to no ask)" ;;
           supervisor-delegated*) l="apply the Supervisor's delegated answer (--authority delegated)" ;;
           *) l="apply the stored answer" ;; esac
         echo "00000000000000 relayed .agents/team/runs/$RUN/decisions/$(basename "$f")${a:+ (ask $a)} — $l"
