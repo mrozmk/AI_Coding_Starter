@@ -69,7 +69,14 @@ Steps (one gate pass; `W` = the walk file, `A` = the artifacts directory, `RES` 
    exit 4 (`walk: no section` / `walk: none — …`) → the fallback smoke; exit 3
    (`SKIPPED — RUNTIME WALK section malformed: <line>`) → that line is the step's verdict, never a
    silent fallback.
-2. **What runs.** No pool contract → `node .claude/lib/runtime-walk/walk.mjs skip --walk A/walk.json
+2. **What runs.** Traps first, before any reservation: run
+   `bash .claude/lib/checks-verification.sh traps --env slot` (step 0 of the
+   [fallback smoke](#procedure); the walk's app parts run on a pool slot). A
+   `SKIPPED — trap: …` line skips the app parts — `node .claude/lib/runtime-walk/walk.mjs skip
+   --walk A/walk.json --results RES --keys app --reason "trap: …"` with the line's text after
+   `SKIPPED — ` — and command flows still run; the `trap:` lines are context for the steps below.
+   The script absent → go on ([checks-verification.md](checks-verification.md) §7).
+   No pool contract → `node .claude/lib/runtime-walk/walk.mjs skip --walk A/walk.json
    --results RES --keys app --reason "no env_pool contract"`. Screens present but the visual lane
    not adopted (`.claude/regression.json` without `visual.config` / `visual.spec` /
    `visual.command`) → `walk.mjs skip … --keys look --reason "visual lane not adopted

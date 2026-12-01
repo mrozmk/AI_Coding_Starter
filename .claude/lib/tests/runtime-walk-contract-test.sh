@@ -46,6 +46,21 @@ for s in '## The walk' '## Fallback: reload smoke' '## RUNTIME WALK' 'exactly fo
   want "$R" "$s"
 done
 
+# ---- the walk reads the project's verification traps (#385) before any reservation ----------------
+walk="$(sed -n '/^## The walk/,/^## Fallback: reload smoke/p' "$ROOT/$R")"
+grep -qF 'bash .claude/lib/checks-verification.sh traps --env slot' <<<"$walk"
+check $? "$R: The walk does not read the traps with --env slot"
+grep -qF -- '--keys app --reason "trap: …"' <<<"$walk"
+check $? "$R: The walk does not skip the app parts on a SKIPPED — trap: line"
+grep -qF 'command flows still run' <<<"$walk"
+check $? "$R: The walk does not keep command flows on a trap"
+t="$(grep -nF 'checks-verification.sh traps --env slot' <<<"$walk" | head -1 | cut -d: -f1)"
+r="$(grep -nF 'bash "$P" reserve' <<<"$walk" | head -1 | cut -d: -f1)"
+[ -n "$t" ] && [ -n "$r" ] && [ "$t" -lt "$r" ]
+check $? "$R: The walk reads the traps after its first reservation"
+want "$R" 'checks-verification.sh traps --env <local | slot | deployed>'
+want "$R" '`Runtime smoke: SKIPPED — trap: …`'
+
 # ---- the gate ----------------------------------------------------------------------------------
 want "$G" '## RUNTIME WALK'
 want "$G" '`.agents/reference/runtime-smoke.md` → `The walk`'
