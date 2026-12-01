@@ -335,7 +335,9 @@ plan gate is the first lead check.
   - **dispute** a finding you can show is wrong: write the reason into `teamlead-notes.md` and run
     `bash .claude/lib/team-verdict.sh event collision --ref <that file> --message "overlap finding disputed — <why>"`.
 
-  Clear the item with `team-inbox.sh … done` once acted on.
+  Clear the item with `team-inbox.sh … done` once acted on. The Supervisor reads an item in
+  `done/` as taken: it may then defer the candidate's merge to this run (`record --defer-to`),
+  and this run's merge check then prints `deferred:` and waits for a clean read of its list.
 
 ## 5. Project context
 

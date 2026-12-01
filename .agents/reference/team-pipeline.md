@@ -381,7 +381,18 @@ recorded unresolved, and the check then prints `overlap: unresolved — reader: 
   --by <you> --note "<what you read>"`, then rerun. The refusal prints the full command;
 - a real fault → the run not yet merged adapts, through its TeamLead. A record clears only the
   places it fingerprinted: a later move of either side makes a touched place due again, and a
-  digest that is not the current list is refused with the `new:` / `gone:` places.
+  digest that is not the current list is refused with the `new:` / `gone:` places;
+- a fault only the peer can fix once the candidate is on the line, the peer's lead having taken
+  the finding (its `overlap-finding` item in `done/`) → `… record <team> <pins> --list <digest>
+  --by Supervisor --note "<why>" --defer-to <peer team>` clears the candidate. The peer's check
+  then prints a `deferred: <ticket> r<n> — <finding>` line per deferred finding and refuses
+  (exit 3) until the peer's whole list is read clean — or, with no shared place left, ruled by a
+  manual record. Refused unless every outstanding finding names that peer.
+
+A peer that commits to an already listed place while the reader reads does not void the read:
+`record --reader` reproduces the read list from the peer tips its `pack.json` pinned, records the
+verdict against the current list and prints one `drift: <place> — <peer side> <old>→<new>` line
+per moved place. Any other change (the candidate, the line, a new or gone place) is still refused.
 
 An overlap refusal of the merge check (review due or unresolved — not a memory-overlap or other
 refusal) also removes this run's `merge-check.json` and its auto-merge gate result, so `--recheck`

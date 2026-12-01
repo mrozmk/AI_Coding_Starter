@@ -145,6 +145,23 @@ out=$(card finish b1 2>/dev/null)
 ok 'grep -qxF "**Testy całości:** here: nie wiadomo — ‹dlaczego, prosto›" <<<"$out" && grep -q "^gate here: state unknown · .* · line batch gate (here): " <<<"$out"' \
   "an unknown gate leaves its reason to the fill-from block"
 cp "$T/profile.orig" "$M/.claude/project-profile.json"
+# Pool decisions (#435, roles/supervisor.md → Pool): the finish card's fill-from block carries the
+# batch's lines and Razem names their clauses; without such a line the card renders as before.
+base=$(card finish b1 2>/dev/null | tail -n +2)
+{ cat "$T/plan.orig"
+  printf '%s\n' '## Pool decisions' '- 14:05 · order · #42 before #41 — #41 reads the rule #42 adds' \
+    '- 14:20 · defer · #41 → #42 — the finding is for #42 once #41 is on the line' \
+    '- 14:30 · order · #44 before #45 — #45 reads the rule #41 added'; } > "$P"
+out=$(card finish b1 2>/dev/null); rz=$(grep "^\*\*Razem:\*\* " <<<"$out")
+ok 'grep -qxF "pool: 14:05 · order · #42 before #41 — #41 reads the rule #42 adds" <<<"$out" && grep -qxF "pool: 14:20 · defer · #41 → #42 — the finding is for #42 once #41 is on the line" <<<"$out" && ! grep -q "#44" <<<"$out" && grep -qF "brak wspólnych miejsc" <<<"$rz" && grep -qF "kolejność zmieniona: " <<<"$rz" && grep -qF "odroczone: " <<<"$rz" && [ "$(before_card "$out" | grep -c "^pool:")" = 0 ]' \
+  "finish card carries the batch's pool decisions into Razem and the fill-from block"
+# A line whose head names other tickets stays off this card even when its reason names a member.
+{ cat "$T/plan.orig"; printf '%s\n' '## Pool decisions' '- 14:30 · order · #44 before #45 — #45 reads the rule #41 added'; } > "$P"
+o1=$(card finish b1 2>/dev/null | tail -n +2)
+cp "$T/plan.orig" "$P"
+o2=$(card finish b1 2>/dev/null)
+ok '[ -n "$base" ] && [ "$o1" = "$base" ] && [ "$(tail -n +2 <<<"$o2")" = "$base" ] && ! grep -q "^pool:\|kolejność zmieniona" <<<"$o2" && grep "^\*\*Razem:\*\* " <<<"$o2" | grep -q "nie sprawdzono — ‹powód››$"' \
+  "finish card without a pool decision of its batch is unchanged"
 
 # ---- due and the Supervisor prompt hook ----------------------------------------------------------
 I="$M/.agents/team/inbox/Supervisor/new"
