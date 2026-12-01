@@ -197,7 +197,7 @@ test('explore browser: worker limit holds across slots', async () => {
   await two.close();
 });
 
-test('explore browser: slots share the run\'s budget', async () => {
+test("explore browser: slots share the run's budget", async () => {
   const root = copyRoot();
   const { runDir } = openRun(root, {
     kind: 'production', workers: 2, budget: 1,

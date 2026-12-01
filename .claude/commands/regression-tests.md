@@ -238,10 +238,11 @@ pair, batch, slot, acceptance and outcome — you spawn, relay and pass files.
 3. **Reproduce:** `node .claude/lib/regression/explore.mjs repro --run <R>` until it prints
    `repro: none`. Spawn each `repro:` line's agent the same way (a fresh spawn —
    never resume a finder) and record its result.
-4. **Report:** `node .claude/lib/regression/explore.mjs report --run <R> --usage <spawn>=<tokens>:<ms> …`
-   (every spawn whose notification gave its usage), then
-   `node .claude/lib/regression/explore.mjs finish --run <R>`. On any stop of this command — an
-   error, `Cancel`, the user interrupting — still run `report` and `finish`.
+4. **Finish, then report:** `node .claude/lib/regression/explore.mjs finish --run <R>`, then
+   `node .claude/lib/regression/explore.mjs report --run <R> --usage <spawn>=<tokens>:<ms> …`
+   (every spawn whose notification gave its usage) — finished first, so the report carries the end
+   time and the closed state. On any stop of this command — an error, `Cancel`, the user
+   interrupting — still run `finish` and `report`.
 5. **Relay** (in the project's language): the outcome (`COMPLETE`, `INCOMPLETE`, `BLOCKED/ENV`),
    the pairs not run with their reasons, the bug candidates (offer `/create-task` for each —
    never create one yourself), the unconfirmed claims, the scenario candidates (offer `/brainstorm` or a

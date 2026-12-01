@@ -1067,14 +1067,17 @@ production until confirmed; zero pairs → exit 1, nothing opened. It then write
 `.agents/regression/runs/explore-<env>-<UTC yyyymmddThhmmssZ>-<4 hex>/` and starts a detached
 `hold` process that takes the environment lock — the same `env-<h16(base URL)>` lock a run takes,
 so a run and an explore run never overlap on one environment — and holds it until `finish` or the
-deadline (`--max-minutes`, default 120; then the state is `interrupted`). `assign --wave w` gives
+deadline (`--max-minutes`, 1–1440, default 120; then the state is `interrupted`). When it releases
+the lock it writes the guard stop `explore run ended — environment lock released`, so no slot
+browser keeps sending requests once a run may take the environment; that stop alone does not make
+the outcome `BLOCKED/ENV`. `assign --wave w` gives
 each batch of the wave a slot and a spawn id (`s<n>`) and writes the slot's assignment and prompt
 (the run header and the batch's catalog blocks verbatim). `result` accepts one result per spawn:
 every pair of its batch exactly once, nothing outside it, `fail` only with a `bug` finding; every
 string is redacted with the environment's `redact` patterns before it is stored; bug findings get
 ids `F<n>`, path findings `P<n>`. `repro` allocates a fresh spawn per unreproduced bug finding —
 its prompt carries the scenario block, the claim's title, steps and expected behaviour, never what
-the finder observed. `report` and `finish` close the run; the command runs them on every stop.
+the finder observed. `finish`, then `report`, close the run; the command runs them on every stop.
 
 **Reproduction rule.** A FAIL claim is a bug candidate only when a different, fresh spawn recorded
 `reproduced: true` for it; a reproduction result under the finder's spawn is refused. Every other
@@ -1089,7 +1092,8 @@ ticket.
 boundaries of accepted values) — never malformed, guessed or injected input; the guard still aborts
 any unnamed mutating request.
 
-**Outcome** (`report`, exit code): `BLOCKED/ENV` (5) on a guard stop or, on production, an
+**Outcome** (`report`, exit code): `BLOCKED/ENV` (5) on a guard stop (other than the holder's own
+at the lock release) or, on production, an
 `explore-*` sign-in without its attestation; `INCOMPLETE` (4) when a planned pair has no result
 (`stopped`, `agent result missing`, `not assigned`), the run was interrupted or its holder died
 while open; else `COMPLETE` (0). Every planned pair appears exactly once in the report, with its

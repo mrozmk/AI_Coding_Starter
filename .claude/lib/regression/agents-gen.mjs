@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFIG_PATH, loadConfig, exploreSettings } from './config.mjs';
+import { readText } from './policy.mjs';
 
 const AGENTS_DIR = '.claude/agents';
 const REFERENCES = ['.claude/skills/regression/references/run-contract.md', '.claude/skills/regression/references/charters.md'];
@@ -48,7 +49,7 @@ export function renderAgent(k, refs) {
 
 const KIT_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 /** A reference as the project has it, else as the kit beside this script ships it. */
-const referenceText = (root, f) => readText(path.resolve(root, f)) ?? fs.readFileSync(path.resolve(KIT_ROOT, f), 'utf8');
+const referenceText = (root, f) => readText(root, f) ?? fs.readFileSync(path.resolve(KIT_ROOT, f), 'utf8');
 
 /** `[{file, text}]` the config asks for (repo-relative file names). */
 export function expectedAgents(root, cfg) {
@@ -65,14 +66,12 @@ function extraAgents(root, expected) {
   return fs.readdirSync(dir).filter((f) => FILE.test(f)).map((f) => `${AGENTS_DIR}/${f}`).filter((f) => !want.has(f)).sort();
 }
 
-const readText = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
-
 /** Problems as `missing: <file>` / `drifted: <file>` / `extra: <file>` lines; `[]` when in sync. */
 export function checkAgents(root, cfg) {
   const expected = expectedAgents(root, cfg);
   const problems = [];
   for (const a of expected) {
-    const cur = readText(path.resolve(root, a.file));
+    const cur = readText(root, a.file);
     if (cur === null) problems.push(`missing: ${a.file}`);
     else if (cur !== a.text) problems.push(`drifted: ${a.file}`);
   }
@@ -87,7 +86,7 @@ export function writeAgents(root, cfg) {
   fs.mkdirSync(path.resolve(root, AGENTS_DIR), { recursive: true });
   for (const a of expected) {
     const file = path.resolve(root, a.file);
-    if (readText(file) === a.text) { out.push(`unchanged: ${a.file}`); continue; }
+    if (readText(root, a.file) === a.text) { out.push(`unchanged: ${a.file}`); continue; }
     fs.writeFileSync(file, a.text);
     out.push(`wrote: ${a.file}`);
   }

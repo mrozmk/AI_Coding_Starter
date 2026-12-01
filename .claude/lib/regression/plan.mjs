@@ -12,11 +12,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CONFIG_PATH, loadConfig, resolveTarget, exploreSettings, PRIORITIES } from './config.mjs';
-import { loadCatalog, validateCatalog, statusOf, specOf, needsKeys, areaOf } from './catalog.mjs';
+import { CONFIG_PATH, loadConfig, resolveTarget, exploreSettings, PRIORITIES, VISUAL_DEVICES } from './config.mjs';
+import { loadCatalog, validateCatalog, statusOf, specOf, needsKeys, areaOf, accountOf } from './catalog.mjs';
 import { targetOf, exclusionReason, viewportProjects, digestJson, digestFiles, sha256, confirmationText } from './policy.mjs';
-
-const DEVICE_ORDER = ['desktop', 'mobile'];
 
 /**
  * Waves filled greedily in batch order: a batch goes to the first wave with fewer than
@@ -38,7 +36,8 @@ function assignWaves(batches, concurrency) {
  * needs, account}`; batches `{batch, wave, device, project, account, pairs: [ids]}`; `not_run`
  * `[{id, filter, reason}]` (`device` added for a device-only filter).
  */
-export function buildExplorePlan(root, cfg, envName, { ids = [], areas = [], priorities = null, agents = null, slots = null, configPath = CONFIG_PATH } = {}) {
+export function buildExplorePlan(root, cfg, envName, { ids: listed = [], areas = [], priorities = null, agents = null } = {}) {
+  const ids = [...new Set(listed)];
   const t = targetOf(root, cfg, envName);
   if (t.error) return { error: t.error };
   const { policy, budget } = t;
@@ -78,10 +77,10 @@ export function buildExplorePlan(root, cfg, envName, { ids = [], areas = [], pri
     if (reason) { notRun.push({ id: b.id, filter: 'policy', reason }); continue; }
     for (const { device, project } of viewportProjects(cfg, b.fields.Viewport?.value)) {
       if (project === null || !s.devices[device]) { notRun.push({ id: b.id, filter: 'lane', reason: `no device ${device}`, device }); continue; }
-      pairs.push({ id: b.id, title: b.title, device, project, effect, needs, account: accounts.length ? accounts[0].slice('account:'.length) : null });
+      pairs.push({ id: b.id, title: b.title, device, project, effect, needs, account: accountOf(needs) });
     }
   }
-  pairs.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : DEVICE_ORDER.indexOf(a.device) - DEVICE_ORDER.indexOf(b.device)));
+  pairs.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : VISUAL_DEVICES.indexOf(a.device) - VISUAL_DEVICES.indexOf(b.device)));
 
   const groups = [];
   for (const p of pairs) {
@@ -95,10 +94,11 @@ export function buildExplorePlan(root, cfg, envName, { ids = [], areas = [], pri
       batches.push({ batch: batches.length + 1, wave: null, device: g.device, project: g.project, account: g.account, pairs: g.pairs.slice(i, i + s.batch_size) });
     }
   }
-  const concurrency = Math.min(agents ?? s.max_agents, policy.workers, slots ?? s.max_agents);
+  // Never more agents than generated slots (max_agents) or environment workers.
+  const concurrency = Math.min(agents ?? s.max_agents, policy.workers, s.max_agents);
   const waves = assignWaves(batches, concurrency);
 
-  const digests = { config: sha256(fs.readFileSync(path.resolve(root, configPath))), catalog: digestFiles(root, files) };
+  const digests = { config: sha256(fs.readFileSync(path.resolve(root, CONFIG_PATH))), catalog: digestFiles(root, files) };
   digests.plan = digestJson({
     env: envName, base_url: t.base_url, mode: 'explore', args: { ids, areas, priorities, agents: concurrency },
     config: digests.config, catalog: digests.catalog, pairs, batches, budget,

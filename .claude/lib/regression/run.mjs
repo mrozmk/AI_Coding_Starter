@@ -883,7 +883,7 @@ export const manifestOf = (root, plan, dir, runId, nonce, selection, extra = {})
   selection, policy: plan.policy.guard, run_dir: dir, accounts: [], root, ...extra,
 });
 
-const guardFacts = (guard, plan) => ({
+export const guardFacts = (guard, plan) => ({
   attested: guard.attested,
   blocked: guard.blocked.map(({ reason, method, url, op, test, nonce }) => ({ reason, method, url, op, test: test ?? null, nonce: nonce ?? null })),
   budget: { ceiling: plan.budget.ceiling, reserved: guard.budget.reserved, by_op: guard.budget.by_op },

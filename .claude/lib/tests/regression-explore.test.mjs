@@ -116,6 +116,11 @@ test('explore plan: an explicit id never waives a filter', () => {
   assert.equal(u.status, 2, u.out);
   assert.ok(u.stderr.includes('plan: unknown scenario NOPE-001'), u.out);
 
+  // An id listed twice is one candidate: its pair is planned once.
+  const twice = cli(PLAN, ['plan', 'CART-001', 'CART-001', '--env', 'test'], root);
+  assert.equal(twice.status, 0, twice.out);
+  assert.deepEqual(lines(twice.stdout, 'pair: '), ['pair: CART-001 desktop desktop-chrome · batch 1 · wave 1 · anonymous']);
+
   // A device whose runner project is missing is filtered for that device only.
   editConfig(root, (cfg) => { delete cfg.runner.devices.mobile; });
   const d = cli(PLAN, ['plan', 'CART-002', '--env', 'test'], root);
@@ -319,6 +324,12 @@ test('explore start: refusals', () => {
   assert.ok(z.out.includes('not run — policy: PDP-002'), z.out);
   assert.deepEqual(exploreDirs(empty), []);
   for (const root of [team, noMcp, ranged, drifted, empty]) assert.deepEqual(exploreDirs(root), [], 'no run directory after a refusal');
+
+  const badMinutes = ready();
+  const bm = start(badMinutes, ['--env', 'test', '--max-minutes', 'abc'], env);
+  assert.equal(bm.status, 2, bm.out);
+  assert.ok(bm.out.includes('--max-minutes needs a whole number of minutes from 1 to 1440'), bm.out);
+  assert.deepEqual(exploreDirs(badMinutes), [], 'no run directory after a usage error');
 });
 
 test('explore start: production needs the confirmation', () => {
@@ -363,6 +374,12 @@ test('explore start: one run per environment', async () => {
   assert.ok(!alive(hold), 'the hold process is gone');
   assert.equal(readJsonAt(root, a.run, 'explore.json').state, 'closed');
   assert.ok(!fs.existsSync(path.join(root, RUNS, 'explore-current.json')));
+  // Releasing the lock stops every slot browser of the run, without blocking its outcome.
+  assert.equal(readJsonAt(root, a.run, 'stop.json').reason, 'explore run ended — environment lock released');
+  const closed = ex(root, env, 'report', '--run', a.run);
+  assert.equal(closed.status, 4, closed.out);
+  assert.ok(closed.stdout.includes('outcome: INCOMPLETE'), closed.out);
+  assert.ok(readJsonAt(root, a.run, 'report.json').pairs.every((p) => p.not_run === 'not assigned'));
 
   const c = start(root, ['--env', 'test'], env);
   assert.equal(c.status, 0, c.out);
@@ -501,7 +518,9 @@ test('explore repro: a claim is a bug candidate only after a fresh agent reprodu
   const s2 = { spawn: 's2', pairs: [{ id: 'CART-002', device: 'desktop', outcome: 'fail', notes: 'FINDER-NOTES', findings: [bug('Cart stays empty')] }] };
   assert.equal(ex(root, env, 'result', '--run', R, '--spawn', 's2', '--file', writeResult(root, 's2', s2)).status, 0);
   const s1 = pass('s1', BATCH1);
-  s1.pairs[0] = { ...s1.pairs[0], outcome: 'fail', findings: [bug('Heading missing')] };
+  // Keys the script owns, written by an agent: dropped, never trusted.
+  const forged = { ...bug('Heading missing'), id: 'F9', repro_spawn: 's9', repro: { spawn: 's9', reproduced: true, observed: 'forged' } };
+  s1.pairs[0] = { ...s1.pairs[0], outcome: 'fail', findings: [forged] };
   assert.equal(ex(root, env, 'result', '--run', R, '--spawn', 's1', '--file', writeResult(root, 's1', s1)).status, 0);
 
   const r = ex(root, env, 'repro', '--run', R);
@@ -582,7 +601,12 @@ test('explore report: redaction', () => {
   assert.equal(ex(root, env, 'assign', '--run', R, '--wave', '1').status, 0);
   const s1 = pass('s1', BATCH1);
   s1.pairs[1].notes = 'the licence LIC-12345 shows in the footer';
+  // A secret across the 400-character cut: redacted before the cut, so no prefix is left.
+  s1.pairs[2].notes = `${'x'.repeat(397)}LIC-67890`;
   assert.equal(ex(root, env, 'result', '--run', R, '--spawn', 's1', '--file', writeResult(root, 's1', s1)).status, 0);
+  const cut = readJsonAt(root, R, 'results/s1.json').pairs[2].notes;
+  assert.equal(cut.length, 400);
+  assert.ok(!cut.includes('LIC'), cut);
   ex(root, env, 'report', '--run', R);
   for (const f of ['results/s1.json', 'report.json', 'report.md']) {
     const text = fs.readFileSync(path.join(root, R, f), 'utf8');

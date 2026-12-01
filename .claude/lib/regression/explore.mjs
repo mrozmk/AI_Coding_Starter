@@ -26,11 +26,11 @@ import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { loadForRun, confirmProduction, ensureRunsDir, acquireLock, envLockName, manifestOf, readGuard } from './run.mjs';
+import { loadForRun, confirmProduction, ensureRunsDir, acquireLock, envLockName, manifestOf, readGuard, newRunDir, guardFacts } from './run.mjs';
 import { buildExplorePlan, exploreConfirmationText, printExplorePlan, parseSelection, UsageError } from './plan.mjs';
 import { checkAgents } from './agents-gen.mjs';
-import { loadConfig, resolveTarget, exploreSettings, RUNS_DIR } from './config.mjs';
-import { loadCatalog, blockTexts, areaOf } from './catalog.mjs';
+import { loadConfig, resolveTarget, RUNS_DIR } from './config.mjs';
+import { loadCatalog, blockTexts, areaOf, posix } from './catalog.mjs';
 import { createLedger, ownerAlive } from './guard.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -40,6 +40,10 @@ const EXACT = /^\d+\.\d+\.\d+$/;
 const OUTCOMES = ['pass', 'fail', 'blocked', 'not-run'];
 const EXIT = { COMPLETE: 0, INCOMPLETE: 4, 'BLOCKED/ENV': 5 };
 const NOTES_MAX = 400;
+const MAX_MINUTES = 120;
+// The stop the holder writes when it releases the environment lock: every slot browser stops with
+// it, so no explore traffic outlives the lock. Not an environment block — the report keeps its outcome.
+const LOCK_RELEASED = 'explore run ended — environment lock released';
 const SLEEPER = new Int32Array(new SharedArrayBuffer(4));
 const sleepSync = (ms) => Atomics.wait(SLEEPER, 0, 0, ms);
 const now = () => new Date().toISOString();
@@ -50,7 +54,6 @@ function writeJson(file, value) {
   fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`);
   fs.renameSync(tmp, file);
 }
-const posixRel = (root, abs) => path.relative(root, abs).split(path.sep).join('/');
 
 class Refusal extends Error {
   constructor(code, message) { super(message); this.code = code; }
@@ -85,16 +88,6 @@ const pairKey = (p) => `${p.id} ${p.device}`;
 
 // ---------------------------------------------------------------------------------------------
 // start / hold / finish
-
-function newExploreDir(root, env) {
-  const runs = ensureRunsDir(root);
-  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
-  for (;;) {
-    const runId = `explore-${env}-${stamp}-${randomBytes(2).toString('hex')}`;
-    const dir = path.join(runs, runId);
-    try { fs.mkdirSync(dir); return { runId, dir }; } catch (err) { if (err.code !== 'EEXIST') throw err; }
-  }
-}
 
 /** Why `@playwright/mcp` cannot serve the slots, or null. */
 function mcpProblem(root) {
@@ -132,7 +125,7 @@ function cmdStart(args) {
   const drift = checkAgents(root, cfg);
   if (drift.length) refuse(3, `refused: ${drift[0]} — run agents-gen.mjs write`);
   const plan = buildExplorePlan(root, cfg, target.name, {
-    ids: args.ids, areas: args.areas, priorities: args.priorities, agents: args.agents, slots: exploreSettings(cfg).max_agents,
+    ids: args.ids, areas: args.areas, priorities: args.priorities, agents: args.agents,
   });
   if (plan.catalog_errors) {
     for (const e of plan.catalog_errors) console.error(`${e.file}:${e.line}: ${e.message}`);
@@ -152,8 +145,8 @@ function cmdStart(args) {
     confirmed = true;
   }
 
-  const { runId, dir } = newExploreDir(root, plan.env);
-  const rel = posixRel(root, dir);
+  const { runId, dir } = newRunDir(root, `explore-${plan.env}`);
+  const rel = posix(path.relative(root, dir));
   writeJson(path.join(dir, 'plan.json'), plan);
   const nonce = randomBytes(16).toString('hex');
   writeJson(path.join(dir, 'manifest.json'), manifestOf(root, plan, dir, runId, nonce, [], { mode: 'explore', explore: { devices: plan.devices } }));
@@ -163,7 +156,7 @@ function cmdStart(args) {
   });
   fs.mkdirSync(path.join(dir, 'slots'));
   fs.mkdirSync(path.join(dir, 'results'));
-  const child = spawn(process.execPath, [SELF, 'hold', '--run', rel, '--root', root, '--max-minutes', String(args.max_minutes ?? 120)], { detached: true, stdio: 'ignore' });
+  const child = spawn(process.execPath, [SELF, 'hold', '--run', rel, '--root', root, '--max-minutes', String(args.max_minutes)], { detached: true, stdio: 'ignore' });
   child.unref();
   for (let waited = 0; waited < 10000; waited += 50) {
     if (fs.existsSync(path.join(dir, 'hold-error.txt'))) {
@@ -182,7 +175,6 @@ function cmdStart(args) {
   try { process.kill(child.pid, 'SIGTERM'); } catch { /* gone */ }
   fs.rmSync(dir, { recursive: true, force: true });
   refuse(3, 'refused: the run holder did not start');
-  return 3;
 }
 
 /** Internal: hold the environment lock until `finish` or the deadline. */
@@ -191,7 +183,7 @@ function cmdHold(args) {
   const run = loadRun(root, args.run);
   const lock = acquireLock(envLockName(run.state.base_url), { pid: process.pid, pgid: null, run_id: run.state.run_id });
   if (lock.error) { fs.writeFileSync(path.join(run.dir, 'hold-error.txt'), `${lock.error}\n`); return 3; }
-  const ms = process.env.REGRESSION_EXPLORE_HOLD_MS ? Number(process.env.REGRESSION_EXPLORE_HOLD_MS) : Number(args.max_minutes ?? 120) * 60000;
+  const ms = process.env.REGRESSION_EXPLORE_HOLD_MS ? Number(process.env.REGRESSION_EXPLORE_HOLD_MS) : Number(args.max_minutes) * 60000;
   const deadline = Date.now() + ms;
   writeJson(run.file, { ...readJson(run.file), state: 'open' });
   writeJson(path.join(run.dir, 'hold.json'), { pid: process.pid, deadline: new Date(deadline).toISOString() });
@@ -205,6 +197,7 @@ function cmdHold(args) {
         const s = readJson(run.file);
         if (s?.state === 'open') writeJson(run.file, { ...s, state: 'interrupted', interrupted_at: now() });
       }
+      createLedger(run.dir, { nonce: run.manifest.nonce }).stop(LOCK_RELEASED);
       try { lock.lock.release(); } catch { /* the lock keeps its token */ }
       resolve(0);
     };
@@ -262,8 +255,8 @@ function cmdAssign(args) {
   requireOpen(run);
   const w = Number(args.wave);
   if (!(Number.isInteger(w) && w >= 1 && w <= run.plan.waves)) refuse(2, `explore: wave ${args.wave} out of range (1..${run.plan.waves})`);
-  const s = readJson(run.file);
-  if (s.waves_assigned.includes(w)) refuse(1, `explore: wave ${w} already assigned`);
+  const s = run.state;
+  if (s.waves_assigned.includes(w)) { console.log(`explore: wave ${w} already assigned`); return 1; }
   const texts = catalogTexts(root);
   run.plan.batches.filter((b) => b.wave === w).forEach((b, i) => {
     const slot = i + 1;
@@ -289,9 +282,10 @@ function cmdRepro(args) {
   const root = path.resolve(args.root);
   const run = loadRun(root, args.run);
   requireOpen(run);
-  const s = readJson(run.file);
+  const s = run.state;
   const todo = s.findings.filter((f) => f.kind === 'bug' && !f.repro_spawn);
   if (!todo.length) { console.log('repro: none'); return 0; }
+  const texts = catalogTexts(root);
   const taken = [];
   for (const f of todo) {
     if (taken.length >= run.plan.concurrency) break;
@@ -305,7 +299,7 @@ function cmdRepro(args) {
       ...promptHeader(run, spawnId, a, `reproduce claim ${f.id} — follow its steps yourself and report "finding": "${f.id}" with "reproduced" true or false`),
       '## Scenario',
       '',
-      `${catalogTexts(root).get(f.pair.id)?.text ?? `### ${f.pair.id}`}\n`,
+      `${texts.get(f.pair.id)?.text ?? `### ${f.pair.id}`}\n`,
       `## Claim ${f.id} — ${f.title}`,
       '',
       'Steps:',
@@ -373,13 +367,15 @@ function charterPairs(spawnRec, parsed) {
   }
   const missing = [...want.keys()].find((k) => !seen.has(k));
   if (missing) refuse(1, `refused: ${missing} missing from the result`);
-  return parsed.pairs.map((p) => ({ id: p.id, device: p.device, outcome: p.outcome, notes: (p.notes ?? '').slice(0, NOTES_MAX), findings: p.findings ?? [] }));
+  // Only the fields the run contract names: a finding never carries a key the script owns (id, repro, …).
+  const finding = ({ kind, title, steps, observed, expected, effect }) => ({ kind, title, steps, observed, ...(kind === 'bug' ? { expected } : { effect }) });
+  return parsed.pairs.map((p) => ({ id: p.id, device: p.device, outcome: p.outcome, notes: p.notes ?? '', findings: (p.findings ?? []).map(finding) }));
 }
 
 function cmdResult(args) {
   const root = path.resolve(args.root);
   const run = loadRun(root, args.run);
-  const s = readJson(run.file);
+  const s = run.state;
   const rec = s.spawns.find((x) => x.spawn === args.spawn);
   if (!rec) refuse(1, `refused: unknown spawn ${args.spawn}`);
   let parsed;
@@ -408,12 +404,13 @@ function cmdResult(args) {
 
   if (fs.existsSync(out)) refuse(1, `refused: ${args.spawn} already recorded`);
   if (rec.kind !== 'charter') refuse(1, `refused: ${args.spawn} is a reproduction spawn — its result names a finding`);
-  const pairs = redactAll(charterPairs(rec, parsed), redact);
+  // Redact before the cut, so a secret across the limit never leaves a prefix behind.
+  const pairs = redactAll(charterPairs(rec, parsed), redact).map((p) => ({ ...p, notes: p.notes.slice(0, NOTES_MAX) }));
   writeJson(out, { spawn: args.spawn, pairs });
   for (const p of pairs) {
     for (const f of p.findings) {
       const n = s.findings.filter((x) => x.kind === f.kind).length + 1;
-      s.findings.push({ id: `${f.kind === 'bug' ? 'F' : 'P'}${n}`, ...f, pair: { id: p.id, device: p.device }, found_by: args.spawn });
+      s.findings.push({ ...f, id: `${f.kind === 'bug' ? 'F' : 'P'}${n}`, pair: { id: p.id, device: p.device }, found_by: args.spawn });
     }
   }
   rec.recorded_at = now();
@@ -448,11 +445,13 @@ function parseUsage(list) {
   return out;
 }
 
-export function buildReport(root, run, usage = {}) {
-  const s = readJson(run.file);
-  s.usage = { ...(s.usage ?? {}), ...usage };
+export function buildReport(run) {
+  const s = run.state;
   const guard = readGuard(run.dir, run.manifest.nonce, []);
-  const stop = guard.stop ? { reason: guard.stop.reason, url: guard.stop.url ?? null } : null;
+  const facts = guardFacts(guard, run.plan);
+  const { stop } = facts;
+  // The holder's own stop at the lock release ends the browsing; it is no environment block.
+  const blocking = stop && stop.reason !== LOCK_RELEASED;
   const results = new Map();
   for (const sp of s.spawns.filter((x) => x.kind === 'charter')) {
     const r = readJson(path.join(run.dir, 'results', `${sp.spawn}.json`));
@@ -464,7 +463,7 @@ export function buildReport(root, run, usage = {}) {
     const base = { id: p.id, device: p.device, project: p.project, batch: run.plan.batches.find((b) => b.device === p.device && b.pairs.includes(p.id))?.batch ?? null };
     const r = results.get(key);
     if (r) return { ...base, spawn: r.spawn, outcome: r.outcome, notes: r.notes, not_run: null };
-    const why = stop ? 'stopped' : assigned.has(key) ? 'agent result missing' : 'not assigned';
+    const why = blocking ? 'stopped' : assigned.has(key) ? 'agent result missing' : 'not assigned';
     return { ...base, spawn: assigned.get(key) ?? null, outcome: null, notes: '', not_run: why };
   });
 
@@ -475,11 +474,10 @@ export function buildReport(root, run, usage = {}) {
   const holderDead = s.state === 'open' && !holderAlive(run.dir);
   const interrupted = Boolean(s.interrupted_at) || s.state === 'interrupted' || holderDead || s.state === 'opening';
   const sessionGap = run.plan.kind === 'production' && guard.session.length > 0;
-  const outcome = stop || sessionGap ? 'BLOCKED/ENV' : pairs.some((p) => p.not_run) || interrupted ? 'INCOMPLETE' : 'COMPLETE';
+  const outcome = blocking || sessionGap ? 'BLOCKED/ENV' : pairs.some((p) => p.not_run) || interrupted ? 'INCOMPLETE' : 'COMPLETE';
   const ended = s.ended_at ?? now();
   const spawns = s.spawns.map((sp) => ({ spawn: sp.spawn, tokens: s.usage[sp.spawn]?.tokens ?? null, duration_ms: s.usage[sp.spawn]?.duration_ms ?? null }));
   const blockedBy = guard.blocked.reduce((acc, e) => { acc[e.reason] = (acc[e.reason] ?? 0) + 1; return acc; }, {});
-  writeJson(run.file, s);
   return {
     schema: 1, run_id: s.run_id, env: s.env, kind: s.kind, base_url: s.base_url, plan_digest: s.plan_digest,
     started_at: s.started_at, ended_at: s.ended_at ?? null, state: s.state, interrupted, outcome,
@@ -488,7 +486,7 @@ export function buildReport(root, run, usage = {}) {
     unconfirmed: bugs.filter((b) => !b.reproduced_by),
     scenario_candidates: s.findings.filter((f) => f.kind === 'path').map((f) => ({ id: f.id, pair: f.pair, title: f.title, found_by: f.found_by, block: candidateBlock(f) })),
     guard: {
-      blocked: blockedBy, budget: { ceiling: run.plan.budget.ceiling, reserved: guard.budget.reserved, by_op: guard.budget.by_op },
+      blocked: blockedBy, budget: facts.budget,
       stop, session: guard.session,
     },
     cost: {
@@ -499,7 +497,6 @@ export function buildReport(root, run, usage = {}) {
   };
 }
 
-const cell = (v) => String(v ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
 function claimText(b, reproduced) {
   return [
     `### ${b.id} — ${b.title} (${pairKey(b.pair)}, found by ${b.found_by})`,
@@ -519,7 +516,7 @@ export function renderReport(rep) {
   const values = {
     run_id: rep.run_id, env: rep.env, kind: rep.kind, base_url: rep.base_url, plan_digest: rep.plan_digest,
     started_at: rep.started_at, ended_at: rep.ended_at ?? 'not finished', interrupted: rep.interrupted ? 'yes' : 'no', outcome: rep.outcome,
-    pairs: rep.pairs.map((p) => `| ${p.id} | ${p.device} | ${p.project} | ${p.spawn ?? '—'} | ${p.not_run ? `not run — ${p.not_run}` : cell(p.outcome)} |`).join('\n'),
+    pairs: rep.pairs.map((p) => `| ${p.id} | ${p.device} | ${p.project} | ${p.spawn ?? '—'} | ${p.not_run ? `not run — ${p.not_run}` : p.outcome} |`).join('\n'),
     not_run: rep.not_run.length ? rep.not_run.map((n) => `${n.id} (${n.filter}: ${n.reason})`).join(' · ') : 'none',
     bug_candidates: rep.bug_candidates.length ? rep.bug_candidates.map((b) => claimText(b, true)).join('\n\n') : 'none',
     unconfirmed: rep.unconfirmed.length ? rep.unconfirmed.map((b) => claimText(b, false)).join('\n\n') : 'none',
@@ -545,7 +542,9 @@ export function renderReport(rep) {
 function cmdReport(args) {
   const root = path.resolve(args.root);
   const run = loadRun(root, args.run);
-  const rep = buildReport(root, run, parseUsage(args.usage));
+  run.state.usage = { ...(run.state.usage ?? {}), ...args.usage };
+  writeJson(run.file, run.state);
+  const rep = buildReport(run);
   writeJson(path.join(run.dir, 'report.json'), rep);
   const md = path.join(run.dir, 'report.md');
   fs.writeFileSync(`${md}.tmp`, renderReport(rep));
@@ -594,18 +593,25 @@ const COMMANDS = { start: cmdStart, hold: cmdHold, assign: cmdAssign, result: cm
 function parseArgs(argv) {
   const [cmd, ...rest] = argv;
   if (!Object.hasOwn(COMMANDS, cmd ?? '')) throw new UsageError(cmd ? `unknown command ${cmd}` : 'a command is required');
-  if (cmd === 'start') return { cmd, ...parseSelection(rest, ['--confirm', '--max-minutes']) };
+  if (cmd === 'start') {
+    const args = { cmd, ...parseSelection(rest, ['--confirm', '--max-minutes']) };
+    args.max_minutes = Number(args.max_minutes ?? MAX_MINUTES);
+    if (!(Number.isInteger(args.max_minutes) && args.max_minutes > 0 && args.max_minutes <= 1440)) throw new UsageError('--max-minutes needs a whole number of minutes from 1 to 1440');
+    return args;
+  }
   const args = { cmd, root: process.cwd(), usage: [] };
   const flags = [...FLAGS[cmd], '--root'];
+  const keyOf = (flag) => flag.slice(2).replace(/-/g, '_');
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (!flags.includes(a) || i + 1 >= rest.length) throw new UsageError(`unknown argument ${a}`);
     const v = rest[++i];
     if (a === '--usage') args.usage.push(v);
-    else args[a.slice(2).replace(/-/g, '_')] = v;
+    else args[keyOf(a)] = v;
   }
-  const missing = FLAGS[cmd].filter((f) => f !== '--usage' && f !== '--max-minutes').find((f) => args[f.slice(2)] === undefined);
+  const missing = FLAGS[cmd].filter((f) => f !== '--usage').find((f) => args[keyOf(f)] === undefined);
   if (missing) throw new UsageError(`${cmd} needs ${missing}`);
+  args.usage = parseUsage(args.usage);
   return args;
 }
 
@@ -617,14 +623,12 @@ export async function main(argv = process.argv.slice(2)) {
     return 2;
   }
   try {
-    if (args.cmd === 'report') parseUsage(args.usage);
     return await COMMANDS[args.cmd](args);
   } catch (err) {
     if (err instanceof Refusal) {
-      (err.code === 1 && err.message.startsWith('explore:') ? console.log : console.error)(err.message);
+      console.error(err.message);
       return err.code;
     }
-    if (err instanceof UsageError) { console.error(`explore: ${err.message}\n${USAGE}`); return 2; }
     throw err;
   }
 }
