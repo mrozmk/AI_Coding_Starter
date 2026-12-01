@@ -1,5 +1,5 @@
 // Config library of the opt-in regression kit: loads and validates `.claude/regression.json`
-// (sections `catalog`, `runner`, `environments`, `visual`) and resolves an environment's base URL
+// (sections `catalog`, `runner`, `environments`, `visual`, `explore`) and resolves an environment's base URL
 // (`host: "qa-env"` → `.claude/qa-env.json` `base_url`), the environment policy (`envPolicy`:
 // kind, writes, workers, means, pacing, guard, consent — defaults safe for production) and the run
 // target (`resolveTarget`). Library only — `catalog.mjs`, `setup.mjs`, `policy.mjs` and `run.mjs`
@@ -264,6 +264,7 @@ export function validateConfig(cfg) {
     }
   }
   if ('visual' in cfg) errors.push(...validateVisual(cfg));
+  if ('explore' in cfg) errors.push(...validateExplore(cfg));
   if ('default_env' in cfg) {
     const envs = isObject(cfg.environments) ? cfg.environments : {};
     const d = cfg.default_env;
@@ -507,4 +508,42 @@ export function visualSettings(cfg) {
   const tolerance = { ...VISUAL_DEFAULTS.tolerance, ...(isObject(v.tolerance) ? v.tolerance : {}) };
   const storybook = isObject(v.storybook) ? Object.fromEntries(Object.entries(v.storybook).filter(([k]) => !docKey(k))) : {};
   return { ...VISUAL_DEFAULTS, ...clean, tolerance, mask: Array.isArray(v.mask) ? v.mask : [], routes: Array.isArray(v.routes) ? v.routes : [], storybook };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The optional `explore` section (regression.md §18)
+
+export const EXPLORE_DEFAULTS = { max_agents: 3, batch_size: 3, devices: { desktop: 'Desktop Chrome', mobile: 'Pixel 7' } };
+const EXPLORE_MAX_AGENTS = 8;
+const positiveInt = (v) => Number.isInteger(v) && v > 0;
+
+/** Problems of the `explore` section. The device names are Playwright's — explore-browser.mjs checks them at launch. */
+export function validateExplore(cfg) {
+  const x = cfg.explore;
+  if (!isObject(x)) return ['explore: must be an object'];
+  const errors = [];
+  if ('max_agents' in x && !(positiveInt(x.max_agents) && x.max_agents <= EXPLORE_MAX_AGENTS)) errors.push(`explore.max_agents: must be a positive integer (at most ${EXPLORE_MAX_AGENTS})`);
+  if ('batch_size' in x && !positiveInt(x.batch_size)) errors.push('explore.batch_size: must be a positive integer');
+  if ('devices' in x) {
+    if (!isObject(x.devices)) errors.push('explore.devices: must be an object of desktop|mobile: <Playwright device name>');
+    else {
+      for (const [k, v] of Object.entries(x.devices)) {
+        if (docKey(k)) continue;
+        if (!VISUAL_DEVICES.includes(k)) errors.push(`explore.devices.${k}: unknown device (desktop|mobile)`);
+        else if (!isFilled(v)) errors.push(`explore.devices.${k}: must be a non-empty string`);
+      }
+    }
+  }
+  return errors;
+}
+
+/** The `explore` section merged over EXPLORE_DEFAULTS (devices merged per key). */
+export function exploreSettings(cfg) {
+  const x = isObject(cfg?.explore) ? cfg.explore : {};
+  const devices = isObject(x.devices) ? Object.fromEntries(Object.entries(x.devices).filter(([k]) => !docKey(k))) : {};
+  return {
+    max_agents: x.max_agents ?? EXPLORE_DEFAULTS.max_agents,
+    batch_size: x.batch_size ?? EXPLORE_DEFAULTS.batch_size,
+    devices: { ...EXPLORE_DEFAULTS.devices, ...devices },
+  };
 }

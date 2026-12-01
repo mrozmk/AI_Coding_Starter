@@ -346,6 +346,8 @@ n=0
 for src in startup clear compact; do
   n=$((n + 1)); hook "aaaaaaaa-000$n" "$src" TEAM_SESSION_ROLE=Supervisor HARNESS_ADDRESS=Supervisor HARNESS_REGISTRY="$REG"
   line "Session role: Supervisor. Contract: .agents/reference/roles/supervisor.md. Reconcile from files now: inbox .agents/team/inbox/Supervisor/new," "$WORK/out" "(9) $src"
+  line "Cards: decision event → bash .claude/lib/team-card.sh decision <team> d-<n>" "$WORK/out" "(9) $src cards"
+  line "bash .claude/lib/team-card.sh finish b<n>" "$WORK/out" "(9) $src cards finish"
   [ "$(jq -r .session_id "$MP/.agents/team/watch/sessions/Supervisor/session.json")" = "aaaaaaaa-000$n" ] \
     || fail "(9) $src: session.json not on the live id"
   [ "$(jq -r .session_id "$REG/Supervisor.json")" = "aaaaaaaa-000$n" ] || fail "(9) $src: record not on the live id"
@@ -368,6 +370,7 @@ hook aaaaaaaa-0010 startup TEAM_SESSION_ROLE=Supervisor HARNESS_ADDRESS=Supervis
 [ ! -e "$WORK/suite-ran" ] || fail "(9) due: the hook ran the suite"
 hook bbbbbbbb-0001 startup TEAM_SESSION_ROLE=Astra HARNESS_ADDRESS=Astra HARNESS_REGISTRY="$REG"
 line "Contract: .agents/reference/roles/advisor.md." "$WORK/out" "(9) Astra without a record"
+noline "team-card.sh" "$WORK/out" "(9) Astra got the card rule"
 hook cccccccc-0001 startup TEAM_SESSION_ROLE=Ghost
 [ ! -s "$WORK/out" ] || fail "(9) an undeclared role printed: $(cat "$WORK/out")"
 hook cccccccc-0002 startup TEAM_SESSION_ROLE=TeamLead

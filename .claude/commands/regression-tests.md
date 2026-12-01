@@ -1,7 +1,7 @@
 ---
-description: Run the regression suite against one named deployed environment and report the deterministic verdict (run | smoke | full | status | visual compare | visual update), or write specs for READY scenarios (author — 3 green passes, a critic, then a claim; author --refresh re-authors a stale header), or heal (diagnose a red spec; a TEST repair kept only behind weaken-check, 3 green passes and a critic); production needs a confirmation every time
-argument-hint: "[run [smoke|full] | smoke | full | status | visual compare | visual update | author (<ID>… | --area <CODE> | --pending | --from-qa <file>) | heal (--run <run-id> | <spec>[ › <title>]) | author --refresh <ID>…] [--env <name>]"
-allowed-tools: Bash(node .claude/lib/regression/run.mjs:*), Bash(node .claude/lib/regression/policy.mjs:*), Bash(node .claude/lib/regression/catalog.mjs:*), Bash(node .claude/lib/regression/author.mjs:*), Bash(node .claude/lib/regression/heal.mjs:*), Bash(node .claude/lib/regression/weaken-check.mjs:*), Bash(bash .claude/lib/costs/runtime-mark.sh stage end *), AskUserQuestion, Agent, Read, Write, Edit, Glob, Grep
+description: Run the regression suite against one named deployed environment and report the deterministic verdict (run | smoke | full | status | visual compare | visual update), or write specs for READY scenarios (author — 3 green passes, a critic, then a claim; author --refresh re-authors a stale header), or heal (diagnose a red spec; a TEST repair kept only behind weaken-check, 3 green passes and a critic), or explore (optional charter agents with guarded browsers — candidates only, never a gate); production needs a confirmation every time
+argument-hint: "[run [smoke|full] | smoke | full | status | visual compare | visual update | author (<ID>… | --area <CODE> | --pending | --from-qa <file>) | heal (--run <run-id> | <spec>[ › <title>]) | author --refresh <ID>… | explore [<ID>… | --area <CODE>] [--priority P0[,P1]] [--agents <n>]] [--env <name>]"
+allowed-tools: Bash(node .claude/lib/regression/run.mjs:*), Bash(node .claude/lib/regression/policy.mjs:*), Bash(node .claude/lib/regression/plan.mjs:*), Bash(node .claude/lib/regression/explore.mjs:*), Bash(node .claude/lib/regression/agents-gen.mjs:*), Bash(node .claude/lib/regression/catalog.mjs:*), Bash(node .claude/lib/regression/author.mjs:*), Bash(node .claude/lib/regression/heal.mjs:*), Bash(node .claude/lib/regression/weaken-check.mjs:*), Bash(bash .claude/lib/costs/runtime-mark.sh stage end *), AskUserQuestion, Agent, Read, Write, Edit, Glob, Grep
 ---
 
 # Regression tests — the deterministic run
@@ -10,7 +10,7 @@ allowed-tools: Bash(node .claude/lib/regression/run.mjs:*), Bash(node .claude/li
 
 Runs in the project's repo root. Contract: [.agents/reference/regression.md](../../.agents/reference/regression.md)
 §10 (selection), §11 (the request guard), §12 (the run), §13 (the visual lane), §15 (the author
-lane). The verdict is the script's — this command never judges a run and never reads a spec to
+lane), §18 (the explore lane). The verdict is the script's — this command never judges a run and never reads a spec to
 decide pass/fail.
 
 ## Guardrails (absolute)
@@ -31,6 +31,8 @@ decide pass/fail.
 - `heal` writes only its candidate, its probe and its heal directory; the claimed spec changes only
   through `heal.mjs apply`; it never writes the catalog, never calls `visual update` / `visual accept`,
   never commits.
+- Explore never edits the catalog, a spec or `regression.json`, never writes a ticket, and its
+  outcome is never reported as a run verdict.
 - Never edit `.claude/regression.json`, the fixtures, the runner config or `.claude/settings*.json`;
   never start the app; never commit.
 - In a team clone the script refuses (exit 3): say so and stop — a regression run happens from the
@@ -49,6 +51,7 @@ decide pass/fail.
 | `author <ID>…`, `author --area <CODE[,CODE]>`, `author --pending`, `author --from-qa <file>` | `## Author` |
 | `heal --run <run-id>`, `heal <spec>[ › <title>]` | `## Heal` |
 | `author --refresh <ID>…` | `## Heal` → Refresh |
+| `explore [<ID>… \| --area <CODE>] [--priority …] [--agents <n>]` | `## Explore` |
 
 `--env <name>` passes through to `run.mjs` (and to `run.mjs status`). Anything else → print the
 argument hint and stop.
@@ -198,6 +201,53 @@ rewrite only the candidate's header, then steps 6–7 with `weaken-check … --r
 **Report** (in the project's language): per scenario the class or stop and its evidence lines,
 `healed:` / `refreshed:`, every `bug candidate:` (offer `/create-task`), every attempt discarded or
 left open. Nothing is committed.
+
+## Explore
+
+Optional and never a gate: charter agents explore the live app around READY scenarios, each
+through its own guarded browser, and report reproduced bug candidates, unconfirmed claims and
+scenario candidates with a cost block. Contract: regression.md §18. The agents are the generated
+`regression-explorer-<k>` (they carry
+[run-contract.md](../skills/regression/references/run-contract.md) and
+[charters.md](../skills/regression/references/charters.md) inline); the report layout is
+[report-template.md](../skills/regression/references/report-template.md). The script decides every
+pair, batch, slot, acceptance and outcome — you spawn, relay and pass files.
+
+1. **Start:** `node .claude/lib/regression/explore.mjs start <the explore arguments> [--env <name>]`.
+
+   | Exit | Next |
+   |---|---|
+   | 0 | Note the `run: <R>` line and the waves of the `target:` line; step 2. |
+   | 1 | Nothing to explore: report the `not run —` lines and stop. |
+   | 2 with an `environments:` line | One `AskUserQuestion` (a test environment first); rerun with `--env`. |
+   | 2 otherwise | Report the printed lines verbatim and stop. |
+   | 3 with `confirmation-required: <token>` | The production confirmation of Run step 3, verbatim, options `Run on production` / `Cancel`; the token covers this explore run including its reproductions. |
+   | 3 with `drifted:`, `missing:` or `extra:` | Tell the user to run `node .claude/lib/regression/agents-gen.mjs write` (generated project files to commit) and stop. |
+   | 3 otherwise | Report the refusal verbatim (team clone, an open explore run, lock held, `@playwright/mcp` missing or not pinned) and stop. |
+
+2. **Waves:** for w = 1..waves: `node .claude/lib/regression/explore.mjs assign --run <R> --wave <w>`.
+   For every `assign: slot <k> · spawn <id> · … · prompt <path>` line spawn the agent
+   `regression-explorer-<k>` (`subagent_type`) with the content of that prompt file verbatim as its
+   prompt — all of the wave in one message, in the background. Wait for every completion
+   notification. Keep each notification's `subagent_tokens` and `duration_ms` per spawn id. For
+   each agent write its final `json` block to the scratchpad and run
+   `node .claude/lib/regression/explore.mjs result --run <R> --spawn <id> --file <path>` **one at a
+   time** (each call rewrites the run state). An agent that ends without a JSON block gets no
+   result — the report shows its pairs as missing. A `refused:` result is reported, never edited
+   and resubmitted. Exit 3 `refused: the run is stopped` → step 4.
+3. **Reproduce:** `node .claude/lib/regression/explore.mjs repro --run <R>` until it prints
+   `repro: none`. Spawn each `repro:` line's agent the same way (a fresh spawn —
+   never resume a finder) and record its result.
+4. **Finish, then report:** `node .claude/lib/regression/explore.mjs finish --run <R>`, then
+   `node .claude/lib/regression/explore.mjs report --run <R> --usage <spawn>=<tokens>:<ms> …`
+   (every spawn whose notification gave its usage) — finished first, so the report carries the end
+   time and the closed state. On any stop of this command — an error, `Cancel`, the user
+   interrupting — still run `finish` and `report`.
+5. **Relay** (in the project's language): the outcome (`COMPLETE`, `INCOMPLETE`, `BLOCKED/ENV`),
+   the pairs not run with their reasons, the bug candidates (offer `/create-task` for each —
+   never create one yourself), the unconfirmed claims, the scenario candidates (offer `/brainstorm` or a
+   manual catalog edit — never write the block), the guard facts, the cost block verbatim, the
+   `report.md` path, and the line *explore is optional and never a gate*.
 
 ## Status
 

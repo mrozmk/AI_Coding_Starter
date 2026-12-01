@@ -114,5 +114,24 @@ s7=$(FAKE_NOW=20261129T120001Z ti --main "$M" write Supervisor accepted --from e
 ok '[ "$rc7" = 2 ] && [ -z "$s7" ] && [ ! -e "$B/new/20261129T120001Z-env-pool-accepted.md" ]' \
   "env-pool may not send accepted"
 
+# ---- #432: the Supervisor's decision doorbell names the card's render command -------------------
+# A second lib dir with a stub driver: the send text lands in $T/sent (the first lib stays ring-less).
+mkdir -p "$T/lib2" && cp "$SRC" "$T/lib2/team-inbox.sh" || die "lib2"
+echo 'sh_inbox_session() { echo sup; }' > "$T/lib2/session-host-lib.sh" || die "stub lib"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\nexit 0\n' "$T/sent" > "$T/lib2/session-host.sh" || die "stub driver"
+mkdir -p "$M/.agents/team/anchors" && echo '{}' > "$M/.agents/team/anchors/theta.json" || die "theta anchor"
+ti2() { PATH="$T/bin:$PATH" bash "$T/lib2/team-inbox.sh" --main "$M" write Supervisor "$@" >/dev/null 2>&1; }
+: > "$T/sent"
+FAKE_NOW=20261201T120000Z ti2 decision --from theta --ticket 432 --run theta-r1 \
+  --ref "$M/.agents/team/runs/theta-r1/decisions/d-3.md" --message "d-3: x"
+ok 'grep -qF -- "— card: bash .claude/lib/team-card.sh decision theta d-3" "$T/sent"' \
+  "decision doorbell names the card render command"
+: > "$T/sent"
+FAKE_NOW=20261201T120001Z ti2 accepted --from theta --ticket 432 --run theta-r1 --ref runs/theta-r1/acceptance-brief.md
+ok '[ -s "$T/sent" ] && ! grep -q "team-card.sh" "$T/sent"' "other events carry no card command"
+: > "$T/sent"
+FAKE_NOW=20261201T120002Z ti2 decision --from theta --ticket 432 --run theta-r1 --ref "$M/.agents/team/runs/theta-r1/notes.md"
+ok '[ -s "$T/sent" ] && ! grep -q "team-card.sh" "$T/sent"' "a decision ref that is not d-<n>.md names no command"
+
 [ "$fail" -eq 0 ] || exit 1
 echo "team-inbox-test: OK ($n checks)"
