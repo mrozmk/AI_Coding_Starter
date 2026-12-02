@@ -112,6 +112,11 @@ echo "PASS marker-chain: an unknown or missing state is exit 4"
 chain; expect 4 "matches 2 issues" "two hits on step 2"
 echo "PASS marker-chain: two hits on a chain step is exit 4"
 
+# 10b — the list is not deduplicated: two snapshots of one issue (edited between page reads)
+{ mk 301 closed completed M; mk 301 closed completed "M after=301"; } | issues
+chain; expect 4 "revisits #301" "an issue seen twice in the list"
+echo "PASS marker-chain: an issue revisited by the walk is exit 4"
+
 # 11
 jq -n '[range(40)] | map({number: (400 + .), title: "x", body: "x", state: "open"})' \
   > "$GH_DIR/issues.json"

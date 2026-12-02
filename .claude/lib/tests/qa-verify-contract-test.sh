@@ -451,6 +451,7 @@ qa-bug-<n>-<d>.md
 team-tracker.sh project-add <n>
 board add failed for #<n> — rerun: team-tracker.sh project-add <n>
 replay: /qa-verify batch <this run's selector>
+A `bug lookup changed` or `bug lookup failed` row, and a drafted bug whose create exits 4, also prints the replay line
 confirmed by the exact last line of its description
 showing every prepared body in full
 never a second one for a row whose marker has an open issue

@@ -308,7 +308,7 @@ op_create_issue() {
 # regressed <c> · closed <c> <reason>. Only a closure as `completed` is walked past (a fixed bug
 # that fails again); any other closure stops the walk — a triage decision is the Operator's.
 op_marker_chain() {
-  local marker="$1" out="$2" m c="" hits n raw st rs line
+  local marker="$1" out="$2" m c="" seen=" " hits n raw st rs line
   MARKER_N="$(printf '%s' "$marker" | tr -d '\r')"
   [ -n "$MARKER_N" ] || die 2 "the marker is empty"
   all_issues
@@ -329,6 +329,10 @@ op_marker_chain() {
     raw="$(jq -r '.[0].state // ""' "$TMP/hits.json")"
     st="$(jq -r '.[0].state // "" | ascii_downcase' "$TMP/hits.json")"
     rs="$(jq -r '.[0].state_reason // "none"' "$TMP/hits.json")"
+    # The paginated list is not deduplicated: an issue edited while the pages were read can appear
+    # twice with different last lines and point the walk back at itself.
+    case "$seen" in *" $n "*) die 4 "marker chain revisits #$n" ;; esac
+    seen="$seen$n "
     jq --slurpfile h "$TMP/hits.json" \
       '. + [$h[0][0] | {number, state: ((.state // "") | ascii_downcase), state_reason}]' \
       "$TMP/steps.json" > "$TMP/steps.next" && mv "$TMP/steps.next" "$TMP/steps.json"
