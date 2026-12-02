@@ -291,7 +291,11 @@ Operator. A failed start stays in the denominator with its row and reason, on bo
   test jeszcze niewymagany — nie objął jeszcze tych zmian`; `due` → `należą się — <when you run
   them>`; `held` → `wstrzymane przez Ciebie od <date>`; `running` → `w toku`; `red` → `czerwone
   — <what failed, plainly>`; `behind` or `unknown` → `nie wiadomo — <why>`; no gate in the
-  project → `ten projekt nie ma testu całości`. Never `przeszły` from a silent line.
+  project → `ten projekt nie ma testu całości`. A merged member with no merge mark in `## Tickets`
+  (a carried batch member's earlier mark may be absent from the new day's plan) makes every gate
+  not `due`, `held`, `running` or `red` read
+  `nie wiadomo — nie zapisano, dokąd trafiło #<n>`, never `nic z tych zmian tu nie trafiło`.
+  Never `przeszły` from a silent line.
 - **"Jak sprawdzisz" has three honest forms only:** one action with its expected result (`po
   scaleniu: otwórz X → zobaczysz Y`); `nie da się tanio — dowodem jest <test or QA record>`,
   only when that proof exists; `nic do sprawdzenia ręcznie` for an internal or text change. On

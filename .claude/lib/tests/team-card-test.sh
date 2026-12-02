@@ -9,9 +9,10 @@ HOOK="$(cd "$LIB/../hooks" && pwd)/inbox-count.sh"
 [ -f "$LIB/team-card.sh" ] || { echo "team-card-test: FAIL — $LIB/team-card.sh missing"; exit 1; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/team card.XXXXXX") || { echo "team-card-test: FAIL — mktemp"; exit 1; }
 trap 'rm -rf "$T"' EXIT
+export TEAM_GATE_LOCK_DIR="$T/gate-lock"  # a real batch-gate lock on the machine never makes a fixture gate `running`
 die() { echo "team-card-test: FAIL — fixture setup: $1"; exit 1; }
 n=0; fail=0
-ok() { n=$((n + 1)); if ! eval "$1"; then echo "FAIL [$2]"; fail=1; fi; }
+ok() { n=$((n + 1)); if eval "$1"; then echo "PASS $2"; else echo "FAIL [$2]"; fail=1; fi; }
 
 # ---- fixture: main checkout, two clones ---------------------------------------------------------
 M="$T/main"
@@ -162,6 +163,65 @@ cp "$T/plan.orig" "$P"
 o2=$(card finish b1 2>/dev/null)
 ok '[ -n "$base" ] && [ "$o1" = "$base" ] && [ "$(tail -n +2 <<<"$o2")" = "$base" ] && ! grep -q "^pool:\|kolejność zmieniona" <<<"$o2" && grep "^\*\*Razem:\*\* " <<<"$o2" | grep -q "nie sprawdzono — ‹powód››$"' \
   "finish card without a pool decision of its batch is unchanged"
+
+# Carried batch (#445, roles/supervisor.md → Batch cards → Testy całości): a merged member with no
+# merge mark in `## Tickets` makes every mark-decided gate cell `nie wiadomo`, never `nic` or `przeszły`.
+mkdir -p "$M/.claude/lib/tests" && echo 'exit 0' > "$M/.claude/lib/tests/team-suite.sh" || die "fixture suite"
+H7=$(git -C "$M" rev-parse --short=7 HEAD)
+ONEGATE='.teams.batch_gate = {line: "main", gates: {here: {repo: "."}}}'
+GREEN="- here · last green $H7 2026-11-30T10:00Z 5 min · last run $H7 2026-11-30T10:00Z green"
+cplan() {  # cplan <tickets lines> <member lines> [<batch runs line, "" for no section>]
+  { printf 'date: 2026-11-30\n## Tickets\n'
+    [ -z "$1" ] || printf '%s\n' "$1"
+    [ -z "${3-$GREEN}" ] || printf '## Batch runs\n%s\n' "${3-$GREEN}"
+    printf '## Batches\n- b1 · ordered 13:40 · start card 13:58 · finish card none\n%s\n' "$2"; } > "$P" || die "cplan"
+}
+cdiag() { echo "  rc=$rc"; grep "^\*\*Testy całości:\*\*\|^gate \|^no merge mark" <<<"$out" | sed 's/^/  /'; }
+M41='  - 41 · alfa · started · merged'
+M46='  - 46 · beta · started · merged'
+jq "$ONEGATE" "$T/profile.orig" > "$M/.claude/project-profile.json"; cplan "" "$M41"
+out=$(card finish b1 2>/dev/null); rc=$?
+ok '{ [ "$rc" = 0 ] && grep -q "^gate here: state ok " <<<"$out" && grep -qxF "**Testy całości:** here: nie wiadomo — nie zapisano, dokąd trafiło #41" <<<"$out" && ! grep -qF "nic z tych zmian tu nie trafiło" <<<"$out"; } || { cdiag; false; }' \
+  "carried batch finish card says nie wiadomo on an ok gate"
+jq '.teams.batch_gate = {line: "main", gates: {here: {repo: "."}, starter: {repo: "nosuch"}}}' "$T/profile.orig" > "$M/.claude/project-profile.json"
+out=$(card finish b1 2>/dev/null); rc=$?
+ok '{ [ "$rc" = 0 ] && grep -qxF "**Testy całości:** here: nie wiadomo — nie zapisano, dokąd trafiło #41 · starter: nie wiadomo — nie zapisano, dokąd trafiło #41" <<<"$out" && grep -q "^gate starter: state unknown · .* · line batch gate (starter): " <<<"$out"; } || { cdiag; false; }' \
+  "two gates both say nie wiadomo for an unmarked member"
+jq "$ONEGATE" "$T/profile.orig" > "$M/.claude/project-profile.json"
+cplan "- 41 · alfa · 1 · merged here $H7" "$M41"
+out=$(card finish b1 2>/dev/null); rc=$?; o1="$out"; rc1=$rc
+cplan "- 41 · alfa · 1 · merged here $H7" "$M41"$'\n'"$M46"
+out=$(card finish b1 2>/dev/null); rc=$?
+ok '{ [ "$rc1" = 0 ] && grep -qxF "**Testy całości:** here: przeszły po tych zmianach" <<<"$o1" && [ "$rc" = 0 ] && grep -qxF "**Testy całości:** here: nie wiadomo — nie zapisano, dokąd trafiło #46" <<<"$out" && ! before_card "$out" | grep -q "przeszły"; } || { cdiag; false; }' \
+  "a mixed batch never says przeszły for an unmarked member"
+jq "$ONEGATE" "$T/profile.orig" > "$M/.claude/project-profile.json"; cplan "" "$M41" ""
+out=$(card finish b1 2>/dev/null); rc=$?
+ok '{ [ "$rc" = 0 ] && grep -q "^gate here: state due " <<<"$out" && grep -q "^\*\*Testy całości:\*\* here: należą się — " <<<"$out" && ! grep -qF "nic z tych zmian" <<<"$out"; } || { cdiag; false; }' \
+  "an unmarked member keeps a due gate's words"
+jq "$ONEGATE" "$T/profile.orig" > "$M/.claude/project-profile.json"
+cplan "" "$M41" "- here · last green none · last run $H7 2026-11-30T10:00Z red smoke-1"
+out=$(card finish b1 2>/dev/null); rc=$?
+ok '{ [ "$rc" = 0 ] && grep -q "^gate here: state red " <<<"$out" && grep -qxF "**Testy całości:** here: czerwone — ‹co padło, prosto›" <<<"$out"; } || { cdiag; false; }' \
+  "an unmarked member keeps a red gate's words"
+jq "$ONEGATE" "$T/profile.orig" > "$M/.claude/project-profile.json"
+cplan "- 41 · alfa · 1 · merged starter abc1234" "$M41"
+out=$(card finish b1 2>/dev/null); rc=$?; o1="$out"; rc1=$rc
+cplan "- 41 · alfa · 1 · merged starter abc1234" "$M41" ""
+out=$(card finish b1 2>/dev/null); rc=$?
+ok '{ [ "$rc1" = 0 ] && grep -q "^gate here: state ok " <<<"$o1" && grep -qxF "**Testy całości:** here: nic z tych zmian tu nie trafiło" <<<"$o1" && [ "$rc" = 0 ] && grep -q "^gate here: state due " <<<"$out" && grep -qxF "**Testy całości:** here: nic z tych zmian tu nie trafiło" <<<"$out"; } || { cdiag; false; }' \
+  "a member marked only for another gate keeps nic here"
+jq "$ONEGATE" "$T/profile.orig" > "$M/.claude/project-profile.json"
+cplan "- 41 · alfa · 1 · merged here $H7" "$M41"$'\n'"$M46"
+out=$(card finish b1 2>/dev/null); rc=$?; o1="$out"; rc1=$rc
+cplan "" "$M46"$'\n'"$M41"
+out=$(card finish b1 2>/dev/null); rc=$?; o2="$out"; rc2=$rc
+jq '.teams.batch_gate = {line: "main", gates: {}}' "$T/profile.orig" > "$M/.claude/project-profile.json"; cplan "" "$M41"
+o3=$(card finish b1 2>/dev/null); rc3=$?
+cp "$T/profile.orig" "$M/.claude/project-profile.json"
+out=$(card finish b1 2>/dev/null); rc=$?
+ok '{ [ "$rc1" = 0 ] && [ "$(grep -c "^no merge mark" <<<"$o1")" = 1 ] && grep -qxF "no merge mark: 46" <<<"$o1" && [ "$(before_card "$o1" | grep -c "^no merge mark")" = 0 ] && [ "$rc2" = 0 ] && [ "$(grep -c "^no merge mark" <<<"$o2")" = 1 ] && grep -qxF "no merge mark: 46 41" <<<"$o2" && grep -qxF "**Testy całości:** here: nie wiadomo — nie zapisano, dokąd trafiło #46, #41" <<<"$o2" && [ "$rc3" = 0 ] && grep -qxF "**Testy całości:** nie wiadomo — zła konfiguracja testu całości" <<<"$o3" && ! grep -q "^no merge mark" <<<"$o3" && [ "$rc" = 0 ] && ! grep -q "^no merge mark" <<<"$out" && grep -qxF "**Testy całości:** ten projekt nie ma testu całości" <<<"$out"; } || { for out in "$o1" "$o2" "$o3" "$out"; do cdiag; done; false; }' \
+  "fill-from names the members without a merge mark"
+cp "$T/plan.orig" "$P"; cp "$T/profile.orig" "$M/.claude/project-profile.json"; rm "$M/.claude/lib/tests/team-suite.sh"
 
 # ---- due and the Supervisor prompt hook ----------------------------------------------------------
 I="$M/.agents/team/inbox/Supervisor/new"
