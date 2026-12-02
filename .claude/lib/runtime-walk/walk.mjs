@@ -281,7 +281,7 @@ function runCommand(walk, o, root) {
       const g = spawnSync('git', args, { cwd: tree, env: { ...env, GIT_CONFIG_NOSYSTEM: '1' }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
       if (g.status !== 0) throw new Stop(3, `SKIPPED — cannot make the command copy a git work tree: ${snip(g.stderr)}`);
     }
-    linkDependencies(root, tree);
+    linkDependencies(root, tree); // after the commit: linked earlier, `add -A -f` would commit the links
     const r = spawnSync('sh', ['-c', o.obs.command], { cwd: tree, env, encoding: 'utf8', timeout: 120000, maxBuffer: 64 * 1024 * 1024 });
     const code = r.status ?? (r.signal ? `signal ${r.signal}` : 'none');
     const exitOk = o.obs.clauses.exit === null ? r.status === 0 : r.status === o.obs.clauses.exit;

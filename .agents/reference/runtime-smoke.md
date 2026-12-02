@@ -135,8 +135,9 @@ Steps (one gate pass; `W` = the walk file, `A` = the artifacts directory, `RES` 
    it reaches that link's target — a workspace package's tracked files in the checkout; a
    workspace package or an editable install reached through a linked directory
    runs the checkout's code, so a command that rebuilds one in the copy and imports it by name
-   sees the checkout's version; a virtualenv inside another ignored directory, a dependency directory
-   holding tracked files, and dependencies under `HOME` are not linked.
+   sees the checkout's version; a virtualenv inside a directory an ignore pattern matches as a
+   whole (git does not list inside it), a dependency directory holding tracked files, and
+   dependencies under `HOME` are not linked.
 6. **Repros.** Before the verdict, write each repro's "before" — see [Repro](#repro).
 7. **Verdict.** `node .claude/lib/runtime-walk/walk.mjs verdict --walk A/walk.json --results RES
    --qa-env .claude/qa-env.json --started "<head slot <n> <url> from <checkout> @ <sha> (+
