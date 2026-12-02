@@ -13,7 +13,7 @@
 #   create-issue --marker <m> --title <t> --body-file <f>    (marker on ANY body line; /github-sync;
 #                                                             adds the issue to the Project)
 #   markers --prefix <p> --out <file>                        (read-only; /github-sync)
-#   marker-chain --marker <m> --out <file>                 (read-only; /qa-verify batch B6)
+#   marker-chain --marker <m> --out <file>                   (read-only; /qa-verify batch B6)
 #   sub-issues <parent> --out <file>                         (read-only; /github-sync)
 #   add-sub-issue <parent> <child>                           (idempotent; /github-sync)
 #   project-add <key>                                        (idempotent; /github-sync)
@@ -308,8 +308,8 @@ op_create_issue() {
 # regressed <c> · closed <c> <reason>. Only a closure as `completed` is walked past (a fixed bug
 # that fails again); any other closure stops the walk — a triage decision is the Operator's.
 op_marker_chain() {
-  local out="$1" m c="" seen=" " hits n raw st rs line
-  MARKER_N="$(printf '%s' "$MARKER" | tr -d '\r')"
+  local marker="$1" out="$2" m c="" hits n raw st rs line
+  MARKER_N="$(printf '%s' "$marker" | tr -d '\r')"
   [ -n "$MARKER_N" ] || die 2 "the marker is empty"
   all_issues
   m="$MARKER_N"
@@ -329,8 +329,6 @@ op_marker_chain() {
     raw="$(jq -r '.[0].state // ""' "$TMP/hits.json")"
     st="$(jq -r '.[0].state // "" | ascii_downcase' "$TMP/hits.json")"
     rs="$(jq -r '.[0].state_reason // "none"' "$TMP/hits.json")"
-    case "$seen" in *" $n "*) die 4 "marker chain revisits #$n" ;; esac
-    seen="$seen$n "
     jq --slurpfile h "$TMP/hits.json" \
       '. + [$h[0][0] | {number, state: ((.state // "") | ascii_downcase), state_reason}]' \
       "$TMP/steps.json" > "$TMP/steps.next" && mv "$TMP/steps.next" "$TMP/steps.json"
@@ -768,7 +766,7 @@ case "$op" in
     [ $# -eq 0 ] || die 2 "marker-chain takes no positional arguments"
     [ -n "$MARKER" ] || die 2 "marker-chain needs --marker <m>"
     [ -n "$OUT" ] || die 2 "marker-chain needs --out <file>"
-    op_marker_chain "$OUT" ;;
+    op_marker_chain "$MARKER" "$OUT" ;;
   sub-issues)
     [ $# -eq 1 ] || die 2 "sub-issues needs a parent key"
     [ -n "$OUT" ] || die 2 "sub-issues needs --out <file>"
