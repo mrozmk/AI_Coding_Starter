@@ -291,6 +291,124 @@ test('a command flow runs in a git work tree copy, and only in the run without a
   assert.equal(JSON.parse(fs.readFileSync(path.join(results, 'F3.edge.json'), 'utf8')).ok, true);
 });
 
+const put = (root, rel, text, mode) => {
+  fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+  fs.writeFileSync(path.join(root, rel), text);
+  if (mode) fs.chmodSync(path.join(root, rel), mode);
+};
+const readResults = (results) => ['action', 'edge'].map((k) => JSON.parse(fs.readFileSync(path.join(results, `F3.${k}.json`), 'utf8')));
+async function runCommandWalk(root, line) {
+  const side = tmp('runtime-walk-side-');
+  const { walk } = await parsed(side, [line]);
+  const results = path.join(side, 'results');
+  const run = await cli(['run', '--walk', walk, '--results', results, '--root', root], { cwd: root });
+  assert.equal(run.status, 0, run.out);
+  return { side, walk, results };
+}
+
+test('a command flow importing an installed node_modules dependency passes', async () => {
+  const root = repo();
+  put(root, '.gitignore', 'node_modules/\n');
+  put(root, 'node_modules/dep/index.js', "module.exports = 'dep-ok';");
+  put(root, 'packages/[a]/node_modules/dep2/index.js', "module.exports = 'dep2-ok';");
+  put(root, 'tool.js', "console.log(require('dep'));\n");
+  put(root, 'packages/[a]/tool.js', "console.log(require('dep2'));\n");
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'init');
+  const before = ledgerState(root);
+  const { side, walk, results } = await runCommandWalk(root,
+    '- F3 — command `tool` — action: `node tool.js` → expect: exit 0, stdout contains "dep-ok" — edge: `node "packages/[a]/tool.js"` → expect: exit 0, stdout contains "dep2-ok"');
+  for (const res of readResults(results)) assert.equal(res.ok, true, JSON.stringify(res));
+  const r = await verdict(side, walk, results);
+  assert.match(r.stdout, /^Runtime smoke: PASS$/m, r.out);
+  assert.doesNotMatch(r.stdout, /FINDING/, r.out);
+  assert.equal(fs.readFileSync(path.join(root, 'node_modules/dep/index.js'), 'utf8'), "module.exports = 'dep-ok';");
+  assert.equal(ledgerState(root), before);
+});
+
+test("a command flow runs a linked virtualenv's program", async () => {
+  const root = repo();
+  put(root, '.gitignore', 'env-tools/\n');
+  put(root, 'env-tools/pyvenv.cfg', 'home = /usr/bin\n');
+  put(root, 'env-tools/bin/tool', '#!/bin/sh\necho venv-ok\n', 0o755);
+  put(root, 'README', 'x\n');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'init');
+  const { results } = await runCommandWalk(root,
+    "- F3 — command `venv` — action: `env-tools/bin/tool` → expect: exit 0, stdout contains \"venv-ok\" — edge: `echo \"b=$PYTHONDONTWRITEBYTECODE extra=$(env | cut -d= -f1 | grep -cvxE 'PATH|LANG|HOME|TMPDIR|PYTHONDONTWRITEBYTECODE|PWD|SHLVL|_|OLDPWD|__CF_USER_TEXT_ENCODING')\"` → expect: exit 0, stdout contains \"b=1 extra=0\"");
+  for (const res of readResults(results)) assert.equal(res.ok, true, JSON.stringify(res));
+});
+
+test('the copy links only dependency directories and stays a clean work tree', async () => {
+  const root = repo();
+  put(root, '.gitignore', 'node_modules/\ndist/\n.venv/\n');
+  put(root, 'node_modules/dep/index.js', "module.exports = 'dep-ok';");
+  put(root, 'packages/[a]/node_modules/dep2/index.js', "module.exports = 'dep2-ok';");
+  put(root, 'dist/out.txt', 'out\n');
+  fs.mkdirSync(path.join(root, 'dist/pyvenv.cfg'));
+  put(root, '.venv/bin/tool', '#!/bin/sh\n', 0o755);
+  put(root, 'check.sh', [
+    'test -e dist && echo "dist present" || echo "dist absent"',
+    'test -e .venv && echo "venv present" || echo "venv absent"',
+    'test -L node_modules && echo "nm linked"',
+    'test -L "packages/[a]/node_modules" && test -f "packages/[a]/node_modules/dep2/index.js" && echo "ws linked"',
+    's=$(git status --porcelain) && [ -z "$s" ] && echo "clean tree"',
+    '',
+  ].join('\n'));
+  put(root, 'packages/a/keep.txt', 'keep\n');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'init');
+  const { results } = await runCommandWalk(root,
+    '- F3 — command `copy` — action: `sh check.sh` → expect: exit 0, stdout contains "dist absent", stdout contains "venv absent", stdout contains "nm linked", stdout contains "ws linked", stdout contains "clean tree" — edge: `touch packages/a/node_modules && git status --porcelain` → expect: exit 0, stdout contains "?? packages/a/node_modules"');
+  for (const res of readResults(results)) assert.equal(res.ok, true, JSON.stringify(res));
+});
+
+test('a command flow importing a dependency the checkout does not have stays a finding', async () => {
+  const root = repo();
+  put(root, '.gitignore', 'node_modules/\n');
+  put(root, 'node_modules/dep/index.js', "module.exports = 'dep-ok';");
+  put(root, 'tool.js', "console.log(require('absent'));\n");
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'init');
+  const { side, walk, results } = await runCommandWalk(root,
+    '- F3 — command `tool` — action: `node tool.js` → expect: exit 0, stdout contains "x" — edge: `node tool.js` → expect: exit 1, stderr contains "Cannot find module"');
+  const r = await verdict(side, walk, results);
+  assert.match(r.stdout, /^Runtime smoke: FAIL$/m, r.out);
+  const lines = r.stdout.split('\n');
+  const action = lines.find((l) => l.startsWith('Walk: F3 ') && l.includes('— action →'));
+  assert.ok(action && action.endsWith('— FINDING'), r.out);
+  const edge = lines.find((l) => l.startsWith('Walk: F3 edge'));
+  assert.ok(edge && edge.endsWith('— ok'), r.out);
+});
+
+test('an ignored node_modules symlink is linked', async () => {
+  const root = repo();
+  put(root, '.gitignore', 'node_modules\nvendor-nm/\n');
+  put(root, 'vendor-nm/dep/index.js', "module.exports = 'link-ok';");
+  fs.symlinkSync('vendor-nm', path.join(root, 'node_modules'), 'dir');
+  put(root, 'tool.js', "console.log(require('dep'));\n");
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'init');
+  const { results } = await runCommandWalk(root,
+    '- F3 — command `tool` — action: `node tool.js` → expect: exit 0, stdout contains "link-ok" — edge: `s=$(git status --porcelain) && [ -z "$s" ] && echo "clean tree"` → expect: exit 0, stdout contains "clean tree"');
+  for (const res of readResults(results)) assert.equal(res.ok, true, JSON.stringify(res));
+});
+
+test('a dependency directory nested in a linked virtualenv is reached through it', async () => {
+  const root = repo();
+  put(root, '.gitignore', 'env/*\n');
+  put(root, 'env/pyvenv.cfg', 'home = /usr/bin\n');
+  put(root, 'env/bin/tool', '#!/bin/sh\necho env-ok\n', 0o755);
+  put(root, 'env/node_modules/d/index.js', "module.exports = 'nested-ok';");
+  put(root, 'README', 'x\n');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'init');
+  const { results } = await runCommandWalk(root,
+    '- F3 — command `env` — action: `env/bin/tool` → expect: exit 0, stdout contains "env-ok" — edge: `node -e "console.log(require(\'./env/node_modules/d\'))"` → expect: exit 0, stdout contains "nested-ok"');
+  for (const res of readResults(results)) assert.equal(res.ok, true, JSON.stringify(res));
+  assert.equal(fs.readFileSync(path.join(root, 'env/node_modules/d/index.js'), 'utf8'), "module.exports = 'nested-ok';");
+});
+
 test('server-log lines matching the pattern are findings; unset is not watched', async () => {
   const root = tmp();
   const { walk, data } = await parsed(root, [SPEC_EXAMPLE[0]]);

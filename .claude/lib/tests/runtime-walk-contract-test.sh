@@ -61,6 +61,19 @@ check $? "$R: The walk reads the traps after its first reservation"
 want "$R" 'checks-verification.sh traps --env <local | slot | deployed>'
 want "$R" '`Runtime smoke: SKIPPED — trap: …`'
 
+# ---- the command copy links installed dependency directories (#436) ----------------------------
+step5="$(sed -n '/^5\. \*\*Commands\.\*\*/,/^6\. \*\*Repros\.\*\*/p' <<<"$walk")"
+dep_ok=0
+for s in 'PYTHONDONTWRITEBYTECODE=1' 'linked, not copied' 'named `node_modules` or' 'holds a `pyvenv.cfg`' \
+  "changes the checkout's installed dependencies" "runs the checkout's code" 'a relative write lands in the copy' \
+  "a workspace package's tracked files in the checkout"; do
+  grep -qF -- "$s" <<<"$step5"
+  rc=$?
+  check $rc "$R: The walk step 5 lacks '$s'"
+  [ "$rc" -eq 0 ] || dep_ok=1
+done
+[ "$dep_ok" -eq 0 ] && echo "ok - runtime-smoke step 5 states the dependency links and their limits"
+
 # ---- the gate ----------------------------------------------------------------------------------
 want "$G" '## RUNTIME WALK'
 want "$G" '`.agents/reference/runtime-smoke.md` → `The walk`'
