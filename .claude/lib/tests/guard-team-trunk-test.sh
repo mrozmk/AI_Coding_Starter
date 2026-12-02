@@ -95,6 +95,15 @@ expect 0 role "" 'bash .claude/lib/team-overlap.sh check alfa'
 expect 0 role "" 'bash .claude/lib/team-overlap.sh check alfa --source a --target b'
 expect 0 main "" 'bash .claude/lib/team-overlap.sh record alfa --list d --by a --note n'
 
+# --- the merge-policy evaluator and its ledger (#452): the Supervisor's, like the trunk writers
+refused 'bash .claude/lib/team-merge-policy.sh alfa'
+refused 'python3 -I .claude/lib/team_merge_policy.py evaluate in.json -'
+passes 'cat .claude/lib/team-merge-policy.sh'
+passes 'git add .claude/lib/team-merge-policy.sh .claude/lib/team_merge_policy.py'
+passes 'bash .claude/lib/tests/team-merge-policy-test.sh'
+expect 2 role ".agents/team/merge-policy/" 'cat > /m/.agents/team/merge-policy/alfa-r.json'
+expect 0 main "" 'bash .claude/lib/team-merge-policy.sh alfa'
+
 # --- the verdict rule is intact
 expect 2 role "not it (refused)" 'TEAM_SESSION_ROLE=TeamLead bash .claude/lib/team-verdict.sh plan approve'
 

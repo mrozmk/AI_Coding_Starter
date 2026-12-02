@@ -11,7 +11,8 @@
 # Blocks (exit 2) Edit/Write under .agents/memory/ and of exactly docs/coding-standards.md (never
 # docs/**; the wrapup writes it through team-standards.sh) in team mode; contract:
 # .agents/reference/team-mode.md. Also blocks, for every role, a write into the Supervisor's overlap
-# review ledger <main>/.agents/team/overlap/ (#394). MUST be registered synchronously. Fails open.
+# review ledger <main>/.agents/team/overlap/ (#394) and its merge-policy ledger
+# <main>/.agents/team/merge-policy/ (#452). MUST be registered synchronously. Fails open.
 
 command -v jq >/dev/null 2>&1 || exit 0
 
@@ -34,6 +35,14 @@ OVF="$FILE"; case "$OVF" in /*) ;; *) OVF="$ROOT/$OVF" ;; esac
 OVR="$(real "$OVF" || true)"
 if ov_hit "$OVF" || { [ -n "$OVR" ] && ov_hit "$OVR"; }; then
   echo "team mode: the overlap review ledger is the Supervisor's — team-overlap.sh record and team-starter-land.sh only (refused)" >&2
+  exit 2
+fi
+# The Supervisor's merge-policy ledger (#452), the same resolution.
+mp_hit() { case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+  */.agents/team/merge-policy|*/.agents/team/merge-policy/*) return 0 ;; esac
+  return 1; }
+if mp_hit "$OVF" || { [ -n "$OVR" ] && mp_hit "$OVR"; }; then
+  echo "team mode: the merge-policy ledger is the Supervisor's — team-merge-policy.sh only (refused)" >&2
   exit 2
 fi
 

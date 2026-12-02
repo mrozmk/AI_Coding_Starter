@@ -66,6 +66,7 @@ case "$VERB" in
       [ -n "$d" ] && ARGS+=(--clone "$d")
     done < <( { . "$HERE/team-lib.sh" && team_clone_dirs "$MAIN"; } 2>/dev/null || true)
     if [ "$VERB" = finish ]; then
+      ARGS+=(--merge-policy "$MAIN/.agents/team/merge-policy")
       ARGS+=(--gates-json "$(bash "$HERE/batch-gate.sh" -C "$MAIN" due --format json 2>/dev/null || true)")
       while IFS='=' read -r g repo; do
         [ -n "$g" ] || continue

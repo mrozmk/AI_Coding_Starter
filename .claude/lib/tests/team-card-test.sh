@@ -121,6 +121,42 @@ ok 'grep -qF "| delta · #45 ‹krótki tytuł› | a widget appears | open X �
 out=$(card finish b1 2>"$T/err"); rc=$?
 ok '[ "$rc" = 0 ] && head -n 1 <<<"$out" | grep -q "^## 🏁 Wynik · 1/3 · " && grep -qxF "| Zespół · zadanie | Wynik i różnica wobec startu | Jak sprawdzisz teraz |" <<<"$out" && grep "#41" <<<"$out" | grep -qF "scalone · ‹" && grep "#42" <<<"$out" | grep -qF "czeka na Ciebie — decyzja d-1" && grep "#43" <<<"$out" | grep -qF "nie wystartowało — brak klonu" && grep -q "^\*\*Razem:\*\* " <<<"$out" && grep -qxF "**Testy całości:** ten projekt nie ma testu całości" <<<"$out" && grep -q "^\*\*Od Ciebie:\*\* " <<<"$out"' \
   "finish card counts merged members and shows waits and failed starts"
+# Merge policy (#452): the would-ask block, read from each member's exact run. The baseline fixture
+# is the renderer's output before #452, saved once (its first line, the clock, dropped).
+MPD="$M/.agents/team/merge-policy"
+FX="$LIB/tests/fixtures/team-card/finish-b1-before.txt"
+mprec() {  # mprec <run> <outcome> <rule…> → the record of alfa's run
+  local run="$1" outcome="$2"; shift 2
+  mkdir -p "$MPD" && jq -n --arg r "$run" --arg o "$outcome" '{team: "alfa", run: $r, ticket: "41", outcome: $o,
+    hits: [$ARGS.positional[] | {rule: .}]}' --args "$@" > "$MPD/alfa-$run.json" || die "merge-policy record"
+}
+echo alfa-r1 > "$A/run"
+b0=$(card finish b1 2>/dev/null | tail -n +2)
+mprec alfa-r1 proceed
+b1=$(card finish b1 2>/dev/null | tail -n +2)
+ok '[ "$b0" = "$(cat "$FX")" ] && [ "$b1" = "$(cat "$FX")" ]' "finish card without ask records is unchanged"
+mprec alfa-r1 ask guards ci
+out=$(card finish b1 2>/dev/null)
+h=$(grep -nxF "**Polityka scalania (obserwacja):**" <<<"$out" | cut -d: -f1); y=$(grep -n "^\*\*Od Ciebie:\*\* " <<<"$out" | cut -d: -f1)
+ok '[ -n "$h" ] && [ -n "$y" ] && [ "$h" -lt "$y" ] && [ "$(sed -n "$((h + 1))p" <<<"$out")" = "- #41 · zapytałaby o: hooki i strażnicy, CI" ] && [ "$(grep -c "zapytałaby" <<<"$out")" = 1 ]' \
+  "finish card shows one would-ask line per member from its exact run"
+echo alfa-r2 > "$A/run"
+o1=$(card finish b1 2>/dev/null)
+cp "$A/team.json" "$T/alfa-team.json"
+echo '{"team":"alfa","ticket":"99","mode":"brainstorm"}' > "$A/team.json"
+mkdir -p "$A/archive/41-20261202T000000Z" "$A/archive/41-remode-20261201T000000Z" || die "archive"
+echo alfa-r1 > "$A/archive/41-20261202T000000Z/run"
+echo alfa-r0 > "$A/archive/41-remode-20261201T000000Z/run"
+for d in 41-20261202T000000Z 41-remode-20261201T000000Z; do
+  echo '{"team":"alfa","ticket":"41","mode":"brainstorm"}' > "$A/archive/$d/team.json"
+done
+mprec alfa-r0 ask ci
+mprec alfa-r1 ask guards
+o2=$(card finish b1 2>/dev/null)
+ok '! grep -q "Polityka scalania" <<<"$o1" && grep -qxF -- "- #41 · zapytałaby o: hooki i strażnicy" <<<"$o2" && ! grep "zapytałaby" <<<"$o2" | grep -q CI' \
+  "a closed and restarted ticket does not inherit the earlier run's would-ask"
+cp "$T/alfa-team.json" "$A/team.json"
+rm -rf "$A/archive" "$MPD"; rm -f "$A/run"
 card start b2 >/dev/null 2>"$T/e2"; r2=$?
 ok '[ "$r2" = 3 ] && grep -q "44" "$T/e2"' "a batch with pending members has no start card yet"
 sed 's/ · waits: Operator — decyzja d-1$//' "$T/plan.orig" > "$P"

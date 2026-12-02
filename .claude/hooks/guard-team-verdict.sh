@@ -22,7 +22,9 @@
 # (.agents/team/delegated/). An answer relayed with `team-answer.sh --authority delegated` stays
 # the lead's. So are an overlap review (team-overlap.sh / team_overlap.py record or --save-list)
 # and the overlap ledger (.agents/team/overlap/) — `team-overlap.sh check` and an inspection form
-# that names a writer (grep, a commit message) pass.
+# that names a writer (grep, a commit message) pass. So are the merge-policy evaluator
+# (team-merge-policy.sh, team_merge_policy.py — #452) in a role session and its ledger
+# (.agents/team/merge-policy/) in every clone session.
 #
 # Problem rule 2 solves: team-verdict.sh proves its caller with the role env and teamlead.json, and any
 # stage session can prefix TEAM_SESSION_ROLE=TeamLead to its own command — the planner could
@@ -41,6 +43,7 @@ case "$PAYLOAD" in
   *team-verdict.sh*|*team-answer.sh*|*team-lead.sh*|*asks*|*decisions*|*relays*|*delegated*|*mandate*|*team-delegate*) ;;
   *team-merge-check.sh*|*team-integrate*|*team-automerge-check.sh*|*team-starter-land.sh*) ;;
   *team-overlap*|*team_overlap*|*team/overlap*) ;;
+  *team-merge-policy*|*team_merge_policy*|*merge-policy*) ;;
   *) exit 0 ;;
 esac
 refuse() { echo "$*" >&2; [ -f "$(dirname "$0")/../lib/touches.sh" ] && bash "$(dirname "$0")/../lib/touches.sh" block --source guard-team-verdict --what "$*" >/dev/null 2>&1; exit 2; }
@@ -103,6 +106,13 @@ OVREC='(team-overlap\.sh|team_overlap\.py)["'"'"']?([[:space:]]+[^[:space:]|;&]+
 OVLED='(^|[^[:alnum:]_.-])(\./)?(\.agents/team/|[^[:space:]]*/\.agents/team/)overlap(/|[[:space:]]|$)'
 [[ "$CMD" =~ $OVLED ]] && refuse "$OVMSG"
 [[ "$CMD" =~ $OVREC ]] && inspect_only "$OVMSG"
+# The merge-policy evaluator (#452) and its ledger: the Supervisor's, like the trunk writers — any
+# command naming the ledger is refused, an entry point passes only as an inspection in a role session.
+MPMSG="the merge-policy evaluator and its ledger (.agents/team/merge-policy/) are the Supervisor's, from the main checkout — never from a team clone (refused)"
+MPINV='(team-merge-policy\.sh|team_merge_policy\.py)'
+MPLED='(^|[^[:alnum:]_.-])(\./)?(\.agents/team/|[^[:space:]]*/\.agents/team/)merge-policy(/|[[:space:]]|$)'
+[[ "$CMD" =~ $MPLED ]] && refuse "$MPMSG"
+[[ "$CMD" =~ $MPINV ]] && [ -f "$ROOT/.agents/team/session.json" ] && inspect_only "$MPMSG"
 ASKCMD=""
 [[ "$CMD" =~ $ASKS ]] && ! [[ "$CMD" =~ $WAITF ]] && ASKCMD=1
 [ -n "$ASKCMD" ] || [[ "$CMD" =~ $INVOKE ]] || [[ "$CMD" =~ $ANSWER ]] || [[ "$CMD" =~ $DECIDE ]] || exit 0
