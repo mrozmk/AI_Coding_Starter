@@ -122,8 +122,21 @@ Steps (one gate pass; `W` = the walk file, `A` = the artifacts directory, `RES` 
    `--url`, no reservation): each command runs in a disposable copy of the tree under review
    (tracked and untracked, not ignored, uncommitted changes included; a fresh git work tree with
    every copied file in one commit — no history, no remote) with only `PATH`, `LANG`, a fresh
-   `HOME` and `TMPDIR` — no state override reaches it, and the checkout stays untouched. The
+   `HOME` and `TMPDIR`, and `PYTHONDONTWRITEBYTECODE=1` — no state override reaches it, and
+   a relative write lands in the copy (a write through a linked directory: see below). The
    step-4 run with `--url` runs the endpoints only; this run, without it, runs the commands only.
+   **Installed dependencies.** Every directory of the checkout that git reports as ignored
+   (`git ls-files -o -i --exclude-standard --directory`), is a directory or a link to one, and
+   is named `node_modules` or holds a `pyvenv.cfg` (a virtualenv) at its top is
+   linked, not copied, into the copy at the same path and excluded there, so a command resolves
+   its dependencies as in the checkout and a dependency the checkout lacks still fails as a
+   `FINDING`. Limits: a command that writes or deletes inside a linked directory (an install, a
+   tool cache) changes the checkout's installed dependencies, and a write through a link inside
+   it reaches that link's target — a workspace package's tracked files in the checkout; a
+   workspace package or an editable install reached through a linked directory
+   runs the checkout's code, so a command that rebuilds one in the copy and imports it by name
+   sees the checkout's version; a virtualenv inside another ignored directory, a dependency directory
+   holding tracked files, and dependencies under `HOME` are not linked.
 6. **Repros.** Before the verdict, write each repro's "before" — see [Repro](#repro).
 7. **Verdict.** `node .claude/lib/runtime-walk/walk.mjs verdict --walk A/walk.json --results RES
    --qa-env .claude/qa-env.json --started "<head slot <n> <url> from <checkout> @ <sha> (+

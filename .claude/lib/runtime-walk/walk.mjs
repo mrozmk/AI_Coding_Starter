@@ -1,6 +1,7 @@
 // The runtime walk runner: turns a plan's `## RUNTIME WALK` section into the expected observation
 // set, runs its endpoint flows against a reserved slot URL and its command flows in a disposable
-// copy of the tree under review, records skipped parts, and reconciles every expected observation
+// copy of the tree under review (the checkout's ignored `node_modules` and virtualenv directories
+// linked in), records skipped parts, and reconciles every expected observation
 // with the result files (its own, the page scripts', the screen outcomes of visual-walk.mjs) into
 // the gate's `Runtime smoke:` verdict and the `Walk:` evidence block. It never starts the app.
 // Node builtins, `../regression/guard.mjs` (ownerLock, ownerAlive) and `../qa-ledger.sh state` only —
@@ -234,19 +235,53 @@ function copyTree(root, dest) {
   }
 }
 
+const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+
+/** Link the checkout's ignored dependency directories (`node_modules`, a virtualenv) into the copy, excluded there. */
+function linkDependencies(root, tree) {
+  const r = spawnSync('git', ['-C', root, 'ls-files', '-z', '-o', '-i', '--exclude-standard', '--directory'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (r.status !== 0) throw new Stop(3, `SKIPPED — cannot list the ignored directories of ${root}: ${snip(r.stderr)}`);
+  const linked = [];
+  const rels = r.stdout.split('\0').filter(Boolean).map((e) => e.replace(/\/$/, '')).sort();
+  for (const rel of rels) {
+    if (linked.some((l) => rel.startsWith(`${l.rel}/`))) continue; // already reached through a linked ancestor
+    const src = path.join(root, rel);
+    let st;
+    try { st = fs.statSync(src); } catch { continue; } // a dangling link
+    if (!st.isDirectory()) continue; // an ignored file; a directory symlink is reported without its slash
+    if (rel.includes('\n')) continue; // no literal exclude pattern can hold a line break
+    if (path.basename(rel) !== 'node_modules' && !isFile(path.join(src, 'pyvenv.cfg'))) continue;
+    try {
+      fs.mkdirSync(path.dirname(path.join(tree, rel)), { recursive: true });
+      fs.symlinkSync(src, path.join(tree, rel), 'dir');
+    } catch (err) {
+      throw new Stop(3, `SKIPPED — cannot link the dependency directory ${rel} into the command copy: ${snip(err?.message ?? err)}`);
+    }
+    linked.push({ rel, pattern: `/${rel.replace(/[\\*?[ ]/g, '\\$&')}` });
+  }
+  if (!linked.length) return;
+  try {
+    fs.mkdirSync(path.join(tree, '.git', 'info'), { recursive: true });
+    fs.appendFileSync(path.join(tree, '.git', 'info', 'exclude'), `${linked.map((l) => l.pattern).join('\n')}\n`);
+  } catch (err) {
+    throw new Stop(3, `SKIPPED — cannot exclude the dependency links in the command copy: ${snip(err?.message ?? err)}`);
+  }
+}
+
 function runCommand(walk, o, root) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-walk-cmd-'));
   try {
     const tree = path.join(work, 'tree');
     for (const d of ['tree', 'home', 'tmp']) fs.mkdirSync(path.join(work, d));
     copyTree(root, tree);
-    const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: process.env.LANG ?? 'C', HOME: path.join(work, 'home'), TMPDIR: path.join(work, 'tmp') };
+    const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: process.env.LANG ?? 'C', HOME: path.join(work, 'home'), TMPDIR: path.join(work, 'tmp'), PYTHONDONTWRITEBYTECODE: '1' };
     // The copy is a git work tree with every copied file committed (no history, no remote): the
     // scripts under review mostly start with `git rev-parse` and would fail on a bare directory.
     for (const args of [['init', '-q'], ['add', '-A', '-f'], ['-c', 'user.name=walk', '-c', 'user.email=walk@localhost', '-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '--allow-empty', '-m', 'walk']]) {
       const g = spawnSync('git', args, { cwd: tree, env: { ...env, GIT_CONFIG_NOSYSTEM: '1' }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
       if (g.status !== 0) throw new Stop(3, `SKIPPED — cannot make the command copy a git work tree: ${snip(g.stderr)}`);
     }
+    linkDependencies(root, tree);
     const r = spawnSync('sh', ['-c', o.obs.command], { cwd: tree, env, encoding: 'utf8', timeout: 120000, maxBuffer: 64 * 1024 * 1024 });
     const code = r.status ?? (r.signal ? `signal ${r.signal}` : 'none');
     const exitOk = o.obs.clauses.exit === null ? r.status === 0 : r.status === o.obs.clauses.exit;
