@@ -13,6 +13,7 @@
 #   create-issue --marker <m> --title <t> --body-file <f>    (marker on ANY body line; /github-sync;
 #                                                             adds the issue to the Project)
 #   markers --prefix <p> --out <file>                        (read-only; /github-sync)
+#   marker-chain --marker <m> --out <file>                 (read-only; /qa-verify batch B6)
 #   sub-issues <parent> --out <file>                         (read-only; /github-sync)
 #   add-sub-issue <parent> <child>                           (idempotent; /github-sync)
 #   project-add <key>                                        (idempotent; /github-sync)
@@ -300,6 +301,52 @@ op_create_issue() {
   [ -n "$MARKER_N" ] || die 2 "the marker is empty"
   tr -d '\r' < "$3" | grep -Fxq -- "$MARKER_N" || die 2 "the marker must be a line of '$3'"
   create_marked any "$2" "$3"
+}
+
+# marker-chain: the state of the issue whose LAST body line is the marker, then of its regression
+# successors (`<marker> after=<c>`). Read-only. One line: none · open <n>[ after <c>] ·
+# regressed <c> · closed <c> <reason>. Only a closure as `completed` is walked past (a fixed bug
+# that fails again); any other closure stops the walk — a triage decision is the Operator's.
+op_marker_chain() {
+  local out="$1" m c="" seen=" " hits n raw st rs line
+  MARKER_N="$(printf '%s' "$MARKER" | tr -d '\r')"
+  [ -n "$MARKER_N" ] || die 2 "the marker is empty"
+  all_issues
+  m="$MARKER_N"
+  echo '[]' > "$TMP/steps.json"
+  while :; do
+    jq --arg m "$m" \
+      'map(select((.body // "") | gsub("\r"; "") | rtrimstr("\n") | split("\n") | last == $m))' \
+      "$TMP/all.json" > "$TMP/hits.json" || die 4 "issue list of $TEAM_GH_REPO is not parseable"
+    hits="$(jq -r 'length' "$TMP/hits.json")"
+    [ "$hits" -le 1 ] \
+      || die 4 "marker '$m' matches $hits issues of $TEAM_GH_REPO — refusing to choose one"
+    if [ "$hits" = 0 ]; then
+      if [ -z "$c" ]; then line="none"; else line="regressed $c"; fi
+      break
+    fi
+    n="$(jq -r '.[0].number' "$TMP/hits.json")"
+    raw="$(jq -r '.[0].state // ""' "$TMP/hits.json")"
+    st="$(jq -r '.[0].state // "" | ascii_downcase' "$TMP/hits.json")"
+    rs="$(jq -r '.[0].state_reason // "none"' "$TMP/hits.json")"
+    case "$seen" in *" $n "*) die 4 "marker chain revisits #$n" ;; esac
+    seen="$seen$n "
+    jq --slurpfile h "$TMP/hits.json" \
+      '. + [$h[0][0] | {number, state: ((.state // "") | ascii_downcase), state_reason}]' \
+      "$TMP/steps.json" > "$TMP/steps.next" && mv "$TMP/steps.next" "$TMP/steps.json"
+    case "$st" in
+      open) line="open $n"; [ -z "$c" ] || line="$line after $c"; break ;;
+      closed)
+        if [ "$rs" = completed ]; then c="$n"; m="$MARKER_N after=$n"
+        else line="closed $n $rs"; break; fi ;;
+      *) die 4 "issue #$n has state '$raw' — neither open nor closed" ;;
+    esac
+  done
+  jq -n --arg m "$MARKER_N" --slurpfile s "$TMP/steps.json" --arg r "$line" \
+    '{marker: $m, chain: $s[0], result: $r}' > "$TMP/chain.json"
+  chmod 600 "$TMP/chain.json"
+  write_atomic "$TMP/chain.json" "$out"
+  echo "$line"
 }
 
 # Usage: all_issues → $TMP/all.json, EVERY issue of the repo (all states, every page, PRs dropped).
@@ -630,8 +677,8 @@ op_add_labels() {
 
 op="${1:-}"; [ $# -eq 0 ] || shift
 case "$op" in
-  read|comment|set-status|create-followup|create-issue|list|show|markers|sub-issues|add-sub-issue|project-add|pool|item-status|which|add-labels) ;;
-  *) die 2 "usage: team-tracker.sh read|comment|set-status|create-followup|create-issue|list|show|markers|sub-issues|add-sub-issue|project-add|pool|item-status|which|add-labels …" ;;
+  read|comment|set-status|create-followup|create-issue|list|show|markers|marker-chain|sub-issues|add-sub-issue|project-add|pool|item-status|which|add-labels) ;;
+  *) die 2 "usage: team-tracker.sh read|comment|set-status|create-followup|create-issue|list|show|markers|marker-chain|sub-issues|add-sub-issue|project-add|pool|item-status|which|add-labels …" ;;
 esac
 
 if [ "$op" = which ]; then
@@ -717,6 +764,11 @@ case "$op" in
     [ -n "$PREFIX" ] || die 2 "markers needs --prefix <p>"
     [ -n "$OUT" ] || die 2 "markers needs --out <file>"
     op_markers "$PREFIX" "$OUT" ;;
+  marker-chain)
+    [ $# -eq 0 ] || die 2 "marker-chain takes no positional arguments"
+    [ -n "$MARKER" ] || die 2 "marker-chain needs --marker <m>"
+    [ -n "$OUT" ] || die 2 "marker-chain needs --out <file>"
+    op_marker_chain "$OUT" ;;
   sub-issues)
     [ $# -eq 1 ] || die 2 "sub-issues needs a parent key"
     [ -n "$OUT" ] || die 2 "sub-issues needs --out <file>"

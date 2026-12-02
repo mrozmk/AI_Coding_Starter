@@ -41,7 +41,7 @@ case "${1:-}" in
           --title) t="$2"; shift 2 ;; --body-file) bf="$2"; shift 2 ;; *) shift ;; esac; done
         n=$(( $(jq 'length' "$G/issues.json") + 100 ))
         jq --argjson n "$n" --arg t "$t" --rawfile b "$bf" \
-          '. + [{number: $n, title: $t, body: $b}]' "$G/issues.json" > "$G/t" \
+          '. + [{number: $n, title: $t, body: $b, state: "open"}]' "$G/issues.json" > "$G/t" \
           && mv "$G/t" "$G/issues.json"
         # The UNCERTAIN write: the issue really is created, then the client dies before it can read
         # the answer. The adapter must not conclude "nothing happened".

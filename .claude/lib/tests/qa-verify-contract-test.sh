@@ -437,6 +437,23 @@ no ticket <reason>
 bug #<n> (exists)
 the `to=` of the newest complete feature run
 whose records write `from=-`
+team-tracker.sh marker-chain --marker
+bug #<n> (new — regression of closed #<c>)
+bug #<n> (exists — regression of closed #<c>)
+bug #<c> (closed <reason> — left for the Operator)
+bug <KEY> (closed — left for the Operator)
+bug lookup failed — <its line>
+the approved draft's marker
+is never recorded as open on its own word
+first rerun `marker-chain` on the base marker
+bug lookup changed — <prepared line> → <fresh line>
+qa-bug-<n>-<d>.md
+team-tracker.sh project-add <n>
+board add failed for #<n> — rerun: team-tracker.sh project-add <n>
+replay: /qa-verify batch <this run's selector>
+confirmed by the exact last line of its description
+showing every prepared body in full
+never a second one for a row whose marker has an open issue
 EOF
 BATCH_PINS=$(cat "$WORK/batch-pins.txt")
 pins "$CMD" "batch" <<< "$BATCH_PINS"
@@ -451,8 +468,19 @@ Follow-up of <parent> · origin <origin>
 A feature marker is never a record candidate
 - Run: <UTC date> · batch <from sha7>..<to sha7> on <L> · group <n> of <m>
 run leaves the baseline where it was
+Regression of #<c> (closed as completed).
+qa-verify:v1 bug row=<row id> fp=<fp>[ after=<c>]
+bug #<n> (new — regression of closed #<c>)
+closed as completed
 EOF
 pins "$REG" "registry §7e" < "$WORK/batch-reg-pins.txt"
+# The closed-hit repro (#446): a marker hit on a closed issue must not be recorded as `(exists)`.
+lacks "$CMD" 'are both recorded on the row, as'; rc=$?
+check $rc "batch: a closed hit is still recorded as (exists) — the unconditional exists mapping is back"
+[ "$rc" -ne 0 ] || echo "PASS batch: a closed hit is not recorded as (exists)"
+lacks "$REG" 'so a second run over the same failure finds'; rc=$?
+check $rc "registry §7e: a closed hit still reads as exists"
+[ "$rc" -ne 0 ] || echo "PASS registry §7e: a closed hit does not read as exists"
 L7=$(grep -n '^### 7[de]\.' "$ROOT/$REG" | cut -d: -f2 | cut -c1-6 | tr '\n' ' ')
 [ "$L7" = "### 7d ### 7e " ]; check $? "registry: ### 7e. does not follow ### 7d. (got: $L7)"
 
@@ -461,6 +489,13 @@ mkdir -p "$WORK/bb/.claude/commands"
 grep -vF 'failed once of two runs' "$ROOT/$CMD" > "$WORK/bb/$CMD"
 ( ROOT=$WORK/bb; FAILS=(); pins "$CMD" "batch" <<< "$BATCH_PINS"; [ "${#FAILS[@]}" -gt 0 ] )
 check $? "break-check: a removed batch pin went unnoticed"
+# Break-check: the restored §7e exists claim must fail the repro assertion.
+mkdir -p "$WORK/br/.agents/reference"
+cp "$ROOT/$REG" "$WORK/br/$REG"
+printf '%s\n' 'open and closed, so a second run over the same failure finds `exists #<n>` instead of opening' \
+  >> "$WORK/br/$REG"
+( ROOT=$WORK/br; lacks "$REG" 'so a second run over the same failure finds' )
+[ $? -ne 0 ]; check $? "break-check: the restored §7e exists claim went unnoticed"
 
 # ---- environment readiness --------------------------------------------------------------------------
 # The per-ticket host-and-build decision (Step 0.76), the ENV evidence rule (Phase 2.5 question 4) and

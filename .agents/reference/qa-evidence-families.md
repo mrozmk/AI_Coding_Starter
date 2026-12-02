@@ -439,10 +439,10 @@ the merged build, not criteria — each ticket's criteria were proven before its
 - Tickets: <KEY> (<plan basename>, merge <sha7>)[, …] — in merge order
 
 ### Flows
-- <KEY>:<F|R><n> [<fp>] — <PASS | FAIL / <severity> | ENV | NEEDS-HUMAN> — <family> — <observed, one line>[ — bug #<n>[ (exists)]]
+- <KEY>:<F|R><n> [<fp>] — <PASS | FAIL / <severity> | ENV | NEEDS-HUMAN> — <family> — <observed, one line>[ — <bug>]
 
 ### Feature path
-- F<n> — <disposition>[ / <severity>] — <steps, one line> (<from spec <path> | from epic <KEY> | derived>)[ — charged to <KEY>[+<KEY>…] (group <id>)][ — bug #<n>[ (exists)]]
+- F<n> — <disposition>[ / <severity>] — <steps, one line> (<from spec <path> | from epic <KEY> | derived>)[ — charged to <KEY>[+<KEY>…] (group <id>)][ — <bug>]
 
 ### Outside the flows
 - <KEY>: no walk — <none — <why> | no RUNTIME WALK section | malformed: <line> | no plan>
@@ -460,6 +460,14 @@ Rules:
   carried form: a batch observes, it never cites or defers.
 - `<fp>` is §7c over the walk entry bullet verbatim; a feature-path row is fingerprinted over its
   steps text where a bug needs it.
+- `<bug>` — the row's bug, one of: `bug #<n>` (opened by this run) · `bug #<n> (exists)` (an open
+  bug from an earlier run) · `bug #<n> (new — regression of closed #<c>)` ·
+  `bug #<n> (exists — regression of closed #<c>)` · `bug #<c> (closed <reason> — left for the Operator)` ·
+  `bug <KEY> (closed — left for the Operator)` (Jira) · `bug lookup failed — <line>` ·
+  `bug lookup changed — <prepared line> → <fresh line | create found #<n>>` (the tracker moved
+  between the approval and `Post`; nothing was posted, the draft waits for the next run). A record
+  written before the closed-hit check (#446) used `(exists)` for a closed issue too; old records
+  are never rewritten.
 - `<KEY>` is the ticket key (a GitHub issue as its bare number), else the plan's basename without
   `.md`, else `c<sha7>` of the unit's commit. A unit with two plans keys its rows
   `<KEY>:<plan stem>:<F|R><n>`.
@@ -494,12 +502,18 @@ Rules:
   Crosses: <#n, #n | KEY-1, KEY-2>
   Record: <working file path> (local to the machine that ran it)
 
+  [Regression of #<c> (closed as completed).]
   Follow-up of <parent> · origin <origin>
-  qa-verify:v1 bug row=<row id> fp=<fp>
+  qa-verify:v1 bug row=<row id> fp=<fp>[ after=<c>]
   ```
 
   `<row id>` is `<KEY>:<F|R><n>`, or `F<n>@<group id>` for a feature-path row. The marker is
-  run-independent and the last line: `team-tracker.sh create-followup` matches it over every issue,
-  open and closed, so a second run over the same failure finds `exists #<n>` instead of opening
-  another. The `Follow-up of` line is omitted when the parent is not a tracker key. Title:
+  run-independent and the last line; `team-tracker.sh create-followup` matches it over every issue,
+  open and closed, so B6 first reads the chain with `team-tracker.sh marker-chain` before the
+  approval. An open hit is `bug #<n> (exists)`, nothing drafted. A hit closed as completed — a
+  fixed bug that fails again — gets a new bug whose body carries the `Regression of` line and whose
+  marker carries ` after=<c>`; a regression bug closed as completed in turn is walked past, so the
+  new bug follows the newest closed issue of the chain. A hit closed for any other reason
+  (`not_planned`, `duplicate`, none) is left for the Operator — a triage closure is no fix, and
+  refiling it would reopen a decision. The command never reopens an issue. The `Follow-up of` line is omitted when the parent is not a tracker key. Title:
   `QA feature check: <row id> fails on <L> — <entry, ≤ 60 chars>`.
