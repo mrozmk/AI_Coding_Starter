@@ -341,12 +341,19 @@ def split_owner(batches, m):
     return "‹kto›"
 
 
-def gate_text(g, keys, marks, repos):
+def gate_text(g, keys, marks, repos, unmarked):
     name = g.get("gate", "?")
     mk = [sha for k in keys for (gate, sha) in marks.get(k, []) if gate == name]
-    if not mk:
+    if not mk and not unmarked:
         return "nic z tych zmian tu nie trafiło"
     st = g.get("state")
+    fixed = {"due": "należą się — ‹kiedy je uruchomisz›", "held": "wstrzymane przez Ciebie od ‹data›",
+             "running": "w toku", "red": "czerwone — ‹co padło, prosto›"}
+    if st in fixed:
+        return fixed[st]
+    # A merged member without a mark (a carried batch) may have landed here: neither `nic` nor `przeszły`.
+    if unmarked:
+        return "nie wiadomo — nie zapisano, dokąd trafiło " + ", ".join(f"#{k}" for k in unmarked)
     if st == "ok":
         repo, base = repos.get(name), g.get("baseline")
         if not repo or not os.path.isdir(repo):
@@ -356,17 +363,13 @@ def gate_text(g, keys, marks, repos):
                         for s in mk):
             return "przeszły po tych zmianach"
         return "pełny test jeszcze niewymagany — nie objął jeszcze tych zmian"
-    fixed = {"due": "należą się — ‹kiedy je uruchomisz›", "held": "wstrzymane przez Ciebie od ‹data›",
-             "running": "w toku", "red": "czerwone — ‹co padło, prosto›"}
-    if st in fixed:
-        return fixed[st]
     # `unknown` carries no reason and `behind` only its own name: the why is in the gate's `line`
     # (the fill-from block), and a card holds no paths, so it is the Supervisor's cell.
     why = [r for r in g.get("reasons") or [] if r != st]
     return "nie wiadomo — " + ("; ".join(why) or "‹dlaczego, prosto›")
 
 
-def testy_calosci(text, keys, marks, repos):
+def testy_calosci(text, keys, marks, repos, unmarked):
     """The "Testy całości" cell and its fill-from lines, from `batch-gate.sh due --format json`."""
     try:
         data = json.loads(text) if text else None
@@ -379,9 +382,11 @@ def testy_calosci(text, keys, marks, repos):
     gates = data.get("gates") or []
     if not gates:
         return "ten projekt nie ma testu całości", []
-    parts = [f"{g.get('gate', '?')}: {gate_text(g, keys, marks, repos)}" for g in gates]
+    parts = [f"{g.get('gate', '?')}: {gate_text(g, keys, marks, repos, unmarked)}" for g in gates]
     fill = [f"gate {g.get('gate')}: state {g.get('state')} · baseline {g.get('baseline')} · "
             f"reasons {'; '.join(g.get('reasons') or []) or '-'} · line {g.get('line') or '-'}" for g in gates]
+    if unmarked:
+        fill.append("no merge mark: " + " ".join(unmarked))
     return " · ".join(parts), fill
 
 
@@ -390,6 +395,7 @@ def render_finish(b, a, tmap, batches, marks, pool):
     if open_:
         raise NotDue(f"finish card not due: not ended {' '.join(open_)}")
     merged = [m["key"] for m in b["members"] if m["end_kind"] == "merged"]
+    unmarked = [k for k in merged if not marks.get(k)]
     out = [f"## 🏁 Wynik · {len(merged)}/{len(b['members'])} · {a.now}", "",
            "| Zespół · zadanie | Wynik i różnica wobec startu | Jak sprawdzisz teraz |", "|---|---|---|"]
     for m in b["members"]:
@@ -405,7 +411,8 @@ def render_finish(b, a, tmap, batches, marks, pool):
         else:
             res = f"czeka na {split_owner(batches, m)} — wydzielone, dalej osobno"
         out.append(f"| {label(m, tmap)} | {cell(res)} | {last} |")
-    testy, gfill = testy_calosci(a.gates_json, merged, marks, dict(r.split("=", 1) for r in a.gate_repo))
+    testy, gfill = testy_calosci(a.gates_json, merged, marks, dict(r.split("=", 1) for r in a.gate_repo),
+                                 unmarked)
     decisions = pool_lines(pool, b)
     razem = ("**Razem:** ‹brak wspólnych miejsc | wspólne: ‹obszar› — przeczytane razem, zgodne |"
              " znalezione: ‹jedna linia› — poprawia ‹zespół› | nierozstrzygnięte — ‹dlaczego› |"
