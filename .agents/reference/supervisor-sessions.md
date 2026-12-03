@@ -240,7 +240,7 @@ every other verb runs first.
    reads the brief and passes on to the Operator only what matters.
 2. **Merge policy.** Before the starter landing, run `bash .claude/lib/team-merge-policy.sh <team>`. No output = no policy. In `observe` note its `MERGE-POLICY:` line — it never stops the merge, whatever it says (`ask`, `blocked`, `error`); the finish card carries one line per would-ask (roles/supervisor.md → Finish card).
    In `enforce` dispatch on the outcome first, then on the `decision:` line. On Azure DevOps, while the decision is `open` (unsent or sent) or `held`, first clear an armed auto-complete on the team PR (`az repos pr update --id <id> --org "$ORG_URL" --auto-complete false -o none`, re-read) and say so:
-   - `blocked` / `error` → repair the prerequisite it names, rerun item 2; `blocked — merge conflict (starter)` → resolve the starter merge by hand as the lander's refusal says (merge, overlap check, the `--starter-merge` gate, push exactly that commit), then rerun the lander;
+   - `blocked` / `error` → repair the prerequisite it names, rerun item 2; `blocked — merge conflict (starter)` → resolve the starter merge by hand as the lander's refusal says (`the overlap check → the merge-policy gate (enforce) → the settings check → the push of exactly that commit`), then rerun the lander;
    - `decision: open — card: merge-<n> (unsent)` → render the card (`bash .claude/lib/team-card.sh merge-policy <team>`), send it, mark it (`bash .claude/lib/team-merge-policy.sh <team> sent merge-<n>`); the batch member line becomes `waits: Operator — zgoda na scalenie (<rule words>)`;
    - `open — card: … (sent …)` or `held` → keep waiting (no timeout; other runs go on);
    - the Operator's typed `<team> merge-<n> approve|close|hold` → `bash .claude/lib/team-merge-policy.sh <team> answer --text "<their line>"`, then rerun item 2;
@@ -254,13 +254,16 @@ every other verb runs first.
    check (§6 step 2): no landing during a freeze. Exception: when the PR description shows a
    `.claude/**/*settings*.json` change in the starter half, run the gate of item 4 **before** the
    landing (team-pipeline.md §6 step 5) — the starter half is public once landed, so a settings
-   refusal must stop it first; land only after the gate passes.
+   refusal must stop it first; land only after the gate passes. That gate reads the unlanded
+   starter half itself (worktree tip vs the starter's `origin/main`), and the lander checks it again
+   before its merge (exit 3, `settings (starter): …`).
 4. `bash .claude/lib/team-automerge-check.sh <team>` with `run_in_background: true` (the merge
    check builds for minutes). It refuses on a release freeze (`.agents/team/release-freeze`), a QA
    record that is not accepted `done`, a report without `Verdict: ready|ready-with-warnings` or
    `Gate final-build: passed`, any `team-merge-check.sh` failure (among them an overlap review due
    or unresolved, `team-overlap.sh`), and a `.claude/**/*settings*.json`
-   change other than added `allow-offline` entries. On `stale merge` it restarts the merge once
+   change other than added `allow-offline` entries in the project pair or the unlanded starter pair
+   (`settings: …` / `settings (starter): …`). On `stale merge` it restarts the merge once
    through the provider's restart verb when there is one; otherwise `AUTOMERGE: no — stale merge,
    restart not available for <provider>`.
 5. `AUTOMERGE: yes — PR <id> …` → on Azure DevOps `/pr-merge <id> --auto <team>`, which runs
@@ -275,10 +278,14 @@ every other verb runs first.
    question either: read those files in the PR against the line (team-pipeline.md §6); harmless →
    run `bash .claude/lib/team-merge-check.sh <team> --memory-reviewed` alone (the gate cannot pass
    the flag on), then go on as item 5; a real conflict → fix the memory on the team branch (memory
-   files only), then the same rerun. On Azure DevOps this route does not apply — `/pr-merge <id>
+   files only), then the same rerun. With the starter half still unlanded, after that reviewed merge
+   check run the settings check on the starter pair (`python3 -I .claude/lib/team_settings_diff.py
+   <starter> <main checkout> <starter origin/main sha> <worktree tip>`), handle its verdict as item 8,
+   land (item 3), then go on as item 5 (team-pipeline.md §6 step 4). On Azure DevOps this route does not apply — `/pr-merge <id>
    --auto <team>` rechecks against the full gate's stored result, which a refused gate never
    writes — so there a `memory overlap` refusal stays the `Merge <team>?` question of item 8.
 8. Any other `AUTOMERGE: no — <reason>` → ask the Operator `Merge <team>?` with that reason. A `merge policy:` refusal of the lander, the integrator or the recheck is not a `Merge <team>?` question — follow item 2.
+   A `settings (starter): … — refuse: …` refusal (of the gate or the lander) is the `Merge <team>?` question with that reason, never delegable; a yes → land by hand with the lander's printed recipe, rerun the lander, then the gate. `settings check failed` in either slot is no approval case.
    On Azure DevOps a plain `/pr-merge <id>` (without `--auto <team>`) on a team PR under an enforced merge policy stops before any change.
 
 Freeze: `supervisor-sessions.sh freeze on <release>|status` (the Supervisor's own call), `freeze
@@ -289,7 +296,10 @@ not `/pr-merge --auto` (the Azure DevOps path; pr-merge.md Step G2). A classifie
 `AUTOMERGE: no — settings: … — refuse: …` that the Operator approves is integrated by the Operator in a terminal:
 `bash .claude/lib/team-integrate.sh <team> --base <line> --settings-approved`, the PR number typed back;
 `AUTOMERGE: no — settings: settings check failed (exit <n>)` is no approval case — rerun the gate, then read the
-PR's settings files ([team-pipeline.md → Merge](team-pipeline.md)).
+PR's settings files ([team-pipeline.md → Merge](team-pipeline.md)). The terminal `--settings-approved` path covers
+the project half only; a `settings (starter): …` refusal follows item 8.
+With the starter half still unlanded, land it first
+— then confirm the receipt, then the project half's terminal approval.
 
 ## Operator notifications
 

@@ -14,20 +14,22 @@
 # push URL) · the worktree and its branch from git's worktree registry · the starter is clean, on
 # main, not mid-merge · fetch, fast-forward, main = origin/main · overlap check (github, azure-devops;
 # team-overlap.sh) · the merge policy gate (team-merge-policy.sh --gate land; silent unless enforce)
-# · merge --no-ff of the worktree tip · the merge tree is the tree the gate evaluated · push that
-# merge commit · verify origin main · the landing receipt (.agents/team/overlap/<team>-<run>.starter.json)
-# · remove the worktree, delete the branch.
+# · the settings check of the starter half (team_settings_diff.py, #475) · merge --no-ff of the
+# worktree tip · the merge tree is the tree the gate evaluated · the settings check of the merge
+# commit · push that merge commit · verify origin main · the landing receipt
+# (.agents/team/overlap/<team>-<run>.starter.json) · remove the worktree, delete the branch.
 #
 # Exit: 0 landed (the cleanup lines tell the rest)
 #   2 usage / not configured / starter checkout missing or not the starter_repo (fetch or push URL)
 #   3 refused, nothing merged or pushed (main may be fast-forwarded to origin/main; an overlap
-#   review due or unresolved; a merge policy refusal) · 4 merged locally, push refused or the merge
-#   tree differs from the evaluated one · 5 merge conflict left for the Supervisor · 6 landed and
-#   pushed, the overlap receipt not written — rerun before the merge check
+#   review due or unresolved; a merge policy refusal; a settings refusal or check failure of the
+#   starter half) · 4 merged locally, push refused, the merge tree differs from the evaluated one or
+#   the merge writes settings the checked tip did not · 5 merge conflict left for the Supervisor ·
+#   6 landed and pushed, the overlap receipt not written — rerun before the merge check
 # Never --force, never branch -D, never merge --abort. Bash 3.2 compatible (macOS /bin/bash).
 set -euo pipefail
 
-usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
 
 TEAM=""; ST_OPT=""; WT_OPT=""
@@ -196,13 +198,13 @@ mo="$(git -C "$ST" merge --ff-only --no-overwrite-ignore --quiet origin/main 2>&
 if [ "$(git -C "$ST" rev-parse main)" != "$(git -C "$ST" rev-parse origin/main)" ]; then
   echo "local main is ahead of origin/main (unpushed):" >&2
   git -C "$ST" log --oneline origin/main..main | sed 's/^/  /' >&2
-  die 3 "push or reconcile the starter's main first — another landing is never published from here"
+  die 3 "push or reconcile the starter's main first — another landing is never published from here — if that is a merge this lander left (a refused push, or a settings stop after its merge), do not push it as is: run the settings check on the final commit (python3 -I .claude/lib/team_settings_diff.py <starter> <main checkout> <origin/main sha> <final sha>; exit 0 → push exactly that sha; exit 1 with a — refuse: verdict → only on the Operator's word after they read that diff; anything else → no push), with the overlap check and the merge-policy gate (enforce) first as the exit-4 recovery says"
 fi
 
 # ---- 7. the merge (or the one already there) ----------------------------------------------------
 
 team_profile_load "$root"
-FRESH=0
+FRESH=0 SPRE=""
 if git -C "$ST" merge-base --is-ancestor "$TIP" main; then
   M="$(git -C "$ST" rev-list --merges --parents --reverse --ancestry-path "$TIP..main" \
     | awk -v t="$TIP" '$3 == t && m == "" { m = $1 } END { if (m != "") print m }')"
@@ -258,7 +260,7 @@ else
   if [ "$grc" != 0 ]; then
     # The policy saw the conflict in isolation, so no merge was started: say how to make and gate one.
     case "$gout" in *"merge conflict (starter)"*)
-      die 3 "$gout — nothing merged; resolve by hand: git -C $ST merge --no-ff $TIP, resolve and commit, rerun the overlap check on that merge, then bash .claude/lib/team-merge-policy.sh $TEAM --gate land --run $RUN --starter-merge <the merge commit> and push exactly that commit: git -C $ST push origin <the merge commit>:refs/heads/main; then rerun: $RERUN" ;;
+      die 3 "$gout — nothing merged; resolve by hand: git -C $ST merge --no-ff $TIP, resolve and commit, rerun the overlap check on that merge, then bash .claude/lib/team-merge-policy.sh $TEAM --gate land --run $RUN --starter-merge <the merge commit>, then the settings check: python3 -I .claude/lib/team_settings_diff.py $ST $root $OM <the merge commit> (exit 0 → push; exit 1 with a — refuse: verdict → stop for the Operator, push only on their word; anything else → no push), and push exactly that commit: git -C $ST push origin <the merge commit>:refs/heads/main; then rerun: $RERUN" ;;
     esac
     die 3 "${gout:-merge policy: refused} — nothing merged"
   fi
@@ -270,6 +272,15 @@ else
     [ -n "$ETREE" ] || die 3 "unrecognised merge policy answer: $gout — nothing merged"
     echo "$gout"
   fi
+  # 7c. The starter half's settings (#475): the same classifier and outcome rule as the gate, before
+  # the merge, so the lander never publishes a settings change nobody read. No approval flag: an
+  # approved change is landed by hand (the recipe below), and the rerun finds it already merged.
+  team_settings_verdict "$ST" "$root" "$OM" "$TIP"
+  case "$TSV_KIND" in
+    pass) [ -z "$TSV_TEXT" ] || echo "settings (starter): $TSV_TEXT"; SPRE="$TSV_TEXT" ;;
+    refuse) die 3 "settings (starter): $TSV_TEXT — refused, nothing merged; needs the Operator: they read the starter half's settings diff (every settings file the verdict names by path too); on their word land by hand — first git -C $ST fetch origin main and confirm main = origin/main = $OM (moved → rerun the lander instead: a new pair needs a new verdict), git -C $ST merge --no-ff $TIP, commit, confirm its first parent is $OM and origin main is still $OM right before the push, then on that merge: the overlap check → the merge-policy gate (enforce) → the settings check → the push of exactly that commit (settings check: python3 -I .claude/lib/team_settings_diff.py $ST $root $OM <the merge commit>; exit 0 → push; exit 1 with a — refuse: verdict → push only on the Operator's word for that final verdict; anything else → no push; push: git -C $ST push origin <the merge commit>:refs/heads/main); then rerun: $RERUN" ;;
+    *) die 3 "settings (starter): $TSV_TEXT — nothing merged, nothing to approve; rerun: $RERUN, then read the starter half's settings files" ;;
+  esac
   [ "$(git -C "$ST" branch --show-current)" = main ] && [ "$(git -C "$ST" rev-parse main)" = "$OM" ] \
     || die 3 "starter checkout $ST changed before the merge — nothing merged, rerun"
   mrc=0
@@ -284,11 +295,15 @@ Two ways on:
   (a) resolve the paths, then: git -C $ST commit --no-edit; before the push, rerun the overlap check
       on the resolved merge: bash .claude/lib/team-overlap.sh check $TEAM --starter $ST
       --starter-merge <the merge commit> --starter-target $OM --source <PR head> --target <line tip>
-      then: git -C $ST push origin main, and rerun: $RERUN   (it finds the merge and cleans up)
-  (b) git -C $ST merge --abort, and land the branch by hand
-Under an enforced merge policy, before the manual push run: bash .claude/lib/team-merge-policy.sh $TEAM
-  --gate land --run $RUN --starter-merge <the merge commit>, then push exactly that commit:
-  git -C $ST push origin <the merge commit>:refs/heads/main
+      then the settings check on it: python3 -I .claude/lib/team_settings_diff.py $ST $root $OM <the merge commit>
+      (exit 0 → push; exit 1 with a — refuse: verdict → stop for the Operator, push only on their word; anything else → no push)
+      then push exactly that commit: git -C $ST push origin <the merge commit>:refs/heads/main, and rerun: $RERUN
+      (it finds the merge and cleans up)
+  (b) git -C $ST merge --abort, and land the branch by hand through the same sequence on the merge you
+      make (or stop and bring it to the Operator)
+Under an enforced merge policy the order on the merge commit is: the overlap check → the merge-policy gate (enforce) → the settings check → the push of exactly that commit
+  (the gate: bash .claude/lib/team-merge-policy.sh $TEAM --gate land --run $RUN --starter-merge <the merge commit>).
+A refused settings check needs the Operator to read the final settings diff (every file the verdict names by path too).
 The resolution may change what the port must ship: before the merge-check, compare each resolved
 path that the team PR also carries (git -C $CLONE show <PR head>:<path> vs the starter's resolved
 file); a difference means the PR needs the same resolution first — stop and bring it to the Operator.
@@ -315,17 +330,27 @@ if [ "$FRESH" = 1 ]; then
     [ "$mtree" = "$ETREE" ] \
       || die 4 "merge commit $M has tree $mtree, the merge policy evaluated $ETREE — merged locally, not pushed; check by hand"
   fi
+  # The checkout's merge may write settings the 7c verdict never saw (a merge driver): classify what is pushed.
+  team_settings_verdict "$ST" "$root" "$OM" "$M"
+  case "$TSV_KIND" in
+    pass) [ "$TSV_TEXT" = "$SPRE" ] || [ -z "$TSV_TEXT" ] || echo "settings (starter, merge): $TSV_TEXT" ;;
+    refuse) die 4 "settings (starter, merge): $TSV_TEXT — merge commit $M writes settings the checked tip did not; merged locally, not pushed (local main is ahead of origin). Needs the Operator: they read the settings diff of $M against $OM (every file the verdict names by path too); then on $M: the overlap check (bash .claude/lib/team-overlap.sh check $TEAM --starter $ST --starter-merge $M --starter-target $OM …) → the merge-policy gate (enforce) → the settings check → the push of exactly that commit, the push only on the Operator's word: git -C $ST push origin $M:refs/heads/main (origin main still $OM), then rerun: $RERUN" ;;
+    *) die 4 "settings (starter, merge): $TSV_TEXT — merged locally, not pushed, nothing to approve; check $M by hand, then on $M: the overlap check (--starter-merge $M --starter-target $OM) → the merge-policy gate (enforce) → the settings check (python3 -I .claude/lib/team_settings_diff.py $ST $root $OM $M) → the push of exactly that commit, only on its exit 0" ;;
+  esac
   prc=0
   pout="$(git -C "$ST" push --porcelain origin "$M:refs/heads/main" 2>&1)" || prc=$?
   printf '%s\n' "$pout" | sed 's/^/  | /'
   if [ "$prc" != 0 ]; then
     echo "merged locally, not pushed: M=$M. Recovery: git -C $ST pull --no-rebase origin main;" \
+      "then <origin/main sha> = git -C $ST rev-parse origin/main and <the new HEAD> = git -C $ST rev-parse HEAD;" \
       "before the manual push, rerun bash .claude/lib/team-overlap.sh check $TEAM --starter $ST" \
       "--starter-merge $M --starter-target <origin/main sha> --source <PR head> --target <line tip>;" \
-      "then git -C $ST push origin main, and rerun: $RERUN (it finds M and cleans up)." \
-      "Under an enforced merge policy, after the pull run: bash .claude/lib/team-merge-policy.sh $TEAM" \
-      "--gate land --run $RUN --starter-merge <the new HEAD> --starter-base <origin/main sha>, then push" \
-      "exactly that sha: git -C $ST push origin <the new HEAD>:refs/heads/main." >&2
+      "under an enforced merge policy then: bash .claude/lib/team-merge-policy.sh $TEAM --gate land --run $RUN" \
+      "--starter-merge <the new HEAD> --starter-base <origin/main sha>;" \
+      "then the settings check: python3 -I .claude/lib/team_settings_diff.py $ST $root <origin/main sha> <the new HEAD>" \
+      "(exit 0 → push; exit 1 with a — refuse: verdict → stop for the Operator, push only on their word; anything else → no push);" \
+      "then push exactly that sha on both policy paths: git -C $ST push origin <the new HEAD>:refs/heads/main," \
+      "and rerun: $RERUN (it finds M and cleans up)." >&2
     exit 4
   fi
   ro="$(git -C "$ST" ls-remote origin refs/heads/main 2>&1)" \

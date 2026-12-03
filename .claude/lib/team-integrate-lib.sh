@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Shared ground between `team-merge-check.sh` (which decides) and `team-integrate.sh` (which
 # publishes): the record digest, the one eligibility check both run, and the `merge-check.json`
-# writer. Sourced from the MAIN checkout (like team-modes.sh), never executed.
+# writer; and the settings verdict both the auto-merge gate and the starter lander read.
+# Sourced from the MAIN checkout (like team-modes.sh), never executed.
 #
 # Self-contained on purpose: a team clone may sit on a base whose `team-lib.sh` predates any of
 # this, so nothing here depends on helpers from the clone.
@@ -10,6 +11,8 @@
 [ -n "${SH_LIB:-}" ] || . "$(dirname "${BASH_SOURCE[0]}")/session-host-lib.sh"
 # team_run_ready's mode roles; team-starter-land.sh sources this library without team-modes.sh.
 declare -F team_mode_last_role >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/team-modes.sh"
+# Resolved at source time: a relative BASH_SOURCE would read against whatever cwd a later call has.
+TEAM_IE_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # The roles whose records make up a run. Hardcoded rather than taken from `$TEAM_ROLES`: the digest
 # must mean the same thing in the clone and in the main checkout, whatever either side's team-lib.
@@ -159,6 +162,22 @@ team_merge_commit_now() {
 
 # Usage: team_ie_no <message> → prints `error: <message>` on stderr, rc 3 (the refusal formatter).
 team_ie_no() { echo "error: $1" >&2; return 3; }
+
+# Usage: team_settings_verdict <git dir> <main root> <target> <source> — the settings classifier on
+# one revision pair, with the integrator's outcome rule. Sets TSV_KIND (pass | refuse | failed),
+# TSV_TEXT (one display line: classifier output with control characters visible, or
+# `settings check failed (exit <n>)`). Exit 1 alone is no refusal: a non-UTF-8 blob escapes the
+# classifier with exit 1 and no verdict.
+team_settings_verdict() {
+  local out rc=0
+  out="$(python3 -I "$TEAM_IE_LIB/team_settings_diff.py" "$1" "$2" "$3" "$4")" || rc=$?
+  TSV_TEXT="$(printf '%s' "$out" | LC_ALL=C tr '\n\r\t' '   ' | LC_ALL=C tr '\001-\037\177' '?')"
+  case "$rc:$out" in
+    0:*) TSV_KIND=pass ;;
+    1:*' — refuse: '*) TSV_KIND=refuse ;;
+    *) TSV_KIND=failed; TSV_TEXT="settings check failed (exit $rc)" ;;
+  esac
+}
 
 # Usage: team_run_ready <team> <clone> <run> <mode> → rc 0 ready · 3 refusal (`error: …` on stderr)
 #   The ONE definition of "accepted and idle", shared by integrate (through

@@ -344,11 +344,29 @@ team question.
    and after the landing it writes the receipt `.agents/team/overlap/<team>-<run>.starter.json`
    (exit 6 when that write fails: landed and pushed, rerun before step 4). On Azure DevOps the step
    is the same and comes before the merge check.
+   After the overlap check and the merge-policy gate, and before its merge, the lander runs the
+   settings classifier (`team_settings_diff.py`) on the starter half (worktree tip vs `origin/main`):
+   a refusal is exit 3, `settings (starter): … — refused, nothing merged` (no approval flag); a check
+   failure is exit 3 too, `settings (starter): settings check failed (exit <n>) — nothing merged,
+   nothing to approve` (no approval case); a change the Operator approves is landed by hand as the refusal prints, and the
+   rerun finds it `already merged:` and writes the receipt. After its own merge it classifies the
+   merge commit again (a merge driver may write other settings): a refusal there is exit 4, merged
+   locally, not pushed.
+   A starter merge pushed by hand (exit 5, an enforced-policy conflict, exit 4) goes, on that merge commit:
+   the overlap check → the merge-policy gate (enforce) → the settings check → the push of exactly that commit
+   — the settings check is `python3 -I .claude/lib/team_settings_diff.py <starter> <main checkout> <target sha> <the merge commit>`.
+   After a refused push (exit 4) the pushed commit is the reconciled HEAD, but the overlap check stays
+   on the lander's merge `M` with `--starter-target <origin/main sha>` (its second parent must be the
+   team tip); the policy gate, the settings check and the push take the reconciled HEAD — as the
+   lander's printed recovery names them.
 4. **The auto-merge gate** — `bash .claude/lib/team-automerge-check.sh <team>`
    ([supervisor-sessions.md → Auto-merge](supervisor-sessions.md#auto-merge)). It runs
    `bash .claude/lib/team-merge-check.sh <team>` itself (below), which runs the overlap check
    (both providers) after its memory checks and prints its `overlap:` line. On GitHub, after a reviewed
    `memory overlap` refusal run the merge check alone with --memory-reviewed (the gate cannot pass the flag on), then go on to step 5;
+   with the starter half still unlanded, after the reviewed merge check run the settings check on
+   the starter pair (`python3 -I .claude/lib/team_settings_diff.py <starter> <main checkout> <starter origin/main sha> <worktree tip>`),
+   handle its verdict (a refusal is the Operator's), land (step 3), then step 5;
    on Azure DevOps a `memory overlap` refusal stays the Operator's `Merge <team>?` question
    (supervisor-sessions.md → Auto-merge item 7).
 5. `bash .claude/lib/team-integrate.sh <team>` (§8a of team-mode.md). It deletes the team's remote
@@ -365,7 +383,14 @@ team question.
    `bash .claude/lib/team-integrate.sh <team> --base <line> --settings-approved`, typing the PR number
    back at the prompt; the intent records `settings_approved`. The refusal protects this repo's PR
    base only: a starter half is already public after step 3, so when the PR description shows a
-   `.claude/**/*settings*.json` change in the starter half, run the gate before the landing.
+   `.claude/**/*settings*.json` change in the starter half, run the gate before the landing. That
+   gate also classifies the unlanded starter half (worktree tip vs the starter's `origin/main`) and
+   refuses `settings (starter): …`; the lander checks it again before its merge.
+   With the starter half still unlanded, land it first
+   — a project-only `settings: …` refusal from a pre-landing gate (its starter slot passing) is
+   answered after the landing: land (step 3), confirm the receipt, then the Operator's terminal
+   `--settings-approved` integrate for the project half; never integrate the project PR while its
+   starter half is unlanded.
 
 ```bash
 bash .claude/lib/team-merge-check.sh alfa
