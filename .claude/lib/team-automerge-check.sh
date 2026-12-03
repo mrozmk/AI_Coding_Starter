@@ -9,16 +9,18 @@
 #   Full on `stale merge`: one restart through TEAM_AUTOMERGE_RESTART (a project script taking the
 #   PR id), then the merge check again; no restart verb for the PR provider → `no — stale merge,
 #   restart not available for <provider>` with the manual step.
-#   Full refuses `settings: …` on a .claude/**/*settings*.json change past allow-offline.
+#   Full refuses `settings: …` / `settings (starter): …` on a .claude/**/*settings*.json change past
+#   allow-offline in the project pair or the unlanded starter pair (worktree tip vs origin/main); a refusal drops the run's stored result.
 # Run from the main checkout. Never merges — /pr-merge <id> --auto <team> does, after --recheck.
 set -euo pipefail
 
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# = 1 ] || { [ $# = 3 ] && [ "$2" = --recheck ] && [[ "$3" =~ ^[0-9]+$ ]]; } || usage
 TEAM="$1"
 LIB="$(cd "$(dirname "$0")" && pwd)"
 . "$LIB/team-lib.sh"
 . "$LIB/team-modes.sh"
+. "$LIB/team-integrate-lib.sh"
 team_check_name "$TEAM" || exit 2
 root="$(git rev-parse --show-toplevel)"
 team_profile_load "$root"
@@ -30,7 +32,6 @@ STORE="$root/.agents/team/watch/automerge/$TEAM.json"
 MERGE_CHECK="${TEAM_AUTOMERGE_MERGE_CHECK:-$root/.claude/lib/team-merge-check.sh}"
 # No provider ships a restart verb yet (team-pr.sh has none): a project wires its own script here.
 RESTART="${TEAM_AUTOMERGE_RESTART:-}"
-SETTINGS_DIFF="$LIB/team_settings_diff.py"
 RECALC_TRIES="${TEAM_AUTOMERGE_RECALC_TRIES:-12}"
 RECALC_SLEEP="${TEAM_AUTOMERGE_RECALC_SLEEP:-10}"
 
@@ -102,8 +103,47 @@ restart_merge() {  # one PATCH per gate run; ADO may show the old merge for a wh
   restarted=" (after one restart merge)"
 }
 
+# starter_half → SK (none | pass | refuse | failed) and STX: the settings verdict of the run's
+# unlanded starter half (#475) — its worktree tip against the starter's origin/main. The worktree is
+# chosen as team-starter-land.sh does by default (basename <starter>-<team>-<ticket>); none, a
+# landed half (receipt) or no starter_root → none.
+starter_half() {
+  local sr reg rrc=0 l p="" h="" recs="" name hits n head stgt
+  SK=none STX=""
+  sr="$(jq -r '.teams.starter_root // empty' "$root/.claude/project-profile.json" 2>/dev/null)" || true
+  [ -n "$sr" ] || return 0
+  case "$sr" in /*) ;; *) sr="$root/$sr" ;; esac
+  [ ! -e "$root/.agents/team/overlap/$TEAM-$RUN.starter.json" ] || return 0
+  [ -d "$sr" ] || { SK=failed STX="settings check failed (no starter checkout at $sr)"; return 0; }
+  sr="$(cd "$sr" && pwd -P)"
+  reg="$(git -C "$sr" worktree list --porcelain -z | tr '\0' '\n')" || rrc=$?
+  [ "$rrc" = 0 ] || { SK=failed STX="settings check failed (worktree registry unreadable)"; return 0; }
+  # Records end on an empty field; the last one may not (as reg_records in team-starter-land.sh).
+  while IFS= read -r l; do
+    case "$l" in
+      "worktree "*) p="${l#worktree }" ;;
+      "HEAD "*)     h="${l#HEAD }" ;;
+      "")           [ -z "$p" ] || recs="$recs$(basename "$p")"$'\t'"$h"$'\n'; p=""; h="" ;;
+    esac
+  done <<<"$reg"
+  [ -z "$p" ] || recs="$recs$(basename "$p")"$'\t'"$h"$'\n'
+  name="$(basename "$sr")-$TEAM-$(jq -r '.ticket // ""' "$TD/team.json")"
+  hits="$(printf '%s' "$recs" | awk -F'\t' -v t="$name" '$1 == t')"
+  n="$(printf '%s' "$hits" | grep -c . || true)"
+  case "$n" in
+    0) return 0 ;;
+    1) ;;
+    *) SK=failed STX="settings check failed (more than one starter worktree matches $name)"; return 0 ;;
+  esac
+  head="$(printf '%s' "$hits" | cut -f2)"
+  [ -n "$head" ] || { SK=failed STX="settings check failed (starter worktree $name names no HEAD)"; return 0; }
+  stgt="$(git -C "$sr" rev-parse --verify -q refs/remotes/origin/main)" || stgt=""
+  [ -n "$stgt" ] || { SK=failed STX="settings check failed (starter origin/main unreadable)"; return 0; }
+  team_settings_verdict "$sr" "$root" "$stgt" "$head"; SK="$TSV_KIND"; STX="$TSV_TEXT"
+}
+
 full() {
-  local r pr v ef src tgt sl st
+  local r pr v ef src tgt pk pt msg
   if r="$(freeze_reason)"; then no "$r"; fi
   pr="$(qa_ready)" || { echo "$pr"; exit 1; }
   [[ "$pr" =~ ^[0-9]+$ ]] || no "the accepted record has no PR id"
@@ -120,14 +160,23 @@ full() {
   src="$(sed -n 's/^validated source=\([^ ]*\) target=.*/\1/p' <<<"$out" | tail -n 1)"
   tgt="$(sed -n 's/^validated source=[^ ]* target=\([^ ]*\)$/\1/p' <<<"$out" | tail -n 1)"
   [ -n "$src" ] && [ -n "$tgt" ] || no "merge-check printed no validated source/target"
-  st=0; sl="$(python3 -I "$SETTINGS_DIFF" "$CLONE" "$root" "$tgt" "$src")" || st=$?
-  [ "$st" = 0 ] || no "settings: ${sl:-settings check failed (exit $st)}"
+  team_settings_verdict "$CLONE" "$root" "$tgt" "$src"; pk="$TSV_KIND"; pt="$TSV_TEXT"
+  starter_half
+  msg=""
+  [ "$pk" = pass ] || msg="settings: $pt"
+  case "$SK" in refuse|failed) msg="${msg:+$msg · }settings (starter): $STX" ;; esac
+  if [ -n "$msg" ]; then
+    # As the merge check's overlap refusal: an earlier green result of this run must not survive.
+    [ "$(jq -r '.run // ""' "$STORE" 2>/dev/null)" != "$RUN" ] || rm -f "$STORE"
+    no "$msg"
+  fi
   mkdir -p "$(dirname "$STORE")"
   jq -n --argjson pr "$pr" --arg s "$src" --arg t "$tgt" --arg run "$RUN" --arg at "$(team_utc)" \
     '{pr_id: $pr, source: $s, target: $t, run: $run, at: $at}' > "$STORE.tmp.$$"
   mv "$STORE.tmp.$$" "$STORE"
   echo "AUTOMERGE: yes — PR $pr source=$src target=$tgt"
-  [ -z "$sl" ] || echo "$sl"
+  [ -z "$pt" ] || echo "$pt"
+  [ "$SK" != pass ] || [ -z "$STX" ] || echo "settings (starter): $STX"
 }
 
 if [ $# = 3 ]; then recheck "$3"; else full; fi

@@ -763,6 +763,7 @@ land
 chk '[ "$RC" = 3 ] && outhas "blocked — merge conflict (starter)" && [ "$(smain)" = "$SM0" ] && [ "$(git -C "$ST" rev-parse main)" = "$SM0" ]'
 # Nothing was merged, so the refusal itself names the way: merge by hand, then the --starter-merge gate.
 chk 'outhas "resolve by hand: git -C $ST merge --no-ff" && outhas "--gate land --run $RUN --starter-merge <the merge commit>"'
+chk 'grep -q -- "--starter-merge <the merge commit>.*team_settings_diff.py.*stop for the Operator.*push origin <the merge commit>:refs/heads/main" <<<"$OUT"'
 git -C "$ST" merge -q --no-ff -m land feat/x >/dev/null 2>&1
 printf 'resolved\n' > "$ST/s.txt"; printf 'exit 2\n' >> "$ST/.claude/hooks/guard-push.sh"
 git -C "$ST" add -A && git -C "$ST" commit -q --no-edit || die "e12 resolve"

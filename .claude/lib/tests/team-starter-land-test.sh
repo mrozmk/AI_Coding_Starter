@@ -127,6 +127,34 @@ peer_beta() {
     && git -C "$WB2" add s.txt && git -C "$WB2" commit -qm b || die "beta worktree"
 }
 OVL="$SRC/.claude/lib/team-overlap.sh"
+# mkmc → the merge-check stub validates the clone's current HEAD against its origin/main.
+mkmc() {
+  printf '#!/usr/bin/env bash\necho "VERDICT: ok"\necho "validated source=%s target=%s"\n' \
+    "$(git -C "$CL" rev-parse HEAD)" "$(git -C "$CL" rev-parse origin/main)" > "$D/mc.sh" || die "mc stub"
+}
+# gfx <name> → fx + proj, and a run the auto-merge gate accepts up to its settings check (PR 9).
+gfx() {
+  fx "$1"; proj
+  jq '.attempt = 1 | .pr_id = 9' "$CL/.agents/team/runs/$RUN/qa-1-1.json" > "$D/q.json" \
+    && mv "$D/q.json" "$CL/.agents/team/runs/$RUN/qa-1-1.json" || die "qa record"
+  printf 'Verdict: ready\nGate final-build: passed\n' > "$CL/.agents/team/runs/$RUN/qa-report-1.md"
+  mkmc
+}
+gate() {  # gate [args…] → RC, OUT of the auto-merge gate run from the fixture main
+  OUT="$(cd "$D/main" && TEAM_AUTOMERGE_MERGE_CHECK="$D/mc.sh" bash "$SRC/.claude/lib/team-automerge-check.sh" alfa "$@" 2>&1)"; RC=$?
+}
+# ssettings <dir> <json> → .claude/settings.json committed in <dir>; printf '%s' keeps a JSON escape.
+ssettings() {
+  mkdir -p "$1/.claude" && printf '%s\n' "$2" > "$1/.claude/settings.json" \
+    && git -C "$1" add .claude/settings.json && git -C "$1" commit -qm settings || die "settings in $1"
+}
+# sbadutf <dir> → a .claude/settings.json that is not UTF-8 text, committed in <dir>.
+sbadutf() {
+  mkdir -p "$1/.claude" && printf '\377\376{}' > "$1/.claude/settings.json" \
+    && git -C "$1" add .claude/settings.json && git -C "$1" commit -qm badutf || die "non-UTF-8 settings in $1"
+}
+CURL='{"permissions":{"allow":["Bash(curl:*)"]}}'
+AMSTORE() { echo "$D/main/.agents/team/watch/automerge/alfa.json"; }
 
 # ---- clean land ---------------------------------------------------------------------------------
 L="clean land: merged, pushed, worktree and branch removed"
@@ -177,6 +205,12 @@ if ok "$L" 5 "f.txt"; then
   [ "$(omain)" = "$OM0" ] || bad "$L" "origin main moved"
   git -C "$ST" rev-parse -q --verify MERGE_HEAD >/dev/null || bad "$L" "the merge is not left in progress"
   [ -d "$W" ] && has_branch feat/x || bad "$L" "worktree or branch removed"
+  L="conflict: the recipe classifies the merge before its push"
+  mainp="$(cd "$D/main" && pwd -P)"
+  lc="$(printf '%s\n' "$OUT" | grep -nF "team_settings_diff.py $ST $mainp $OM0 <the merge commit>" | head -n 1 | cut -d: -f1)"
+  lp="$(printf '%s\n' "$OUT" | grep -nF 'push origin <the merge commit>:refs/heads/main' | head -n 1 | cut -d: -f1)"
+  [ -n "$lc" ] && [ -n "$lp" ] && [ "$lc" -lt "$lp" ] && ! printf '%s\n' "$OUT" | grep -qF 'push origin main,' \
+    && pass "$L" || bad "$L" "classifier line ${lc:-none}, push line ${lp:-none}; out: $OUT"
 fi
 L="conflict recovery: resolve, push, rerun cleans up"
 printf 'resolved\n' > "$ST/f.txt"
@@ -396,8 +430,154 @@ if ok "$L" 5 "team-overlap.sh check alfa" "--starter-merge"; then
     && pass "$L" || bad "$L" "self-place on the line side; out: $OUT"
 fi
 
+# ---- the auto-merge gate reads the starter half (#475) -------------------------------------------
+L="gate: a starter-only settings change is refused"
+gfx g1; ssettings "$W" "$CURL"; gate
+if ok "$L" 1 "AUTOMERGE: no — settings (starter): settings.json: +1 allow — +allow Bash(curl:*) — refuse: class allow-offline is off"; then
+  ! printf '%s\n' "$OUT" | grep -q '^AUTOMERGE: yes' && [ ! -e "$(AMSTORE)" ] \
+    && pass "$L" || bad "$L" "a yes line or a stored result; out: $OUT"
+fi
+
+L="gate: a clean starter half passes"
+gfx g2; gate
+ok "$L" 0 "AUTOMERGE: yes — PR 9" && pass "$L"
+
+L="gate: a landed starter half is not read"
+gfx g3; ssettings "$W" "$CURL"
+mkdir -p "$(dirname "$(RCPT)")" && jq -n --arg r "$RUN" '{team: "alfa", run: $r}' > "$(RCPT)" || die "g3 receipt"
+gate
+ok "$L" 0 "AUTOMERGE: yes" && pass "$L"
+
+L="gate: a non-UTF-8 starter settings blob is a check failure"
+gfx g4; sbadutf "$W"; gate
+ok "$L" 1 "AUTOMERGE: no — settings (starter): settings check failed (exit 1)" && pass "$L"
+
+L="gate: a project-only settings refusal is unchanged"
+gfx g4p; ssettings "$CL" "$CURL"; mkmc; gate
+if ok "$L" 1; then
+  want='AUTOMERGE: no — settings: settings.json: +1 allow — +allow Bash(curl:*) — refuse: class allow-offline is off or not enabled (teams.policy.classes.allow_offline); permissions changed'
+  [ "$(printf '%s\n' "$OUT" | grep '^AUTOMERGE')" = "$want" ] && pass "$L" || bad "$L" "out: $OUT"
+fi
+
+L="gate: an unreadable starter origin/main is a check failure"
+gfx g4r; gate
+if ok "$L" 0 "AUTOMERGE: yes" && [ -f "$(AMSTORE)" ]; then
+  ssettings "$W" "$CURL"; git -C "$ST" update-ref -d refs/remotes/origin/main || die "g4r ref"
+  gate
+  ok "$L" 1 "AUTOMERGE: no — settings (starter): settings check failed (starter origin/main unreadable)" \
+    && { [ ! -e "$(AMSTORE)" ] && pass "$L" || bad "$L" "the stored result survived"; }
+else
+  bad "$L" "the first gate run did not store a result; out: $OUT"
+fi
+
+L="gate: a default-named worktree outside the parent directory is read"
+gfx g5; git -C "$ST" worktree remove "$W" || die "g5 remove"
+W2="$D/elsewhere/AI_Coding_Starter-alfa-254"
+git -C "$ST" worktree add --quiet "$W2" -b feat/z --no-track main || die "g5 add"
+ssettings "$W2" "$CURL"; gate
+ok "$L" 1 "settings (starter):" "— refuse:" && pass "$L"
+
+L="gate: two matching worktrees are a check failure"
+gfx g6; git -C "$ST" worktree add --quiet "$D/elsewhere/AI_Coding_Starter-alfa-254" -b feat/z --no-track main \
+  || die "g6 add"
+gate
+ok "$L" 1 "settings (starter): settings check failed (more than one starter worktree matches AI_Coding_Starter-alfa-254)" \
+  && pass "$L"
+
+L="gate: both halves refuse on one line"
+gfx g7; ssettings "$W" "$CURL"; ssettings "$CL" '{"permissions":{"allow":["Bash(a\nb)"]}}'; mkmc; gate
+if ok "$L" 1; then
+  n="$(printf '%s\n' "$OUT" | grep -c '^AUTOMERGE')"
+  line="$(printf '%s\n' "$OUT" | grep '^AUTOMERGE: no — settings: ')"
+  [ "$n" = 1 ] && case "$line" in *' · settings (starter): '*) true ;; *) false ;; esac \
+    && pass "$L" || bad "$L" "AUTOMERGE lines: $n; out: $OUT"
+fi
+
+L="gate: a starter refusal withdraws an earlier green result"
+gfx g8; gate
+if ok "$L" 0 "AUTOMERGE: yes"; then
+  ssettings "$W" "$CURL"; gate
+  if ok "$L" 1 "settings (starter):"; then
+    gate --recheck 9
+    ok "$L" 1 "RECHECK: no — no gate result for run $RUN" && pass "$L"
+  fi
+fi
+
+# ---- the lander's own settings check (#475) ------------------------------------------------------
+L="lander: a starter settings change is refused before the merge"
+fx l1; ssettings "$W" "$CURL"
+OM0="$(omain)"; land
+if ok "$L" 3 "settings (starter): settings.json: +1 allow" "refused, nothing merged" "team_settings_diff.py" \
+  "push origin <the merge commit>:refs/heads/main"; then
+  n0="$nbad"
+  [ "$(omain)" = "$OM0" ] && [ "$(git -C "$ST" rev-parse main)" = "$OM0" ] || bad "$L" "main moved"
+  [ ! -e "$(RCPT)" ] || bad "$L" "a receipt without a landing"
+  [ -d "$W" ] && has_branch feat/x || bad "$L" "worktree or branch removed"
+  [ "$nbad" != "$n0" ] || pass "$L"
+fi
+
+L="lander: a non-UTF-8 starter settings blob stops the landing"
+fx l2; sbadutf "$W"
+OM0="$(omain)"; land
+ok "$L" 3 "settings (starter): settings check failed (exit 1) — nothing merged" \
+  && { [ "$(omain)" = "$OM0" ] && pass "$L" || bad "$L" "origin main moved"; }
+
+L="lander: a hand landing of an approved change is not re-checked"
+fx l3; ssettings "$W" "$CURL"; TIPX="$(git -C "$W" rev-parse HEAD)"
+git -C "$ST" merge -q --no-ff -m land feat/x && git -C "$ST" push -q origin main || die "l3 hand landing"
+MH="$(omain)"; land
+if ok "$L" 0 "already merged" "receipt:"; then
+  n0="$nbad"
+  ! printf '%s\n' "$OUT" | grep -qF 'settings (starter)' || bad "$L" "classified again; out: $OUT"
+  [ "$(jq -r .M "$(RCPT)" 2>/dev/null)" = "$MH" ] && [ "$(jq -r .tip "$(RCPT)")" = "$TIPX" ] \
+    || bad "$L" "receipt: $(cat "$(RCPT)" 2>&1)"
+  [ ! -d "$W" ] && ! has_branch feat/x || bad "$L" "worktree or branch still there"
+  [ "$nbad" != "$n0" ] || pass "$L"
+fi
+
+L="lander: a merge that writes other settings is not pushed"
+fx l4
+ssettings "$ST" '{"permissions":{"deny":["Bash(a *)"]}}'
+printf '.claude/settings.json merge=weird\n' > "$ST/.gitattributes"
+git -C "$ST" add .gitattributes && git -C "$ST" commit -qm attr && git -C "$ST" push -q origin main || die "l4 attr"
+git -C "$W" merge -q --no-edit main || die "l4 base"
+ssettings "$W" '{"permissions":{"deny":["Bash(a *)","Bash(b *)"]}}'
+ssettings "$ST" '{"permissions":{"deny":["Bash(a *)","Bash(c *)"]}}'
+git -C "$ST" push -q origin main || die "l4 main"
+printf '#!/bin/sh\nprintf %%s %s > "$1"\n' "'$CURL'" > "$D/drv.sh"
+git -C "$ST" config merge.weird.driver "sh $D/drv.sh %A"
+OM0="$(omain)"; land
+if ok "$L" 4 "settings (starter, merge):" "— refuse:" "merged locally, not pushed"; then
+  n0="$nbad"
+  ! printf '%s\n' "$OUT" | grep -q '^error: settings (starter): ' || bad "$L" "7c refused; out: $OUT"
+  ML="$(git -C "$ST" rev-parse HEAD)"
+  printf '%s\n' "$OUT" | grep 'settings (starter, merge):' \
+    | grep -q "team-overlap.sh check.*the settings check.*push origin $ML:refs/heads/main" \
+    || bad "$L" "the recovery order on the refusal line; out: $OUT"
+  [ "$(omain)" = "$OM0" ] || bad "$L" "origin main moved"
+  land
+  ok "$L" 3 "ahead of origin/main" "a merge this lander left" || true
+  [ "$(omain)" = "$OM0" ] || bad "$L" "origin main moved on the rerun"
+  [ "$nbad" != "$n0" ] || pass "$L"
+fi
+
 # ---- static -------------------------------------------------------------------------------------
 ! grep -nE '^[^#]*(--force|branch -D)' "$SCRIPT" || bad "no force, no -D" "an executable line forces"
+
+L="exit-4 recipe: classify the new HEAD, then push it"
+blk="$(sed -n '/merged locally, not pushed: M=/,/exit 4/p' "$SCRIPT")"
+lo="$(printf '%s\n' "$blk" | grep -nF -- '--starter-merge $M --starter-target <origin/main sha>' | head -n 1 | cut -d: -f1)"
+lc="$(printf '%s\n' "$blk" | grep -nF 'team_settings_diff.py $ST $root <origin/main sha> <the new HEAD>' | head -n 1 | cut -d: -f1)"
+lp="$(printf '%s\n' "$blk" | grep -nF 'push origin <the new HEAD>:refs/heads/main' | head -n 1 | cut -d: -f1)"
+pushes="$(printf '%s\n' "$blk" | grep -n 'push origin' || true)"
+if [ -n "$lo" ] && [ -n "$lc" ] && [ -n "$lp" ] && [ "$lo" -lt "$lc" ] && [ "$lc" -lt "$lp" ] \
+  && ! printf '%s\n' "$pushes" | grep -v 'push origin <the new HEAD>:refs/heads/main' | grep -q . \
+  && [ "$(printf '%s\n' "$pushes" | head -n 1 | cut -d: -f1)" -gt "$lc" ] \
+  && ! printf '%s\n' "$blk" | grep -qF -- '--starter-merge <the new HEAD> --starter-target'; then
+  pass "$L"
+else
+  bad "$L" "overlap $lo, classifier $lc, push $lp; block: $blk"
+fi
 
 [ "$fail" = 0 ] || exit 1
 echo "team-starter-land-test: OK"
