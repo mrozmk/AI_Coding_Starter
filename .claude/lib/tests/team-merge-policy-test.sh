@@ -200,6 +200,14 @@ case_branch polkey e_polkey
 mp
 chk '[ "$RC" = 0 ] && [ "$(l1)" = "MERGE-POLICY: observe · ask" ] && has "ask — gate: .claude/project-profile.json" && has "ask — ci: .github/workflows/x.yml"'
 fin "gate: the policy key edited on the team branch asks and the trunk copy decides"
+# a value retyped (true → 1: equal to Python, invalid to validate) and a profile that is no strict UTF-8
+e_retype() { jq '.teams.policy.merge.rules.ci = 1' .claude/project-profile.json > p.tmp && mv p.tmp .claude/project-profile.json; }
+case_branch retype e_retype; mp
+chk '[ "$(nask)" = 1 ] && has "ask — gate: .claude/project-profile.json"'
+e_byte() { jq -c '.teams.note = "BYTE"' .claude/project-profile.json | sed "s/BYTE/$(printf '\377')/" > p.tmp && mv p.tmp .claude/project-profile.json; }
+case_branch byte e_byte; mp
+chk '[ "$(nask)" = 1 ] && has "ask — gate: .claude/project-profile.json"'
+fin "gate: a retyped policy value or a profile that is not UTF-8 asks"
 set_policy '{"mode":"observe"}'
 
 # 5 — the effective Trunk of CLAUDE.md

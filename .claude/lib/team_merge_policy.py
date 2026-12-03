@@ -247,13 +247,13 @@ def code_lines(text, path):
     return "".join(out).split("\n")
 
 
-def profile_json(text):
-    """→ (ok, parsed) — ok False when present but unreadable."""
-    if text is None:
+def profile_json(raw):
+    """→ (ok, parsed) — ok False when present but not strict UTF-8 JSON (the trunk read's rule)."""
+    if raw is None:
         return True, None
     try:
-        return True, json.loads(text)
-    except ValueError:
+        return True, json.loads(raw.decode("utf-8"))
+    except ValueError:  # UnicodeDecodeError included
         return False, None
 
 
@@ -344,10 +344,14 @@ class Half:
             raise ov.GitFail("cannot resolve %s (%s)" % (spec, self.name))
         return out
 
-    def text(self, rev, path):
+    def raw(self, rev, path):
         if self.g("rev-parse", "--verify", "-q", "%s:%s" % (rev, path), ok=(0, 1, 128))[0] != 0:
             return None
-        return self.g("cat-file", "blob", "%s:%s" % (rev, path))[1]
+        return ov.git_bytes(self.tmp, "--git-dir=" + self.tmp, "cat-file", "blob", "%s:%s" % (rev, path))[1]
+
+    def text(self, rev, path):
+        raw = self.raw(rev, path)
+        return None if raw is None else raw.decode("utf-8", "replace")
 
 
 # ---- rules ----------------------------------------------------------------------------------------
@@ -378,9 +382,11 @@ def rule_hits(half, pol, run_mode):
             if any_match(p, rules[rid]["paths"]):
                 add(rid, p)
     if PROFILE in half.paths:
-        okb, pb = profile_json(half.text(half.base, PROFILE))
-        okc, pc = profile_json(half.text(half.tree, PROFILE))
-        key = lambda d: (dig(d, "teams", "policy", "merge"), dig(d, "teams", "policy", "sensitive_paths"))
+        okb, pb = profile_json(half.raw(half.base, PROFILE))
+        okc, pc = profile_json(half.raw(half.tree, PROFILE))
+        # Canonical JSON, not ==: Python takes true == 1, and validate() tells them apart.
+        key = lambda d: json.dumps([dig(d, "teams", "policy", "merge"), dig(d, "teams", "policy", "sensitive_paths")],
+                                   sort_keys=True)
         if not okc or not okb or key(pb) != key(pc):
             add("gate", PROFILE)
         gb, gc = dig(pb, "teams", "batch_gate", "gates"), dig(pc, "teams", "batch_gate", "gates")
