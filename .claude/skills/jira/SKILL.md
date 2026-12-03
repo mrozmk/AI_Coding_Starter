@@ -4,7 +4,7 @@ description: Create, edit, search, comment, link, and transition Jira Cloud Epic
 when_to_use: |
   Triggered by phrases in Polish or English like "stwórz task", "create epic", "edytuj bug", "zaktualizuj", "dodaj komentarz", "add comment", "pokaż moje bugi", "show my bugs", "zmień status", "transition", "zablokuj przez", "blocked by", "powiąż z", "link to", or any reference to a Jira issue key (regex [A-Z]+-\d+). Also via explicit /jira invocation with optional subcommand as first argument: /jira bulk, /jira sync, /jira search, /jira transition, /jira comment, /jira link, /jira create, /jira update. Handles Epic / Task / Bug only — no sub-tasks.
 argument-hint: "[subcommand] [args...]"
-allowed-tools: mcp__atlassian__jira_get_issue mcp__atlassian__jira_search mcp__atlassian__jira_search_fields mcp__atlassian__jira_get_project_issue_types mcp__atlassian__jira_get_create_fields mcp__atlassian__jira_create_issue mcp__atlassian__jira_update_issue mcp__atlassian__jira_add_comment mcp__atlassian__jira_transition_issue mcp__atlassian__jira_get_transitions mcp__atlassian__jira_create_issue_link mcp__atlassian__jira_get_link_types mcp__atlassian__jira_get_all_projects mcp__atlassian__jira_batch_create_issues
+allowed-tools: mcp__atlassian__jira_get_issue mcp__atlassian__jira_search mcp__atlassian__jira_search_fields mcp__atlassian__jira_get_project_issue_types mcp__atlassian__jira_get_create_fields mcp__atlassian__jira_create_issue mcp__atlassian__jira_update_issue mcp__atlassian__jira_add_comment mcp__atlassian__jira_transition_issue mcp__atlassian__jira_get_transitions mcp__atlassian__jira_create_issue_link mcp__atlassian__jira_get_link_types mcp__atlassian__jira_get_all_projects mcp__atlassian__jira_batch_create_issues Bash(node .claude/skills/jira/scripts/ba-tasks.mjs:*) Bash(bash .claude/lib/team-tracker.sh which)
 ---
 
 # Jira skill
@@ -17,7 +17,7 @@ For parameter shapes and deeper protocol detail, defer to `.agents/reference/jir
 
 The one thing Jira **does** own is the **workflow status of a synced Task** (umbrella decision D7): a Task row with a `Jira` key takes its `Status` from Jira, and `/brainstorm` Step 0 refreshes those cells **read-only**. A Task without a key keeps its local `Status` as authoritative. `/jira sync` itself never reads or writes `Status` and never transitions anything.
 
-`/jira bulk` stays for **ad-hoc batches outside the backlog** — issues that have no backlog row. The backlog is optional: in a project without one none of this applies, and every flow below — create, update, search, comment, link, transition — works exactly as documented.
+`/jira bulk` stays for **ad-hoc batches outside the backlog** — issues that have no backlog row. The backlog is optional: in a project without one none of this applies, and every flow below — create, update, search, comment, link, transition — works exactly as documented. It is never the path for a `/brainstorm-ba` requirements spec — its Tasks go one by one through `/jira create --ba-spec` (Flow A).
 
 ---
 
@@ -54,7 +54,7 @@ Three invariants — they hold for every invocation, every turn, for the duratio
 
 3. **No sub-tasks.** Never emit `issue_type: "Sub-task"`. If the user asks for sub-tasks, explain the skill handles Epic / Task / Bug only, and offer to create Tasks under the same parent Epic instead.
 
-4. **Backlog-driven creation goes through draft files.** Every Epic / Task that has a backlog row is created by `send` from its draft file (`draft` → groom → `send`); `bulk` is the only direct path and only for issues with **no** backlog row. For `send`, invariant 1's "printed draft is complete" is met by the confirm showing the field table, the file list (path, size, AC count, `[internal]` spans stripped) and the **exact outgoing text** of every section that will leave — the user may open any file; `edit` re-prints.
+4. **Backlog-driven creation goes through draft files.** Every Epic / Task that has a backlog row is created by `send` from its draft file (`draft` → groom → `send`); Direct paths exist only for issues with **no** backlog row: Flow A `--ba-spec` for the Tasks of an approved `/brainstorm-ba` requirements spec, and `bulk` for other ad-hoc batches. For `send`, invariant 1's "printed draft is complete" is met by the confirm showing the field table, the file list (path, size, AC count, `[internal]` spans stripped) and the **exact outgoing text** of every section that will leave — the user may open any file; `edit` re-prints.
 </HARD-GATE>
 
 ---
@@ -84,7 +84,7 @@ Inspect `$0` (first word of `$ARGUMENTS`). Route to the matching flow below:
 | `$0` | Action |
 |---|---|
 | *(empty)* | Interactive assistant — ask what to do |
-| `create` | Single-issue create (see Flow A) |
+| `create` | Single-issue create (see Flow A); `create --ba-spec <spec> [--task <id>]` — the ready Tasks of an approved `/brainstorm-ba` spec, one by one (Flow A → `references/ba-create-pattern.md`) |
 | `update` | Single-issue edit (Flow B) |
 | `bulk` | Bulk create under parent (Flow C → `references/bulk-pattern.md`) |
 | `sync [E<n>] [--unchecked]` | `draft` (silent for already-drafted rows) then `send` — one confirm per Epic group (Flow H1 + Flow H2) — refused while the backlog's `**Last check:**` is missing or stale (`--unchecked` records the skip) |
@@ -106,6 +106,8 @@ Inspect `$0` (first word of `$ARGUMENTS`). Route to the matching flow below:
 ---
 
 ## Flow A — Create (single issue)
+
+**`--ba-spec <spec>`** — the approved Task bodies of a `/brainstorm-ba` requirements spec, one create per ready Task: delegate entirely to [`references/ba-create-pattern.md`](references/ba-create-pattern.md). The extractor's summary, description and parent are used unchanged; every invariant above holds.
 
 1. **Identify** the target issue type: `Epic`, `Task`, or `Bug`. If user didn't say, ask.
 2. **Gather required fields** per `references/field-matrix.md`:

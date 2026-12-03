@@ -204,7 +204,8 @@ go on. The step is never skipped silently.
   them at high confidence. A protected Task is never an `edit` target: `delta-linked`.
   No criterion id is allocated here — `/update-backlog` allocates from `nextAc`.
 - **Without a backlog** (or `legacy`): each Task definition is a complete body for the tracker's
-  ad-hoc create path (Step 9); the impact list names the existing keys to edit or comment.
+  ad-hoc create path (Step 9), written as one Task block (Step 5 → Task block); the impact list
+  names the existing keys to edit or comment.
 - Every Task carries a state: `ready`, or `held — <Q-ref>` (an open question it depends on keeps it
   out of the approved set).
 
@@ -232,12 +233,40 @@ One pass, no per-section approval, in the project's communication language: the 
 ## Why
 ## Verification     — the coverage and consistency table: item · verdict · evidence
 ## Decisions        — decision · chosen · basis · each rejected option with its one-line reason
-## Tasks            — per Task: state (ready | held — <Q-ref>), placement or tracker target, the full body
+## Tasks            — per Task: state (ready | held — <Q-ref>), placement or tracker target, the full body; without a backlog, one Task block each (below)
 ## Backlog and tracker impact — `/update-backlog` intents (backlog) or keys to edit/comment (no backlog); protected Tasks flagged
 ## Conflicts and supersede proposals
 ## Open questions   — question · owner · what depends on it · paste-ready text when Waiting
 ## Not verified     — surface · why
 ```
+
+**Task block (no backlog or `legacy`).** One complete example:
+
+```markdown
+### T1 — Show the reading list count
+
+- **State:** ready
+- **Size:** M
+- **Target:** jira Task · parent PROJ-100 · labels ba
+- **Body:**
+
+<!-- body:T1 -->
+## Objective
+
+The reading list shows how many items it holds.
+<!-- /body:T1 -->
+```
+
+Under a `## Tasks` heading written alone, one block per Task, nothing between blocks.
+`### T<n> — <title>` (ids unique in the spec); exactly one each of `- **State:** ready` or
+`- **State:** held — <Q-ref>`, `- **Size:** M | H | XH` (the backlog skill's sizes), `- **Target:**` —
+`jira Task|Bug · parent <KEY> · labels <l>, <l>` (or `labels —`), `github issue`, or `local record` —
+and `- **Body:**`; then the body between `<!-- body:T<n> -->` and `<!-- /body:T<n> -->`. For a jira
+Target, the body between the markers becomes the issue description byte for byte —
+`/jira create --ba-spec` reads it with `.claude/skills/jira/scripts/ba-tasks.mjs`; write nothing there
+that is not for the issue. For `github issue` the title and body are handed to `/create-task <draft>`
+as free text (its own draft rules apply); for `local record` the spec is the result. With a
+`new-format` backlog the Task stays an `/update-backlog` intent with its placement (above).
 
 It is **not** a design spec, and nothing may mistake it for one: no `Architecture`, `Files`, `External dependencies`, `Appetite` or `External docs required` section; no `**Tasks:**` header line (that line binds a design spec or a plan to backlog rows); it is never written into a Task's `Ref` cell and no `Status` cell is touched — a non-empty `Ref` marks a Task protected, and an approved spec in `Ref` owns its criteria (`backlog-check.mjs` resolver, `/update-backlog` → Protection). `/plan-feature` refuses it.
 
@@ -297,12 +326,16 @@ impact list, the conflicts, and the review's applied edits and 🔶 rethink sign
 
 Print the one row that matches `backlog × tracker`, name the next command, and stop:
 
+Without a backlog (or `legacy`), first list every `ready` Task as `<id> — <title> · Size <S>`. Name
+the *New Tasks* command only when at least one Task is `ready`; a spec with only changes to existing
+issues names the *Changes* column alone, and one with neither ends on the spec.
+
 | Backlog | Tracker | New Tasks | Changes to existing issues |
 |---|---|---|---|
 | yes | jira | `/update-backlog <spec>` → its `Next step:` review → `/jira draft` → `/jira send` | `/update-backlog <spec>` records them (protected Tasks → delta Task, `Jira refresh` marker); the Jira side through `/jira resync` / `send --ops-only` |
 | yes | github | `/update-backlog <spec>` → its `Next step:` review → `/github-sync` | `/update-backlog <spec>`; `/github-sync` is create-only — edits to an existing issue are listed for the BA |
 | yes | none | `/update-backlog <spec>` | same |
-| no | jira | `/jira create` per Task (or `/jira bulk`) — **not** `/jira draft`, which reads backlog rows and needs the namespace | `/jira update` / `/jira comment` per key |
+| no | jira | `/jira create --ba-spec <spec>` — the ready Tasks one by one, each body verbatim with its parent and labels (`--task <id>` for one); **not** `/jira draft`, which reads backlog rows and needs the namespace | `/jira update` / `/jira comment` per key |
 | no | github | `/create-task <draft>` per Task | listed for the BA (no edit command) |
 | no | none | the spec stays the local record | — |
 
