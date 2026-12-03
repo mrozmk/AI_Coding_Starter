@@ -355,6 +355,10 @@ team question.
    A starter merge pushed by hand (exit 5, an enforced-policy conflict, exit 4) goes, on that merge commit:
    the overlap check → the merge-policy gate (enforce) → the settings check → the push of exactly that commit
    — the settings check is `python3 -I .claude/lib/team_settings_diff.py <starter> <main checkout> <target sha> <the merge commit>`.
+   After a refused push (exit 4) the pushed commit is the reconciled HEAD, but the overlap check stays
+   on the lander's merge `M` with `--starter-target <origin/main sha>` (its second parent must be the
+   team tip); the policy gate, the settings check and the push take the reconciled HEAD — as the
+   lander's printed recovery names them.
 4. **The auto-merge gate** — `bash .claude/lib/team-automerge-check.sh <team>`
    ([supervisor-sessions.md → Auto-merge](supervisor-sessions.md#auto-merge)). It runs
    `bash .claude/lib/team-merge-check.sh <team>` itself (below), which runs the overlap check
