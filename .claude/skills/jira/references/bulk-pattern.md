@@ -2,6 +2,8 @@
 
 Flow for "create N issues under a parent Epic" via `jira_batch_create_issues`. Invoked when the primary skill sees subcommand `bulk` or detects bulk intent in natural language ("stwórz 5 tasków...", "create 3 bugs...").
 
+**Not for a `/brainstorm-ba` requirements spec.** Its Tasks go one by one through `/jira create --ba-spec <spec>` (`ba-create-pattern.md`): bulk drops the parent and labels (`jira_batch_create_issues`, `.agents/reference/jira-mcp-atlassian.md` → Known transport limits) and writes its own summaries and bodies.
+
 ---
 
 ## Input
