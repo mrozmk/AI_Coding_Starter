@@ -436,17 +436,19 @@ github goes only through `.claude/lib/team-pr.sh` (needs `gh`, `teams.github.rep
   `publish` exist (`team-pr-ado.sh`: the same before/after lookup, draft rules, a body ≤ 4000
   characters); state and validation stay on the `team-lib.sh` helpers.
 - Prompt blocks per provider: `.claude/team/pr/<provider>-<block>.md`.
-- Merge (github): the supervisor runs `team-merge-check.sh <TEAM>` (holds the team runner lock, writes
-  `.agents/team/merge-check.json`: target/merge/source SHAs, `records_digest`), asks the Operator, then
-  `team-integrate.sh <TEAM> [--base <line>]`. Merge (ADO): `/pr-merge <id>` as before.
+- Merge (github): the supervisor runs the auto-merge gate `team-automerge-check.sh <TEAM>` (it runs
+  `team-merge-check.sh <TEAM>`, which holds the team runner lock and writes
+  `<team clone>/.agents/team/runs/<run>/merge-check.json`: target/merge/source SHAs, `records_digest`),
+  then `team-integrate.sh <TEAM> [--base <line>]`. Merge (ADO): `/pr-merge <id>` as before.
 - A merge ref GitHub has not rebuilt since the line moved (`readiness` → `stale-base`) is not
   waited out. Eligibility builds `M = merge(T, S)` in the clone (`refs/team-pr/<pr>/local-merge`,
   reused while its parents are still T and S), the gates run on it, and integrate pushes that sha.
   It refuses a conflict on the current base, and a union-merged memory log changed on both sides
   (the provider would report it as conflicting; `team-pipeline.md` → PR conflicting in memory files).
 - `team-integrate.sh` steps: lock the base (`team-integrate-lock.sh`, shared with the solo worker) ->
-  recover an earlier intent read-only -> read `merge-check.json` -> base still the validated target ->
-  re-check eligibility -> write the intent (`<main root>/.agents/team/integrate/<team>-<run>.json`) ->
+  recover an earlier intent read-only -> read `merge-check.json` -> base still the validated target
+  -> the settings check (the auto-merge gate's classifier; a refusal is exit 3 unless the Operator confirms --settings-approved on a terminal)
+  -> re-check eligibility -> write the intent (`<main root>/.agents/team/integrate/<team>-<run>.json`) ->
   plain non-force push of the tested merge commit M -> verify base == M and PR `MERGED` ->
   delete the team's remote branch (only at the validated S, never a long-lived branch or another
   open PR's head; one line, never changes the exit).

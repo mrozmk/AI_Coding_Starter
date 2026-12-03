@@ -20,7 +20,8 @@ Operator's consent.
   is the merge-policy evaluator first (`team-merge-policy.sh`, observe only — it records, never stops),
   then the starter half (`team-starter-land.sh`, only in the project that develops the
   starter), then merge-check and integrate, which deletes the team's remote branch
-  ([team-pipeline.md → Merge](../team-pipeline.md)).
+  ([team-pipeline.md → Merge](../team-pipeline.md)); on GitHub the merge check runs inside the auto-merge gate
+  (`team-automerge-check.sh`) before integrate, and integrate itself refuses a settings change the gate refuses.
 - Releases ordered by the Operator: `supervisor-sessions.sh freeze on <release>` before, and the
   Operator's `freeze off` after the post-check.
 - The **regression cadence** of the batch gate and the **day plan** with the Operator

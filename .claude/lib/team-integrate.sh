@@ -3,39 +3,46 @@
 # the tested merge commit `M = merge(T, S)` onto the PR's base. GitHub then marks the PR MERGED
 # because its head became reachable from the base.
 #
-# Usage: bash .claude/lib/team-integrate.sh <team> [--base <branch>]
+# Usage: bash .claude/lib/team-integrate.sh <team> [--base <branch>] [--settings-approved]
 #   e.g. bash .claude/lib/team-integrate.sh alfa
 #   --base <branch>: integrate into a line other than teams.trunk (it must be the team's `line`).
+#   --settings-approved: the Operator's approval of a settings change the classifier refuses — a
+#     terminal only, the PR number typed back (#455).
 #
 # Run from the main checkout, after `team-merge-check.sh <team>` printed VERDICT ok. It never
 # merges through the API: no `gh pr merge` (it cannot promise the tested M), no admin override, no
 # rebase, no force. A server that refuses the push (branch protection) is a STOP, not a fallback.
 #
 # Order: lock the base · read-only recovery of an earlier intent · merge-check.json · the base is
-# still the validated target · re-run the eligibility check under the lock · write the intent ·
+# still the validated target · the settings classifier (team_settings_diff.py) on the validated
+# pair · re-run the eligibility check under the lock · write the intent ·
 # push · verify the base is M and the PR is MERGED · delete the team's remote branch when it still
 # points at the validated source (one line: deleted / kept / delete failed; never changes the exit
 # code; a push between the read and the plain delete is not caught — the same accepted window as
 # /pr-merge).
 #
-# Exit: 0 integrated, PR MERGED · 2 usage / ADO profile
-#   3 refused with NO effect (lock held, missing or stale merge-check, moved sha, non-ff push)
+# Exit: 0 integrated, PR MERGED · 2 usage / ADO profile / --settings-approved without a terminal
+#   3 refused with NO effect (lock held, missing or stale merge-check, moved sha, non-ff push, a
+#     settings change the classifier refuses or that is not confirmed)
 #   4 partial or unknown effect (code published but the PR is not MERGED, server refused, network)
 # Bash 3.2 compatible (macOS /bin/bash).
 set -euo pipefail
 
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
 
-TEAM=""; BASE_OPT=""
+TEAM=""; BASE_OPT=""; APPROVE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --base) BASE_OPT="${2:-}"; shift 2 || usage; [ -n "$BASE_OPT" ] || usage ;;
+    --settings-approved) APPROVE=1; shift ;;
     -*)     usage ;;
     *)      [ -z "$TEAM" ] || usage; TEAM="$1"; shift ;;
   esac
 done
 [ -n "$TEAM" ] || usage
+[ "$APPROVE" = 0 ] || [ -t 0 ] \
+  || die 2 "--settings-approved is the Operator's: run it in a terminal (stdin is not a TTY)"
 
 # ---- 1. profile, clone, the target line ---------------------------------------------------------
 
@@ -48,7 +55,8 @@ team_profile_require_supported
 CLONE="$(team_clone_dir "$TEAM" "$root")"
 [ -f "$CLONE/.agents/team/team.json" ] || die 3 "no team clone at $CLONE"
 cd "$CLONE"
-. "$CLONE/.claude/lib/team-lib.sh"
+# The main checkout's lib, as team-merge-check.sh: the clone's is role-writable (#455).
+. "$root/.claude/lib/team-lib.sh"
 . "$root/.claude/lib/team-modes.sh"
 . "$root/.claude/lib/team-integrate-lib.sh"
 . "$root/.claude/lib/team-integrate-lock.sh"
@@ -153,16 +161,17 @@ trap 'til_release "$root" "$B" "$OWNER" "$TIL_TOKEN" >/dev/null 2>&1 || true' EX
 INTENT="$root/.agents/team/integrate/$TEAM-$RUN.json"
 # VHEAD: the head ref a merge-check validated for this integration — bound once (fresh path or the
 # intent) and carried through every rewrite, so an old intent without it stays without it.
-PR=""; T=""; S=""; M=""; DIG=""; NOTE=""; VHEAD=""
+PR=""; T=""; S=""; M=""; DIG=""; NOTE=""; VHEAD=""; SA=""
 intent_write() {  # intent_write <state> [note]
   mkdir -p "$(dirname "$INTENT")"
   jq -n --arg team "$TEAM" --arg run "$RUN" --arg repo "$TEAM_GH_REPO" --arg pr "$PR" \
     --arg base "$B" --arg t "$T" --arg s "$S" --arg m "$M" --arg dig "$DIG" \
-    --arg head "$VHEAD" \
+    --arg head "$VHEAD" --arg sa "$SA" \
     --arg st "$1" --arg note "${2:-}" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     '{team: $team, run: $run, repo: $repo, pr: $pr, base: $base, target_sha: $t, source_sha: $s,
       merge_sha: $m, records_digest: $dig, state: $st, at: $at, note: $note}
-     + (if $head == "" then {} else {head_ref: $head} end)' \
+     + (if $head == "" then {} else {head_ref: $head} end)
+     + (if $sa == "" then {} else {settings_approved: $sa} end)' \
     > "$INTENT.tmp" && mv "$INTENT.tmp" "$INTENT"
 }
 
@@ -176,6 +185,7 @@ if [ -f "$INTENT" ]; then
   PR="$(jq -r '.pr // ""' "$INTENT")"; T="$(jq -r '.target_sha // ""' "$INTENT")"
   S="$(jq -r '.source_sha // ""' "$INTENT")"; M="$(jq -r '.merge_sha // ""' "$INTENT")"
   DIG="$(jq -r '.records_digest // ""' "$INTENT")"; VHEAD="$(jq -r '.head_ref // ""' "$INTENT")"
+  SA="$(jq -r '.settings_approved // ""' "$INTENT")"
   ibase="$(jq -r '.base // ""' "$INTENT")"
   [ "$ibase" = "$B" ] \
     || die 3 "the intent of run $RUN targets $ibase, not $B — integrate that base or remove it"
@@ -254,6 +264,33 @@ M="$(mcf merge_sha)"; DIG="$(mcf records_digest)"
 base_now="$(ls_rem "refs/heads/$B")" || die 4 "cannot read origin $B — nothing was pushed"
 [ "$base_now" = "$T" ] \
   || die 3 "target moved since merge-check — rerun merge-check (base is ${base_now:-absent}, not $T)"
+
+# ---- 5b. the settings classifier, under the lock (#455) ---------------------------------------
+# The auto-merge gate's own check, so a skipped gate cannot let a settings change through. Before
+# step 6: every evidence check runs again after an Operator's wait.
+# The verdict carries PR-controlled permission strings: shown on one line, control characters visible.
+# Bytes >= 0x80 pass untouched (the classifier's em dashes are UTF-8); every other control byte → '?'.
+show_verdict() { printf '%s' "$1" | LC_ALL=C tr '\n\r\t' '   ' | LC_ALL=C tr '\001-\037\177' '?'; }
+SA=""; scrc=0  # unlike VHEAD, reset here: an approval never carries over to a retry
+sv="$(python3 -I "$root/.claude/lib/team_settings_diff.py" "$CLONE" "$root" "$T" "$S")" || scrc=$?
+svd="$(show_verdict "$sv")"
+case "$scrc:$sv" in
+  0:*)
+    [ -z "$sv" ] || echo "settings: $svd"
+    [ "$APPROVE" = 0 ] || echo "settings: nothing to approve" ;;
+  1:*' — refuse: '*)
+    [ "$APPROVE" = 1 ] || die 3 "settings: $svd — needs the Operator: they run bash .claude/lib/team-integrate.sh $TEAM --base $B --settings-approved in a terminal"
+    echo "settings: $svd" >&2
+    printf 'Operator approval of the settings change in PR #%s — type the PR number to confirm: ' "$PR" >&2
+    IFS= read -r typed || typed=""
+    [ "${typed#\#}" = "$PR" ] || die 3 "not confirmed — nothing was pushed"
+    # A merge check rerun during the wait (e.g. an overlap refusal deletes the verdict) voids it.
+    [ "$(cat "$MC" 2>/dev/null)" = "$MCJ" ] \
+      || die 3 "merge-check changed while waiting for the Operator — rerun team-merge-check.sh $TEAM"
+    SA="$sv"
+    echo "settings approved in a terminal" ;;
+  *) die 3 "settings check failed (exit $scrc) — nothing was pushed; rerun team-merge-check.sh $TEAM" ;;
+esac
 
 # ---- 6. the eligibility check again, under the lock ---------------------------------------------
 
