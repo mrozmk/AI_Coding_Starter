@@ -59,6 +59,7 @@ All under `.agents/team/` (git-ignored, local to the clone):
 | `<main checkout>/.agents/team/clearance.json` | `team-clearance.sh grant` (the Operator), or `team-delegate.sh grant` for a /delegate line naming permissions or both (#437) | the clearance switch record (security-egress.md → Supervisor clearance); its sha256 is the seal every launch carries |
 | `<main checkout>/.agents/team/delegated/<team>-<run>-d-<n>.json` | `team-lead.sh decision answer --delegated` (the Supervisor) | one pinned record per delegated answer; re-verified by the stage hook |
 | `<main checkout>/.agents/team/overlap/<team>-<run>.json`, `<team>-<run>.starter.json`, `<team>-<run>.list-<digest>.json` | `team-overlap.sh record` (the Supervisor), `team-starter-land.sh`; `--save-list` of the merge check and the starter land | the overlap reviews (place fingerprints, digest, by, note), the starter landing receipt, and the snapshot of a refused list |
+| `<main checkout>/.agents/team/merge-policy/<team>-<run>.json` | `team-merge-policy.sh` (the Supervisor) | the merge-policy observation of a run (#452): policy digest, trunk sha, rule hits, both halves' shas, outcome |
 | `lock/` (`lock/pid`) | `team-run.sh` | runner mutex |
 | `cancel` | `team-run.sh stop` | stop request for a live runner |
 | `roles.override.json` | `team-run.sh roles` | per-ticket model/effort override, merged over `.claude/team/roles.json` at each launch |
@@ -468,9 +469,9 @@ github goes only through `.claude/lib/team-pr.sh` (needs `gh`, `teams.github.rep
   free port, stopped by the runner, external dependencies replaced by fixtures
   ([executable-proof.md](executable-proof.md) §3) — is not a session starting the app: it is
   allowed, and outside the pool unless the project declares heavy slots (none in v1);
-- merge a PR (`/pr-merge` or `team-integrate.sh` is the supervisor's) or run the trunk writers `team-merge-check.sh`, `team-integrate.sh`, `team-integrate-lock.sh` or `team-automerge-check.sh` — `guard-team-verdict.sh` refuses them in a role session, whatever `workflow.team_merge` says;
+- merge a PR (`/pr-merge` or `team-integrate.sh` is the supervisor's) or run the trunk writers `team-merge-check.sh`, `team-integrate.sh`, `team-integrate-lock.sh`, `team-automerge-check.sh` or the merge-policy evaluator `team-merge-policy.sh` (and its core `team_merge_policy.py`) — `guard-team-verdict.sh` refuses them in a role session, whatever `workflow.team_merge` says;
 - record an overlap review or write `.agents/team/overlap/` (`team-overlap.sh record`, its
   `--save-list`; `guard-team-verdict.sh`, `guard-team-memory.sh` and the stage hook refuse it —
-  `team-overlap.sh check` is allowed);
+  `team-overlap.sh check` is allowed), or the merge-policy ledger (.agents/team/merge-policy/);
 - push to a protected branch;
 - delete the clone or `.agents/team/`.

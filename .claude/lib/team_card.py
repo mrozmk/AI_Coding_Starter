@@ -287,6 +287,89 @@ def titles(clones):
     return out
 
 
+# ---- merge policy (#452): the would-ask block of the finish card ----------------------------------
+
+MP_LABELS = {"gate": "bramka scalania", "settings": "ustawienia i uprawnienia", "guards": "hooki i strażnicy",
+             "ci": "CI", "removed-gate": "usunięty test lub krok testów", "test-skip": "pominięty test",
+             "sensitive-paths": "wrażliwe ścieżki", "size": "rozmiar zmiany", "run-mode": "tryb przebiegu"}
+RUN_ID = re.compile(r"[a-z0-9][a-z0-9-]*")
+
+
+def json_file(path):
+    try:
+        v = json.loads(read_text(path))
+    except (Unreadable, ValueError):
+        return None
+    return v if isinstance(v, dict) else None
+
+
+def run_file(path):
+    try:
+        r = read_text(path).strip()
+    except Unreadable:
+        return None
+    return r if RUN_ID.fullmatch(r) else None
+
+
+def member_run(clones, team, key):
+    """The member's exact run: the clone's current run when its ticket is the member's, else the
+    newest archived run of that ticket — by run id (`<team>-<UTC>`), never by archive directory name
+    (team-next.sh writes `<ticket>-<UTC>`, team-remode.sh `<ticket>-remode-<UTC>`)."""
+    for d in clones:
+        tj = json_file(os.path.join(d, "team.json"))
+        if not tj or tj.get("team") != team:
+            continue
+        if str(tj.get("ticket")) == key:
+            return run_file(os.path.join(d, "run"))
+        runs = []
+        try:
+            names = os.listdir(os.path.join(d, "archive"))
+        except OSError:
+            names = []
+        for n in names:
+            aj = json_file(os.path.join(d, "archive", n, "team.json"))
+            r = run_file(os.path.join(d, "archive", n, "run"))
+            if aj and str(aj.get("ticket")) == key and r:
+                runs.append(r)
+        return max(runs) if runs else None
+    return None
+
+
+def merge_policy_record(mpdir, clones, m):
+    """→ the record of the member's exact run, or None."""
+    if not mpdir:
+        return None
+    run = member_run(clones, m["team"], m["key"])
+    if not run:
+        return None
+    return json_file(os.path.join(mpdir, f"{m['team']}-{run}.json"))
+
+
+def would_ask(rec):
+    rules = []
+    if rec and rec.get("outcome") == "ask":
+        for h in rec.get("hits") or []:
+            r = h.get("rule") if isinstance(h, dict) else None
+            if isinstance(r, str) and r not in rules:
+                rules.append(r)
+    return [MP_LABELS.get(r, r) for r in rules]
+
+
+def polityka_scalania(members, mpdir, clones):
+    """The would-ask lines of the finish card and their fill-from lines, from each member's record."""
+    asks, fill = [], []
+    for m in members:
+        if m["state"] == "failed":
+            continue
+        rec = merge_policy_record(mpdir, clones, m)
+        labels = would_ask(rec)
+        if labels:
+            asks.append(f"- #{m['key']} · zapytałaby o: {', '.join(labels)}")
+        if rec and rec.get("outcome") in ("blocked", "error"):
+            fill.append(f"merge-policy: {m['team']} {rec.get('run')} {rec.get('outcome')} — {rec.get('reason') or '-'}")
+    return asks, fill
+
+
 def label(m, tmap):
     if m["key"].startswith("(") and m["key"].endswith(")"):
         return cell(f"{m['team']} · {m['key'][1:-1]}")
@@ -420,11 +503,14 @@ def render_finish(b, a, tmap, batches, marks, pool):
     if decisions:
         razem += ("; ‹jedna klauzula na każdą linię pool: kolejność zmieniona: ‹#a przed #b› — ‹dlaczego› |"
                   " odroczone: ‹#a› → popraw w ‹#b››")
-    out += ["", razem, "", f"**Testy całości:** {testy}", "",
-            "**Od Ciebie:** ‹nic | jedna linia na sprawę; wybór przychodzi osobną kartą decyzji›", "", FILL]
+    out += ["", razem, "", f"**Testy całości:** {testy}", ""]
+    asks, mfill = polityka_scalania(b["members"], a.merge_policy, a.clone)
+    if asks:
+        out += ["**Polityka scalania (obserwacja):**"] + asks + [""]
+    out += ["**Od Ciebie:** ‹nic | jedna linia na sprawę; wybór przychodzi osobną kartą decyzji›", "", FILL]
     if b["finish"] != "none":
         out.append(f"note: already sent at {b['finish']}")
-    out += [member_fill(m, tmap) for m in b["members"]] + gfill + [f"pool: {p}" for p in decisions]
+    out += [member_fill(m, tmap) for m in b["members"]] + gfill + mfill + [f"pool: {p}" for p in decisions]
     return "\n".join(out)
 
 
@@ -485,6 +571,7 @@ def main():
         s.add_argument("--clone", action="append", default=[])
         s.add_argument("--gates-json", default="")
         s.add_argument("--gate-repo", action="append", default=[])
+        s.add_argument("--merge-policy", default="")
     u = sub.add_parser("due")
     u.add_argument("--inbox", required=True)
     u.add_argument("--plan", required=True)

@@ -17,7 +17,8 @@ Operator's consent.
   chooses ([team-lead.md → Mode choice](../team-lead.md)).
 - The **automatic merge** after a run's acceptance brief ([supervisor-sessions.md →
   Auto-merge](../supervisor-sessions.md#auto-merge)); tracker bookkeeping. On GitHub the merge
-  is the starter half first (`team-starter-land.sh`, only in the project that develops the
+  is the merge-policy evaluator first (`team-merge-policy.sh`, observe only — it records, never stops),
+  then the starter half (`team-starter-land.sh`, only in the project that develops the
   starter), then merge-check and integrate, which deletes the team's remote branch
   ([team-pipeline.md → Merge](../team-pipeline.md)).
 - Releases ordered by the Operator: `supervisor-sessions.sh freeze on <release>` before, and the
@@ -262,6 +263,8 @@ Operator. A failed start stays in the denominator with its row and reason, on bo
 
 **Testy całości:** <the batch gate's state in plain words>
 
+**Polityka scalania (obserwacja):** <only when a member's run has a would-ask: one line per member>
+
 **Od Ciebie:** nic | <one line per item; a choice comes as its own decision card>
 ```
 
@@ -280,6 +283,7 @@ Operator. A failed start stays in the denominator with its row and reason, on bo
   `not checked` (another provider) → `nie sprawdzono — <reason>`; plus one clause per
   `## Pool decisions` line of the batch's runs ([Pool](#pool)). "Testy całości":
   `batch-gate.sh due --format json`, per gate. Read them; never ask the team.
+- "Polityka scalania": the run's merge-policy record (.agents/team/merge-policy/<team>-<run>.json, outcome ask) — rendered by team-card.sh; no record or no ask → no heading.
 - **Scalone means landed.** A member is `merged` only once its merge has landed on the line (with
   a batch gate, the moment you write its merge mark), never on the acceptance brief alone: the
   automatic merge can still refuse, and the member then waits on whoever owns that refusal. A

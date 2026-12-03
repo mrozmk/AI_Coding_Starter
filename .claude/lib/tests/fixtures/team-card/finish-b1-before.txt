@@ -1,0 +1,17 @@
+
+| Zespół · zadanie | Wynik i różnica wobec startu | Jak sprawdzisz teraz |
+|---|---|---|
+| alfa · #41 Alpha thing | scalone · ‹rzeczywisty efekt; różnica wobec startu› | ‹działanie → wynik› |
+| beta · #42 ‹krótki tytuł› | czeka na Ciebie — decyzja d-1 | — |
+| — · #43 ‹krótki tytuł› | nie wystartowało — brak klonu | — |
+
+**Razem:** ‹brak wspólnych miejsc | wspólne: ‹obszar› — przeczytane razem, zgodne | znalezione: ‹jedna linia› — poprawia ‹zespół› | nierozstrzygnięte — ‹dlaczego› | nie sprawdzono — ‹powód››
+
+**Testy całości:** ten projekt nie ma testu całości
+
+**Od Ciebie:** ‹nic | jedna linia na sprawę; wybór przychodzi osobną kartą decyzji›
+
+-- fill from (not part of the card) --
+41: alfa · started · merged · title: Alpha thing
+42: beta · started · waits: Operator — decyzja d-1
+43: — · failed: brak klonu

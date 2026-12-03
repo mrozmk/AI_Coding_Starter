@@ -48,6 +48,7 @@ cp "$ST/.claude/lib/team-profile.sh" "$ST/.claude/lib/team-tracker.sh" "$ST/.cla
 cp "$ST/.claude/lib/costs/runtime-mark.sh" "$TPL/.claude/lib/costs/"
 cp "$ST/.claude/hooks/lib/guard_destructive_sql.py" "$TPL/.claude/hooks/lib/"
 mkdir -p "$TPL/.claude/lib/lockq" && cp "$ST/.claude/lib/lockq/lockq.py" "$TPL/.claude/lib/lockq/"
+mkdir -p "$TPL/.claude/lib/trunk-trust" && cp "$ST/.claude/lib/trunk-trust/trunk_trust.py" "$TPL/.claude/lib/trunk-trust/"
 # Plain cp -R (no -p): every copy gets fresh mtimes, as a fresh build did.
 mktarget() {  # mktarget <name> → $WORK/<name>, a copy of one fresh one-commit repo
   cp -R "$TPL" "$WORK/$1"

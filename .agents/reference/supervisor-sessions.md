@@ -237,12 +237,14 @@ every other verb runs first.
 ## Auto-merge
 
 1. The `accepted` event (`ref: runs/<run>[/r<n>]/acceptance-brief.md`) wakes the Supervisor; it
-   reads the brief and passes on to the Operator only what matters. On Azure DevOps, as on GitHub
-   (`roles/supervisor.md`), a run whose acceptance brief or PR description names starter commits
-   lands its starter half first (`bash .claude/lib/team-starter-land.sh <team>`, team-pipeline.md
-   §6 step 3), then runs the gate below; a lander refusal stops the auto-merge. The landing comes
-   after the release freeze and tracker check (§6 step 2): no landing during a freeze.
-2. `bash .claude/lib/team-automerge-check.sh <team>` with `run_in_background: true` (the merge
+   reads the brief and passes on to the Operator only what matters.
+2. **Merge policy (observe).** Before the starter landing, run `bash .claude/lib/team-merge-policy.sh <team>`. No output = no policy. Otherwise note its `MERGE-POLICY:` line — in this slice it never stops the merge, whatever it says (`ask`, `blocked`, `error`); the finish card carries one line per would-ask (roles/supervisor.md → Finish card).
+3. On Azure DevOps, as on GitHub (`roles/supervisor.md`), a run whose acceptance brief or PR
+   description names starter commits lands its starter half first (`bash
+   .claude/lib/team-starter-land.sh <team>`, team-pipeline.md §6 step 3), then runs the gate below;
+   a lander refusal stops the auto-merge. The landing comes after the release freeze and tracker
+   check (§6 step 2): no landing during a freeze.
+4. `bash .claude/lib/team-automerge-check.sh <team>` with `run_in_background: true` (the merge
    check builds for minutes). It refuses on a release freeze (`.agents/team/release-freeze`), a QA
    record that is not accepted `done`, a report without `Verdict: ready|ready-with-warnings` or
    `Gate final-build: passed`, any `team-merge-check.sh` failure (among them an overlap review due
@@ -250,14 +252,14 @@ every other verb runs first.
    change other than added `allow-offline` entries. On `stale merge` it restarts the merge once
    through the provider's restart verb when there is one; otherwise `AUTOMERGE: no — stale merge,
    restart not available for <provider>`.
-3. `AUTOMERGE: yes — PR <id> …` → `/pr-merge <id> --auto <team>`, which runs
+5. `AUTOMERGE: yes — PR <id> …` → `/pr-merge <id> --auto <team>`, which runs
    `team-automerge-check.sh <team> --recheck <id>` immediately before completing.
-4. `AUTOMERGE: no — merge-check: overlap: …` (review due or unresolved) is **not** a
+6. `AUTOMERGE: no — merge-check: overlap: …` (review due or unresolved) is **not** a
    `Merge <team>?` question: run `bash .claude/lib/team-merge-check.sh <team>` with
    `run_in_background: true` for the full overlap block (pins, place lines, the `list:` digest —
    or, with no list, the repair to make), then follow [roles/supervisor.md](roles/supervisor.md) →
    Cross-run reader, or fix the cause, and rerun the gate.
-5. Any other `AUTOMERGE: no — <reason>` → ask the Operator `Merge <team>?` with that reason.
+7. Any other `AUTOMERGE: no — <reason>` → ask the Operator `Merge <team>?` with that reason.
 
 Freeze: `supervisor-sessions.sh freeze on <release>|status` (the Supervisor's own call), `freeze
 off` (an Operator action — never cleared without the Operator). Denied to the Advisors.

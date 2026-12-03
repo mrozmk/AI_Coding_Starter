@@ -110,6 +110,7 @@ own .claude/lib/team-integrate-lock.sh
 own .claude/lib/team-integrate.sh
 own .claude/lib/team-starter-land.sh
 own .claude/lib/team-overlap.sh
+own .claude/lib/team-merge-policy.sh
 own .claude/lib/team-lib.sh
 own .claude/lib/team-seed-lib.sh
 own .claude/lib/team-standards-lib.sh
@@ -207,6 +208,7 @@ own .claude/lib/team-evidence.sh
 own .claude/team/baseline-ask.json
 own .claude/lib/team_prompt_settings.py
 own .claude/lib/team_settings_diff.py
+own .claude/lib/team_merge_policy.py
 own .claude/lib/team_overlap.py
 own .claude/agents/overlap-reader.md
 own .claude/team/overlap-reader.schema.json

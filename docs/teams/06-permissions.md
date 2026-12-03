@@ -93,7 +93,7 @@ Project policy for the supervision model, in the committed `.claude/project-prof
 
 | Key | Meaning | Absent |
 |---|---|---|
-| `sensitive_paths` | globs whose changes count as sensitive | `CLAUDE.md → Validation → Test policy` is the list. **Judgement input in v1**: supervision classifies by it; no script enforces it yet ([follow-ups](follow-ups.md) F18) |
+| `sensitive_paths` | globs whose changes count as sensitive | `CLAUDE.md → Validation → Test policy` is the list. **Judgement input in v1**: supervision classifies by it; no script enforces it yet, except the opt-in `sensitive-paths` merge rule (observe only, #452) ([follow-ups](follow-ups.md) F18) |
 | `classes.<name>.enabled` (`merge_line`, `allow_offline`, `add_ask`, `prod_diagnose` + `dir`, `privileged`) | which deterministic classes may waive an ask-tier match | off — every class is disabled until enabled here |
 | `tickets` (`auto_label`, `path_labels`, `recommendation_line`, `new_epic_when_none_fits`) | labels and lines on tickets created from recommendations | no labels; the recommendation line is still written |
 | `closure` (`done_after_release_minutes_without_5xx`, `dry_run_max_days`, `on_hold_after_days`) | automatic ticket-closure rules | no automatic closure |
