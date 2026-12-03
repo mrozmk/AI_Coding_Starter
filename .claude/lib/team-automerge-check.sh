@@ -5,7 +5,7 @@
 #        bash .claude/lib/team-automerge-check.sh <team> --recheck <PR id>  (cheap, before 5a)
 #   e.g. bash .claude/lib/team-automerge-check.sh alfa && /pr-merge 8571 --auto alfa
 #   Full: exit 0 `AUTOMERGE: yes — PR <id> source=<s> target=<t>`, 1 `AUTOMERGE: no — <reason>`.
-#   Recheck: exit 0 `RECHECK: ok`, 1 `RECHECK: no — <freeze|moved tip|pr mismatch|no gate …>`.
+#   Recheck: exit 0 `RECHECK: ok`, 1 `RECHECK: no — <freeze|moved tip|pr mismatch|no gate|merge policy …>`.
 #   Full on `stale merge`: one restart through TEAM_AUTOMERGE_RESTART (a project script taking the
 #   PR id), then the merge check again; no restart verb for the PR provider → `no — stale merge,
 #   restart not available for <provider>` with the manual step.
@@ -45,7 +45,7 @@ freeze_reason() {
 }
 
 recheck() {
-  local pr="$1" out src tgt branch line r
+  local pr="$1" out src tgt branch line r g gl
   if r="$(freeze_reason)"; then echo "RECHECK: no — freeze: $r"; exit 1; fi
   [ -f "$STORE" ] && [ "$(jq -r .run "$STORE")" = "$RUN" ] \
     || { echo "RECHECK: no — no gate result for run ${RUN:-none}"; exit 1; }
@@ -59,6 +59,9 @@ recheck() {
   tgt="$(awk -v r="refs/heads/$line" '$2 == r {print $1}' <<<"$out")"
   [ "$src" = "$(jq -r .source "$STORE")" ] && [ "$tgt" = "$(jq -r .target "$STORE")" ] \
     || { echo "RECHECK: no — moved tip (source ${src:-absent}, target ${tgt:-absent})"; exit 1; }
+  # The merge policy gate (#453) right before the completion; silent unless the policy is enforce.
+  g=0; gl="$(cd "$root" && bash "$LIB/team-merge-policy.sh" "$TEAM" --gate recheck --run "$RUN" --pr "$pr" --pin "project=$src:$tgt" 2>&1)" || g=$?
+  [ "$g" = 0 ] || { echo "RECHECK: no — ${gl:-merge policy: refused}"; exit 1; }
   echo "RECHECK: ok"
 }
 

@@ -33,6 +33,16 @@ try:
 except m.Refused as e:
     print("REFUSED %s" % e)
 EOF
+cat > "$T/drv-online.py" <<'EOF'
+import sys, types
+m = types.ModuleType("trunk_trust")
+exec(compile(open(sys.argv[1], "rb").read(), sys.argv[1], "exec"), m.__dict__)
+try:
+    _, label = m.verified_trunk(sys.argv[2], refresh=True, require_online=True)
+    print("OK " + label)
+except m.Refused as e:
+    print("REFUSED %s" % e)
+EOF
 model() { printf '# P\n\n### Branch model\n\n**Preset:** %s · **Trunk:** `%s` · **Integration:** `%s`\n' "$1" "$2" "$3"; }
 
 # project <name>: bare origin + a clone through the ssh stub (an empty clone: no origin/HEAD), main pushed
@@ -48,7 +58,7 @@ project() {
 check() {  # check <repo> <OK|REFUSED> <label> [substring] → OUT
   set +e
   OUT=$(cd "$T/$1" && env -i PATH="$P" HOME="$H" TMPDIR="$TMP" TRUNK_TRUST_LS_REMOTE_TIMEOUT="${TO:-2}" \
-    python3 -I -B "$T/drv.py" "$ST/.claude/lib/trunk-trust/trunk_trust.py" "$T/$1" 2>&1)
+    python3 -I -B "$T/${DRV:-drv}.py" "$ST/.claude/lib/trunk-trust/trunk_trust.py" "$T/$1" 2>&1)
   set -e; N=$((N + 1))
   case "$OUT" in "$2 "*) ;; *) fail "$3: want $2: $OUT" ;; esac
   [ -z "${4:-}" ] || case "$OUT" in *"$4"*) ;; *) fail "$3: no '$4' in: $OUT" ;; esac
@@ -117,7 +127,10 @@ g -C "$T/h" remote set-head origin main
 check h OK "8 offline, origin/HEAD set" "OK origin/main"
 widen h
 check h REFUSED "8 offline, edited config" "differs from origin/main"
+# A publication gate needs origin to answer: require_online refuses the offline rule; the default keeps it.
+DRV=drv-online check h REFUSED "8 offline, require_online" "origin did not answer"
 rm -f "$T/hang"
+DRV=drv-online check h OK "8 online, require_online" "OK origin/main"
 
 # ---- the default branch's parser may not source other files; the temp dir never stays -------------
 project k

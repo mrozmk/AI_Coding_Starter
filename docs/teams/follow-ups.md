@@ -19,7 +19,7 @@ tests.
 | F7 | **Pilot evidence.** Pickup p50/max per role, wake-up counts, and routing READY straight to the Supervisor when the TeamLead is unpicked | runbook | acceptance |
 | F8 | **Policy-log ownership.** The TeamLead is append-only and the Advisor may replace one promoted line with a pointer. Both scopes are now stated in [02](02-decision-model.md#the-policy-log) | resolved in the docs | — |
 | F17 | **Role-session prompts answered by key.** The Supervisor answers a role session's own menu through the sender, with a session-bound ledger, not by pretending the role is a team | planned with the role-session layer | the role-session layer |
-| F18 | **Script enforcement of `teams.policy.sensitive_paths`** (merge gate, classifier). v1 uses the list as a judgement input only | partly — opt-in sensitive-paths merge rule, observe only (#452) | later |
+| F18 | **Script enforcement of `teams.policy.sensitive_paths`** (merge gate, classifier). v1 uses the list as a judgement input only | partly — opt-in sensitive-paths merge rule, observed or enforced until the Operator answers (#452, #453) | later |
 
 ## Operational and platform follow-ups
 

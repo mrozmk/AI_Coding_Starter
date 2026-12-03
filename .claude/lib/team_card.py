@@ -1,7 +1,8 @@
 """Operator card skeletons for the Supervisor (team-card.sh is the entry point).
 
-Verbs: decision, start, finish, due. Read-only. Exit codes: 0 card printed, 1 unreadable input,
-2 usage, 3 no card due. Contract: .agents/reference/roles/supervisor.md -> Decision cards, Batch cards.
+Verbs: decision, merge-policy, start, finish, due. Read-only. Exit codes: 0 card printed, 1 unreadable
+input, 2 usage, 3 no card due. Contract: .agents/reference/roles/supervisor.md -> Decision cards (Merge-policy
+card), Batch cards.
 """
 import argparse
 import json
@@ -346,13 +347,73 @@ def merge_policy_record(mpdir, clones, m):
 
 
 def would_ask(rec):
+    """The observe heading's labels; an enforce stop reaches the Operator as its own card (#453)."""
     rules = []
-    if rec and rec.get("outcome") == "ask":
+    if rec and rec.get("mode") == "observe" and rec.get("outcome") == "ask":
         for h in rec.get("hits") or []:
             r = h.get("rule") if isinstance(h, dict) else None
             if isinstance(r, str) and r not in rules:
                 rules.append(r)
     return [MP_LABELS.get(r, r) for r in rules]
+
+
+def render_merge_policy(rec, a, title):
+    """The enforced stop's card (#453, roles/supervisor.md → Merge-policy card): no paths or shas in
+    the card body — the fill-from block lists them."""
+    if rec.get("decision") not in ("open", "held"):
+        raise NotDue(f"no card: {a.team}'s merge policy decision is {rec.get('decision') or 'none'}")
+    cards = [c for c in rec.get("cards") or [] if isinstance(c, dict)]
+    if not cards:
+        raise NotDue(f"no card: {a.team}'s merge policy record has no card")
+    c = cards[-1]
+    obl = [o for o in c.get("obligations") or [] if isinstance(o, str)]
+    rules = []
+    for o in obl:
+        r = o.rsplit("@", 1)[0]
+        if r not in rules:
+            rules.append(r)
+    # The repos the approved revision publishes, from the record's halves — not from the rule hits.
+    starter = (rec.get("halves") or {}).get("starter")
+    if starter and starter.get("from") == "receipt":
+        what = "projekt (starter już opublikowany)"
+    elif starter:
+        what = "projekt i starter"
+    else:
+        what = "projekt"
+    ticket = f"#{a.ticket}" if a.ticket else "#?"
+    labels = ", ".join(MP_LABELS.get(r, r) for r in rules)
+    out = [f"## 🔴 {a.team} · {ticket} · scalanie czeka na Ciebie ({c.get('id')})", "",
+           "**Zadanie:** ‹co zadanie dostarcza, jedna prosta linia›", "",
+           f"> **Pytanie:** Ta zmiana trafia w regułę polityki scalania: {labels}. Scalić tę wersję?", "",
+           f"**PR:** #{rec.get('pr') or '?'} · {what}", "",
+           "**Dowód:** ‹czego dotyka trafienie, prostymi słowami — np. dwa pliki hooków›", "",
+           "| | Opcja | Skutek |", "|---|---|---|",
+           "| ‹✅› | **1. zatwierdź tę wersję** | scalenie rusza; zgoda obejmuje tylko te reguły i tylko tę wersję |",
+           "| ‹✅› | 2. zamknij bez scalenia | przebieg zamknięty; restart zadania albo zadanie uzupełniające |",
+           "| ‹✅› | 3. wstrzymaj | nic się nie scala, dopóki nie odpowiesz inaczej |", "",
+           "**Polecam ‹n›:** ‹jedna linia dlaczego›", "",
+           f"**Wpisz:** {a.team} {c.get('id')} approve | close | hold"]
+    fill = [FILL, f"record: {a.record}", f"decision: {rec.get('decision')}", f"pr: {rec.get('pr') or '-'}"]
+    hits = [h for h in rec.get("hits") or [] if isinstance(h, dict)]
+    for o in obl:
+        r, _, hv = o.rpartition("@")
+        paths = [p for h in hits if h.get("rule") == r and (h.get("half") == hv) for p in h.get("paths") or []]
+        detail = "; ".join(h.get("detail") for h in hits if h.get("rule") == r and h.get("half") == hv and h.get("detail"))
+        fill.append(f"obligation: {r} @ {hv} — {', '.join(paths) or detail or '-'}")
+    b = c.get("binding") or {}
+    for hv in ("project", "starter"):
+        e = b.get(hv)
+        if isinstance(e, dict):
+            fill.append(f"binding {hv}: source {e.get('source')} · target {e.get('target')} · tree {e.get('tree')}")
+    fill += [f"binding digest: {b.get('digest')}", f"ticket: {title or '?'}"]
+    return "\n".join(out + [""] + fill)
+
+
+def cmd_merge_policy(a):
+    rec = json_file(a.record)
+    if rec is None:
+        raise Unreadable(f"no readable merge policy record at {a.record}")
+    print(render_merge_policy(rec, a, ticket_title(a.ticket_json)))
 
 
 def polityka_scalania(members, mpdir, clones):
@@ -575,10 +636,15 @@ def main():
     u = sub.add_parser("due")
     u.add_argument("--inbox", required=True)
     u.add_argument("--plan", required=True)
+    mp = sub.add_parser("merge-policy")
+    for k in ("record", "team", "ticket", "ticket-json"):
+        mp.add_argument(f"--{k}", required=k in ("record", "team"), default="")
     a = p.parse_args()
     try:
         if a.verb == "decision":
             cmd_decision(a)
+        elif a.verb == "merge-policy":
+            cmd_merge_policy(a)
         elif a.verb == "due":
             due(a)
         else:

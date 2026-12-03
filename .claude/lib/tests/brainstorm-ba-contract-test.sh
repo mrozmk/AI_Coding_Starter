@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Offline contract test of /brainstorm-ba: the certainty gate carries its sentence verbatim and has no
 # yield, the command refuses a team clone and an empty call, verifies Tasks through the checker and
-# the tracker in every state, routes through the six-row table and allocates no criterion id; the
-# wiring in /update-backlog, /plan-feature, /brainstorm, /prime-ba and the shared review reference
-# holds; the worked-proof fixture is complete and checker-clean. Text checks only — nothing is
-# spawned, no tracker is called; the fixture is checked in a temporary copy.
+# the tracker in every state (Jira through the project-scoped, token-paged reader), routes through
+# the six-row table and allocates no criterion id; the wiring in /update-backlog, /plan-feature,
+# /brainstorm, /prime-ba and the shared review reference holds; the worked-proof fixture is
+# complete and checker-clean. Text checks only — nothing is spawned, no tracker is called; the
+# fixture is checked in a temporary copy.
 #
 # Usage: bash .claude/lib/tests/brainstorm-ba-contract-test.sh [root]   (default: this checkout)
 set -u
@@ -12,7 +13,11 @@ ROOT="${1:-$(cd "$(dirname "$0")/../../.." && pwd)}"
 
 CMD=.claude/commands/brainstorm-ba.md
 REF=.agents/reference/spec-cross-review.md
+JREF=.agents/reference/jira-mcp-atlassian.md
 FX=.claude/lib/tests/fixtures/brainstorm-ba
+SK=.claude/skills/jira/SKILL.md
+BCP=.claude/skills/jira/references/ba-create-pattern.md
+BP=.claude/skills/jira/references/bulk-pattern.md
 FAILS=()
 N=0
 check() {  # check <rc> <what>
@@ -21,6 +26,23 @@ check() {  # check <rc> <what>
 }
 has() { grep -qF -- "$2" "$ROOT/$1" 2>/dev/null; }
 lacks() { [ -f "$ROOT/$1" ] && ! grep -qF -- "$2" "$ROOT/$1"; }
+row() { grep -F -- "$2" "$ROOT/$1" 2>/dev/null; }
+# in_order <text> <lit>… — each literal's first line in <text> strictly after the previous one
+in_order() {
+  local text="$1" prev=0 n lit
+  shift
+  for lit in "$@"; do
+    n=$(printf '%s\n' "$text" | grep -nF -- "$lit" | head -1 | cut -d: -f1)
+    [ -n "$n" ] && [ "$n" -gt "$prev" ] || return 1
+    prev=$n
+  done
+}
+# slice <file> <a> <b> — lines from the one holding <a> up to before the next holding <b>; empty when
+# either is missing, never a slice widened to the end of the file
+slice() {
+  awk -v a="$2" -v b="$3" 'index($0,a){on=1} on&&index($0,b)&&!index($0,a){f=1; exit} on{buf=buf $0 "\n"}
+    END{if(f) printf "%s", buf}' "$ROOT/$1" 2>/dev/null
+}
 
 # ---- the command ----------------------------------------------------------------------------
 has "$CMD" '> **If you are not 99 % sure — ask. Never guess, never fill a gap with a silent default.**'
@@ -42,13 +64,41 @@ has "$CMD" 'never the whole spec'
 check $? "create-task gets one ready Task, never the whole spec"
 has "$CMD" 'list --state all' && has "$CMD" 'start_at'
 check $? "tracker read in every state (github list --state all, jira paged with start_at)"
+has "$CMD" 'jira-search-read.mjs jql --project' && has "$CMD" 'jira-search-read.mjs page --state' \
+  && has "$CMD" '`jira.project`'
+check $? "jira read is project-scoped and paged through jira-search-read.mjs"
+lacks "$CMD" 'until a page returns fewer than 50'
+check $? "jira read no longer pages by start_at until a short page"
+has "$CMD" 'a reader line `incomplete` or `capped`'
+check $? "a reader incomplete or capped line is an incomplete read"
+has "$CMD" 'cites the JQL as the scope' && has "$CMD" 'needs the terms to'
+check $? "an absence verdict cites the JQL scope"
+has "$CMD" 'PROJ-42 (unverified)'
+check $? "known issue keys are read by their leading key"
+has "$CMD" 'every search (a narrower retry, a resumed run) gets a new state file' && has "$CMD" 'never the connector'
+check $? "each search has its own state file and bounded fail reasons"
+has "$JREF" '### Paging' && has "$JREF" '`page_token`' && has "$JREF" '`next_page_token`' \
+  && has "$JREF" 'jira-search-read.mjs'
+check $? "jira reference documents token paging"
+has .claude/project-profile.json.example 'project: the Jira project key of the client'
+check $? "profile example documents jira.project"
 has "$CMD" 'withdrawn: false' && has "$CMD" '--next-ids' && has "$CMD" '--impact'
 check $? "criteria and protection from the checker"
 has "$CMD" '--no-replace-objects' && has "$CMD" '[unverified — uncommitted]'
 check $? "hardened committed-object reads; uncommitted claims unverified"
 has "$CMD" '`/update-backlog <spec>` → its `Next step:` review → `/jira draft`' && has "$CMD" '`/update-backlog <spec>` → its `Next step:` review → `/github-sync`' \
-  && has "$CMD" '`/jira create`' && has "$CMD" '`/create-task <draft>`' && has "$CMD" 'the spec stays the local record'
+  && row "$CMD" '| no | jira |' | grep -qF '`/jira create --ba-spec <spec>`' \
+  && has "$CMD" '`/create-task <draft>`' && has "$CMD" 'the spec stays the local record'
 check $? "six routing rows"
+lacks "$CMD" '/jira bulk' && lacks .claude/commands/prime-ba.md '/jira bulk' \
+  && ! row "$CMD" '| no | jira |' | grep -qi bulk
+check $? "no /jira bulk offered for BA output"
+row "$CMD" '| no | jira |' | grep -qF '`/jira create --ba-spec <spec>`'
+check $? "jira row hands off to /jira create --ba-spec"
+has "$CMD" '<!-- body:T1 -->' && has "$CMD" '<!-- /body:T1 -->' && has "$CMD" '- **Size:** M | H | XH'
+check $? "no-backlog Task block carries markers and Size"
+has "$CMD" '<id> — <title> · Size <S>'
+check $? "Step 9 lists ready Tasks with Size"
 has "$CMD" 'No criterion id is allocated here'
 check $? "No criterion id is allocated here"
 has "$CMD" '**Kind:** requirements'
@@ -59,6 +109,29 @@ lacks "$CMD" '!`'
 check $? "no skill-load probe"
 lacks "$CMD" '/plan-feature <' && has "$CMD" 'Never `/plan-feature`'
 check $? "never hands off to /plan-feature"
+
+# ---- the jira skill's --ba-spec path --------------------------------------------------------
+has "$SK" 'Bash(node .claude/skills/jira/scripts/ba-tasks.mjs:*)' && has "$SK" 'create --ba-spec <spec> [--task <id>]' \
+  && has "$SK" 'references/ba-create-pattern.md'
+check $? "jira skill grants the extractor and routes --ba-spec"
+has "$SK" 'Flow A `--ba-spec` for the Tasks of an approved `/brainstorm-ba` requirements spec' \
+  && lacks "$SK" '`bulk` is the only direct path'
+check $? "invariant 4 admits the --ba-spec path"
+S2=$(slice "$BCP" '**Step 2 — Per Task' '**Step 3 — ')
+in_order "$S2" 'Flow A steps 2–9' '| Size |' 'create.description' 'Tworzę? [y/n/edit]' 'jira_create_issue(' \
+  && printf '%s\n' "$S2" | grep -qF 'summary=create.summary' \
+  && printf '%s\n' "$S2" | grep -qF 'description=create.description' \
+  && printf '%s\n' "$S2" | grep -qF 'Never `jira_batch_create_issues`'
+check $? "ba-create walk: Size row, whole description, y before a create bound to the payload"
+S3=$(slice "$BCP" '**Step 3 — ' '**Step 4 — ')
+printf '%s\n' "$S3" | grep -qF 'epic_link' && printf '%s\n' "$S3" | grep -qF 'labels stay' \
+  && has "$BCP" '**unknown**' && has "$BCP" '`Odrzucone`'
+check $? "ba-create retries keep labels; report separates rejected and unknown"
+has "$BP" '/jira create --ba-spec'
+check $? "bulk points BA output to --ba-spec"
+S1=$(slice "$BCP" '**Step 1 — ' '**Step 2 — ')
+in_order "$S1" 'team-tracker.sh which' 'tracker=jira' '| Depends on |' '/update-backlog <spec>' 'ba-tasks.mjs'
+check $? "ba-create refuses a project that now has a backlog before extracting"
 
 # ---- wiring ---------------------------------------------------------------------------------
 has .claude/commands/update-backlog.md 'resume it with `/brainstorm-ba <path>`' \

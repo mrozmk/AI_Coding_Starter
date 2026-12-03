@@ -120,9 +120,14 @@ jq -e --arg b "$BR" --arg s "$BASE" '.ticket == "AB-1248" and .branch == $b
   and .line == "develop" and .base_sha == $s and (has("run") | not)' "$ANCHOR" \
   >/dev/null || fail "team-new wrote no anchor"
 SID=sid-1248; session coder 1 "$BASE" "$SID"; T="$(transcript "$SID")"
-anchor team_anchor_launch "$MAIN" alfa "$CLONE" "$RUN_ID" coder 1 "$SID"
+anchor team_anchor_launch "$MAIN" alfa "$CLONE" "$RUN_ID" coder 1 "$SID" brainstorm
 jq -e --arg r "$RUN_ID" '.run == $r and .role == "coder" and .attempt == 1
   and .session_id == "sid-1248" and (.mismatch | not)' "$ANCHOR" >/dev/null || fail "anchor launch"
+jq -e '.mode == "brainstorm"' "$ANCHOR" >/dev/null || fail "anchor launch mode"
+# The anchor keeps the mode the runner launched with, never the clone's team.json copy.
+anchor team_anchor_launch "$MAIN" alfa "$CLONE" "$RUN_ID" coder 1 "$SID" cli
+jq -e '.mode == "cli"' "$ANCHOR" >/dev/null || fail "anchor launch mode"
+anchor team_anchor_launch "$MAIN" alfa "$CLONE" "$RUN_ID" coder 1 "$SID" brainstorm
 mkrec planner "$BASE"
 jq '.artifacts = [".agents/plans/active/p.md"]' "$RD/planner-1-1.json" > "$WORK/r.json"
 mv "$WORK/r.json" "$RD/planner-1-1.json"

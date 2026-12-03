@@ -107,14 +107,49 @@ establish **what is already there** for the area the input touches, on four surf
    - Tracker issues in every state (open, in progress, done, waiting): github →
      `bash .claude/lib/team-tracker.sh list --state all --out <scratchpad>/issues.json`, then
      `bash .claude/lib/team-tracker.sh show <key> --out <scratchpad>/<key>.json` per directly
-     affected issue (its comments); jira → `jira_search` with no status filter, `limit=50`, paged
-     with `start_at` until a page returns fewer than 50 (`.agents/reference/jira-mcp-atlassian.md`),
-     then per directly affected issue the comment read of `.agents/reference/tracker-comments.md` §2
+     affected issue (its comments); jira → the scoped read below, then per directly affected issue
+     the comment read of `.agents/reference/tracker-comments.md` §2
      (`jira_get_issue(…, include="comments", comment_limit=50)` — always pass `include`); none →
      nothing. A page error, a comment count at the limit, a Jira comment read §3 of that reference
-     rates `possibly-truncated` or `unknown` (an empty MCP list without paging metadata) or a `gh`
-     exit 4 is an **incomplete read**: named under *Not verified*, and every verdict that depends on
-     it goes through the CERTAINTY-GATE — never "not found". Local drafts under `.agents/jira/` too.
+     rates `possibly-truncated` or `unknown` (an empty MCP list without paging metadata),
+     a reader line `incomplete` or `capped`, or a `gh` exit 4 is an **incomplete read**: named
+     under *Not verified* (`tracker · <reason>`), and every verdict that depends on it (`new`,
+     `implemented, no Task`, a `covered by` resting on another issue's absence) goes through the
+     CERTAINTY-GATE — never "not found". Local drafts under `.agents/jira/` too.
+   - **The scoped Jira read** (`.claude/lib/jira-search-read.mjs`;
+     `.agents/reference/jira-mcp-atlassian.md` → Paging):
+     - *Project:* `jira.project` in `.claude/project-profile.json`; absent → the project key
+       `.agents/memory/domain/jira.md` records; absent → asked once (CERTAINTY-GATE), not stored.
+       Never a cross-project search.
+     - *Known issues first:* the issues the input names and the tracker keys `--impact` returns
+       are read directly (`jira_get_issue`, with the leading `[A-Z][A-Z0-9_]+-\d+` token of a cell such as
+       `PROJ-42 (unverified)`) — candidates whatever the search returns; their summaries add
+       terms to the narrowing.
+     - *JQL:* `node .claude/lib/jira-search-read.mjs jql --project <KEY> --term <t> … [--component <c>] … [--epic <KEY-n>] [--epic-field parent|epic-link]`
+       from the input's distinctive terms, components and Epic — all states, no status clause.
+       The Epic field is the variant `domain/jira.md` records; none recorded → `parent` on Jira
+       Cloud (`*.atlassian.net`), `--epic-field epic-link` on Server/DC (there `parent` matches only
+       sub-tasks, without an error), host unknown → asked (CERTAINTY-GATE); a JQL error
+       naming `parent` is retried once with `--epic-field epic-link` in a fresh state file.
+       Nothing to narrow by → asked, never the whole project.
+     - *Paging:* `jira_search(jql=<printed JQL>, fields="summary,status,issuetype,parent,components,updated", limit=50)`;
+       every search (a narrower retry, a resumed run) gets a new state file
+       `<scratchpad>/jira-read-<n>.json`, reused only for the pages of that search; save each result
+       to `<scratchpad>/jira-page-<n>-<p>.json` and run
+       `node .claude/lib/jira-search-read.mjs page --state <scratchpad>/jira-read-<n>.json --page <that file>`;
+       make the next call exactly as its line says (`next page_token=<t>` → `page_token`,
+       `next start_at=<n>` → `start_at`) until it prints `done`, `incomplete` or `capped`. An MCP
+       error, or a `page` exit 2 (the saved file is missing or not JSON) →
+       `node .claude/lib/jira-search-read.mjs fail --state <scratchpad>/jira-read-<n>.json --reason "<bounded reason>"`,
+       the reason one of `HTTP <code>`, `MCP error`, `unreadable page` — never the connector's text.
+       Never page by `start_at` on your own: Jira Cloud ignores it and returns page one again.
+     - *Result:* `node .claude/lib/jira-search-read.mjs summary --state <scratchpad>/jira-read-<n>.json` → `keys`.
+       The candidate set is the known issues plus those keys; a verdict that rests on an absence
+       cites the JQL as the scope it was checked in. A complete search with no candidate proves
+       only that nothing matches those terms: `new` or `implemented, no Task` needs the terms to
+       cover the requirement's own vocabulary (synonyms, the client's wording); otherwise the
+       verdict goes through the CERTAINTY-GATE. `capped` (more than 500 matches) → ask the BA to
+       narrow, then a new search with a new state file.
 4. **Code** — what the system does today in that area: the behaviour, where it lives (modules,
    components), what is configurable versus hardcoded, which shared pieces a change would touch,
    which tests pin the behaviour, and the recent history of the area (`git log` on the paths, with
@@ -204,7 +239,8 @@ go on. The step is never skipped silently.
   them at high confidence. A protected Task is never an `edit` target: `delta-linked`.
   No criterion id is allocated here — `/update-backlog` allocates from `nextAc`.
 - **Without a backlog** (or `legacy`): each Task definition is a complete body for the tracker's
-  ad-hoc create path (Step 9); the impact list names the existing keys to edit or comment.
+  ad-hoc create path (Step 9), written as one Task block (Step 5 → Task block); the impact list
+  names the existing keys to edit or comment.
 - Every Task carries a state: `ready`, or `held — <Q-ref>` (an open question it depends on keeps it
   out of the approved set).
 
@@ -232,12 +268,40 @@ One pass, no per-section approval, in the project's communication language: the 
 ## Why
 ## Verification     — the coverage and consistency table: item · verdict · evidence
 ## Decisions        — decision · chosen · basis · each rejected option with its one-line reason
-## Tasks            — per Task: state (ready | held — <Q-ref>), placement or tracker target, the full body
+## Tasks            — per Task: state (ready | held — <Q-ref>), placement or tracker target, the full body; without a backlog, one Task block each (below)
 ## Backlog and tracker impact — `/update-backlog` intents (backlog) or keys to edit/comment (no backlog); protected Tasks flagged
 ## Conflicts and supersede proposals
 ## Open questions   — question · owner · what depends on it · paste-ready text when Waiting
 ## Not verified     — surface · why
 ```
+
+**Task block (no backlog or `legacy`).** One complete example:
+
+```markdown
+### T1 — Show the reading list count
+
+- **State:** ready
+- **Size:** M
+- **Target:** jira Task · parent PROJ-100 · labels ba
+- **Body:**
+
+<!-- body:T1 -->
+## Objective
+
+The reading list shows how many items it holds.
+<!-- /body:T1 -->
+```
+
+Under a `## Tasks` heading written alone, one block per Task, nothing between blocks.
+`### T<n> — <title>` (ids unique in the spec); exactly one each of `- **State:** ready` or
+`- **State:** held — <Q-ref>`, `- **Size:** M | H | XH` (the backlog skill's sizes), `- **Target:**` —
+`jira Task|Bug · parent <KEY> · labels <l>, <l>` (or `labels —`), `github issue`, or `local record` —
+and `- **Body:**`; then the body between `<!-- body:T<n> -->` and `<!-- /body:T<n> -->`. For a jira
+Target, the body between the markers becomes the issue description byte for byte —
+`/jira create --ba-spec` reads it with `.claude/skills/jira/scripts/ba-tasks.mjs`; write nothing there
+that is not for the issue. For `github issue` the title and body are handed to `/create-task <draft>`
+as free text (its own draft rules apply); for `local record` the spec is the result. With a
+`new-format` backlog the Task stays an `/update-backlog` intent with its placement (above).
 
 It is **not** a design spec, and nothing may mistake it for one: no `Architecture`, `Files`, `External dependencies`, `Appetite` or `External docs required` section; no `**Tasks:**` header line (that line binds a design spec or a plan to backlog rows); it is never written into a Task's `Ref` cell and no `Status` cell is touched — a non-empty `Ref` marks a Task protected, and an approved spec in `Ref` owns its criteria (`backlog-check.mjs` resolver, `/update-backlog` → Protection). `/plan-feature` refuses it.
 
@@ -297,12 +361,16 @@ impact list, the conflicts, and the review's applied edits and 🔶 rethink sign
 
 Print the one row that matches `backlog × tracker`, name the next command, and stop:
 
+Without a backlog (or `legacy`), first list every `ready` Task as `<id> — <title> · Size <S>`. Name
+the *New Tasks* command only when at least one Task is `ready`; a spec with only changes to existing
+issues names the *Changes* column alone, and one with neither ends on the spec.
+
 | Backlog | Tracker | New Tasks | Changes to existing issues |
 |---|---|---|---|
 | yes | jira | `/update-backlog <spec>` → its `Next step:` review → `/jira draft` → `/jira send` | `/update-backlog <spec>` records them (protected Tasks → delta Task, `Jira refresh` marker); the Jira side through `/jira resync` / `send --ops-only` |
 | yes | github | `/update-backlog <spec>` → its `Next step:` review → `/github-sync` | `/update-backlog <spec>`; `/github-sync` is create-only — edits to an existing issue are listed for the BA |
 | yes | none | `/update-backlog <spec>` | same |
-| no | jira | `/jira create` per Task (or `/jira bulk`) — **not** `/jira draft`, which reads backlog rows and needs the namespace | `/jira update` / `/jira comment` per key |
+| no | jira | `/jira create --ba-spec <spec>` — the ready Tasks one by one, each body verbatim with its parent and labels (`--task <id>` for one); **not** `/jira draft`, which reads backlog rows and needs the namespace | `/jira update` / `/jira comment` per key |
 | no | github | `/create-task <draft>` per Task | listed for the BA (no edit command) |
 | no | none | the spec stays the local record | — |
 

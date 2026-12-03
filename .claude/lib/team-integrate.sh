@@ -15,7 +15,8 @@
 #
 # Order: lock the base · read-only recovery of an earlier intent · merge-check.json · the base is
 # still the validated target · the settings classifier (team_settings_diff.py) on the validated
-# pair · re-run the eligibility check under the lock · write the intent ·
+# pair · re-run the eligibility check under the lock · the merge policy gate (team-merge-policy.sh
+# --gate integrate, from the main checkout; silent unless enforce) · write the intent ·
 # push · verify the base is M and the PR is MERGED · delete the team's remote branch when it still
 # points at the validated source (one line: deleted / kept / delete failed; never changes the exit
 # code; a push between the read and the plain delete is not caught — the same accepted window as
@@ -23,12 +24,12 @@
 #
 # Exit: 0 integrated, PR MERGED · 2 usage / ADO profile / --settings-approved without a terminal
 #   3 refused with NO effect (lock held, missing or stale merge-check, moved sha, non-ff push, a
-#     settings change the classifier refuses or that is not confirmed)
+#     settings change the classifier refuses or that is not confirmed, a merge policy refusal)
 #   4 partial or unknown effect (code published but the PR is not MERGED, server refused, network)
 # Bash 3.2 compatible (macOS /bin/bash).
 set -euo pipefail
 
-usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
 
 TEAM=""; BASE_OPT=""; APPROVE=0
@@ -309,6 +310,19 @@ esac
 [ "$IE_TGT" = "$T" ] || die 3 "PR base is $IE_TGT, not the validated $T — rerun merge-check"
 [ "$IE_MERGE" = "$M" ] \
   || die 3 "the merge ref is $IE_MERGE, not the tested $M — rerun merge-check"
+
+# ---- 6b. the merge policy gate, under the lock (#453; silent unless the policy is enforce) --------
+
+grc=0
+gout="$(cd "$root" && bash "$root/.claude/lib/team-merge-policy.sh" "$TEAM" --gate integrate --run "$RUN" --pr "$PR" --pin "project=$S:$T" 2>&1)" || grc=$?
+[ "$grc" = 0 ] || die 3 "${gout:-merge policy: refused} — nothing was pushed"
+if [ -n "$gout" ]; then
+  echo "$gout"
+  # GitHub's (or the clone's) merge may differ from the isolated evaluation: push only that tree.
+  PTREE="$(sed -n 's/.* · project-tree \([0-9a-f]*\) · .*/\1/p' <<<"$gout")"
+  [ -n "$PTREE" ] && [ "$(git -C "$CLONE" rev-parse "$M^{tree}")" = "$PTREE" ] \
+    || die 3 "the merge commit $M has another tree than the one the merge policy evaluated — nothing was pushed; rerun merge-check"
+fi
 
 # ---- 7. the last look, then the durable intent --------------------------------------------------
 
