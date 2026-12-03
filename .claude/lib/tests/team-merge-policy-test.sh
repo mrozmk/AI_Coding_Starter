@@ -761,6 +761,8 @@ printf 'main\n' > "$ST/s.txt"; git -C "$ST" commit -qam main && git -C "$ST" pus
 SM0="$(smain)"
 land
 chk '[ "$RC" = 3 ] && outhas "blocked — merge conflict (starter)" && [ "$(smain)" = "$SM0" ] && [ "$(git -C "$ST" rev-parse main)" = "$SM0" ]'
+# Nothing was merged, so the refusal itself names the way: merge by hand, then the --starter-merge gate.
+chk 'outhas "resolve by hand: git -C $ST merge --no-ff" && outhas "--gate land --run $RUN --starter-merge <the merge commit>"'
 git -C "$ST" merge -q --no-ff -m land feat/x >/dev/null 2>&1
 printf 'resolved\n' > "$ST/s.txt"; printf 'exit 2\n' >> "$ST/.claude/hooks/guard-push.sh"
 git -C "$ST" add -A && git -C "$ST" commit -q --no-edit || die "e12 resolve"
@@ -770,6 +772,10 @@ chk '[ "$RC" = 1 ] && outhas "guards" && outhas "(card merge-1, unanswered)"'
 approve s1; chk '[ "$RC" = 0 ]'
 gate land --starter-merge "$MM"
 chk '[ "$RC" = 0 ] && case "$OUT" in "merge policy: approved by the Operator (merge-1,"*) true ;; *) false ;; esac'
+# Without --starter-base the merge's first parent must still be the starter's origin/main.
+spush so12
+gate land --starter-merge "$MM"
+chk '[ "$RC" = 1 ] && outhas "moved — starter"'
 fin "enforce: recovery gate evaluates a hand-resolved merge"
 
 # 13 — the gate's policy read: an unverifiable trunk refuses; the legacy layout reads the default branch
@@ -873,6 +879,12 @@ efx e21; set_policy '{"mode":"enforce"}'; case_branch guards e_guards; mp; C21="
 tpush doc1 t_doc
 say c1 "alfa $C21 close"; ans "alfa $C21 close"
 chk '[ "$RC" = 4 ] && [ "$(nans)" = 0 ]'
+# A policy change that leaves the revision asking nothing retires the current card: a late close is refused.
+mp; C21b="$(card_id)"; chk '[ "$C21b" != "$C21" ]'
+set_policy '{"mode":"enforce","rules":{"guards":false}}'
+say c3 "alfa $C21b close"; ans "alfa $C21b close"
+chk '[ "$RC" = 4 ] && [ "$(nans)" = 0 ]'
+mp; chk 'has "decision: none"'
 set_policy '{"mode":"observe"}'
 say c2 "alfa $C21 close"; ans "alfa $C21 close"
 chk '[ "$RC" = 3 ]'
@@ -924,6 +936,10 @@ set_policy '{"mode":"observe"}'
 MPTMP="$T/ro"; gi; MPTMP=""
 chk '[ "$RC" = 0 ] && [ -z "$OUT" ]'
 chmod 755 "$T/ro"
+# --policy-mode (the ADO probe): the mode on the trunk; a policy read that fails answers error, never nothing.
+mp --policy-mode; chk '[ "$RC" = 0 ] && [ "$OUT" = observe ]'
+mkdir -p "$T/nopy" && printf '#!/bin/sh\nexit 1\n' > "$T/nopy/python3" && chmod +x "$T/nopy/python3" || die "e24 nopy"
+PATH="$T/nopy:$PATH" mp --policy-mode; chk '[ "$RC" = 0 ] && [ "$OUT" = "error — policy step failed" ]'
 fin "enforce gate: a wrapper failure after the policy read refuses"
 
 # 25 — an unreadable record or card counter is an error, never overwritten

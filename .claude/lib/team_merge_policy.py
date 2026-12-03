@@ -584,6 +584,12 @@ def mismatch(inp, record):
     sb = inp.get("starter_base") or ""
     if sb and sb != (inp.get("starter_origin") or ""):
         return "moved — starter: base %s is not origin/main %s" % (sb, inp.get("starter_origin") or "(unread)")
+    # A hand-resolved merge without --starter-base is evaluated against M^1: that must be what the
+    # push of M fast-forwards from, or it would publish commits the policy never saw.
+    st = record["halves"].get("starter") or {}
+    if not sb and st.get("from") == "merge" and st.get("target") != (inp.get("starter_origin") or ""):
+        return "moved — starter: merge base %s is not origin/main %s" % (st.get("target"),
+                                                                       inp.get("starter_origin") or "(unread)")
     return None
 
 
@@ -740,7 +746,8 @@ def record_answer(inp, record, rec_path, fresh, mis):
     if cl:
         print("answer: run %s was closed by the Operator (%s) — nothing recorded" % (record["run"], cl))
         return 4
-    if fresh or cards[-1].get("id") != cid:
+    # A revision that asks nothing has no current card: a late reply to the old one changes nothing.
+    if fresh or cards[-1].get("id") != cid or record.get("decision") == "none":
         print("answer: %s is not the current card of run %s — the revision or the policy changed; nothing "
               "recorded" % (cid, record["run"]))
         return 4

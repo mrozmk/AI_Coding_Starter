@@ -84,6 +84,8 @@ CORE="$HERE/team_merge_policy.py"
 
 if [ "$VERB" = mode ]; then
   P="$(python3 -I "$CORE" policy "$root" --gate 2>/dev/null)" || P=""
+  # jq prints nothing on empty input: a failed policy read must still answer, and fail closed.
+  [ -n "$P" ] || { echo "error — policy step failed"; exit 0; }
   jq -r 'if .state == "off" then "off" elif .state == "on" then .mode
     else "error — \(.reason // "policy step failed")" end' <<<"$P" 2>/dev/null || echo "error — policy step failed"
   exit 0

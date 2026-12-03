@@ -255,7 +255,13 @@ else
   [ -z "${PS:-}" ] || GPINS+=(--pin "project=$PS:$PT")
   grc=0
   gout="$(cd "$root" && bash "$HERE/team-merge-policy.sh" "$TEAM" --gate land --run "$RUN" "${GPINS[@]}" 2>&1)" || grc=$?
-  [ "$grc" = 0 ] || die 3 "${gout:-merge policy: refused} — nothing merged"
+  if [ "$grc" != 0 ]; then
+    # The policy saw the conflict in isolation, so no merge was started: say how to make and gate one.
+    case "$gout" in *"merge conflict (starter)"*)
+      die 3 "$gout — nothing merged; resolve by hand: git -C $ST merge --no-ff $TIP, resolve and commit, rerun the overlap check on that merge, then bash .claude/lib/team-merge-policy.sh $TEAM --gate land --run $RUN --starter-merge <the merge commit> and push exactly that commit: git -C $ST push origin <the merge commit>:refs/heads/main; then rerun: $RERUN" ;;
+    esac
+    die 3 "${gout:-merge policy: refused} — nothing merged"
+  fi
   ETREE=""
   if [ -n "$gout" ]; then
     case "$gout" in "merge policy: proceed"*|"merge policy: approved"*) ;;

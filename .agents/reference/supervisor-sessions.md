@@ -239,10 +239,10 @@ every other verb runs first.
 1. The `accepted` event (`ref: runs/<run>[/r<n>]/acceptance-brief.md`) wakes the Supervisor; it
    reads the brief and passes on to the Operator only what matters.
 2. **Merge policy.** Before the starter landing, run `bash .claude/lib/team-merge-policy.sh <team>`. No output = no policy. In `observe` note its `MERGE-POLICY:` line — it never stops the merge, whatever it says (`ask`, `blocked`, `error`); the finish card carries one line per would-ask (roles/supervisor.md → Finish card).
-   In `enforce` dispatch on the outcome first, then on the `decision:` line:
-   - `blocked` / `error` → repair the prerequisite it names, rerun item 2;
+   In `enforce` dispatch on the outcome first, then on the `decision:` line. On Azure DevOps, while the decision is `open` (unsent or sent) or `held`, first clear an armed auto-complete on the team PR (`az repos pr update --id <id> --org "$ORG_URL" --auto-complete false -o none`, re-read) and say so:
+   - `blocked` / `error` → repair the prerequisite it names, rerun item 2; `blocked — merge conflict (starter)` → resolve the starter merge by hand as the lander's refusal says (merge, overlap check, the `--starter-merge` gate, push exactly that commit), then rerun the lander;
    - `decision: open — card: merge-<n> (unsent)` → render the card (`bash .claude/lib/team-card.sh merge-policy <team>`), send it, mark it (`bash .claude/lib/team-merge-policy.sh <team> sent merge-<n>`); the batch member line becomes `waits: Operator — zgoda na scalenie (<rule words>)`;
-   - `open — card: … (sent …)` or `held` → keep waiting (no timeout; other runs go on); on Azure DevOps, while the card is `open` or `held`, clear an armed auto-complete on the team PR first (`az repos pr update --id <id> --org "$ORG_URL" --auto-complete false -o none`, re-read) and say so;
+   - `open — card: … (sent …)` or `held` → keep waiting (no timeout; other runs go on);
    - the Operator's typed `<team> merge-<n> approve|close|hold` → `bash .claude/lib/team-merge-policy.sh <team> answer --text "<their line>"`, then rerun item 2;
    - `approved` or `none` → item 3 (with a landing receipt for the run, item 4);
    - `closed` → the close route (team-pipeline.md §5a item 5).
