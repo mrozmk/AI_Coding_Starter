@@ -72,7 +72,7 @@ Azure DevOps origin → `azure-devops`) — the `/pr-create` Step 3 rule: `git_h
   re-read Step 3 (still set → STOP `auto-complete is still set on a team PR — clear it on the PR`)
   and carry `auto-complete disarmed` into the STOP; then STOP `team PR under an enforced merge policy — run the Supervisor's Auto-merge sequence (/pr-merge <id> --auto <team>)`.
   Not named by a team.json or an anchor → unless the PR is already `completed`, local
-  `refs/heads/<SOURCE>` must equal the PR's `lastMergeSourceCommit` — else STOP `<SOURCE> is not
+  `refs/heads/<SOURCE>` must equal the PR's `lastMergeSourceCommit` (Step 3's `sourceCommit`) — else STOP `<SOURCE> is not
   this checkout's branch at the PR head — a team PR from another machine, or unpulled work; merge
   it where it was made` (anchors exist only on the machine that runs the team). Nothing else
   changes on any STOP; never Step 5b for a team PR; `error — …` → STOP with it. Any other mode →
@@ -111,7 +111,7 @@ Pass flags inline — in zsh a `$VAR` holding several flags is not word-split.
 
 Run in parallel:
 
-- `az repos pr show --id <PR_ID> --org "$ORG_URL" --query "{title:title,status:status,isDraft:isDraft,mergeStatus:mergeStatus,source:sourceRefName,target:targetRefName,autoComplete:autoCompleteSetBy.displayName,deleteSource:completionOptions.deleteSourceBranch,commit:lastMergeCommit.commitId,reviewers:reviewers[].{name:displayName,vote:vote,required:isRequired}}" -o json`
+- `az repos pr show --id <PR_ID> --org "$ORG_URL" --query "{title:title,status:status,isDraft:isDraft,mergeStatus:mergeStatus,source:sourceRefName,target:targetRefName,autoComplete:autoCompleteSetBy.displayName,deleteSource:completionOptions.deleteSourceBranch,commit:lastMergeCommit.commitId,sourceCommit:lastMergeSourceCommit.commitId,reviewers:reviewers[].{name:displayName,vote:vote,required:isRequired}}" -o json`
 - `az repos pr policy list --id <PR_ID> --org "$ORG_URL" --query "[].{policy:configuration.type.displayName,blocking:configuration.isBlocking,status:status}" -o json`
 
 **`--auto`, first action after this read:** `autoComplete` is set (a legacy-armed PR could

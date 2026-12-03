@@ -372,13 +372,11 @@ def render_merge_policy(rec, a, title):
         r = o.rsplit("@", 1)[0]
         if r not in rules:
             rules.append(r)
-    halves = {o.rsplit("@", 1)[1] for o in obl if "@" in o}
+    # The repos the approved revision publishes, from the record's halves — not from the rule hits.
     starter = (rec.get("halves") or {}).get("starter")
-    published = starter and starter.get("from") == "receipt"
-    if published:
+    if starter and starter.get("from") == "receipt":
         what = "projekt (starter już opublikowany)"
-    # `size@both` is the pre-landing size label whether or not the run has a starter half.
-    elif "starter" in halves or ("both" in halves and starter):
+    elif starter:
         what = "projekt i starter"
     else:
         what = "projekt"
