@@ -10,7 +10,7 @@
 // `--mockups` prints the design set /check-backlog K13 reviews (the mockup dir + `**Mockups:**` ties).
 // Node builtins only — ships to every downstream (umbrella D4).
 //
-//   node .claude/lib/backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--candidate <dir>] [--fingerprint] [--review-gate <command> [--unchecked]] [--mockups [--dir <path>]]
+//   node .claude/lib/backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--candidate <dir>] [--fingerprint] [--review-gate <command> [--unchecked]] [--mockups [--dir <path>]] [--mapped]
 //   exit 0 = no errors · 1 = errors · 2 = usage / missing backlog or system.yaml
 
 import { execFileSync } from 'node:child_process';
@@ -1640,7 +1640,7 @@ export function impactOf(ids, backlog, prdMd) {
 // CLI
 // ---------------------------------------------------------------------------------------------
 
-const BOOL_FLAGS = new Set(['write', 'json', 'system-only', 'chains', 'next-ids', 'fingerprint', 'help', 'unchecked', 'mockups']);
+const BOOL_FLAGS = new Set(['write', 'json', 'system-only', 'chains', 'next-ids', 'fingerprint', 'help', 'unchecked', 'mockups', 'mapped']);
 const VALUE_FLAGS = new Set(['root', 'prd', 'impact', 'candidate', 'review-gate', 'dir']);
 
 /** `{ _: positionals, <flag>: true | value }`, or `null` on an unknown flag / value flag without a value. */
@@ -1658,7 +1658,7 @@ function parseArgs(argv) {
   return args;
 }
 
-const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--chains] [--next-ids] [--impact <ids>] [--candidate <dir>] [--fingerprint] [--review-gate <command> [--unchecked]] [--mockups [--dir <path>]]
+const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--chains] [--next-ids] [--impact <ids>] [--candidate <dir>] [--fingerprint] [--review-gate <command> [--unchecked]] [--mockups [--dir <path>]] [--mapped]
   --root         project root (default: cwd); reads .agents/backlog.md, .agents/backlog/E*.md, docs/PRD.md, docs/discovery.md, docs/architecture.md, docs/map/system.yaml, .claude/regression.json (existence) and .claude/project-profile.json (app_surface)
   --prd          PRD path override (default: the backlog header's **Source PRD:**, else docs/PRD.md)
   --write        regenerate the storymap marker region in .agents/backlog.md and the \`>\` meta line under every Task heading of the Epic files (only when there are no errors)
@@ -1671,6 +1671,7 @@ const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] 
   --fingerprint  print the review sha256 (12 hex) of .agents/backlog.md (minus its **Last check:** line, the Task table's Status/Jira/Ref and the Epic map's Jira cells) + the Epic files, then exit 0 — any backlog generation; refused with --candidate
   --review-gate <command> [--unchecked]  refuse (exit 1) a backlog whose **Last check:** is missing or stale, naming /check-backlog; fresh → exit 0; --unchecked proceeds and records " · unchecked: <date> by <who> via <command>" on that line; legacy / pre-Scope / pre-detail → their message, exit 1, never writes; <command> is one of ${REVIEW_CONSUMERS.join(', ')}; takes only --root and --unchecked
   --mockups [--dir <path>]  print the design set { dir, mockups: [{ path, tasks }], rejected: [{ task, path, reason }], skipped } as JSON — every ${MOCKUP_EXT.join(' ')} regular file under <path> (default ${MOCKUP_DIR}) and every path a live Task ties on its **Mockups:** line, all inside the repo (read-only); with --candidate adds "changed" — the mockups of Tasks the candidate changes; refused with --next-ids, --impact, --write, --fingerprint, --chains, --review-gate
+  --mapped       print { epics, tasks, reason } as JSON — the Epic-map and Task rows of .agents/backlog.md whose Jira cell holds a key (KEY, #n, either with " (unverified)"); reads backlog.md only, never the Epic files; null + reason when the backlog is legacy, pre-Scope, pre-detail or has no table with a Jira column; takes only --root (read-only)
 a pre-Scope backlog (Wave / Slice columns) or one with criteria still in .agents/backlog.md exits 1 in every mode until it is migrated (backlog-migrate.mjs)
 exit 0 = no errors · 1 = errors · 2 = usage / missing input`;
 
@@ -1734,6 +1735,29 @@ function reviewGate(root, backlogPath, md, epicFiles, command, unchecked) {
   return 0;
 }
 
+// A tracker key in a Jira cell: KEY-n or #n, optionally " (unverified)" (github-sync.mjs CELL + the Jira form).
+const MAPPED = /^(?:[A-Z][A-Z0-9]*-\d+|#\d+)(?: \(unverified\))?$/;
+
+/** `--mapped`: the mapped Epic-map and Task rows of backlog.md alone — an unreadable Epic file never aborts it. */
+function printMapped(root) {
+  const md = readIfExists(path.join(root, '.agents', 'backlog.md'));
+  let obj;
+  if (md === null || md.trim() === '') obj = { epics: 0, tasks: 0, reason: null };
+  else {
+    const p = parseBacklog(md);
+    if (p.legacy || p.preScope || p.preDetail) obj = { epics: null, tasks: null, reason: 'legacy, pre-Scope or pre-detail backlog' };
+    else {
+      const t = parseTables(md);
+      const count = (table) => (table ? table.rows.filter((r) => MAPPED.test(cleanId(r.Jira ?? ''))).length : null);
+      const epics = count(findTable(t, 'Epic', 'Title', 'Pts', 'Jira'));
+      const tasks = count(findTable(t, 'ID', 'Epic', 'Size', 'Pts', 'Jira'));
+      obj = { epics, tasks, reason: epics === null || tasks === null ? 'no Epic map / Task table with a Jira column' : null };
+    }
+  }
+  console.log(JSON.stringify(obj));
+  return 0;
+}
+
 export function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   if (!args || args.help || (args._.length && !args['next-ids'])) { console.error(USAGE); return 2; }
@@ -1747,6 +1771,10 @@ export function main(argv = process.argv.slice(2)) {
     if (!REVIEW_CONSUMERS.includes(gate)) { console.error(`backlog-check: --review-gate: unknown command ${JSON.stringify(gate)} (one of ${REVIEW_CONSUMERS.join(', ')})\n${USAGE}`); return 2; }
   }
   const root = path.resolve(args.root ?? process.cwd());
+  if (args.mapped) {
+    if (Object.keys(args).some((k) => !['_', 'root', 'mapped'].includes(k))) { console.error('backlog-check: --mapped takes only --root'); return 2; }
+    return printMapped(root);
+  }
   const json = args.json === true;
 
   if (args['system-only']) {

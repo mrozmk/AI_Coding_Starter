@@ -1,6 +1,7 @@
 ---
 description: Guided bootstrap — interview, configure day-one files, prune unused command groups, print the next commands
 argument-hint: "[--rerun]"
+allowed-tools: Bash(bash .claude/lib/backlog-source.sh:*)
 ---
 
 # Setup: Start — the front door of a fresh clone
@@ -53,7 +54,7 @@ Derived facts:
 
 Ask with `AskUserQuestion`, one call per screen, the detected value pre-selected and marked **(Recommended)**. The copy below is the **approved wording** — ship it verbatim. Screen 0 is bilingual; every later screen renders in the language chosen on Screen 0 (English column is a 1:1 translation). `app_surface` is **not asked on a first run** — an existing value (from `/architect`) is kept, else `unknown`; `--rerun` asks while it is still `unknown` (*Re-run*).
 
-Shaping rule: 3 screens, ≤4 questions each — yields only when a detected value is wrong and the user asks to change it (then re-ask that one question, nothing else). Screen 2's Q8 is its one unconditional follow-up call (the main call already holds four questions, the tool's maximum).
+Shaping rule: 3 screens, ≤4 questions each — yields only when a detected value is wrong and the user asks to change it (then re-ask that one question, nothing else). Screen 2's Q8 and Q9 share its one unconditional follow-up call (the main call already holds four questions, the tool's maximum).
 
 **Screen 0 — Język / Language**
 
@@ -81,8 +82,8 @@ Shaping rule: 3 screens, ≤4 questions each — yields only when a detected val
 **Screen 2 — Narzędzia zespołu / Team tools**
 
 4. **Gdzie śledzicie zadania?** / **Where do you track tasks?**
-   Jira · GitHub issues · Lokalny backlog / Jira · GitHub issues · The local backlog
-   *Jira: będziesz potrzebować adresu Jira (np. `https://firma.atlassian.net`), maila logowania i tokenu API (podam link). GitHub issues: zadania to issues repozytorium, opcjonalnie z tablicą GitHub Project; potrzebny jest zalogowany `gh`. Lokalny backlog: zadania prowadzimy w pliku `.agents/backlog.md`, który zbudujemy z PRD. Poza Jira komendy Jira usuwam.* / *Jira: you will need the Jira URL (e.g. `https://acme.atlassian.net`), your login email and an API token (I will give the link). GitHub issues: tasks are the repo's issues, optionally on a GitHub Project board; needs a logged-in `gh`. Local backlog: tasks live in `.agents/backlog.md`, built from the PRD. Unless you pick Jira, the Jira commands are removed.* → `tracker` (`jira` | `github` | `none`)
+   Jira · GitHub issues · Brak zewnętrznego trackera / Jira · GitHub issues · No external tracker
+   *Jira: będziesz potrzebować adresu Jira (np. `https://firma.atlassian.net`), maila logowania i tokenu API (podam link). GitHub issues: zadania to issues repozytorium, opcjonalnie z tablicą GitHub Project; potrzebny jest zalogowany `gh`. Brak zewnętrznego trackera: zadania nie żyją w żadnym zewnętrznym narzędziu; kto prowadzi plan, pytam osobno (Q9). Poza Jira komendy Jira usuwam.* / *Jira: you will need the Jira URL (e.g. `https://acme.atlassian.net`), your login email and an API token (I will give the link). GitHub issues: tasks are the repo's issues, optionally on a GitHub Project board; needs a logged-in `gh`. No external tracker: tasks live in no external tool; who owns the plan is asked separately (Q9). Unless you pick Jira, the Jira commands are removed.* → `tracker` (`jira` | `github` | `none`)
    **GitHub only — follow-ups, in this order:**
    - **Repo:** `owner/repo`, default = `origin` when it is a github.com remote → `github.repo`.
    - **Project:** "Czy issues są na tablicy GitHub Project? / Are the issues on a GitHub Project board?" — the owner and number (from the board URL `…/users|orgs/<owner>/projects/<n>`), or **Bez Projectu / No Project**, which is a valid answer: the status moves are then skipped, never an error. With a Project, read `project_id` via `gh project view <n> --owner <o> --format json --jq .id` and the Status field via `gh project field-list <n> --owner <o> --format json`; show its options and let the user pick the one for `started` and the one for `delivered` → `github.project_owner`, `.project_number`, `.project_id`, `.status_field_id`, `.status_options.started|delivered`. A `gh` call that fails → say which, and offer **No Project** or a stop; never write half a Project.
@@ -99,12 +100,16 @@ Shaping rule: 3 screens, ≤4 questions each — yields only when a detected val
    Potwierdzam każdy merge (Recommended) · Automatycznie · Automatycznie, z polityką merge'a / I confirm each merge (Recommended) · Automatically · Automatically, with a merge policy
    *Dotyczy tylko równoległych zespołów AI (`/setup:teams`). Potwierdzam: kroki `team-merge-check.sh`, `team-integrate.sh`, `team-integrate-lock.sh` i `team-starter-land.sh` czekają na Twoje kliknięcie (reguły `ask`). Automatycznie: te cztery reguły znikają z `.claude/settings.json` — także dla ról w klonach zespołów. Merge w Azure DevOps (`/pr-merge`) i decyzja Supervisora o auto-merge ich nie czytają. Z polityką: jak Automatycznie, a do tego polityka merge'a `teams.policy.merge` w trybie `observe` z domyślnymi regułami — przed każdym merge'em Supervisor zapisuje, które reguły by go zatrzymały; nic jeszcze nie blokuje. Tryb zmienisz przez `/setup:teams --rerun`.* / *Only for the parallel AI teams (`/setup:teams`). I confirm: the `team-merge-check.sh`, `team-integrate.sh`, `team-integrate-lock.sh` and `team-starter-land.sh` steps wait for your click (`ask` rules). Automatically: those four rules are removed from `.claude/settings.json` — for the roles in the team clones too. The Azure DevOps merge (`/pr-merge`) and the Supervisor's auto-merge decision do not read them. With a merge policy: as Automatically, plus the merge policy `teams.policy.merge` in `observe` with the default rules — before each merge the Supervisor records which rules would have stopped it; nothing blocks yet. Change the mode with `/setup:teams --rerun`.* → `workflow.team_merge` (`confirm` | `auto` | `policy`)
 
-   **Asked as its own call after Q4–Q7:**
+   **Asked as one call after Q4–Q7 (Q8 and Q9):**
 8. **Czy przypominać, kiedy trzeba uruchomić komendy porządkowe?** / **Remind you when upkeep commands are due?**
    Tak, domyślne progi (Recommended) · Nie / Yes, default thresholds (Recommended) · No
    *`/prime` i `/tasks-status` pokażą linię, gdy `/maintain:refresh-brief`, `/maintain:cleanup-workflow` albo `/architecture-review` jest do zrobienia — liczone z historii git, nic nie uruchamia się samo. Progi zmienisz w `.claude/project-profile.json` → `upkeep`.* / *`/prime` and `/tasks-status` show a line when `/maintain:refresh-brief`, `/maintain:cleanup-workflow` or `/architecture-review` is due — counted from git history, nothing runs by itself. Change the thresholds in `.claude/project-profile.json` → `upkeep`.* → `upkeep`
+9. **Kto prowadzi plan pracy?** / **Who owns the work plan?**
+   Tracker · Lokalny backlog · Brak planu / Tracker · The local backlog · No plan
+   *Tracker: zadania i ich kolejność żyją w Jira albo GitHub issues; nie buduję lokalnego backlogu. Lokalny backlog: plan prowadzimy w `.agents/backlog.md`, budowanym z PRD; tracker co najwyżej go odzwierciedla (`/jira sync`, `/github-sync`). Brak planu: zadania przychodzą ad hoc, bez backlogu. Odpowiedź zapisuję w profilu projektu.* / *Tracker: the tasks and their order live in Jira or GitHub issues; I build no local backlog. The local backlog: the plan lives in `.agents/backlog.md`, built from the PRD; the tracker at most mirrors it (`/jira sync`, `/github-sync`). No plan: tasks arrive ad hoc, with no backlog. I record the answer in the project profile.* → `workflow.backlog_source` (`tracker` | `local` | `none`)
+   Before asking, run `bash .claude/lib/backlog-source.sh recommend --mode <Q1 answer> --tracker <the effective tracker after this run: the Q4 answer, or teams.tracker when the profile keeps a teams block>`. Mark its `recommended` **(Recommended)**; leave out *Tracker* when `options` lacks it; when `evidence` is not `none`, print its text under the question. The answer is always explicit — nothing is written from the recommendation alone.
 
-**Screen 3 — Podsumowanie / Summary** — after A.3 derivation, before Phase B. One table: **co utworzę / will create** · **co usunę / will remove** (files per disabled group) · **co musisz zrobić ręcznie / manual steps** (`cp .env.example .env`, keys to fill, restart; the LSP activation gate from step 6b, when a manifest is present; the step 9 restart and commit + push for the team clones, when it changes the settings; the `teams` compatibility notes from A.3, when any). One row **Merge policy mode**: the mode in the prepared `candidate.json` (A.3) — `observe` · `enforce` · `off` · `absent`, or `pending — /setup:teams writes observe when it installs the team layer` (Q7 `policy` without a `teams` block; with no profile yet the row comes from the Q7 answer: that `pending` line for `policy`, `absent` otherwise). Whenever the profile has a `teams` object or Q7 is `policy`, add the manual step "switch the mode with `/setup:teams --rerun` → *Merge policy mode* (`enforce` refuses from Merge policy 2/3, before that it is observed); commit and push the profile — the evaluator reads it from `origin/<trunk>`". Options: **Zatwierdź i wykonaj / Approve and run** · **Zmień coś / Change something** (→ re-ask the named question only). No new facts are collected here.
+**Screen 3 — Podsumowanie / Summary** — after A.3 derivation, before Phase B. One table: **co utworzę / will create** · **co usunę / will remove** (files per disabled group) · **co musisz zrobić ręcznie / manual steps** (`cp .env.example .env`, keys to fill, restart; the LSP activation gate from step 6b, when a manifest is present; the step 9 restart and commit + push for the team clones, when it changes the settings; the `teams` compatibility notes from A.3, when any). One row **Merge policy mode**: the mode in the prepared `candidate.json` (A.3) — `observe` · `enforce` · `off` · `absent`, or `pending — /setup:teams writes observe when it installs the team layer` (Q7 `policy` without a `teams` block; with no profile yet the row comes from the Q7 answer: that `pending` line for `policy`, `absent` otherwise). Whenever the profile has a `teams` object or Q7 is `policy`, add the manual step "switch the mode with `/setup:teams --rerun` → *Merge policy mode* (`enforce` refuses from Merge policy 2/3, before that it is observed); commit and push the profile — the evaluator reads it from `origin/<trunk>`". One row **Plan owner**: the `workflow.backlog_source` value to be written. When the profile exists and that value differs from the current one (`bash .claude/lib/backlog-source.sh show` → `backlog_source`: a recorded value, `unset`, or an invalid one), run `bash .claude/lib/backlog-source.sh effect --to <value>` and show its lines in the row (mapped Epics and Tasks, open team runs), followed by "nothing is imported, written to the tracker or deleted". Approve and run is the only gate. After every Q4 change on Screen 3, run recommend again with the new effective tracker: a Q9 answer that is no longer in `options` (e.g. `tracker` after Q4 became `none` without a kept `teams.tracker`) is asked again before the candidate is prepared. Options: **Zatwierdź i wykonaj / Approve and run** · **Zmień coś / Change something** (→ re-ask the named question only). No new facts are collected here.
 
 ### A.3 Derive the profile
 
@@ -120,11 +125,23 @@ Expand the answers into `.claude/project-profile.json` (schema and field docs: `
 - `commands`: `pr` = `git_host != none || <user keeps PR tooling>` (with `git_host=none` recommend **keep**), `jira` = **Jira in use** (below), `confluence`, `codex` = the Screen 2 answer, `qa_runtime_ui` = `true` when `app_surface` is `unknown` or `web`, else `false`, `herdr` = the profile's existing `commands.herdr` when the key is present, else `true` (no question: `/maintain:sync-herdr-kit` is a no-op without a Herdr app home, and a plain derived `true` would overwrite a project's `false` through the merge below).
 - **Jira in use** = `tracker == jira`, or the profile keeps a `teams` block with `teams.tracker == jira`. `commands.jira`, the step 1 Jira block and the step 2 `atlassian` removal key on it — never on the Q4 answer alone — so a kept `teams.tracker=jira` keeps the Jira tooling until the two tracker answers agree.
 - `workflow.team_merge` = the Q7 answer (`confirm` | `auto` | `policy`).
+- `workflow.backlog_source` = the Q9 answer, in both entry paths (the fresh-write block and the profile-write block). A legacy profile whose user picks **Leave unset (legacy)** → not derived, so not written. Its only writer is this command; `/setup:teams` never writes it.
 - `upkeep` = the Q8 answer: **Yes** + an existing `upkeep` object → that object, unchanged; **Yes** + absent or `false` → `{"cleanup_workflow": {"commits": 200, "min_days": 14}, "architecture_review": {"feat_commits": 40, "min_days": 14, "repo": ""}, "refresh_brief": true}`; **No** → `false`. It goes through the merge below like any derived top-level key.
 
-Show the full profile and the `commands.*` manifest on Screen 3. Write the file only after **Approve and run**. No profile yet → write `schema` plus the derived keys. An existing profile → merge with `jq` (the profile-write block below — temp files in `.claude/`, then one move over the profile): each derived top-level key replaces its value, `commands` and `workflow` are merged key by key, every key A.3 does not derive is kept (`teams` from `/setup:teams`, `ba`, `status_report`, `jira`, `commands.ba`, `workflow.tracker_comments` and the other opt-ins the example documents), and A.3 never deletes a key it does not own. The `workflow` keys A.3 owns — `preset pr_required trunk integration branch_types branch_pattern pr_dest protected merge team_merge` — are dropped first when the new derivation omits them, so a Q3 change from (a) leaves no stale `pr_required: false` / `merge: ff` behind. With the derived keys in `$d` and that list in `$own`, the merge program is the one in the block below. Why: a fresh write drops the `teams` block, and step 9 then skips a changed Q7.
+Show the full profile and the `commands.*` manifest on Screen 3. Write the file only after **Approve and run**. No profile yet → write `schema` plus the derived keys with the fresh-write block below (`D=<derived keys JSON file> bash <the block saved to a temp file in .claude/>`, after **Approve and run**). An existing profile → merge with `jq` (the profile-write block below — temp files in `.claude/`, then one move over the profile): each derived top-level key replaces its value, `commands` and `workflow` are merged key by key, every key A.3 does not derive is kept (`teams` from `/setup:teams`, `ba`, `status_report`, `jira`, `commands.ba`, `workflow.tracker_comments` and the other opt-ins the example documents), and A.3 never deletes a key it does not own. The `workflow` keys A.3 owns — `preset pr_required trunk integration branch_types branch_pattern pr_dest protected merge team_merge backlog_source` — are dropped first when the new derivation omits them, so a Q3 change from (a) leaves no stale `pr_required: false` / `merge: ff` behind. With the derived keys in `$d` and that list in `$own`, the merge program is the one in the block below. Why: a fresh write drops the `teams` block, and step 9 then skips a changed Q7.
 
-For an existing profile only (no profile yet → the fresh write above, no block): save the block to a temp file in `.claude/` and run it from the repo root, with the derived keys written to a JSON file: `STEP=prepare D=<derived keys JSON file> OWN='<the owned list as a JSON array>' JIRA_STARTED=<the Q4 Jira answer, empty when skipped> bash <that file>` before Screen 3 — it prints a private dir; render Screen 3 from its `candidate.json` (the profile is untouched) — then `STEP=commit DIR=<that dir> bash <that file>` after **Approve and run**. On **Change something** remove the dir and prepare again after the changed answer.
+```bash
+# setup-start:profile-fresh
+# D=<derived JSON file> → creates .claude/project-profile.json = {"schema": 1} + the derived keys; never replaces an existing profile.
+set -u
+P=.claude/project-profile.json
+[ ! -e "$P" ] || { echo "a profile exists — use the profile-write block" >&2; exit 2; }
+T="$(mktemp .claude/.profile-fresh.XXXXXX)" || exit 1
+jq -n --argjson d "$(cat "$D")" '{schema: 1} + $d' > "$T" || { rm -f "$T"; exit 1; }
+if ln "$T" "$P" 2>/dev/null; then rm -f "$T"; else rm -f "$T"; echo "a profile appeared meanwhile — nothing written; use the profile-write block" >&2; exit 2; fi
+```
+
+For an existing profile only (no profile yet → the fresh-write block above): save the block to a temp file in `.claude/` and run it from the repo root, with the derived keys written to a JSON file: `STEP=prepare D=<derived keys JSON file> OWN='<the owned list as a JSON array>' JIRA_STARTED=<the Q4 Jira answer, empty when skipped> bash <that file>` before Screen 3 — it prints a private dir; render Screen 3 from its `candidate.json` (the profile is untouched) — then `STEP=commit DIR=<that dir> bash <that file>` after **Approve and run**. On **Change something** remove the dir and prepare again after the changed answer.
 
 ```bash
 # setup-start:profile-write
@@ -307,6 +324,8 @@ Nothing changed → `kept`; else `created (<auto|policy: N ask rules removed | c
 
 Print one numbered list. Run nothing. State that the listed commands continue in this same primed conversation, or that `/prime` must be repeated after a fresh chat (`/discover`, `/architect`, `/setup:create-backlog` and `/brainstorm` stop without it).
 
+**Plan owner.** Read `bash .claude/lib/backlog-source.sh show` on the written profile. The steps marked *(local plan)* print only when `backlog_source` is `local` or `unset`; with `tracker` print in their place the one line `plan owner: tracker — no local backlog to build; take the work from the tracker`; with `none` leave them out.
+
 **Greenfield:**
 1. `/prime` — this command ran unprimed; `/discover` and `/architect` need the Loader Convention context
 2. `/discover` — interview (or `--import` existing requirements); writes `docs/discovery.md` + `docs/PRD.md`
@@ -314,9 +333,9 @@ Print one numbered list. Run nothing. State that the listed commands continue in
    `/setup:regression` — when `/architect` reported `app_surface: web` (catalog stage, before the backlog)
 4. `/maintain:refresh-brief` — distill the PRD into `project-brief.md`
 5. `/prime` — reload with the new brief
-6. `/setup:create-backlog` — Epics/Tasks, Scope, story map, a Summary per Task
-7. `/setup:delivery-plan` — details the Epics and computes the plan: order per person and session, working days
-8. `/jira sync` — when `tracker=jira`; `/github-sync` — when `tracker=github`
+6. `/setup:create-backlog` — Epics/Tasks, Scope, story map, a Summary per Task *(local plan)*
+7. `/setup:delivery-plan` — details the Epics and computes the plan: order per person and session, working days *(local plan)*
+8. `/jira sync` — when `tracker=jira`; `/github-sync` — when `tracker=github` *(local plan)*
 9. `/brainstorm <Task>` (H/XH) or `/quick-change <Task>` (M)
 10. `/plan-feature` → 11. `/execute`
 12. `/setup:start --rerun` — fills the toolchain block and declares the LSP plugin now that a manifest exists; pass its activation gate (step 6b) **before step 13**
@@ -328,8 +347,8 @@ UI-heavy product: `/design-ui` after `/architect` for the critical flow's key sc
 1. `/prime`
 2. `/setup:map-codebase` — architecture map + reconstructed PRD, then its own cascade
 3. `/discover --import <your requirements>` — when discovery exists outside the repo
-4. `/setup:create-backlog` — optional
-5. `/setup:delivery-plan` — details the Epics and computes the plan: order per person and session, working days (after the backlog)
+4. `/setup:create-backlog` — optional *(local plan)*
+5. `/setup:delivery-plan` — details the Epics and computes the plan: order per person and session, working days (after the backlog) *(local plan)*
 
 **Suggestions — printed, never executed.** `/setup:start` installs no packages and adds no MCP servers (the LSP plugin in step 6b is *declared*, its install stays a printed human step); these are for the human to copy if wanted:
 
@@ -352,6 +371,7 @@ UI-heavy product: `/design-ui` after `/architect` for the critical flow's key sc
 - Enabled → disabled for a group: the normal pruning path (step 7).
 - A profile without `workflow.team_merge` shows Q7 as `confirm (default)`; `policy` shows with its mode (`policy — merge policy <mode | pending>`); step 9 reconciles on every approved run, an all-keep rerun included.
 - A profile without `upkeep` shows Q8 as `yes (default)`; a kept answer keeps the block as it is.
+- A recorded valid `workflow.backlog_source` shows as Q9's current answer and a kept Screen 2 keeps it (A.3 derives the recorded value). Keep is not offered for Q9 whenever recommend prints current_source=invalid — an invalid value (`"jira"`, `null`, `""`, a number) or a recorded `tracker` whose effective tracker is or becomes `none`: Q9 is asked again from `recommend`, so the write never carries an invalid value. A tracker profile that does not load (`show` exits 2 with `tracker=unresolved`) is not a Q9 question: print the adapter's message and stop before the write until it is fixed. A profile without the key shows Q9 as `unset (legacy — commands keep their file-presence behaviour)`; Q9 is then asked right after Screen 2, before A.3 prepares the candidate, with the extra answer **Zostaw bez zmian / Leave unset (legacy)**, which writes nothing — so Screen 3 shows the chosen owner and its effect before approval.
 - While `app_surface` is still `unknown`, ask one question after the screens: *Which surface do users operate?* — `web` · `none` · `mobile` · `desktop` · `tui` · `still unknown`. The answer goes through A.3 (it wins over the stored value) and step 5; `still unknown` changes nothing. A known value is never asked again (`/architect` or an earlier answer set it).
 - **Disabled → enabled for a pruned group is refused.** Print exactly: `Group <x> was pruned. To restore: remove its paths from .claude/.starter-sync.json → excluded, then run /maintain:sync-from-starter — it re-offers them.` Restoring is not built into this command.
 - Never re-create a file reported `kept`; never re-delete. Step 6b is idempotent: an `enabledPlugins` entry already `true` and a preflight line already present both report `kept`. Unresolved `{slot}` tokens in `TESTING.md` are filled by `/setup:create-CLAUDE_MD`, not by a re-run.
@@ -362,10 +382,10 @@ UI-heavy product: `/design-ui` after `/architect` for the critical flow's key sc
 
 Terminal report, in the chosen language:
 
-1. Profile summary (one line per top-level field); the `workflow.team_merge` line names the **Merge policy mode** from the saved profile (same values as Screen 3).
+1. Profile summary (one line per top-level field); the `workflow.team_merge` line names the **Merge policy mode** from the saved profile (same values as Screen 3); the `workflow.backlog_source` line is `bash .claude/lib/backlog-source.sh show` on the written profile (value and source); a non-zero exit puts its `repair:` line under item 4.
 2. Phase B table — step · status · detail. **The table never truncates.**
 3. Pruned groups and the paths recorded in `excluded`; groups kept because of unclassifiable hits, with the hits.
-4. Human TODOs: the `! cp .env.example .env && chmod 600 .env` line, keys to fill, restart; the step 6b activation gate, when a manifest was present; the step 9 human step (role-session restart, commit + push for the clones), when printed; the A.3 `teams` compatibility notes, when any; under the same condition as Screen 3, the mode switch with `/setup:teams --rerun` → *Merge policy mode* and the commit + push of the profile.
+4. Human TODOs: the `! cp .env.example .env && chmod 600 .env` line, keys to fill, restart; the step 6b activation gate, when a manifest was present; the step 9 human step (role-session restart, commit + push for the clones), when printed; the A.3 `teams` compatibility notes, when any; under the same condition as Screen 3, the mode switch with `/setup:teams --rerun` → *Merge policy mode* and the commit + push of the profile; the plan-owner repair line, when `show` exited 2.
 5. The Phase C list.
 
 Do not repeat the interview transcript. Reference-sweep leftovers, if any, go under item 3 verbatim — never summarised away.
