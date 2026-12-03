@@ -276,7 +276,7 @@ every other verb runs first.
    `bash .claude/lib/team-merge-check.sh <team> --memory-reviewed` alone (the gate cannot pass the
    flag on), then go on as item 5; a real conflict → fix the memory on the team branch (memory
    files only), then the same rerun.
-   Any other `AUTOMERGE: no — <reason>` → ask the Operator `Merge <team>?` with that reason. A `merge policy:` refusal of the lander, the integrator or the recheck is not a `Merge <team>?` question — follow item 2.
+8. Any other `AUTOMERGE: no — <reason>` → ask the Operator `Merge <team>?` with that reason. A `merge policy:` refusal of the lander, the integrator or the recheck is not a `Merge <team>?` question — follow item 2.
    On Azure DevOps a plain `/pr-merge <id>` (without `--auto <team>`) on a team PR under an enforced merge policy stops before any change.
 
 Freeze: `supervisor-sessions.sh freeze on <release>|status` (the Supervisor's own call), `freeze

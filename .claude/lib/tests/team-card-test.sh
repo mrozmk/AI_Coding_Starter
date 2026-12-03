@@ -109,6 +109,14 @@ out=$(card merge-policy theta 2>"$T/err"); rc=$?
 mb=$(before_card "$out")
 ok '[ "$rc" = 0 ] && [ "$(head -n 1 <<<"$out")" = "## 🔴 theta · #432 · scalanie czeka na Ciebie (merge-3)" ] && grep -qxF "**PR:** #41 · projekt" <<<"$mb" && grep -qF "**1. zatwierdź tę wersję**" <<<"$mb" && grep -qF "| 2. zamknij bez scalenia |" <<<"$mb" && grep -qF "| 3. wstrzymaj |" <<<"$mb" && [ "$(tail -n 1 <<<"$mb")" = "**Wpisz:** theta merge-3 approve | close | hold" ] && grep -qF "hooki i strażnicy" <<<"$mb" && ! grep -qF "guard-push.sh" <<<"$mb" && grep -qF "guard-push.sh" <<<"$out"' \
   "merge-policy card renders head, options and reply line"
+# The evaluator labels size `size@both` before any landing, with or without a starter half: the
+# card names the starter only when the record has a starter half.
+jq '.cards[0].obligations = ["size@both"] | .obligations = ["size@both"]' "$TREC" > "$T/r" && mv "$T/r" "$TREC"
+sz1=$(before_card "$(card merge-policy theta 2>/dev/null)")
+jq '.halves.starter = {source: "ddd", target: "eee", tree: "fff", from: "worktree"}' "$TREC" > "$T/r" && mv "$T/r" "$TREC"
+sz2=$(before_card "$(card merge-policy theta 2>/dev/null)")
+ok 'grep -qxF "**PR:** #41 · projekt" <<<"$sz1" && grep -qxF "**PR:** #41 · projekt i starter" <<<"$sz2"' \
+  "merge-policy card: size on a project-only run does not name the starter"
 jq '.answers = [{card: "merge-3", answer: "approve", uuid: "u1"}] | .decision = "approved"' "$TREC" > "$T/r" && mv "$T/r" "$TREC"
 card merge-policy theta >/dev/null 2>&1; rc=$?
 ok '[ "$rc" = 3 ]' "merge-policy card: no card when answered"

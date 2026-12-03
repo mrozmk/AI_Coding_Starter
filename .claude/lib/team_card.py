@@ -373,10 +373,12 @@ def render_merge_policy(rec, a, title):
         if r not in rules:
             rules.append(r)
     halves = {o.rsplit("@", 1)[1] for o in obl if "@" in o}
-    published = (rec.get("halves") or {}).get("starter") and rec["halves"]["starter"].get("from") == "receipt"
+    starter = (rec.get("halves") or {}).get("starter")
+    published = starter and starter.get("from") == "receipt"
     if published:
         what = "projekt (starter już opublikowany)"
-    elif "starter" in halves or "both" in halves:
+    # `size@both` is the pre-landing size label whether or not the run has a starter half.
+    elif "starter" in halves or ("both" in halves and starter):
         what = "projekt i starter"
     else:
         what = "projekt"
