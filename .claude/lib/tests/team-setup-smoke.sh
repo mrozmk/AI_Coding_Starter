@@ -868,6 +868,37 @@ setup "$T"
 [ "$RC" != 2 ] && [ "$RC" != 3 ] || fail "27: default run exited $RC"
 tm_count 1 "no workflow key (default)"
 
+# ---- (27b) workflow.team_merge: policy leaves the four trunk writers off ask ----
+case_mark "(27b) workflow.team_merge: policy leaves"
+T=$(mktarget tmp)
+S="$T/.claude/settings.json"
+P="$T/.claude/project-profile.json"
+echo '{"teams":{},"workflow":{"team_merge":"confirm"}}' > "$P"
+setup "$T"
+tm_count 1 "27b: confirm"
+echo '{"teams":{},"workflow":{"team_merge":"policy"}}' > "$P"
+setup "$T"
+[ "$RC" != 2 ] && [ "$RC" != 3 ] || fail "27b: policy run exited $RC"
+tm_count 0 "27b: policy"
+[ "$(jq '[.permissions.ask[] | select(. == "Bash(bash .claude/lib/team-mail-setup.sh*)")] | length' "$S")" = 1 ] \
+  || fail "27b: policy dropped the channel step from ask"
+[ "$(jq '[.permissions.allow[] | select(. == "Bash(bash .claude/lib/team-*.sh*)")] | length' "$S")" = 1 ] \
+  || fail "27b: policy changed the team-*.sh allow"
+echo '{"teams":{},"workflow":{"team_merge":"confirm"}}' > "$P"
+setup "$T"
+tm_count 1 "27b: policy back to confirm"
+# An older teams.md the installer keeps as a conflict has no program: the rules stay on ask.
+T=$(mktarget tmo)
+S="$T/.claude/settings.json"
+P="$T/.claude/project-profile.json"
+mkdir -p "$T/.claude/commands/setup"
+printf '# Setup: Teams\nan older copy without the merge-policy program\n' > "$T/.claude/commands/setup/teams.md"
+echo '{"teams":{},"workflow":{"team_merge":"policy"}}' > "$P"
+setup "$T"
+tm_count 1 "27b: policy with an old teams.md"
+has "warn: workflow.team_merge is policy" || fail "27b: no warning for an old teams.md"
+echo "PASS (27b) workflow.team_merge: policy leaves the four trunk writers off ask"
+
 # ---- (28) the role wake loop is retired: its Stop hook and allow rule leave on a re-run ----------
 case_mark "(28) the role wake loop is retired: its"
 T=$(mktarget t28)

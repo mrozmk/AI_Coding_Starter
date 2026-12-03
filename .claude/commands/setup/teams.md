@@ -16,7 +16,7 @@ Runs in the **target** repo root. `<starter-root>` is required: when it is missi
 - Never guess a profile value: ask, recommendation first, one question per message.
 - Never touch `.claude/settings.local.json`.
 - Never commit or push: the human (or supervisor) commits the result.
-- `team-setup.sh` adds `permissions.allow` for `team-*.sh` and `permissions.ask` for the supervisor-only trunk writers `team-integrate.sh`, `team-integrate-lock.sh`, `team-merge-check.sh` and the channel step `team-mail-setup.sh` (`ask` beats `allow`, so a role never integrates unattended) — except under the profile's `workflow.team_merge: auto` (the `/setup:start` answer), where the three trunk writers are left out and removed; the channel step stays behind ask. It also registers the egress guard `guard-team-egress.sh` under the `Bash` and `WebFetch` matchers with `"onFailure": "block"` (the template's shared settings do not carry it — the team layer opts in here) and ignores `.agents/team/` and `.agents/agent-mail/`. Mention this in the Report.
+- `team-setup.sh` adds `permissions.allow` for `team-*.sh` and `permissions.ask` for the supervisor-only trunk writers `team-integrate.sh`, `team-integrate-lock.sh`, `team-merge-check.sh` and the channel step `team-mail-setup.sh` (`ask` beats `allow`, so a role never integrates unattended) — except under the profile's `workflow.team_merge: auto` or `policy` (the `/setup:start` answer), where the three trunk writers are left out and removed; the channel step stays behind ask. It also registers the egress guard `guard-team-egress.sh` under the `Bash` and `WebFetch` matchers with `"onFailure": "block"` (the template's shared settings do not carry it — the team layer opts in here) and ignores `.agents/team/` and `.agents/agent-mail/`. Mention this in the Report.
 
 ## Step 1 — Preflight
 
@@ -43,6 +43,52 @@ Ask via `AskUserQuestion`: `tracker` (jira|github|none), `pr_provider`; `github.
 Shapes and examples: `.claude/project-profile.json.example` (installed with the layer). Easy to get wrong: `build_check` is one shell command (a string); `test_gate` is a script path or `none`; `env_file_required` is `true|false`; `branch_types` and `required_tools` are non-empty arrays. `pr_provider: none` turns the PR layer off: setup, the channel, the operator kit and the supervision roles work, but team runs, PRs and merges refuse with a message naming the setting; only `github` needs a `github.com` `origin`.
 
 Write only with `jq --arg/--argjson` into `.claude/project-profile.json`: merge into the existing object, keep `schema`; a new file is `{"schema":1,"teams":{...}}`.
+
+**Merge policy (`teams.policy.merge`).** This program is the only writer of the key; `/setup:start` A.3 runs it too, in its own profile write. Run it as `jq --arg prev <the stored workflow.team_merge, "" when absent> --arg mode <"" or the chosen mode> -f <the program saved to a temp file in .claude/>`, merging the result like the rest of Step 5:
+
+```jq
+# setup-teams:merge-policy
+(.workflow.team_merge // "confirm") as $q7
+| if (.teams | type) != "object" then .
+  elif $mode != "" then
+    if ($mode == "off" or $mode == "observe" or $mode == "enforce")
+    then .teams.policy.merge = ((.teams.policy.merge // {}) + {mode: $mode})
+    else error("mode must be off, observe or enforce") end
+  elif $q7 == "policy" then
+    .teams.policy.merge |= ((. // {}) |
+      if $prev == "policy" and (.mode == "off" or .mode == "observe" or .mode == "enforce") then .
+      else . + {mode: "observe"} end)
+  elif ($q7 == "confirm" or $q7 == "auto") and $prev == "policy"
+       and ((.teams.policy.merge | type) == "object") and .teams.policy.merge.mode != "off" then
+    .teams.policy.merge.mode = "off"
+  else . end
+```
+
+- **(a) First interview (exit 3):** build the proposed profile from the Step 5 answers, pipe it through the program with `--arg mode ""` and write the result **once** (one temp file, one move — never the `teams` block first and the policy second: once a `teams` object exists, a retry no longer enters this interview). A saved `workflow.team_merge: policy` becomes `{"mode": "observe"}` — the shipped default rules, no `rules` key — with no question.
+- **(b) `--rerun`:** **first**, before the general interview, ask **Merge policy mode** via `AskUserQuestion`: the current `teams.policy.merge.mode` first, marked Recommended (`off` when the key is absent — absent = today's merge), then the other two of `off` · `observe` · `enforce`. A stored value outside the three → say it is invalid, offer the three and recommend `observe`; only these three are ever written. Copy: `observe` records before each merge which rules would have stopped it; `enforce` refuses such a merge from Merge policy 2/3 (before it, enforce is observed); `off` = today's merge. Then save the block below to a temp file in `.claude/` and run it from the repo root as `MODE=<answer> bash <that file>`: it writes nothing when the answer is the current mode, changes only `teams.policy.merge.mode` and leaves `workflow.team_merge` alone. Then ask *Also re-run the full profile interview?* — **No — mode only** (Recommended when the mode changed) goes straight to Step 5b; **Yes** runs the interview from the saved profile.
+
+```bash
+# setup-teams:mode-write
+# MODE=<off|observe|enforce> → switches teams.policy.merge.mode in the saved profile, nothing else.
+set -u
+: "${MODE:?MODE must be off, observe or enforce}"
+P=.claude/project-profile.json
+cur="$(jq -r '.teams.policy.merge.mode // "off"' "$P")" || exit 1
+if [ "$MODE" = "$cur" ]; then echo "kept (merge policy mode $cur)"; exit 0; fi
+W="$(mktemp -d .claude/.mode-write.XXXXXX)" || exit 1
+prev="$(jq -r '.workflow.team_merge // ""' "$P")" \
+  && awk '$0 == "# setup-teams:merge-policy" { f = 1 } f && $0 == "```" { exit } f { print }' \
+    .claude/commands/setup/teams.md > "$W/policy.jq" \
+  && jq --arg prev "$prev" --arg mode "$MODE" -f "$W/policy.jq" "$P" > "$W/profile.json" \
+  && jq -e 'type == "object"' "$W/profile.json" > /dev/null \
+  && mv "$W/profile.json" "$P"
+rc=$?
+rm -rf "$W"
+[ "$rc" -eq 0 ] || { echo "nothing written" >&2; exit 1; }
+echo "written (merge policy mode $MODE)"
+```
+
+A jq error leaves the profile unchanged; show the message.
 
 ### Step 5b — Codex home
 
@@ -84,6 +130,7 @@ For every `conflict (shared — merge by hand)` line give one instruction: which
 ## Report (Polish)
 
 Status table, conflicts with instructions, the `alfa` clone path, the allow/ask permission note, the agent-mail kit (not installed, or the channel mode reuse/extend/fresh, key, box and the Reviewer step), and the reminder: **the profile must be committed and pushed to the trunk before the first `/start-team`** (clones read `origin/<trunk>`).
+Add one sentence on the merge policy: `Merge policy mode` = the saved `teams.policy.merge.mode` (or `absent — off`); switch it with `/setup:teams --rerun` → *Merge policy mode* (`enforce` refuses from Merge policy 2/3, before that it is observed); the profile must be committed and pushed, because the evaluator reads it from `origin/<trunk>`.
 Add one sentence: the egress guard stops only the effects of its table (`security-egress.md`); when the project has more than one repo of its own, list the others under `teams.own_repos` in the profile — a push or a `gh` write outside that list asks. `/setup:teams` never writes `settings.local.json`.
 Then the next step — role sessions: `bash .claude/lib/supervisor-sessions.sh check`, then `/roles`
 (starts the standing roles) and `bash .claude/lib/supervisor-sessions.sh preflight`.

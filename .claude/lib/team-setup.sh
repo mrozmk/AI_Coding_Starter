@@ -3,8 +3,9 @@
 # `own` files, reports `shared` files the project already owns, merges the team hook entries (among
 # them the question and memory guards and the attention hook — + the egress guard under `Bash` and `WebFetch` and
 # the destructive-SQL guard under `Bash`, both guards with `"onFailure": "block"`) and the role
-# `permissions.allow` / Operator `ask` rules into `settings.json`, the three trunk writers omitted
-# and removed under the profile's `workflow.team_merge: auto` (role sessions are refused them by
+# `permissions.allow` / Operator `ask` rules into `settings.json`, the four trunk writers omitted
+# and removed under the profile's `workflow.team_merge: auto` or `policy` (policy only with the
+# merge-policy program installed) (role sessions are refused them by
 # `guard-team-verdict.sh` either way), ignores `.agents/team/` and the fallback mail
 # box `.agents/agent-mail/`, and seeds `.claude/codex-profile` and `.claude/claude-profile`. It NEVER overwrites a file the target already has — a difference is a
 # `conflict` with a diff, for a hand merge. A `retired` file is deleted only while it is byte for
@@ -386,6 +387,14 @@ sync_merge E "$H/session-registry.sh\"" 5 SessionEnd ''
 
 # The owner's /setup:start answer; a missing or unreadable profile keeps the prompts (confirm).
 TEAM_MERGE="$(jq -r '.workflow.team_merge // "confirm"' "$TARGET/.claude/project-profile.json" 2>/dev/null || echo confirm)"
+# `policy` needs the merge-policy program of /setup:teams; an older copy kept as a conflict lacks it
+# (under --check the file may not be copied yet: the starter's copy is the one that would land).
+TEAMS_MD="$TARGET/.claude/commands/setup/teams.md"
+[ -f "$TEAMS_MD" ] || TEAMS_MD="$STARTER/.claude/commands/setup/teams.md"
+if [ "$TEAM_MERGE" = policy ] && ! grep -qxF '# setup-teams:merge-policy' "$TEAMS_MD" 2>/dev/null; then
+  echo "warn: workflow.team_merge is policy but .claude/commands/setup/teams.md has no merge-policy program — trunk writers stay on ask until it is merged"
+  TEAM_MERGE=confirm
+fi
 
 # The roles run these from the clones; anything wider stays the project's own decision.
 NEW="$(printf '%s' "$NEW" | jq --arg tm "$TEAM_MERGE" '
@@ -416,13 +425,14 @@ NEW="$(printf '%s' "$NEW" | jq --arg tm "$TEAM_MERGE" '
    "Bash(bash .claude/lib/costs/runtime-mark.sh:*)"] as $want
   # The team-*.sh allow would also cover the supervisor-only trunk writers; `ask` beats `allow`,
   # so a role can never integrate unattended and the supervisor still gets the Operator prompt.
-  # Under workflow.team_merge=auto (the owner answer to /setup:start) the trunk writers are left out
+  # Under workflow.team_merge=auto or policy (policy only with the merge-policy program installed;
+  # the owner answer to /setup:start) the trunk writers are left out
   # and removed — the roles in the clones lose the prompt, but guard-team-verdict.sh refuses the
   # trunk writers (and team-automerge-check.sh) from any role session.
   | ["Bash(bash .claude/lib/team-integrate.sh*)", "Bash(bash .claude/lib/team-integrate-lock.sh*)",
      "Bash(bash .claude/lib/team-merge-check.sh*)",
      "Bash(bash .claude/lib/team-starter-land.sh*)"] as $merge
-  | ((if $tm == "auto" then [] else $merge end) + [
+  | ((if ($tm == "auto" or $tm == "policy") then [] else $merge end) + [
      # The channel step writes the machine registry and boxes outside the repo.
      "Bash(bash .claude/lib/team-mail-setup.sh*)",
      # The operator kit is installed outside the repo by the Operator only.
@@ -442,7 +452,7 @@ NEW="$(printf '%s' "$NEW" | jq --arg tm "$TEAM_MERGE" '
         "Bash(bash .claude/lib/team-watch.sh mode class*)"]) as $gone
   | .permissions = (.permissions // {})
   | .permissions.allow = ((.permissions.allow // []) - $gone)
-  | .permissions.ask = ((.permissions.ask // []) - $gone - (if $tm == "auto" then $merge else [] end))
+  | .permissions.ask = ((.permissions.ask // []) - $gone - (if ($tm == "auto" or $tm == "policy") then $merge else [] end))
   | .permissions.allow = ((.permissions.allow // []) + ($want - (.permissions.allow // [])))
   | .permissions.ask = ((.permissions.ask // []) + ($ask - (.permissions.ask // [])))')"
 

@@ -96,15 +96,15 @@ Shaping rule: 3 screens, ≤4 questions each — yields only when a detected val
    Tak · Nie / Yes · No
    *Codex to drugie AI, które sprawdza plany i kod. Pytam o zespół, bo ta odpowiedź trafia do wspólnego pliku. Jeśli nie: usuwam `/codex-review`, reszta pomija Codex sama.* / *Codex is a second AI that checks plans and code. I ask about the team because this answer goes into a shared file. If no: `/codex-review` is removed; everything else skips Codex on its own.* → `codex`, `commands.codex`
 7. **Czy Supervisor ma sam mergować zaakceptowane PR-y zespołów AI?** / **Should the Supervisor merge accepted AI-team PRs on its own?**
-   Potwierdzam każdy merge (Recommended) · Automatycznie / I confirm each merge (Recommended) · Automatically
-   *Dotyczy tylko równoległych zespołów AI (`/setup:teams`). Potwierdzam: kroki `team-merge-check.sh`, `team-integrate.sh` i `team-integrate-lock.sh` czekają na Twoje kliknięcie (reguły `ask`). Automatycznie: te trzy reguły znikają z `.claude/settings.json` — także dla ról w klonach zespołów. Merge w Azure DevOps (`/pr-merge`) i decyzja Supervisora o auto-merge ich nie czytają.* / *Only for the parallel AI teams (`/setup:teams`). I confirm: the `team-merge-check.sh`, `team-integrate.sh` and `team-integrate-lock.sh` steps wait for your click (`ask` rules). Automatically: those three rules are removed from `.claude/settings.json` — for the roles in the team clones too. The Azure DevOps merge (`/pr-merge`) and the Supervisor's auto-merge decision do not read them.* → `workflow.team_merge` (`confirm` | `auto`)
+   Potwierdzam każdy merge (Recommended) · Automatycznie · Automatycznie, z polityką merge'a / I confirm each merge (Recommended) · Automatically · Automatically, with a merge policy
+   *Dotyczy tylko równoległych zespołów AI (`/setup:teams`). Potwierdzam: kroki `team-merge-check.sh`, `team-integrate.sh`, `team-integrate-lock.sh` i `team-starter-land.sh` czekają na Twoje kliknięcie (reguły `ask`). Automatycznie: te cztery reguły znikają z `.claude/settings.json` — także dla ról w klonach zespołów. Merge w Azure DevOps (`/pr-merge`) i decyzja Supervisora o auto-merge ich nie czytają. Z polityką: jak Automatycznie, a do tego polityka merge'a `teams.policy.merge` w trybie `observe` z domyślnymi regułami — przed każdym merge'em Supervisor zapisuje, które reguły by go zatrzymały; nic jeszcze nie blokuje. Tryb zmienisz przez `/setup:teams --rerun`.* / *Only for the parallel AI teams (`/setup:teams`). I confirm: the `team-merge-check.sh`, `team-integrate.sh`, `team-integrate-lock.sh` and `team-starter-land.sh` steps wait for your click (`ask` rules). Automatically: those four rules are removed from `.claude/settings.json` — for the roles in the team clones too. The Azure DevOps merge (`/pr-merge`) and the Supervisor's auto-merge decision do not read them. With a merge policy: as Automatically, plus the merge policy `teams.policy.merge` in `observe` with the default rules — before each merge the Supervisor records which rules would have stopped it; nothing blocks yet. Change the mode with `/setup:teams --rerun`.* → `workflow.team_merge` (`confirm` | `auto` | `policy`)
 
    **Asked as its own call after Q4–Q7:**
 8. **Czy przypominać, kiedy trzeba uruchomić komendy porządkowe?** / **Remind you when upkeep commands are due?**
    Tak, domyślne progi (Recommended) · Nie / Yes, default thresholds (Recommended) · No
    *`/prime` i `/tasks-status` pokażą linię, gdy `/maintain:refresh-brief`, `/maintain:cleanup-workflow` albo `/architecture-review` jest do zrobienia — liczone z historii git, nic nie uruchamia się samo. Progi zmienisz w `.claude/project-profile.json` → `upkeep`.* / *`/prime` and `/tasks-status` show a line when `/maintain:refresh-brief`, `/maintain:cleanup-workflow` or `/architecture-review` is due — counted from git history, nothing runs by itself. Change the thresholds in `.claude/project-profile.json` → `upkeep`.* → `upkeep`
 
-**Screen 3 — Podsumowanie / Summary** — after A.3 derivation, before Phase B. One table: **co utworzę / will create** · **co usunę / will remove** (files per disabled group) · **co musisz zrobić ręcznie / manual steps** (`cp .env.example .env`, keys to fill, restart; the LSP activation gate from step 6b, when a manifest is present; the step 9 restart and commit + push for the team clones, when it changes the settings; the `teams` compatibility notes from A.3, when any). Options: **Zatwierdź i wykonaj / Approve and run** · **Zmień coś / Change something** (→ re-ask the named question only). No new facts are collected here.
+**Screen 3 — Podsumowanie / Summary** — after A.3 derivation, before Phase B. One table: **co utworzę / will create** · **co usunę / will remove** (files per disabled group) · **co musisz zrobić ręcznie / manual steps** (`cp .env.example .env`, keys to fill, restart; the LSP activation gate from step 6b, when a manifest is present; the step 9 restart and commit + push for the team clones, when it changes the settings; the `teams` compatibility notes from A.3, when any). One row **Merge policy mode**: the mode in the prepared `candidate.json` (A.3) — `observe` · `enforce` · `off` · `absent`, or `pending — /setup:teams writes observe when it installs the team layer` (Q7 `policy` without a `teams` block; with no profile yet the row comes from the Q7 answer: that `pending` line for `policy`, `absent` otherwise). Whenever the profile has a `teams` object or Q7 is `policy`, add the manual step "switch the mode with `/setup:teams --rerun` → *Merge policy mode* (`enforce` refuses from Merge policy 2/3, before that it is observed); commit and push the profile — the evaluator reads it from `origin/<trunk>`". Options: **Zatwierdź i wykonaj / Approve and run** · **Zmień coś / Change something** (→ re-ask the named question only). No new facts are collected here.
 
 ### A.3 Derive the profile
 
@@ -115,14 +115,72 @@ Expand the answers into `.claude/project-profile.json` (schema and field docs: `
 - **Direct-push override** (`pr_required=false`): after expansion set `pr_dest` = `commit on <trunk> or short-lived branches merged locally — no PR`, `protected` = `[]`, `merge` = `ff`. The `### Branch model` block gets the same values, so no consumer ever sees a PR destination the user did not choose.
 - `github` (only for `tracker=github`): the Q4 follow-ups — `repo`, plus the six Project fields or none of them (No Project). It is the one github block of the profile: the team layer reads it too when `teams.github` is absent.
 - `qa.pool_status` = the Q4 QA-pool answer; skipped → not written (an existing value is kept by the merge rule).
-- `jira.started_status` = the Q4 answer; skipped → not written (an existing value is kept by the merge rule). It is merged into the `jira` object after the merge below (`.jira = ((.jira // {}) + {started_status: $s})`), so `estimates` and `commit_drafts` stay.
+- `jira.started_status` = the Q4 answer; skipped → not written (an existing value is kept by the merge rule). It is merged into the `jira` object after the merge below (`.jira = ((.jira // {}) + {started_status: $s})`), so `estimates` and `commit_drafts` stay; for an existing profile that merge happens inside the profile-write block below (`JIRA_STARTED`), so the preview already holds it.
 - `app_surface` = **the answer given in this rerun** to the app-surface question (*Re-run*) when one was given, else the profile's existing value when present (`/architect` writes it from the published stack), else `unknown` (keeps all QA tooling; `/setup:create-CLAUDE_MD` detects it from the stack later). So the merge below never overwrites `/architect`'s value, and an `unknown → web` answer is written and read by step 5 in the same run.
 - `commands`: `pr` = `git_host != none || <user keeps PR tooling>` (with `git_host=none` recommend **keep**), `jira` = **Jira in use** (below), `confluence`, `codex` = the Screen 2 answer, `qa_runtime_ui` = `true` when `app_surface` is `unknown` or `web`, else `false`, `herdr` = the profile's existing `commands.herdr` when the key is present, else `true` (no question: `/maintain:sync-herdr-kit` is a no-op without a Herdr app home, and a plain derived `true` would overwrite a project's `false` through the merge below).
 - **Jira in use** = `tracker == jira`, or the profile keeps a `teams` block with `teams.tracker == jira`. `commands.jira`, the step 1 Jira block and the step 2 `atlassian` removal key on it — never on the Q4 answer alone — so a kept `teams.tracker=jira` keeps the Jira tooling until the two tracker answers agree.
-- `workflow.team_merge` = the Q7 answer (`confirm` | `auto`).
+- `workflow.team_merge` = the Q7 answer (`confirm` | `auto` | `policy`).
 - `upkeep` = the Q8 answer: **Yes** + an existing `upkeep` object → that object, unchanged; **Yes** + absent or `false` → `{"cleanup_workflow": {"commits": 200, "min_days": 14}, "architecture_review": {"feat_commits": 40, "min_days": 14, "repo": ""}, "refresh_brief": true}`; **No** → `false`. It goes through the merge below like any derived top-level key.
 
-Show the full profile and the `commands.*` manifest on Screen 3. Write the file only after **Approve and run**. No profile yet → write `schema` plus the derived keys. An existing profile → merge with `jq` (write to a temp file in `.claude/`, then move it over): each derived top-level key replaces its value, `commands` and `workflow` are merged key by key, every key A.3 does not derive is kept (`teams` from `/setup:teams`, `ba`, `status_report`, `jira`, `commands.ba`, `workflow.tracker_comments` and the other opt-ins the example documents), and A.3 never deletes a key it does not own. The `workflow` keys A.3 owns — `preset pr_required trunk integration branch_types branch_pattern pr_dest protected merge team_merge` — are dropped first when the new derivation omits them, so a Q3 change from (a) leaves no stale `pr_required: false` / `merge: ff` behind. With the derived keys in `$d` and that list in `$own`: `. as $p | $p + ($d | del(.workflow, .commands)) | .commands = (($p.commands // {}) + $d.commands) | .workflow = ((($p.workflow // {}) | with_entries(select(.key as $k | $own | index($k) | not))) + $d.workflow)`. Why: a fresh write drops the `teams` block, and step 9 then skips a changed Q7.
+Show the full profile and the `commands.*` manifest on Screen 3. Write the file only after **Approve and run**. No profile yet → write `schema` plus the derived keys. An existing profile → merge with `jq` (the profile-write block below — temp files in `.claude/`, then one move over the profile): each derived top-level key replaces its value, `commands` and `workflow` are merged key by key, every key A.3 does not derive is kept (`teams` from `/setup:teams`, `ba`, `status_report`, `jira`, `commands.ba`, `workflow.tracker_comments` and the other opt-ins the example documents), and A.3 never deletes a key it does not own. The `workflow` keys A.3 owns — `preset pr_required trunk integration branch_types branch_pattern pr_dest protected merge team_merge` — are dropped first when the new derivation omits them, so a Q3 change from (a) leaves no stale `pr_required: false` / `merge: ff` behind. With the derived keys in `$d` and that list in `$own`, the merge program is the one in the block below. Why: a fresh write drops the `teams` block, and step 9 then skips a changed Q7.
+
+Save the block to a temp file in `.claude/` and run it from the repo root, with the derived keys written to a JSON file: `STEP=prepare D=<derived keys JSON file> OWN='<the owned list as a JSON array>' JIRA_STARTED=<the Q4 Jira answer, empty when skipped> bash <that file>` before Screen 3 — it prints a private dir; render Screen 3 from its `candidate.json` (the profile is untouched) — then `STEP=commit DIR=<that dir> bash <that file>` after **Approve and run**. On **Change something** remove the dir and prepare again after the changed answer.
+
+```bash
+# setup-start:profile-write
+# STEP=prepare D=<derived JSON file> OWN=<owned workflow keys, JSON array> [JIRA_STARTED=<status>]
+#   → prints the dir holding candidate.json (and source.json, the profile it was built from).
+# STEP=commit DIR=<that dir> → moves the candidate over the profile unless the profile changed since.
+set -u
+P=.claude/project-profile.json
+T=.claude/commands/setup/teams.md
+case "${STEP:-}" in
+prepare)
+  W="$(mktemp -d .claude/.profile-write.XXXXXX)" || exit 1
+  fail() { rm -rf "$W"; exit "${1:-1}"; }
+  cp "$P" "$W/source.json" || fail
+  prev="$(jq -r '.workflow.team_merge // ""' "$W/source.json")" || fail
+  jq --argjson d "$(cat "$D")" --argjson own "$OWN" '. as $p | $p + ($d | del(.workflow, .commands)) | .commands = (($p.commands // {}) + $d.commands) | .workflow = ((($p.workflow // {}) | with_entries(select(.key as $k | $own | index($k) | not))) + $d.workflow)' "$W/source.json" > "$W/merged.json" || fail
+  if [ -n "${JIRA_STARTED:-}" ]; then
+    jq --arg s "$JIRA_STARTED" '.jira = ((.jira // {}) + {started_status: $s})' "$W/merged.json" > "$W/jira.json" \
+      && mv "$W/jira.json" "$W/merged.json" || fail
+  fi
+  if jq -e '(.teams | type) == "object"' "$W/merged.json" > /dev/null; then
+    if [ -f "$T" ] && grep -qxF '# setup-teams:merge-policy' "$T"; then
+      awk '$0 == "# setup-teams:merge-policy" { f = 1 } f && $0 == "```" { exit } f { print }' "$T" > "$W/policy.jq" \
+        && jq --arg prev "$prev" --arg mode "" -f "$W/policy.jq" "$W/merged.json" > "$W/candidate.json" || fail
+    else
+      q7="$(jq -r '.workflow.team_merge // "confirm"' "$W/merged.json")" || fail
+      if [ "$q7" = policy ] || { [ "$prev" = policy ] && { [ "$q7" = confirm ] || [ "$q7" = auto ]; } \
+        && jq -e '(.teams.policy.merge | type) == "object" and .teams.policy.merge.mode != "off"' "$W/merged.json" > /dev/null 2>&1; }; then
+        echo "the merge policy needs the program of /setup:teams — sync the team layer (/setup:teams <starter-root>) first; nothing written" >&2
+        fail 3
+      fi
+      cp "$W/merged.json" "$W/candidate.json" || fail
+    fi
+  else
+    cp "$W/merged.json" "$W/candidate.json" || fail
+  fi
+  jq -e 'type == "object"' "$W/candidate.json" > /dev/null || fail
+  rm -f "$W/merged.json" "$W/policy.jq"
+  echo "$W"
+  ;;
+commit)
+  W="${DIR:-}"
+  case "$W" in .claude/.profile-write.*) ;; *) echo "DIR must be the dir STEP=prepare printed" >&2; exit 2 ;; esac
+  [ -f "$W/candidate.json" ] && [ -f "$W/source.json" ] || { echo "no prepared candidate in $W" >&2; exit 2; }
+  if ! cmp -s "$P" "$W/source.json"; then
+    echo "the profile changed since the preview — nothing written; prepare again" >&2
+    rm -rf "$W"; exit 4
+  fi
+  mv "$W/candidate.json" "$P" || { rm -rf "$W"; exit 1; }
+  rm -rf "$W"
+  ;;
+*) echo "STEP must be prepare or commit" >&2; exit 2 ;;
+esac
+```
+
+**Merge policy in the same write.** `/setup:teams` owns `teams.policy.merge`; this block is the handoff: it runs that command's program (`# setup-teams:merge-policy`) when the profile has a `teams` object, so the Q7 answer and its policy result land in one move and a stop before Phase B leaves no half-done change. Without a `teams` object the policy stays pending for `/setup:teams`, which writes `observe` from the saved answer when it installs the team layer. Choosing `policy` starts in `observe`; a kept `policy` answer keeps a mode set with `/setup:teams --rerun`; leaving `policy` for `confirm` or `auto` sets an existing policy's mode to `off`. Exit 3 → show the message, ask Q7 again (or stop); exit 4 → the profile changed since the preview, prepare again. Nothing was written in either case.
 
 With a kept `teams` block (no new question):
 
@@ -229,7 +287,19 @@ After all groups: run the six reference sweeps from `.claude/commands/maintain/c
 
 **`mkdir -p` the destination directory first** (`docs/`, `.github/`, `.bitbucket/`, `.gitlab/merge_request_templates/` — none exists in a fresh clone; idempotent).
 
-**9. Team merge rules.** The three rules: `Bash(bash .claude/lib/team-merge-check.sh*)`, `Bash(bash .claude/lib/team-integrate.sh*)`, `Bash(bash .claude/lib/team-integrate-lock.sh*)`. Requires `jq`; absent → `skipped(jq not on PATH — edit permissions.ask in .claude/settings.json by hand: …)` with the three strings. Profile has no `teams` object → `skipped(team layer not installed — /setup:teams applies workflow.team_merge)`. Otherwise edit `.claude/settings.json`: read the current `.permissions.ask` with `jq` and write the change with the Edit or Write tool (never a redirection or a move over `settings.json` — the team egress guard denies it, row 7 of `.agents/reference/security-egress.md`): `auto` → remove exactly the three strings from `.permissions.ask`; `confirm` → add each one missing. Nothing changed → `kept`; else `created (<auto: N ask rules removed | confirm: N ask rules added>)` — N is the number of exact strings actually removed or added — plus the human step "running role sessions keep their materialized copy of the ask list — restart them: `bash .claude/lib/roles.sh stop <role>`, then `/roles`; team clones are cut from `origin/<trunk>` and read their own committed `.claude/settings.json` — commit and push this change before the next team run, else the clones' roles keep the old ask list".
+**9. Team merge rules.** The four rules: `Bash(bash .claude/lib/team-merge-check.sh*)`, `Bash(bash .claude/lib/team-integrate.sh*)`, `Bash(bash .claude/lib/team-integrate-lock.sh*)`, `Bash(bash .claude/lib/team-starter-land.sh*)` (the same four `team-setup.sh` reconciles). Requires `jq`; absent → `skipped(jq not on PATH — edit permissions.ask in .claude/settings.json by hand: …)` with the four strings. Profile has no `teams` object → `skipped(team layer not installed — /setup:teams applies workflow.team_merge)`. Otherwise this step runs on **every approved run**, an all-keep rerun included, reading the saved `workflow.team_merge` — so a stop between the A.3 commit and this step is repaired by the next run. Edit `.claude/settings.json`: compute the new file with the block below, saved to a temp file and run as `jq --arg tm <saved workflow.team_merge, confirm when absent> -f <that file> .claude/settings.json`, and write the printed result with the Edit or Write tool (never a redirection or a move over `settings.json` — the team egress guard denies it, row 7 of `.agents/reference/security-egress.md`): `auto` or `policy` → remove exactly the four strings from `.permissions.ask`; `confirm` → add each one missing; every other ask entry is kept in order.
+
+```jq
+# setup-start:ask-rules
+["Bash(bash .claude/lib/team-merge-check.sh*)", "Bash(bash .claude/lib/team-integrate.sh*)",
+ "Bash(bash .claude/lib/team-integrate-lock.sh*)", "Bash(bash .claude/lib/team-starter-land.sh*)"] as $r
+| (.permissions.ask // []) as $a
+| .permissions.ask = (if ($tm == "auto" or $tm == "policy")
+    then [$a[] | select(. as $x | $r | index($x) | not)]
+    else $a + [$r[] | select(. as $x | $a | index($x) | not)] end)
+```
+
+Nothing changed → `kept`; else `created (<auto|policy: N ask rules removed | confirm: N ask rules added>)` — N is the number of exact strings actually removed or added — plus the human step "running role sessions keep their materialized copy of the ask list — restart them: `bash .claude/lib/roles.sh stop <role>`, then `/roles`; team clones are cut from `origin/<trunk>` and read their own committed `.claude/settings.json` — commit and push this change before the next team run, else the clones' roles keep the old ask list".
 
 ---
 
@@ -280,7 +350,7 @@ UI-heavy product: `/design-ui` after `/architect` for the critical flow's key sc
 
 - Show the current profile as a table; for each screen ask **keep / change**. Changed answers re-derive the profile (A.3 merges into the existing file — keys it does not derive stay) and re-run Phase B — steps report `kept` for anything already in place.
 - Enabled → disabled for a group: the normal pruning path (step 7).
-- A profile without `workflow.team_merge` shows Q7 as `confirm (default)`; changing it re-runs step 9.
+- A profile without `workflow.team_merge` shows Q7 as `confirm (default)`; `policy` shows with its mode (`policy — merge policy <mode | pending>`); step 9 reconciles on every approved run, an all-keep rerun included.
 - A profile without `upkeep` shows Q8 as `yes (default)`; a kept answer keeps the block as it is.
 - While `app_surface` is still `unknown`, ask one question after the screens: *Which surface do users operate?* — `web` · `none` · `mobile` · `desktop` · `tui` · `still unknown`. The answer goes through A.3 (it wins over the stored value) and step 5; `still unknown` changes nothing. A known value is never asked again (`/architect` or an earlier answer set it).
 - **Disabled → enabled for a pruned group is refused.** Print exactly: `Group <x> was pruned. To restore: remove its paths from .claude/.starter-sync.json → excluded, then run /maintain:sync-from-starter — it re-offers them.` Restoring is not built into this command.
@@ -292,10 +362,10 @@ UI-heavy product: `/design-ui` after `/architect` for the critical flow's key sc
 
 Terminal report, in the chosen language:
 
-1. Profile summary (one line per top-level field).
+1. Profile summary (one line per top-level field); the `workflow.team_merge` line names the **Merge policy mode** from the saved profile (same values as Screen 3).
 2. Phase B table — step · status · detail. **The table never truncates.**
 3. Pruned groups and the paths recorded in `excluded`; groups kept because of unclassifiable hits, with the hits.
-4. Human TODOs: the `! cp .env.example .env && chmod 600 .env` line, keys to fill, restart; the step 6b activation gate, when a manifest was present; the step 9 human step (role-session restart, commit + push for the clones), when printed; the A.3 `teams` compatibility notes, when any.
+4. Human TODOs: the `! cp .env.example .env && chmod 600 .env` line, keys to fill, restart; the step 6b activation gate, when a manifest was present; the step 9 human step (role-session restart, commit + push for the clones), when printed; the A.3 `teams` compatibility notes, when any; under the same condition as Screen 3, the mode switch with `/setup:teams --rerun` → *Merge policy mode* and the commit + push of the profile.
 5. The Phase C list.
 
 Do not repeat the interview transcript. Reference-sweep leftovers, if any, go under item 3 verbatim — never summarised away.
