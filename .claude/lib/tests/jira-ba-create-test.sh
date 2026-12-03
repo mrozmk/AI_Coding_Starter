@@ -88,6 +88,8 @@ refused "$FX/stray-spec.md"
 err_has 'stray line 25'
 refused "$FX/stray-spec.md" --task T1
 err_has 'stray line 25'
+refused "$FX/twohash-spec.md"
+err_has 'stray line 25: "## T2 — Second"'
 refused "$FX/twostatus-spec.md"
 err_has 'status is not Approved'
 refused "$FX/twotasks-spec.md"

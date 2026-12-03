@@ -64,6 +64,12 @@ for (let i = 0; i < lines.length; i += 1) {
     }
     continue;
   }
+  if (!fenced && inTasks && /^## T\d+\b/.test(line)) {
+    // a Task heading one level too high must not end ## Tasks and drop the Tasks after it
+    problems.push(`stray line ${i + 1}: "${line.slice(0, 40)}"`);
+    cur = null;
+    continue;
+  }
   if (!fenced && /^## /.test(line)) {
     if (headerEnd === lines.length) headerEnd = i;
     inTasks = /^## Tasks\s*$/.test(line);
