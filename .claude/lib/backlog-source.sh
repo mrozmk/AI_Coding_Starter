@@ -65,12 +65,11 @@ if [ -f "$P" ]; then
 fi
 pj() { printf '%s\n' "$PROFILE" | jq -r "$1"; }
 
-STATE="$(pj 'if (.workflow|type)=="object" and (.workflow|has("backlog_source")) then "present" else "absent" end')"
+SOURCE="$(pj 'if (.workflow|type)=="object" and (.workflow|has("backlog_source")) then "profile" else "legacy" end')"
 KNOWN=""
-if [ "$STATE" = absent ]; then
-  VALUE=unset; SOURCE=legacy
+if [ "$SOURCE" = legacy ]; then
+  VALUE=unset
 else
-  SOURCE=profile
   VALUE="$(pj '.workflow.backlog_source | if type=="string" and length>0 and (explode | all(. >= 32 and . != 127)) then . else tojson end')"
   if printf '%s\n' "$PROFILE" | jq -e '.workflow.backlog_source | . == "tracker" or . == "local" or . == "none"' > /dev/null; then
     KNOWN="$(pj .workflow.backlog_source)"
@@ -79,13 +78,10 @@ fi
 BACKLOG_FILE=absent
 [ ! -s "$ROOT/.agents/backlog.md" ] || BACKLOG_FILE=present
 
-ERRF=""
-trap '[ -z "$ERRF" ] || rm -f "$ERRF"' EXIT
-
 op_show() {
   local out tracker=unresolved errs=0
-  ERRF="$(mktemp)" || exit 1
-  if out="$(cd "$ROOT" && bash "$HERE/team-tracker.sh" which 2> "$ERRF")"; then
+  # Both streams in one variable: `which` prints nothing to stdout before its profile load fails.
+  if out="$(cd "$ROOT" && bash "$HERE/team-tracker.sh" which 2>&1)"; then
     tracker="$(printf '%s\n' "$out" | sed -n 's/^tracker=//p')"
   fi
   echo "backlog_source=$VALUE"
@@ -101,7 +97,7 @@ op_show() {
     errs=1
   fi
   if [ "$tracker" = unresolved ]; then
-    cat "$ERRF" >&2
+    [ -z "$out" ] || printf '%s\n' "$out" >&2
     errs=1
   fi
   [ "$errs" -eq 0 ] || exit 2
@@ -134,10 +130,9 @@ op_recommend() {
 # field <file> <jq path> → the value as text, "" when missing
 field() { jq -r "$2 // \"\" | tostring" "$1" 2>/dev/null; }
 
-op_effect() {
-  local node j epics=unknown tasks=unknown check a team ticket arun lrun crun clone run n=0 bad=0 runs=""
-  echo "from=$VALUE"
-  echo "to=$TO"
+# mapped_rows → mapped_epics= mapped_tasks= mapped_check= (backlog-check.mjs --mapped, when node is on PATH)
+mapped_rows() {
+  local node j epics=unknown tasks=unknown check
   node="${BACKLOG_SOURCE_NODE:-node}"
   if ! command -v "$node" > /dev/null 2>&1; then
     check="unknown — node not on PATH"
@@ -152,11 +147,14 @@ op_effect() {
   echo "mapped_epics=$epics"
   echo "mapped_tasks=$tasks"
   echo "mapped_check=$check"
+}
 
+# open_runs → open_runs= open_runs_check= run=<team> <ticket> <run>… (the main checkout's anchors)
+open_runs() {
+  local a team ticket arun lrun crun clone run n=0 bad=0 runs=""
   if [ -f "$ROOT/.agents/team/team.json" ]; then
     echo "open_runs=0"
     echo "open_runs_check=incomplete — a team clone; the anchors live in the main checkout"
-    echo "writes=none"
     return 0
   fi
   for a in "$ROOT"/.agents/team/anchors/*.json; do
@@ -182,6 +180,13 @@ op_effect() {
   else echo "open_runs_check=incomplete — $bad anchor(s) or clone file(s) unreadable"
   fi
   printf '%s' "$runs"
+}
+
+op_effect() {
+  echo "from=$VALUE"
+  echo "to=$TO"
+  mapped_rows
+  open_runs
   echo "writes=none"
 }
 
