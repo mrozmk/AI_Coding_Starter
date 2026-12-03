@@ -127,7 +127,9 @@ establish **what is already there** for the area the input touches, on four surf
        terms to the narrowing.
      - *JQL:* `node .claude/lib/jira-search-read.mjs jql --project <KEY> --term <t> … [--component <c>] … [--epic <KEY-n>] [--epic-field parent|epic-link]`
        from the input's distinctive terms, components and Epic — all states, no status clause.
-       The Epic field is the variant `domain/jira.md` records (`parent` by default); a JQL error
+       The Epic field is the variant `domain/jira.md` records; none recorded → `parent` on Jira
+       Cloud (`*.atlassian.net`), `--epic-field epic-link` on Server/DC (there `parent` matches only
+       sub-tasks, without an error), host unknown → asked (CERTAINTY-GATE); a JQL error
        naming `parent` is retried once with `--epic-field epic-link` in a fresh state file.
        Nothing to narrow by → asked, never the whole project.
      - *Paging:* `jira_search(jql=<printed JQL>, fields="summary,status,issuetype,parent,components,updated", limit=50)`;
