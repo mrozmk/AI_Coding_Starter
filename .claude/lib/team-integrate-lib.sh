@@ -166,12 +166,11 @@ team_ie_no() { echo "error: $1" >&2; return 3; }
 # Usage: team_settings_verdict <git dir> <main root> <target> <source> — the settings classifier on
 # one revision pair, with the integrator's outcome rule. Sets TSV_KIND (pass | refuse | failed),
 # TSV_TEXT (one display line: classifier output with control characters visible, or
-# `settings check failed (exit <n>)`) and TSV_RC. Exit 1 alone is no refusal: a non-UTF-8 blob
-# escapes the classifier with exit 1 and no verdict.
+# `settings check failed (exit <n>)`). Exit 1 alone is no refusal: a non-UTF-8 blob escapes the
+# classifier with exit 1 and no verdict.
 team_settings_verdict() {
   local out rc=0
   out="$(python3 -I "$TEAM_IE_LIB/team_settings_diff.py" "$1" "$2" "$3" "$4")" || rc=$?
-  TSV_RC="$rc"
   TSV_TEXT="$(printf '%s' "$out" | LC_ALL=C tr '\n\r\t' '   ' | LC_ALL=C tr '\001-\037\177' '?')"
   case "$rc:$out" in
     0:*) TSV_KIND=pass ;;

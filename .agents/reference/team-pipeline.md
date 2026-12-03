@@ -346,8 +346,9 @@ team question.
    is the same and comes before the merge check.
    After the overlap check and the merge-policy gate, and before its merge, the lander runs the
    settings classifier (`team_settings_diff.py`) on the starter half (worktree tip vs `origin/main`):
-   a refusal or a check failure is exit 3, `settings (starter): … — refused, nothing merged` (no
-   approval flag); a change the Operator approves is landed by hand as the refusal prints, and the
+   a refusal is exit 3, `settings (starter): … — refused, nothing merged` (no approval flag); a check
+   failure is exit 3 too, `settings (starter): settings check failed (exit <n>) — nothing merged,
+   nothing to approve` (no approval case); a change the Operator approves is landed by hand as the refusal prints, and the
    rerun finds it `already merged:` and writes the receipt. After its own merge it classifies the
    merge commit again (a merge driver may write other settings): a refusal there is exit 4, merged
    locally, not pushed.
