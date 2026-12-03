@@ -25,18 +25,22 @@ check() {  # check <rc> <what>
 has() { grep -qF -- "$2" "$ROOT/$1" 2>/dev/null; }
 lacks() { [ -f "$ROOT/$1" ] && ! grep -qF -- "$2" "$ROOT/$1"; }
 row() { grep -F -- "$2" "$ROOT/$1" 2>/dev/null; }
-# in_order <file> <text> <lit>… — each literal's first line in <text> strictly after the previous one
+# in_order <text> <lit>… — each literal's first line in <text> strictly after the previous one
 in_order() {
-  local f="$1" text="$2" prev=0 n
-  shift 2
+  local text="$1" prev=0 n lit
+  shift
   for lit in "$@"; do
     n=$(printf '%s\n' "$text" | grep -nF -- "$lit" | head -1 | cut -d: -f1)
     [ -n "$n" ] && [ "$n" -gt "$prev" ] || return 1
     prev=$n
   done
 }
-# slice <file> <a> <b> — lines from the one holding <a> up to before the next holding <b>
-slice() { awk -v a="$2" -v b="$3" 'index($0,a){on=1} on&&index($0,b)&&!index($0,a){exit} on' "$ROOT/$1" 2>/dev/null; }
+# slice <file> <a> <b> — lines from the one holding <a> up to before the next holding <b>; empty when
+# either is missing, never a slice widened to the end of the file
+slice() {
+  awk -v a="$2" -v b="$3" 'index($0,a){on=1} on&&index($0,b)&&!index($0,a){f=1; exit} on{buf=buf $0 "\n"}
+    END{if(f) printf "%s", buf}' "$ROOT/$1" 2>/dev/null
+}
 
 # ---- the command ----------------------------------------------------------------------------
 has "$CMD" '> **If you are not 99 % sure — ask. Never guess, never fill a gap with a silent default.**'
@@ -75,6 +79,16 @@ has "$CMD" '<!-- body:T1 -->' && has "$CMD" '<!-- /body:T1 -->' && has "$CMD" '-
 check $? "no-backlog Task block carries markers and Size"
 has "$CMD" '<id> — <title> · Size <S>'
 check $? "Step 9 lists ready Tasks with Size"
+has "$CMD" 'No criterion id is allocated here'
+check $? "No criterion id is allocated here"
+has "$CMD" '**Kind:** requirements'
+check $? "spec header carries Kind requirements"
+has "$CMD" 'runtime-mark.sh stage end brainstorm-ba'
+check $? "stage end marker"
+lacks "$CMD" '!`'
+check $? "no skill-load probe"
+lacks "$CMD" '/plan-feature <' && has "$CMD" 'Never `/plan-feature`'
+check $? "never hands off to /plan-feature"
 
 # ---- the jira skill's --ba-spec path --------------------------------------------------------
 has "$SK" 'Bash(node .claude/skills/jira/scripts/ba-tasks.mjs:*)' && has "$SK" 'create --ba-spec <spec> [--task <id>]' \
@@ -84,7 +98,7 @@ has "$SK" 'Flow A `--ba-spec` for the Tasks of an approved `/brainstorm-ba` requ
   && lacks "$SK" '`bulk` is the only direct path'
 check $? "invariant 4 admits the --ba-spec path"
 S2=$(slice "$BCP" '**Step 2 — Per Task' '**Step 3 — ')
-in_order "$BCP" "$S2" 'Flow A steps 2–9' '| Size |' 'create.description' 'Tworzę? [y/n/edit]' 'jira_create_issue(' \
+in_order "$S2" 'Flow A steps 2–9' '| Size |' 'create.description' 'Tworzę? [y/n/edit]' 'jira_create_issue(' \
   && printf '%s\n' "$S2" | grep -qF 'summary=create.summary' \
   && printf '%s\n' "$S2" | grep -qF 'description=create.description' \
   && printf '%s\n' "$S2" | grep -qF 'Never `jira_batch_create_issues`'
@@ -96,18 +110,8 @@ check $? "ba-create retries keep labels; report separates rejected and unknown"
 has "$BP" '/jira create --ba-spec'
 check $? "bulk points BA output to --ba-spec"
 S1=$(slice "$BCP" '**Step 1 — ' '**Step 2 — ')
-in_order "$BCP" "$S1" 'team-tracker.sh which' 'tracker=jira' '| Depends on |' '/update-backlog <spec>' 'ba-tasks.mjs'
+in_order "$S1" 'team-tracker.sh which' 'tracker=jira' '| Depends on |' '/update-backlog <spec>' 'ba-tasks.mjs'
 check $? "ba-create refuses a project that now has a backlog before extracting"
-has "$CMD" 'No criterion id is allocated here'
-check $? "No criterion id is allocated here"
-has "$CMD" '**Kind:** requirements'
-check $? "spec header carries Kind requirements"
-has "$CMD" 'runtime-mark.sh stage end brainstorm-ba'
-check $? "stage end marker"
-lacks "$CMD" '!`'
-check $? "no skill-load probe"
-lacks "$CMD" '/plan-feature <' && has "$CMD" 'Never `/plan-feature`'
-check $? "never hands off to /plan-feature"
 
 # ---- wiring ---------------------------------------------------------------------------------
 has .claude/commands/update-backlog.md 'resume it with `/brainstorm-ba <path>`' \

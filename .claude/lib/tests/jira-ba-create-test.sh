@@ -77,6 +77,7 @@ pass
 NAME="refuses a malformed Task block"
 refused "$FX/malformed-spec.md"
 for id in T1 T2 T3 T4 T5 T7; do err_has "$id:"; done
+err_has 'T8: empty title'
 refused "$FX/malformed-spec.md" --task T6
 refused "$FX/stray-spec.md"
 refused "$FX/stray-spec.md" --task T1

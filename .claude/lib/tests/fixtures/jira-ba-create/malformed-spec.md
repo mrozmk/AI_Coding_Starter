@@ -73,6 +73,17 @@ Body five.
 Body seven.
 <!-- /body:T7 -->
 
+### T8 —  
+
+- **State:** ready
+- **Size:** M
+- **Target:** jira Task · parent PROJ-100 · labels —
+- **Body:**
+
+<!-- body:T8 -->
+Body eight.
+<!-- /body:T8 -->
+
 ### T6 — Valid
 
 - **State:** ready

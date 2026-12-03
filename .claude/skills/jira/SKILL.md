@@ -17,7 +17,7 @@ For parameter shapes and deeper protocol detail, defer to `.agents/reference/jir
 
 The one thing Jira **does** own is the **workflow status of a synced Task** (umbrella decision D7): a Task row with a `Jira` key takes its `Status` from Jira, and `/brainstorm` Step 0 refreshes those cells **read-only**. A Task without a key keeps its local `Status` as authoritative. `/jira sync` itself never reads or writes `Status` and never transitions anything.
 
-`/jira bulk` stays for **ad-hoc batches outside the backlog** — issues that have no backlog row. The backlog is optional: in a project without one none of this applies, and every flow below — create, update, search, comment, link, transition — works exactly as documented. It is never the path for a `/brainstorm-ba` requirements spec — its Tasks go one by one through `/jira create --ba-spec` (Flow A).
+`/jira bulk` stays for **ad-hoc batches outside the backlog** — issues that have no backlog row. The backlog is optional: in a project without one none of this applies, and every flow below — create, update, search, comment, link, transition — works exactly as documented. `/jira bulk` is never the path for a `/brainstorm-ba` requirements spec — its Tasks go one by one through `/jira create --ba-spec` (Flow A).
 
 ---
 
@@ -54,7 +54,7 @@ Three invariants — they hold for every invocation, every turn, for the duratio
 
 3. **No sub-tasks.** Never emit `issue_type: "Sub-task"`. If the user asks for sub-tasks, explain the skill handles Epic / Task / Bug only, and offer to create Tasks under the same parent Epic instead.
 
-4. **Backlog-driven creation goes through draft files.** Every Epic / Task that has a backlog row is created by `send` from its draft file (`draft` → groom → `send`); Direct paths exist only for issues with **no** backlog row: Flow A `--ba-spec` for the Tasks of an approved `/brainstorm-ba` requirements spec, and `bulk` for other ad-hoc batches. For `send`, invariant 1's "printed draft is complete" is met by the confirm showing the field table, the file list (path, size, AC count, `[internal]` spans stripped) and the **exact outgoing text** of every section that will leave — the user may open any file; `edit` re-prints.
+4. **Backlog-driven creation goes through draft files.** Every Epic / Task that has a backlog row is created by `send` from its draft file (`draft` → groom → `send`). Direct paths exist only for issues with **no** backlog row: Flow A `--ba-spec` for the Tasks of an approved `/brainstorm-ba` requirements spec, and `bulk` for other ad-hoc batches. For `send`, invariant 1's "printed draft is complete" is met by the confirm showing the field table, the file list (path, size, AC count, `[internal]` spans stripped) and the **exact outgoing text** of every section that will leave — the user may open any file; `edit` re-prints.
 </HARD-GATE>
 
 ---

@@ -122,6 +122,7 @@ for (const b of blocks) {
   const p = (msg) => problems.push(`${b.id}: ${msg}`);
   if (seen.has(b.id)) p('duplicate id');
   seen.add(b.id);
+  if (b.title === '') p('empty title');
   for (const k of ['State', 'Size', 'Target']) {
     if (b[k].length === 0) p(`missing - **${k}:** line`);
     if (b[k].length > 1) p(`more than one - **${k}:** line`);
