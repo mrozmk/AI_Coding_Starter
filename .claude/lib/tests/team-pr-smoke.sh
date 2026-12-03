@@ -1420,13 +1420,8 @@ expect 3 "merge policy: refused — ask" "enforce: integrate refuses an unanswer
 ! has "github.com" "$WORK/out" || fail "enforce: the gate reached the network"
 echo "PASS [enforce: integrate refuses an unanswered ask, nothing pushed]"
 # The Supervisor's window: a registered session whose transcript holds the Operator's typed line.
-mkdir -p "$WORK/cc" "$MAIN/.agents/team/registry"
-printf '%s\n' "$WORK/cc" > "$MAIN/.claude/claude-profile"
-jq -n --arg c "$MAIN" '{address: "Supervisor", session_id: "sup-1", cwd: $c}' > "$MAIN/.agents/team/registry/Supervisor.json"
-SUPT="$WORK/cc/projects/$(printf '%s' "$MAIN" | sed 's/[^A-Za-z0-9]/-/g')/sup-1.jsonl"; mkdir -p "$(dirname "$SUPT")"
 CID="$(jq -r '.cards[-1].id' "$MAIN/.agents/team/merge-policy/enf-$RUNC.json")"
-jq -nc --arg t "enf $CID approve" '{type: "user", uuid: "u-enf", timestamp: "2099-01-01T00:00:00Z",
-  message: {role: "user", content: $t}}' >> "$SUPT"
+smoke_operator_types u-enf "enf $CID approve"
 run "$MAIN" env TEAM_SESSION_ROLE=Supervisor bash .claude/lib/team-merge-policy.sh enf answer --text "enf $CID approve"
 expect 0 "recorded: enf $CID approve" "enforce: the Operator's typed approve is recorded"
 run "$MAIN" $IT enf

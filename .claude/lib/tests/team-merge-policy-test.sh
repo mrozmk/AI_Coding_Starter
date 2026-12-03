@@ -569,11 +569,7 @@ fin "project rules: sensitive-paths, size, run-mode and a path rule ask"
 # of the plain step, Verbs), never from the evaluator's own output.
 GRUN=""
 # gate <point> [args…] → RC OUT ERR of the gate, run from the main checkout as its callers run it.
-gate() {
-  local p="$1"; shift
-  OUT="$(cd "$M" && HOME="$T/home" TMPDIR="${MPTMP:-$T/tmp}" bash "$WRAP" alfa --gate "$p" --run "${GRUN:-$RUN}" "$@" 2>"$T/err")"; RC=$?
-  ERR="$(cat "$T/err")"
-}
+gate() { local p="$1"; shift; mp alfa --gate "$p" --run "${GRUN:-$RUN}" "$@"; }
 ptip() { git -C "$O" rev-parse "refs/heads/$(jq -r .branch "$CL/.agents/team/team.json")"; }
 ltip() { git -C "$O" rev-parse "refs/heads/$(jq -r .line "$CL/.agents/team/team.json")"; }
 gi() { gate integrate --pin "project=$(ptip):$(ltip)" "$@"; }
@@ -590,10 +586,7 @@ say() {  # say <uuid> <text> [timestamp] — the Operator typed it in the Superv
   jq -nc --arg u "$1" --arg t "$2" --arg ts "${3:-2099-01-01T00:00:00Z}" \
     '{type: "user", uuid: $u, timestamp: $ts, message: {role: "user", content: $t}}' >> "$SUPT"
 }
-sv() {  # sv <verb> [args…] → RC OUT ERR of a Supervisor verb run from the main checkout
-  OUT="$(cd "$M" && HOME="$T/home" TMPDIR="$T/tmp" TEAM_SESSION_ROLE=Supervisor bash "$WRAP" alfa "$@" 2>"$T/err")"; RC=$?
-  ERR="$(cat "$T/err")"
-}
+sv() { TEAM_SESSION_ROLE=Supervisor mp alfa "$@"; }  # sv <verb> [args…] → RC OUT ERR of a Supervisor verb
 ans() { sv answer --text "$1"; }
 sent() { sv sent "$1"; }
 card_id() { rj '.cards[-1].id'; }
@@ -914,6 +907,8 @@ gate land --starter-merge "$M2" --starter-base "$OM2"
 chk '[ "$RC" = 1 ] && outhas "(card merge-2, unanswered)"'
 approve s2; chk '[ "$RC" = 0 ]'
 gate land --starter-merge "$M2" --starter-base "$OM2"; chk '[ "$RC" = 0 ]'
+# The recovery text asks for shas; the short form `git log --oneline` shows is the same commit.
+gate land --starter-merge "${M2:0:12}" --starter-base "${OM2:0:12}"; chk '[ "$RC" = 0 ]'
 git -C "$ST" push -q origin "$M2:refs/heads/main" || die "e23 push"
 land; chk '[ "$RC" = 0 ] && [ -f "$(RCPT)" ]'
 gi

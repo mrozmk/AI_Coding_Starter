@@ -45,7 +45,7 @@ freeze_reason() {
 }
 
 recheck() {
-  local pr="$1" out src tgt branch line r
+  local pr="$1" out src tgt branch line r g gl
   if r="$(freeze_reason)"; then echo "RECHECK: no — freeze: $r"; exit 1; fi
   [ -f "$STORE" ] && [ "$(jq -r .run "$STORE")" = "$RUN" ] \
     || { echo "RECHECK: no — no gate result for run ${RUN:-none}"; exit 1; }

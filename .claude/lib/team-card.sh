@@ -16,7 +16,7 @@
 # Run from the main checkout. Read-only: writes nothing.
 # Exit: 0 card printed · 1 unreadable input (missing clone, decision, batch or a broken line) ·
 #   2 usage · 3 no card due (not pending, delegated, batch not due). `due` always exits 0.
-# Contract: .agents/reference/roles/supervisor.md → Decision cards, Batch cards
+# Contract: .agents/reference/roles/supervisor.md → Decision cards (Merge-policy card), Batch cards
 set -euo pipefail
 
 usage() { sed -n '5,14p' "$0" | sed 's/^# \{0,1\}//; s/^Usage:/usage:/' >&2; exit 2; }

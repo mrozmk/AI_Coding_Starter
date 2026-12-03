@@ -58,7 +58,7 @@ project() {
 check() {  # check <repo> <OK|REFUSED> <label> [substring] → OUT
   set +e
   OUT=$(cd "$T/$1" && env -i PATH="$P" HOME="$H" TMPDIR="$TMP" TRUNK_TRUST_LS_REMOTE_TIMEOUT="${TO:-2}" \
-    python3 -I -B "$T/drv.py" "$ST/.claude/lib/trunk-trust/trunk_trust.py" "$T/$1" 2>&1)
+    python3 -I -B "$T/${DRV:-drv}.py" "$ST/.claude/lib/trunk-trust/trunk_trust.py" "$T/$1" 2>&1)
   set -e; N=$((N + 1))
   case "$OUT" in "$2 "*) ;; *) fail "$3: want $2: $OUT" ;; esac
   [ -z "${4:-}" ] || case "$OUT" in *"$4"*) ;; *) fail "$3: no '$4' in: $OUT" ;; esac
@@ -128,17 +128,9 @@ check h OK "8 offline, origin/HEAD set" "OK origin/main"
 widen h
 check h REFUSED "8 offline, edited config" "differs from origin/main"
 # A publication gate needs origin to answer: require_online refuses the offline rule; the default keeps it.
-online() {  # online <repo> <OK|REFUSED> <label> [substring] — verified_trunk(require_online=True)
-  set +e
-  OUT=$(cd "$T/$1" && env -i PATH="$P" HOME="$H" TMPDIR="$TMP" TRUNK_TRUST_LS_REMOTE_TIMEOUT="${TO:-2}" \
-    python3 -I -B "$T/drv-online.py" "$ST/.claude/lib/trunk-trust/trunk_trust.py" "$T/$1" 2>&1)
-  set -e; N=$((N + 1))
-  case "$OUT" in "$2 "*) ;; *) fail "$3: want $2: $OUT" ;; esac
-  [ -z "${4:-}" ] || case "$OUT" in *"$4"*) ;; *) fail "$3: no '$4' in: $OUT" ;; esac
-}
-online h REFUSED "8 offline, require_online" "origin did not answer"
+DRV=drv-online check h REFUSED "8 offline, require_online" "origin did not answer"
 rm -f "$T/hang"
-online h OK "8 online, require_online" "OK origin/main"
+DRV=drv-online check h OK "8 online, require_online" "OK origin/main"
 
 # ---- the default branch's parser may not source other files; the temp dir never stays -------------
 project k

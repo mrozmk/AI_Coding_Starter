@@ -467,7 +467,7 @@ def rule_hits(half, pol, run_mode):
     return {r: v for r, v in hits.items() if r in rules}
 
 
-# ---- evaluate -------------------------------------------------------------------------------------
+# ---- the ledger: per-team lock, card counter, previous record --------------------------------------
 
 def utc():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -476,8 +476,6 @@ def utc():
 class Unreadable(Exception):
     pass
 
-
-# ---- the ledger: per-team lock, card counter, previous record --------------------------------------
 
 def take_lock(ledger, team):
     """The per-team lock beside the records: evaluation, sent and answer never interleave. Held until
@@ -870,7 +868,7 @@ def evaluate(inp, rec_path):
                              "starter": trio(record["halves"]["starter"])}
         record["obligations"] = sorted({"%s@%s" % (x["rule"], x["half"]) for x in record["hits"]
                                         if not (published and x["half"] == "starter")})
-    decision, card, mis, fresh = None, None, None, False
+    decision, card, mis, fresh, num = None, None, None, False, 0
     if enforce:
         cl = closed_card(record["answers"])
         if record["outcome"] in ("ask", "proceed"):
@@ -909,7 +907,7 @@ def evaluate(inp, rec_path):
         try:
             os.makedirs(ledger, exist_ok=True)
             if fresh:
-                write_atomic(os.path.join(ledger, "%s.seq" % team), "%d\n" % int(card["id"][len("merge-"):]))
+                write_atomic(os.path.join(ledger, "%s.seq" % team), "%d\n" % num)
             write_atomic(rec_path, dump(record))
             last = "record: %s" % os.path.relpath(rec_path, root)
         except OSError as e:

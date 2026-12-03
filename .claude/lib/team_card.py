@@ -1,7 +1,8 @@
 """Operator card skeletons for the Supervisor (team-card.sh is the entry point).
 
-Verbs: decision, start, finish, due. Read-only. Exit codes: 0 card printed, 1 unreadable input,
-2 usage, 3 no card due. Contract: .agents/reference/roles/supervisor.md -> Decision cards, Batch cards.
+Verbs: decision, merge-policy, start, finish, due. Read-only. Exit codes: 0 card printed, 1 unreadable
+input, 2 usage, 3 no card due. Contract: .agents/reference/roles/supervisor.md -> Decision cards (Merge-policy
+card), Batch cards.
 """
 import argparse
 import json

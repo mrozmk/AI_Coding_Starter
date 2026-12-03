@@ -330,13 +330,8 @@ jq -n --arg s "$Q3" --arg t "$TG4" --arg r "$RUN_ID" '{pr_id: 8371, source: $s, 
 run "$MAIN" $AM alfa --recheck 8371
 expect 1 "RECHECK: no — merge policy: refused — ask" "(15c) enforce: recheck refuses an unanswered ask"
 echo "PASS [(15c) enforce: recheck refuses an unanswered ask]"
-mkdir -p "$WORK/cc" "$MAIN/.agents/team/registry"
-printf '%s\n' "$WORK/cc" > "$MAIN/.claude/claude-profile"
-jq -n --arg c "$MAIN" '{address: "Supervisor", session_id: "sup-1", cwd: $c}' > "$MAIN/.agents/team/registry/Supervisor.json"
-SUPT="$WORK/cc/projects/$(printf '%s' "$MAIN" | sed 's/[^A-Za-z0-9]/-/g')/sup-1.jsonl"; mkdir -p "$(dirname "$SUPT")"
 CID="$(jq -r '.cards[-1].id' "$MAIN/.agents/team/merge-policy/alfa-$RUN_ID.json")"
-jq -nc --arg t "alfa $CID approve" '{type: "user", uuid: "u-15c", timestamp: "2099-01-01T00:00:00Z",
-  message: {role: "user", content: $t}}' >> "$SUPT"
+smoke_operator_types u-15c "alfa $CID approve"
 run "$MAIN" env TEAM_SESSION_ROLE=Supervisor bash .claude/lib/team-merge-policy.sh alfa answer --text "alfa $CID approve"
 expect 0 "recorded: alfa $CID approve" "(15c) the Operator's typed approve is recorded"
 run "$MAIN" $AM alfa --recheck 8371

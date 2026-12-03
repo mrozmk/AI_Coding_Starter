@@ -109,6 +109,7 @@ if [ "$VERB" = answer ]; then
   ACARD="${BASH_REMATCH[1]}"; AOPT="$(printf '%s' "${BASH_REMATCH[2]}" | tr '[:upper:]' '[:lower:]')"
   case "$AOPT" in approve|close|hold) ;; *) echo "answer: the reply reads: $TEAM merge-<n> approve|close|hold" >&2; exit 2 ;; esac
   # The registered Supervisor session's transcript, as the mandate reads it (never the caller's env).
+  # The core reads its rows with mandate_read under the per-team lock and picks the governing line.
   TX="$( for f in team-lib.sh team-lead-lib.sh team-evidence.sh team-mandate.sh; do . "$HERE/$f" || exit 9; done
          mandate_transcript "$root" 2>/dev/null )" \
     || { echo "answer: no registered Supervisor transcript — nothing recorded; type exactly: $TEXT"; exit 7; }
@@ -314,6 +315,11 @@ if [ -n "$SR" ]; then
     if [ -n "$SMERGE" ]; then
       # A hand-resolved or reconciled merge: published content is M against its base.
       starter_origin
+      # A short sha (as `git log --oneline` shows it) names the same commit as the full one.
+      full="$(git -C "$SR" rev-parse --verify -q "$SMERGE^{commit}" 2>/dev/null)" && SMERGE="$full"
+      if [ -n "$SBASE" ]; then
+        full="$(git -C "$SR" rev-parse --verify -q "$SBASE^{commit}" 2>/dev/null)" && SBASE="$full"
+      fi
       SH="$(jq -n --arg repo "$SR" --arg m "$SMERGE" --arg b "$SBASE" --arg s "$WTIP" \
         '{name: "starter", repo: $repo, kind: "landed", M: $m, merge_base: $b, source: $s, from: "merge"}')"
     elif [ -n "$WTIP" ]; then
