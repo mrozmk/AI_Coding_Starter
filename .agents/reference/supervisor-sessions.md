@@ -251,7 +251,10 @@ every other verb runs first.
    description names starter commits lands its starter half first (`bash
    .claude/lib/team-starter-land.sh <team>`, team-pipeline.md §6 step 3), then runs the gate below;
    a lander refusal stops the auto-merge. The landing comes after the release freeze and tracker
-   check (§6 step 2): no landing during a freeze.
+   check (§6 step 2): no landing during a freeze. Exception: when the PR description shows a
+   `.claude/**/*settings*.json` change in the starter half, run the gate of item 4 **before** the
+   landing (team-pipeline.md §6 step 5) — the starter half is public once landed, so a settings
+   refusal must stop it first; land only after the gate passes.
 4. `bash .claude/lib/team-automerge-check.sh <team>` with `run_in_background: true` (the merge
    check builds for minutes). It refuses on a release freeze (`.agents/team/release-freeze`), a QA
    record that is not accepted `done`, a report without `Verdict: ready|ready-with-warnings` or
@@ -260,14 +263,20 @@ every other verb runs first.
    change other than added `allow-offline` entries. On `stale merge` it restarts the merge once
    through the provider's restart verb when there is one; otherwise `AUTOMERGE: no — stale merge,
    restart not available for <provider>`.
-5. `AUTOMERGE: yes — PR <id> …` → `/pr-merge <id> --auto <team>`, which runs
-   `team-automerge-check.sh <team> --recheck <id>` immediately before completing.
+5. `AUTOMERGE: yes — PR <id> …` → on Azure DevOps `/pr-merge <id> --auto <team>`, which runs
+   `team-automerge-check.sh <team> --recheck <id>` immediately before completing; on GitHub
+   `bash .claude/lib/team-integrate.sh <team> [--base <line>]`, not `/pr-merge --auto` (**GitHub.** below).
 6. `AUTOMERGE: no — merge-check: overlap: …` (review due or unresolved) is **not** a
    `Merge <team>?` question: run `bash .claude/lib/team-merge-check.sh <team>` with
    `run_in_background: true` for the full overlap block (pins, place lines, the `list:` digest —
    or, with no list, the repair to make), then follow [roles/supervisor.md](roles/supervisor.md) →
    Cross-run reader, or fix the cause, and rerun the gate.
-7. Any other `AUTOMERGE: no — <reason>` → ask the Operator `Merge <team>?` with that reason. A `merge policy:` refusal of the lander, the integrator or the recheck is not a `Merge <team>?` question — follow item 2.
+7. `AUTOMERGE: no — merge-check: memory overlap: <files>` is **not** a `Merge <team>?` question
+   either: read those files in the PR against the line (team-pipeline.md §6); harmless → run
+   `bash .claude/lib/team-merge-check.sh <team> --memory-reviewed` alone (the gate cannot pass the
+   flag on), then go on as item 5; a real conflict → fix the memory on the team branch (memory
+   files only), then the same rerun.
+   Any other `AUTOMERGE: no — <reason>` → ask the Operator `Merge <team>?` with that reason. A `merge policy:` refusal of the lander, the integrator or the recheck is not a `Merge <team>?` question — follow item 2.
    On Azure DevOps a plain `/pr-merge <id>` (without `--auto <team>`) on a team PR under an enforced merge policy stops before any change.
 
 Freeze: `supervisor-sessions.sh freeze on <release>|status` (the Supervisor's own call), `freeze
