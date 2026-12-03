@@ -238,7 +238,15 @@ every other verb runs first.
 
 1. The `accepted` event (`ref: runs/<run>[/r<n>]/acceptance-brief.md`) wakes the Supervisor; it
    reads the brief and passes on to the Operator only what matters.
-2. **Merge policy (observe).** Before the starter landing, run `bash .claude/lib/team-merge-policy.sh <team>`. No output = no policy. Otherwise note its `MERGE-POLICY:` line — in this slice it never stops the merge, whatever it says (`ask`, `blocked`, `error`); the finish card carries one line per would-ask (roles/supervisor.md → Finish card).
+2. **Merge policy.** Before the starter landing, run `bash .claude/lib/team-merge-policy.sh <team>`. No output = no policy. In `observe` note its `MERGE-POLICY:` line — it never stops the merge, whatever it says (`ask`, `blocked`, `error`); the finish card carries one line per would-ask (roles/supervisor.md → Finish card).
+   In `enforce` dispatch on the outcome first, then on the `decision:` line:
+   - `blocked` / `error` → repair the prerequisite it names, rerun item 2;
+   - `decision: open — card: merge-<n> (unsent)` → render the card (`bash .claude/lib/team-card.sh merge-policy <team>`), send it, mark it (`bash .claude/lib/team-merge-policy.sh <team> sent merge-<n>`); the batch member line becomes `waits: Operator — zgoda na scalenie (<rule words>)`;
+   - `open — card: … (sent …)` or `held` → keep waiting (no timeout; other runs go on); on Azure DevOps, while the card is `open` or `held`, clear an armed auto-complete on the team PR first (`az repos pr update --id <id> --org "$ORG_URL" --auto-complete false -o none`, re-read) and say so;
+   - the Operator's typed `<team> merge-<n> approve|close|hold` → `bash .claude/lib/team-merge-policy.sh <team> answer --text "<their line>"`, then rerun item 2;
+   - `approved` or `none` → item 3 (with a landing receipt for the run, item 4);
+   - `closed` → the close route (team-pipeline.md §5a item 5).
+   A card first issued by a gate (a lander, integrator or recheck refusal) is rendered and answered the same way. A run whose landing receipt exists skips item 3 and is reported "starter published, project pending" on any later refusal. The merge-policy question is never delegable (roles/supervisor.md → Merge-policy card).
 3. On Azure DevOps, as on GitHub (`roles/supervisor.md`), a run whose acceptance brief or PR
    description names starter commits lands its starter half first (`bash
    .claude/lib/team-starter-land.sh <team>`, team-pipeline.md §6 step 3), then runs the gate below;
@@ -259,7 +267,8 @@ every other verb runs first.
    `run_in_background: true` for the full overlap block (pins, place lines, the `list:` digest —
    or, with no list, the repair to make), then follow [roles/supervisor.md](roles/supervisor.md) →
    Cross-run reader, or fix the cause, and rerun the gate.
-7. Any other `AUTOMERGE: no — <reason>` → ask the Operator `Merge <team>?` with that reason.
+7. Any other `AUTOMERGE: no — <reason>` → ask the Operator `Merge <team>?` with that reason. A `merge policy:` refusal of the lander, the integrator or the recheck is not a `Merge <team>?` question — follow item 2.
+   On Azure DevOps a plain `/pr-merge <id>` (without `--auto <team>`) on a team PR under an enforced merge policy stops before any change.
 
 Freeze: `supervisor-sessions.sh freeze on <release>|status` (the Supervisor's own call), `freeze
 off` (an Operator action — never cleared without the Operator). Denied to the Advisors.

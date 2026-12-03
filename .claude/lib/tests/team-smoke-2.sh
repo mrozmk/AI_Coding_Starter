@@ -310,6 +310,40 @@ expect 0 "VERDICT: ok" "(15b) a recorded unresolved entry passes"
 echo "PASS [(15b) ADO unresolved peer]"
 rm -r "$GHOST"
 
+# ---- (15c) ADO recheck under an enforced merge policy (#453) ---------------------------------------
+# The recheck right before the completion runs the merge policy gate: an unanswered ask refuses; the
+# Operator's typed approve, recorded by the Supervisor, passes. The (16) reset below drops the policy.
+case_mark "(15c) ADO recheck under enforce"
+jq '.teams.policy.merge = {"mode": "enforce"}' "$MAIN/.claude/project-profile.json" > "$WORK/prof.15c" \
+  && mv "$WORK/prof.15c" "$MAIN/.claude/project-profile.json"
+git -C "$MAIN" add .claude/project-profile.json && git -C "$MAIN" commit --quiet -m "policy: enforce"
+git -C "$MAIN" push --quiet origin HEAD:develop
+TG4="$(git -C "$MAIN" rev-parse HEAD)"
+commit_file .github/w.yml "on: push"
+Q3="$(git -C "$CLONE" rev-parse HEAD)"; point "$Q3"; mkrec qa "$Q3"; mkrec wrapup "$Q3"
+# The runner's anchor fields the evaluator checks (team-run.sh writes run and mode at a launch).
+AF="$MAIN/.agents/team/anchors/alfa.json"
+jq --slurpfile t "$TD/team.json" --arg r "$RUN_ID" '.ticket = $t[0].ticket | .branch = $t[0].branch
+  | .line = $t[0].line | .run = $r | .mode = ($t[0].mode // "brainstorm") | del(.mismatch)' "$AF" > "$WORK/anc" \
+  && mv "$WORK/anc" "$AF"
+jq -n --arg s "$Q3" --arg t "$TG4" --arg r "$RUN_ID" '{pr_id: 8371, source: $s, target: $t, run: $r, at: "x"}' > "$STORE"
+run "$MAIN" $AM alfa --recheck 8371
+expect 1 "RECHECK: no — merge policy: refused — ask" "(15c) enforce: recheck refuses an unanswered ask"
+echo "PASS [(15c) enforce: recheck refuses an unanswered ask]"
+mkdir -p "$WORK/cc" "$MAIN/.agents/team/registry"
+printf '%s\n' "$WORK/cc" > "$MAIN/.claude/claude-profile"
+jq -n --arg c "$MAIN" '{address: "Supervisor", session_id: "sup-1", cwd: $c}' > "$MAIN/.agents/team/registry/Supervisor.json"
+SUPT="$WORK/cc/projects/$(printf '%s' "$MAIN" | sed 's/[^A-Za-z0-9]/-/g')/sup-1.jsonl"; mkdir -p "$(dirname "$SUPT")"
+CID="$(jq -r '.cards[-1].id' "$MAIN/.agents/team/merge-policy/alfa-$RUN_ID.json")"
+jq -nc --arg t "alfa $CID approve" '{type: "user", uuid: "u-15c", timestamp: "2099-01-01T00:00:00Z",
+  message: {role: "user", content: $t}}' >> "$SUPT"
+run "$MAIN" env TEAM_SESSION_ROLE=Supervisor bash .claude/lib/team-merge-policy.sh alfa answer --text "alfa $CID approve"
+expect 0 "recorded: alfa $CID approve" "(15c) the Operator's typed approve is recorded"
+run "$MAIN" $AM alfa --recheck 8371
+expect 0 "RECHECK: ok" "(15c) enforce: recheck passes an approved revision"
+echo "PASS [(15c) enforce: recheck passes an approved revision]"
+rm -f "$STORE" "$MAIN/.claude/claude-profile" "$MAIN/.agents/team/registry/Supervisor.json"
+
 # Reset for (16), as the (15) reset does.
 git -C "$MAIN" push --quiet --force origin "$TGB:refs/heads/develop"
 git -C "$MAIN" switch --quiet -C "$(git -C "$MAIN" branch --show-current)" "$TGB"

@@ -719,7 +719,10 @@ smoke_repos() {
     "$SRC/.claude/lib/team_prompt_classes.py" "$SRC/.claude/lib/team_prompt_settings.py" \
     "$SRC/.claude/lib/team_transcript.py" "$SRC/.claude/lib/team_settings_diff.py" \
     "$SRC/.claude/lib/team_audit.py" "$SRC/.claude/lib/team_prompt_authority.py" \
-    "$SRC/.claude/lib/team_wrapup.py" "$SRC/.claude/lib/team_overlap.py" "$SEED/.claude/lib/"
+    "$SRC/.claude/lib/team_wrapup.py" "$SRC/.claude/lib/team_overlap.py" \
+    "$SRC/.claude/lib/team_merge_policy.py" "$SEED/.claude/lib/"
+  # The merge policy gate (#453) of integrate and the recheck reads the trunk through trunk-trust.
+  mkdir -p "$SEED/.claude/lib/trunk-trust" && cp "$SRC/.claude/lib/trunk-trust/trunk_trust.py" "$SEED/.claude/lib/trunk-trust/"
   mkdir -p "$SEED/.claude/hooks/lib"
   cp "$SRC/.claude/hooks/lib/guard_destructive_sql.py" "$SRC/.claude/hooks/lib/guard_team_egress.py" \
     "$SRC/.claude/hooks/lib/guard_team_egress_read.py" "$SRC/.claude/hooks/lib/guard_team_egress_deny.py" \
@@ -779,6 +782,12 @@ smoke_repos() {
 
   git clone --quiet "$ADO_URL" "$WORK/main"
   MAIN="$WORK/main"
+  # trunk-trust drops GIT_CONFIG_GLOBAL (and its URL rewrites): the main checkout keeps its own copy,
+  # so the merge policy gate's online trunk read stays on the bare fixture.
+  git -C "$MAIN" config --add "url.$WORK/origin.git.insteadOf" "$ADO_URL"
+  git -C "$MAIN" config --add "url.$WORK/origin.git.insteadOf" "$GH_URL"
+  env -u GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM=1 git -C "$MAIN" ls-remote origin HEAD >/dev/null 2>&1 \
+    || fail "fixture: the main checkout does not reach the bare origin on its own config"
   echo "SECRET=x" > "$MAIN/.env"
   [ "$(git -C "$MAIN" remote get-url origin)" = "$ADO_URL" ] || fail "fixture: get-url shim"
   [ -f "$MAIN/.claude/team/prompts/qa.md" ] || fail "fixture: prompts missing"

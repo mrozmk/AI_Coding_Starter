@@ -1,22 +1,31 @@
-"""Merge policy of a team run (#452, observe only): the core behind team-merge-policy.sh.
+"""Merge policy of a team run (#452 observe, #453 enforce): the core behind team-merge-policy.sh.
 
-Usage: python3 -I team_merge_policy.py policy <root>
+Usage: python3 -I team_merge_policy.py policy <root> [--gate]
        python3 -I team_merge_policy.py evaluate <in.json> <record-path|->
+       python3 -I team_merge_policy.py sent <record-path> <team> merge-<n>
 `policy` prints one JSON line — {"state": "off"} | {"state": "on", …} | {"state": "error", …} — with
-teams.policy.merge read only from the verified origin/<Trunk> (trunk_trust), never the working tree.
-`evaluate` reads the wrapper's input, builds each half's candidate tree in an isolated bare
-repository, applies the rules, writes the record atomically (`-` writes none) and prints the
-MERGE-POLICY line, one `ask — <rule>: <paths>` line per rule hit and the record line.
-Exit: 0 after valid usage, whatever the outcome (observe never refuses a merge) · 2 usage.
+teams.policy.merge read only from the verified origin/<Trunk> (trunk_trust), never the working tree;
+`--gate` requires origin to answer (a publication gate). `evaluate` reads the wrapper's input, builds
+each half's candidate tree in an isolated bare repository, applies the rules, under `enforce` binds
+the revision and issues or reuses the decision card, writes the record atomically under the per-team
+lock (`-` writes none) and prints the MERGE-POLICY lines — or, with `gate` in the input, the one
+`merge policy: …` verdict line; with `answer` in the input it records the Operator's typed answer.
+Exit: plain step 0 whatever the outcome · gate 0 pass, 1 refused · answer 0 recorded, 3 not an enforce
+policy, 4 no such current card, 7 no matching typed line · sent 0, 3 record unreadable, 4 not the
+current card · 2 usage.
 """
 import datetime
+import fcntl
 import fnmatch
+import glob
 import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
+import time
 # Local imports below: never write __pycache__ into the project (callers run python3 -I, not -B).
 sys.dont_write_bytecode = True
 
@@ -32,12 +41,17 @@ SUITE = ".claude/lib/tests/team-suite.sh"
 SMOKE = ".claude/lib/tests/team-smoke.sh"
 SHIPPED = ("gate", "settings", "guards", "ci", "removed-gate", "test-skip")
 OPTIONAL = ("sensitive-paths", "size", "run-mode")
-ENFORCE_NOTE = "enforce (not enforced before Merge policy 2/3 — observed)"
+TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 GATE = [".claude/lib/team-merge-policy.sh", ".claude/lib/team_merge_policy.py", ".claude/lib/team-merge-check.sh",
         ".claude/lib/team-integrate*.sh", ".claude/lib/team-automerge-check.sh", ".claude/lib/team-starter-land.sh",
         ".claude/lib/team_settings_diff.py", ".claude/lib/team-overlap.sh", ".claude/lib/team_overlap.py",
-        ".claude/lib/team_prompt_classes.py", ".claude/lib/trunk-trust/**", ".claude/lib/branch-model.sh"]
+        ".claude/lib/team_prompt_classes.py", ".claude/lib/trunk-trust/**", ".claude/lib/branch-model.sh",
+        # The answer path (#453): the transcript reader, the profile that picks the transcript's config
+        # dir and the ADO completion route — a change to how an Operator answer is recognised always asks.
+        ".claude/lib/team-evidence.sh", ".claude/lib/team-mandate.sh", ".claude/lib/team-lead-lib.sh",
+        ".claude/lib/team-lib.sh", ".claude/lib/team-profile.sh", ".claude/claude-profile",
+        ".claude/commands/pr-merge.md"]
 SETTINGS = [".claude/team/sessions/**", ".claude/team/roles.json"]
 GUARDS = [".claude/hooks/**", "**/guard-*", "**/guard_*", ".claude/team/stage-hooks.json",
           ".claude/lib/team-run*.sh", ".claude/lib/team-lib.sh", ".claude/lib/team-validate.sh",
@@ -145,9 +159,38 @@ def validate(merge, policy):
             "sensitive_paths": sens, "digest": "sha256:" + digest}
 
 
-def read_policy(root):
+def legacy_layout(root, sha):
+    """origin's default branch names no Trunk: no branch-model.sh there, or no Trunk in its CLAUDE.md
+    Branch model — decided by the files, never by a refusal's wording."""
+    if ov.git(root, "cat-file", "-e", "%s:.claude/lib/branch-model.sh" % sha, ok=(0, 1, 128))[0] != 0:
+        return True
+    rc, text = ov.git(root, "show", "%s:CLAUDE.md" % sha, ok=(0, 128))
+    return not effective_trunk(text if rc == 0 else None)
+
+
+def trunk_at(root, gate):
+    """(sha, label) the policy is read at. A gate needs origin's answer (the default_branch call inside
+    verified_trunk is the one that counts); the legacy layout reads the online-verified default branch.
+    The plain step keeps #452's read and falls back to the same legacy read."""
+    if gate:
+        dsha, d, online = tt.default_branch(root, refresh=True)
+        if not online:
+            raise tt.Refused("origin did not answer — a publication gate needs the trunk verified online")
+        if legacy_layout(root, dsha):
+            return dsha, "origin/%s" % d
+        return tt.verified_trunk(root, refresh=True, require_online=True)
     try:
-        sha, label = tt.verified_trunk(root, refresh=True)
+        return tt.verified_trunk(root, refresh=True)
+    except tt.Refused:
+        dsha, d, _ = tt.default_branch(root)
+        if legacy_layout(root, dsha):
+            return dsha, "origin/%s" % d
+        raise
+
+
+def read_policy(root, gate=False):
+    try:
+        sha, label = trunk_at(root, gate)
         if not ov.git(root, "ls-tree", sha, "--", PROFILE)[1].strip():
             return {"state": "off"}
         raw = ov.git_bytes(root, "cat-file", "blob", "%s:%s" % (sha, PROFILE))[1]
@@ -309,9 +352,14 @@ class Half:
         elif h.get("M"):
             m = h["M"]
             if self.g("rev-parse", "--verify", "-q", m + "^2", ok=(0, 1))[0] != 0:
-                raise ov.GitFail("receipt M %s is not a merge commit" % m[:12])
-            self.base = self.rev(m + "^1")
+                raise ov.GitFail("%s M %s is not a merge commit" % (h.get("from") or "receipt", m[:12]))
+            # A hand recovery names its base (the fetched origin/main a reconciled merge sits on).
+            self.base = self.rev(h["merge_base"] + "^{commit}") if h.get("merge_base") else self.rev(m + "^1")
             self.tree = self.rev(m + "^{tree}")
+            if not self.source:
+                self.source = self.rev(m + "^2")
+            elif h.get("from") == "merge" and self.g("merge-base", "--is-ancestor", self.source, m, ok=(0, 1))[0] != 0:
+                raise Blocked("starter merge does not contain the worktree tip")
         else:  # a fast-forward landing: what was published is base..tip
             self.base = self.rev(h["base"] + "^{commit}")
             self.tree = self.rev(self.source + "^{tree}")
@@ -421,29 +469,366 @@ def rule_hits(half, pol, run_mode):
 
 # ---- evaluate -------------------------------------------------------------------------------------
 
+def utc():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class Unreadable(Exception):
+    pass
+
+
+# ---- the ledger: per-team lock, card counter, previous record --------------------------------------
+
+def take_lock(ledger, team):
+    """The per-team lock beside the records: evaluation, sent and answer never interleave. Held until
+    the process exits (after the record is written)."""
+    os.makedirs(ledger, exist_ok=True)
+    fd = os.open(os.path.join(ledger, "%s.lock" % team), os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    return fd
+
+
+def load_record(path):
+    """→ the record at path (None when absent); Unreadable when it exists but is no JSON object."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        raise Unreadable("record unreadable")
+    if not isinstance(d, dict):
+        raise Unreadable("record unreadable")
+    return d
+
+
+def read_seq(ledger, team):
+    """→ the last card number issued for the team (0 when none); Unreadable for a damaged counter."""
+    try:
+        with open(os.path.join(ledger, "%s.seq" % team), encoding="utf-8") as fh:
+            text = fh.read()
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError):
+        raise Unreadable("card counter unreadable")
+    if not re.fullmatch(r"[0-9]+\n?", text):
+        raise Unreadable("card counter unreadable")
+    return int(text)
+
+
+def write_atomic(path, text):
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def dump(record):
+    return json.dumps(record, sort_keys=True, indent=1) + "\n"
+
+
+# ---- cards and the decision -----------------------------------------------------------------------
+
+def latest(answers, cid):
+    got = [a for a in answers if a.get("card") == cid]
+    return got[-1] if got else None
+
+
+def closed_card(answers):
+    return next((a.get("card") for a in answers if a.get("answer") == "close"), None)
+
+
+def covered(o, card, binding):
+    obl = card.get("obligations") or []
+    return card.get("binding") == binding and (o in obl or (o == "size@project" and "size@both" in obl))
+
+
+def decide(cards, answers, binding, obligations):
+    """→ (decision, card, issue) for a fresh binding: a close ends the run; an approve of the current
+    card covers every obligation it held for this binding; the current card is reused while binding and
+    obligations are the same; otherwise a new card is due (issue True)."""
+    c = closed_card(answers)
+    if c:
+        return "closed", next((k for k in cards if k.get("id") == c), {"id": c}), False
+    if not obligations:
+        return "none", None, False
+    cur = cards[-1] if cards else None
+    la = latest(answers, cur.get("id")) if cur else None
+    if cur and la and la.get("answer") == "approve" and all(covered(o, cur, binding) for o in obligations):
+        return "approved", cur, False
+    if cur and cur.get("binding") == binding and sorted(cur.get("obligations") or []) == obligations:
+        return ("held" if la and la.get("answer") == "hold" else "open"), cur, False
+    return "open", None, True
+
+
+def mismatch(inp, record):
+    """The caller's identity and pins against the fresh evaluation (spec → Gate verdict 3)."""
+    exp = inp.get("expect_run") or ""
+    if exp and exp != record.get("run"):
+        return "identity — run %s, expected %s" % (record.get("run"), exp)
+    ep = inp.get("expect_pr") or ""
+    if ep and ep != (record.get("pr") or ""):
+        return "identity — pr %s, expected %s" % (record.get("pr") or "none", ep)
+    for half, pin in sorted((inp.get("pins") or {}).items()):
+        e = record["halves"].get(half)
+        if not e:
+            return "not evaluated — %s" % half
+        if [e.get("source"), e.get("target")] != list(pin):
+            return "moved — %s: evaluated %s:%s, expected %s:%s" % (half, e.get("source"), e.get("target"),
+                                                                 pin[0], pin[1])
+    sb = inp.get("starter_base") or ""
+    if sb and sb != (inp.get("starter_origin") or ""):
+        return "moved — starter: base %s is not origin/main %s" % (sb, inp.get("starter_origin") or "(unread)")
+    return None
+
+
+def published_recovery(h, cards, answers, origin):
+    """A landing receipt names the lander's first merge; a hand recovery the Operator approved, pushed
+    to the starter's origin/main and containing the receipt's tip, is what was published instead."""
+    for c in reversed(cards):
+        r, la = c.get("recovery") or {}, latest(answers, c.get("id"))
+        if not (r.get("starter_merge") and r.get("starter_base") and la and la.get("answer") == "approve" and origin):
+            continue
+        try:
+            if ov.is_ancestor(h["repo"], r["starter_merge"], origin) and ov.is_ancestor(h["repo"], h["source"], r["starter_merge"]):
+                return dict(h, M=r["starter_merge"], merge_base=r["starter_base"])
+        except ov.GitFail:
+            continue
+    return h
+
+
+def decision_line(decision, card, answers):
+    cid = (card or {}).get("id") or "none"
+    la = latest(answers, cid) or {}
+    if decision == "open":
+        sent = (card or {}).get("sent_at")
+        return "decision: open — card: %s (%s)" % (cid, "sent %s" % sent if sent else "unsent")
+    if decision == "approved":
+        return "decision: approved (%s, %s)" % (cid, la.get("recorded_at"))
+    if decision == "held":
+        return "decision: held (%s, %s) — card: %s" % (cid, la.get("recorded_at"), cid)
+    if decision == "closed":
+        return "decision: closed (%s)" % cid
+    return "decision: none"
+
+
+def gate_verdict(record, decision, card, mis, published):
+    """→ (exit code, the one line) at a publication point under enforce (spec → Gate verdict, first
+    match wins). A pass names both trees: the lander and the integrator push only those."""
+    hv = record["halves"]
+    trees = " · project-tree %s · starter-tree %s" % ((hv.get("project") or {}).get("tree") or "-",
+                                                      (hv.get("starter") or {}).get("tree") or "-")
+    out = record["outcome"]
+    if decision == "closed":
+        why = "closed by the Operator (%s)" % card.get("id")
+    elif out in ("error", "blocked"):
+        why = "%s — %s" % (out, record["reason"])
+    elif mis:
+        why = mis
+    elif not record["obligations"]:
+        return 0, "merge policy: proceed" + trees
+    elif decision == "approved":
+        la = latest(record["answers"], card.get("id")) or {}
+        return 0, "merge policy: approved by the Operator (%s, %s)%s" % (card.get("id"), la.get("recorded_at"), trees)
+    else:
+        rules = []
+        for o in record["obligations"]:
+            r = o.rsplit("@", 1)[0]
+            if r not in rules:
+                rules.append(r)
+        why = "ask — %s (card %s, %s)" % (", ".join(rules), (card or {}).get("id") or "none",
+                                         "held by the Operator" if decision == "held" else "unanswered")
+    return 1, "merge policy: refused — " + why + (" · starter published, project pending" if published else "")
+
+
+# ---- the Operator's answer, read from the registered Supervisor transcript -------------------------
+
+# The mandate's complete-history reader (every record parsed or nothing taken), machine lines dropped
+# with the evidence matcher: the same files the gate rule holds, sourced from this checkout.
+READER = ('for f in team-lib.sh team-lead-lib.sh team-evidence.sh team-mandate.sh; do . "$1/$f" || exit 9; done\n'
+          'rows="$(mandate_read "$2" "merge-")" || exit 7\n'
+          'printf "%s\\n" "$rows" | while IFS= read -r r; do\n'
+          '  [ -n "$r" ] || continue\n'
+          '  team_evidence_machine_line "$(jq -r .m <<<"$r")" || printf "%s\\n" "$r"\n'
+          'done\n')
+
+
+def transcript_rows(path):
+    """→ the typed user messages naming `merge-` in transcript order ({uuid, ts, m}); None unless the
+    whole transcript reads (a write in progress gets three retries)."""
+    if not path:
+        return None
+    for i in range(4):
+        r = subprocess.run(["bash", "-c", READER, "merge-policy-answer", HERE, path], capture_output=True,
+                           text=True, stdin=subprocess.DEVNULL)
+        if r.returncode == 0:
+            break
+        if i < 3:
+            time.sleep(0.3)
+    else:
+        return None
+    rows = []
+    for line in r.stdout.splitlines():
+        try:
+            d = json.loads(line)
+        except ValueError:
+            return None
+        if isinstance(d, dict):
+            rows.append(d)
+    return rows
+
+
+def uuid_elsewhere(rec_path, team, answers, uuid, cid):
+    """A transcript message answers one card only: its uuid on another card of this run or in any other
+    record of the ledger refuses."""
+    if any(a.get("uuid") == uuid and a.get("card") != cid for a in answers):
+        return True
+    for p in glob.glob(os.path.join(os.path.dirname(rec_path), "%s-*.json" % team)):
+        if os.path.abspath(p) == os.path.abspath(rec_path):
+            continue
+        try:
+            d = load_record(p) or {}
+        except Unreadable:
+            continue
+        if any(isinstance(a, dict) and a.get("uuid") == uuid for a in d.get("answers") or []):
+            return True
+    return False
+
+
+def record_answer(inp, record, rec_path, fresh, mis):
+    """→ the answer verb's exit code; writes the record only when the answer is recorded (Verbs)."""
+    a, team = inp["answer"], record["team"]
+    cid, option, text = a["card"], a["option"], a["text"]
+    cards, answers = record["cards"], record["answers"]
+    if record["outcome"] not in ("ask", "proceed"):
+        print("answer: the run is %s — %s; nothing recorded" % (record["outcome"], record["reason"]))
+        return 4
+    if mis:
+        print("answer: the card's recovery no longer holds (%s) — nothing recorded" % mis)
+        return 4
+    known = next((c for c in cards if c.get("id") == cid), None)
+    if known is None:
+        print("answer: %s is no card of run %s — nothing recorded" % (cid, record["run"]))
+        return 4
+    rows = transcript_rows(a.get("transcript"))
+    if rows is None:
+        print("answer: the Supervisor transcript does not read whole — nothing recorded; retry, or type exactly: %s" % text)
+        return 7
+    addr = re.compile(r"%s\s+merge-[0-9]+(\s|$)" % re.escape(team))
+    addressed = [r for r in rows if addr.match(str(r.get("m") or "").strip())]
+    if any(not r.get("uuid") or not TS.match(str(r.get("ts") or "")) for r in addressed):
+        print("answer: a line addressed to %s merge-… has no message id or time — nothing recorded" % team)
+        return 7
+    since = [r for r in addressed if r["ts"] >= (known.get("issued_at") or "")]
+    if not since or str(since[-1]["m"]).strip() != text:
+        print("answer: the newest line the Operator typed for %s merge-… after %s was issued is not \"%s\" — "
+              "nothing recorded; type exactly: %s" % (team, cid, text, text))
+        return 7
+    uuid, typed_at = since[-1]["uuid"], since[-1]["ts"]
+    if any(x.get("card") == cid and x.get("uuid") == uuid for x in answers):
+        print("answer: already recorded (%s %s)" % (cid, latest(answers, cid).get("answer")))
+        return 0
+    if uuid_elsewhere(rec_path, team, answers, uuid, cid):
+        print("answer: message %s already answered another card — nothing recorded" % uuid)
+        return 4
+    cl = closed_card(answers)
+    if cl:
+        print("answer: run %s was closed by the Operator (%s) — nothing recorded" % (record["run"], cl))
+        return 4
+    if fresh or cards[-1].get("id") != cid:
+        print("answer: %s is not the current card of run %s — the revision or the policy changed; nothing "
+              "recorded" % (cid, record["run"]))
+        return 4
+    lp = record.get("last_pass") or {}
+    if option in ("close", "hold") and lp.get("card") == cid:
+        print("answer: %s was already cleared for publication at %s (%s) — check whether it landed; nothing "
+              "recorded" % (cid, lp.get("at"), lp.get("point")))
+        return 4
+    answers.append({"card": cid, "answer": option, "words": text, "uuid": uuid, "typed_at": typed_at,
+                    "recorded_at": utc(), "via": "supervisor-window"})
+    record["decision"] = decide(cards, answers, record["binding"], record["obligations"])[0]
+    try:
+        write_atomic(rec_path, dump(record))
+    except OSError as e:
+        print("answer: record not written — %s" % e)
+        return 4
+    print("recorded: %s %s %s — decision: %s" % (team, cid, option, record["decision"]))
+    return 0
+
+
+# ---- evaluate -------------------------------------------------------------------------------------
+
 def evaluate(inp, rec_path):
+    """→ the exit code (module docstring). Under enforce the record also binds the revision and carries
+    the run's cards and answers; observe and off keep #452's output."""
     pol = inp.get("policy") or {}
     root = inp.get("root") or "."
-    record = {"schema": 1, "team": inp.get("team"), "run": inp.get("run"), "ticket": inp.get("ticket"),
-              "run_mode": inp.get("run_mode"), "mode": pol.get("mode"),
-              "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    team, gate, ans = inp.get("team") or "", inp.get("gate"), inp.get("answer")
+    enforce = pol.get("state") == "on" and pol.get("mode") == "enforce"
+    if gate and pol.get("state") == "on" and not enforce:
+        return 0
+    if ans is not None and not enforce:
+        print("answer: no enforce merge policy on the trunk (%s) — nothing recorded"
+              % (pol.get("reason") or "mode %s" % (pol.get("mode") or "off")))
+        return 3
+    record = {"schema": 2, "team": team, "run": inp.get("run"), "ticket": inp.get("ticket"),
+              "run_mode": inp.get("run_mode"), "mode": pol.get("mode"), "at": utc(),
               "policy": None, "halves": {"project": None, "starter": None}, "hits": [],
-              "outcome": "proceed", "reason": ""}
+              "outcome": "proceed", "reason": "", "pr": inp.get("pr") or None, "binding": None,
+              "obligations": [], "cards": [], "answers": [], "decision": None}
     if pol.get("state") == "on":
         record["policy"] = {"trunk": pol.get("trunk"), "trunk_sha": pol.get("trunk_sha"),
                             "digest": pol.get("digest"), "rules": pol.get("rule_ids")}
+    # An enforce record or counter that cannot be read is an error and is never overwritten.
+    early, prev, nowrite = None, None, False
+    ledger = os.path.dirname(rec_path) if rec_path != "-" else None
+    if ledger:
+        try:
+            take_lock(ledger, team)
+        except OSError as e:
+            if enforce:
+                early = "record not written: %s" % e
+        if early is None:
+            try:
+                prev = load_record(rec_path)
+            except Unreadable as e:
+                if enforce:
+                    early, nowrite = str(e), True
+    if prev and prev.get("run") == record["run"] and prev.get("schema") == 2:
+        record["cards"] = [c for c in prev.get("cards") or [] if isinstance(c, dict)]
+        record["answers"] = [x for x in prev.get("answers") or [] if isinstance(x, dict)]
+        if isinstance(prev.get("last_pass"), dict):
+            record["last_pass"] = prev["last_pass"]
+    halves = inp.get("halves") or []
+    published = any(h.get("name") == "starter" and h.get("from") == "receipt" for h in halves)
     asks, notes = [], []
+    run_mode = inp.get("run_mode")
     if pol.get("state") != "on":
         record.update(outcome="error", reason=pol.get("reason") or "policy unreadable")
+    elif early:
+        record.update(outcome="error", reason=early)
     elif inp.get("error"):
         record.update(outcome="error", reason=inp["error"])
     elif inp.get("blocked"):
         record.update(outcome="blocked", reason=inp["blocked"])
+    elif enforce and isinstance(pol["rules"].get("run-mode"), dict) \
+            and (not inp.get("anchor_mode") or inp.get("anchor_mode") != run_mode):
+        # Under enforce the run mode must be the one the runner launched with (the anchor's copy).
+        record.update(outcome="blocked", reason="run mode unbound")
     else:
-        per_rule, total, half_name = {}, 0, ""
+        per_rule, total, gated, half_name = {}, 0, 0, ""
         try:
-            for h in inp.get("halves") or []:
+            for h in halves:
                 half_name = h["name"]
+                if enforce and h["name"] == "starter" and h.get("from") == "receipt":
+                    h = published_recovery(h, record["cards"], record["answers"], inp.get("starter_origin"))
                 with tempfile.TemporaryDirectory() as tmp:
                     half = Half(h, tmp)
                     entry = {"source": half.source, "target": half.base, "tree": half.tree}
@@ -453,7 +838,9 @@ def evaluate(inp, rec_path):
                         entry["from"] = h.get("from")
                     record["halves"][half.name] = entry
                     total += half.lines
-                    for rid, (paths, details) in rule_hits(half, pol, inp.get("run_mode")).items():
+                    if h.get("from") != "receipt":
+                        gated += half.lines
+                    for rid, (paths, details) in rule_hits(half, pol, run_mode).items():
                         per_rule.setdefault(rid, []).append((half.name, paths, details))
         except Blocked as e:
             record.update(outcome="blocked", reason=str(e))
@@ -461,8 +848,10 @@ def evaluate(inp, rec_path):
             record.update(outcome="error", reason="git: %s (%s)" % (e, half_name))
         else:
             size = pol["rules"].get("size")
-            if isinstance(size, dict) and total > size["max_changed_lines"]:
-                per_rule["size"] = [("both", [], ["%d lines" % total])]
+            # Under enforce a published starter half asks nothing more: size counts the gated halves.
+            n, label = (gated, "project") if enforce and published else (total, "both")
+            if isinstance(size, dict) and n > size["max_changed_lines"]:
+                per_rule["size"] = [(label, [], ["%d lines" % n])]
             for rid in pol["rule_ids"]:
                 for hn, paths, details in per_rule.get(rid, []):
                     record["hits"].append({"rule": rid, "half": hn, "paths": paths, "detail": "; ".join(details)})
@@ -474,37 +863,106 @@ def evaluate(inp, rec_path):
             record["outcome"] = "ask" if record["hits"] else "proceed"
     if pol.get("state") == "on" and inp.get("starter_none"):
         notes.append("starter: none found (no worktree, no landing receipt)")
+    if record["outcome"] in ("ask", "proceed"):
+        trio = lambda e: {k: e.get(k) for k in ("source", "target", "tree")} if e else None
+        record["binding"] = {"run": record["run"], "pr": record["pr"], "digest": pol.get("digest"),
+                             "project": trio(record["halves"]["project"]),
+                             "starter": trio(record["halves"]["starter"])}
+        record["obligations"] = sorted({"%s@%s" % (x["rule"], x["half"]) for x in record["hits"]
+                                        if not (published and x["half"] == "starter")})
+    decision, card, mis, fresh = None, None, None, False
+    if enforce:
+        cl = closed_card(record["answers"])
+        if record["outcome"] in ("ask", "proceed"):
+            mis = mismatch(inp, record) if (gate or ans is not None) else None
+            decision, card, issue = decide(record["cards"], record["answers"], record["binding"], record["obligations"])
+            # A caller that pinned another revision gets no card for this one.
+            if issue and not mis:
+                try:
+                    num = read_seq(ledger, team) + 1 if ledger else 0
+                except Unreadable as e:
+                    record.update(outcome="error", reason=str(e))
+                    decision, nowrite, asks = None, True, []
+                else:
+                    card = {"id": "merge-%d" % num, "issued_at": utc(), "sent_at": None,
+                            "binding": record["binding"], "obligations": record["obligations"]}
+                    recovery = {k: inp[k] for k in ("starter_merge", "starter_base", "worktree") if inp.get(k)}
+                    if recovery and gate:
+                        card["recovery"] = recovery
+                    record["cards"].append(card)
+                    fresh = True
+        elif cl:
+            decision, card = "closed", next((k for k in record["cards"] if k.get("id") == cl), {"id": cl})
+        record["decision"] = decision
+    if ans is not None:
+        return record_answer(inp, record, rec_path, fresh, mis) if ledger else 4
+    rc, verdict = 0, None
+    if gate:
+        rc, verdict = gate_verdict(record, decision, card, mis, published)
+        if rc == 0:
+            record["last_pass"] = {"point": gate, "card": (card or {}).get("id"), "at": utc()}
     if rec_path == "-":
         last = "record: none — no run"
+    elif nowrite:
+        last = "record: none — not written"
     else:
-        tmp = "%s.tmp.%d" % (rec_path, os.getpid())
         try:
-            os.makedirs(os.path.dirname(rec_path), exist_ok=True)
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(record, fh, sort_keys=True, indent=1)
-                fh.write("\n")
-            os.replace(tmp, rec_path)
+            os.makedirs(ledger, exist_ok=True)
+            if fresh:
+                write_atomic(os.path.join(ledger, "%s.seq" % team), "%d\n" % int(card["id"][len("merge-"):]))
+            write_atomic(rec_path, dump(record))
             last = "record: %s" % os.path.relpath(rec_path, root)
         except OSError as e:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
             record.update(outcome="error", reason="record not written: %s" % e)
-            asks = []
+            asks, decision = [], None
             last = "record: none — not written"
+            if gate:
+                rc, verdict = gate_verdict(record, None, None, None, published)
+    if gate:
+        print(verdict)
+        return rc
     reason = (" — " + record["reason"]) if record["outcome"] in ("blocked", "error") else ""
     if pol.get("state") != "on":
         head = "MERGE-POLICY: error — %s" % record["reason"]
     else:
-        mode = ENFORCE_NOTE if pol.get("mode") == "enforce" else pol.get("mode")
-        head = "MERGE-POLICY: %s · %s%s" % (mode, record["outcome"], reason)
-    print("\n".join([head] + asks + notes + [last]))
+        head = "MERGE-POLICY: %s · %s%s" % (pol.get("mode"), record["outcome"], reason)
+    lines = [head] + asks + notes
+    if enforce and decision:
+        lines.append(decision_line(decision, card, record["answers"]))
+    if enforce and published:
+        lines.append("starter: published (landing receipt) — project pending")
+    print("\n".join(lines + [last]))
+    return 0
+
+
+def sent(rec_path, team, cid):
+    """Records that the current card was sent (once; a repeat changes nothing)."""
+    rel = os.path.basename(rec_path)
+    try:
+        take_lock(os.path.dirname(rec_path), team)
+        rec = load_record(rec_path) or {}
+    except (OSError, Unreadable) as e:
+        print("sent: %s unreadable — %s" % (rel, e))
+        return 3
+    cards = rec.get("cards") or []
+    if not cards or not isinstance(cards[-1], dict) or cards[-1].get("id") != cid:
+        print("sent: %s is not the current card of the run — nothing recorded" % cid)
+        return 4
+    c = cards[-1]
+    if not c.get("sent_at"):
+        c["sent_at"] = utc()
+        try:
+            write_atomic(rec_path, dump(rec))
+        except OSError as e:
+            print("sent: record not written — %s" % e)
+            return 3
+    print("sent: %s (%s)" % (cid, c["sent_at"]))
+    return 0
 
 
 def main(argv):
-    if len(argv) == 3 and argv[1] == "policy":
-        print(json.dumps(read_policy(argv[2]), sort_keys=True))
+    if len(argv) in (3, 4) and argv[1] == "policy" and argv[3:] in ([], ["--gate"]):
+        print(json.dumps(read_policy(argv[2], gate=len(argv) == 4), sort_keys=True))
         return 0
     if len(argv) == 4 and argv[1] == "evaluate":
         try:
@@ -513,10 +971,13 @@ def main(argv):
         except (OSError, ValueError) as e:
             print("usage: cannot read %s: %s" % (argv[2], e), file=sys.stderr)
             return 2
-        evaluate(inp, argv[3])
-        return 0
-    print("usage: " + __doc__.strip().splitlines()[2].strip()[len("Usage: "):], file=sys.stderr)
-    print("       " + __doc__.strip().splitlines()[3].strip(), file=sys.stderr)
+        return evaluate(inp, argv[3])
+    if len(argv) == 5 and argv[1] == "sent" and re.fullmatch(r"merge-[0-9]+", argv[4]):
+        return sent(argv[2], argv[3], argv[4])
+    lines = __doc__.strip().splitlines()
+    print("usage: " + lines[2].strip()[len("Usage: "):], file=sys.stderr)
+    for ln in lines[3:5]:
+        print("       " + ln.strip(), file=sys.stderr)
     return 2
 
 

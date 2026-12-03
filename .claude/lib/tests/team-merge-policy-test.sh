@@ -37,15 +37,20 @@ template line
 test('a', () => {});
 "
 
-# fx <name> → a fresh tree under $T/<name>: origin, main checkout M (cloned, so origin/HEAD exists),
-# the runner anchor and the team clone CL with an accepted brainstorm run. Sets D O M CL REC.
+# fx <name> [legacy] → a fresh tree under $T/<name>: origin, main checkout M (cloned, so origin/HEAD
+# exists), the runner anchor and the team clone CL with an accepted brainstorm run. Sets D O M CL REC.
+# `legacy`: no Branch model in CLAUDE.md and no branch-model.sh (the trunk is the default branch).
 fx() {
   D="$T/$1"; O="$D/origin.git"; M="$D/main"; CL="$D/clone-alfa"; S="$D/seed"
   REC="$M/$RECREL"
   mkdir -p "$S/.claude/lib/tests" "$S/.claude/hooks" "$S/docs" "$S/tests" "$S/src/old" || die "mkdir $1"
   git init -q --bare -b main "$O" || die "origin $1"
-  printf '# P\n\n### Branch model\n\n**Preset:** trunk · **Trunk:** `main` · **Integration:** `main`\n' > "$S/CLAUDE.md"
-  cp "$SRC/.claude/lib/branch-model.sh" "$S/.claude/lib/" || die "branch-model $1"
+  if [ "${2:-}" = legacy ]; then
+    printf '# P\n\nNo branch model here.\n' > "$S/CLAUDE.md"
+  else
+    printf '# P\n\n### Branch model\n\n**Preset:** trunk · **Trunk:** `main` · **Integration:** `main`\n' > "$S/CLAUDE.md"
+    cp "$SRC/.claude/lib/branch-model.sh" "$S/.claude/lib/" || die "branch-model $1"
+  fi
   jq -n --arg p "$D" '{teams: {tracker: "none", pr_provider: "none", gates: "auto", trunk: "main",
       build_check: "true", test_gate: "none", env_file_required: false, branch_types: ["feat"],
       required_tools: ["git"], clone_parent: $p, clone_name: "clone-{team}",
@@ -60,6 +65,11 @@ fx() {
   printf '%s' "$U_BASE" > "$S/tests/u.test.mjs"
   printf '#!/bin/bash\nexit 0\n' > "$S/.claude/hooks/guard-push.sh"
   printf 'echo lead\n' > "$S/.claude/lib/team-lead.sh"
+  mkdir -p "$S/.claude/commands" || die "commands $1"
+  for f in .claude/lib/team-evidence.sh .claude/lib/team-mandate.sh .claude/lib/team-lead-lib.sh \
+    .claude/lib/team-profile.sh .claude/claude-profile .claude/commands/pr-merge.md; do
+    printf 'seed\n' > "$S/$f"
+  done
   printf 'x = 1\n' > "$S/.claude/lib/team_overlap.py"
   printf '{}\n' > "$S/.claude/settings.json"
   printf 'r\n' > "$S/src/old/r.txt"
@@ -88,8 +98,10 @@ set_mode() {
   jput "$CL/.agents/team/team.json" '.mode = $m' --arg m "$1"
   rm -f "$rd"/*.json "$rd"/*.json.accepted
   if [ "$1" = cli ]; then set -- cli; else set -- qa wrapup; fi
+  # The PR comes from the qa (cli: cli) record, as the integrator reads it; the wrapup names none.
   for r in "$@"; do
-    jq -n --arg r "$r" --arg o "$CUR_REV" '{role: $r, verdict: "done", output_rev: $o}' > "$rd/$r-1-1.json"
+    jq -n --arg r "$r" --arg o "$CUR_REV" '{role: $r, verdict: "done", output_rev: $o}
+      + (if $r == "wrapup" then {} else {pr_id: 7} end)' > "$rd/$r-1-1.json"
     touch "$rd/$r-1-1.json.accepted"
   done
 }
@@ -127,7 +139,7 @@ set_policy() {
 # mp [team…] → RC OUT ERR of the wrapper run from the main checkout (default team alfa).
 mp() {
   if [ $# = 0 ]; then set -- alfa; fi
-  OUT="$(cd "$M" && HOME="$T/home" TMPDIR="$T/tmp" bash "$WRAP" "$@" 2>"$T/err")"; RC=$?
+  OUT="$(cd "$M" && HOME="$T/home" TMPDIR="${MPTMP:-$T/tmp}" bash "$WRAP" "$@" 2>"$T/err")"; RC=$?
   ERR="$(cat "$T/err")"
 }
 l1() { printf '%s\n' "$OUT" | head -n 1; }
@@ -178,17 +190,17 @@ chk '[ "$RC" = 0 ] && [ "$(l1)" = "MERGE-POLICY: observe · ask" ] && has "ask �
 fin "gate: a gate file asks"
 DIG="sha256:$(printf '%s' '{"mode":"observe"}' | shasum -a 256 | cut -d' ' -f1)"
 OTIP="$(git -C "$O" rev-parse main)"
-chk '[ "$(rj .schema)" = 1 ] && [ "$(rj .team)" = alfa ] && [ "$(rj .run)" = "$RUN" ] && [ "$(rj .ticket)" = 7 ]'
+chk '[ "$(rj .schema)" = 2 ] && [ "$(rj .team)" = alfa ] && [ "$(rj .run)" = "$RUN" ] && [ "$(rj .ticket)" = 7 ]'
 chk '[ "$(rj .mode)" = observe ] && [ "$(rj .policy.trunk_sha)" = "$OTIP" ] && [ "$(rj .policy.digest)" = "$DIG" ]'
 chk '[ "$(rj .halves.project.source)" = "$GATE_REV" ] && [ "$(rj .halves.project.target)" = "$OTIP" ]'
 chk '[ -n "$(rj ".halves.project.tree // empty")" ] && [ "$(rj ".hits[0].rule")" = gate ] && [ "$(rj .outcome)" = ask ]'
 REC22=$G; G=1
 
-# 29 — enforce is observed
+# 29 — enforce names itself and opens a card (#453; the observe-only note of #452 is gone)
 set_policy '{"mode":"enforce"}'
 mp
-chk '[ "$RC" = 0 ] && [ "$(l1)" = "MERGE-POLICY: enforce (not enforced before Merge policy 2/3 — observed) · ask" ]'
-fin "enforce is observed"
+chk '[ "$RC" = 0 ] && [ "$(l1)" = "MERGE-POLICY: enforce · ask" ] && has "decision: open — card: merge-1 (unsent)"'
+fin "enforce: the head names enforce without the observe note"
 
 # 4 — the policy key edited on the team branch
 set_policy '{"mode":"observe","rules":{"ci":true}}'
@@ -371,10 +383,6 @@ git -C "$M" remote set-url origin "$D/missing.git"
 mp
 chk '[ "$RC" = 0 ] && case "$(l1)" in "MERGE-POLICY: observe · error — cannot read origin'"'"'s"*) true ;; *) false ;; esac && [ "$(rj .outcome)" = error ]'
 git -C "$M" remote set-url origin "$O"
-rm -f "$REC"; rmdir "$M/.agents/team/merge-policy" 2>/dev/null; : > "$M/.agents/team/merge-policy"
-mp
-chk '[ "$RC" = 0 ] && case "$(l1)" in "MERGE-POLICY: observe · error — record not written:"*) true ;; *) false ;; esac && ! grep -q Traceback <<<"$ERR"'
-rm -f "$M/.agents/team/merge-policy"
 fin "malformed local profile or failed fetch is an outcome, not a crash"
 
 # 23d — anchor mismatch; a run id that is a path
@@ -425,9 +433,19 @@ C2="$(cnt)"
 chk '[ "$(l1)" = "MERGE-POLICY: observe · proceed" ] && [ -n "$(rj ".halves.project.tree // empty")" ] && [ ! -e "$T/driver-ran" ] && [ "$C1" = "$C2" ]'
 fin "the candidate tree is built outside the repository"
 
-# 30 — no merge script names the evaluator
-ok '! grep -l team-merge-policy "$SRC"/.claude/lib/team-{starter-land,automerge-check,merge-check,integrate}.sh' \
-  "no merge script names the evaluator"
+# 30 — the publication points call the gate; the merge check publishes nothing and calls none
+ok 'grep -qF -- "--gate land" "$SRC/.claude/lib/team-starter-land.sh" && grep -qF -- "--gate integrate" "$SRC/.claude/lib/team-integrate.sh" && grep -qF -- "--gate recheck" "$SRC/.claude/lib/team-automerge-check.sh" && ! grep -q team-merge-policy "$SRC/.claude/lib/team-merge-check.sh"' \
+  "the gate is called by the lander, the integrator and the recheck"
+
+# 23c (cont.) — an unwritable ledger, obstructed before the first evaluation (the per-team lock file
+# keeps a used ledger directory non-empty)
+fx ledgerx
+case_branch docs e_docs
+set_policy '{"mode":"observe"}'
+mkdir -p "$M/.agents/team"; : > "$M/.agents/team/merge-policy"
+mp
+chk '[ "$RC" = 0 ] && case "$(l1)" in "MERGE-POLICY: observe · error — record not written:"*) true ;; *) false ;; esac && ! grep -q Traceback <<<"$ERR"'
+fin "unwritable ledger is an outcome, not a crash"
 
 # ================================================================================================
 # 20b, 21 — an unreadable trunk
@@ -459,9 +477,12 @@ ok '[ "$RC3" = 0 ] && [ "$RC16" = 0 ] && [ "$RC20" = 0 ] && [ "$RC21" = 0 ] && [
 # The starter half. starter → SO ST W beside D; the profile opts in (committed and pushed).
 starter() {
   SO="$D/starter.git"; ST="$D/AI_Coding_Starter"; W="$D/AI_Coding_Starter-alfa-7"; SS="$D/sseed"
-  mkdir -p "$SS/.claude/hooks" "$SS/docs" || die "sseed"
+  mkdir -p "$SS/.claude/hooks" "$SS/.claude/lib" "$SS/docs" || die "sseed"
   git init -q --bare -b main "$SO" || die "starter origin"
   printf 'base\n' > "$SS/s.txt"; printf '#!/bin/bash\nexit 0\n' > "$SS/.claude/hooks/guard-push.sh"
+  # The lander reads the starter's Branch model (its long-lived branches).
+  cp "$SRC/.claude/lib/branch-model.sh" "$SS/.claude/lib/" || die "starter branch-model"
+  printf '# S\n\n### Branch model\n\n**Preset:** trunk · **Trunk:** `main` · **Integration:** `main`\n' > "$SS/CLAUDE.md"
   git -C "$SS" init -q -b main . && git -C "$SS" add -A && git -C "$SS" commit -qm base \
     && git -C "$SS" push -q "$SO" main || die "starter seed"
   SBASE="$(git -C "$SS" rev-parse HEAD)"
@@ -541,6 +562,386 @@ mp
 chk '[ "$(l1)" = "MERGE-POLICY: observe · proceed" ]'
 [ "$SIZE_PROJ" = 1 ] || G=0
 fin "project rules: sensitive-paths, size, run-mode and a path rule ask"
+
+# ================================================================================================
+# ==== Merge policy 2/3 — enforce (#453): the gate, the card, the answer, the lander. Expected lines
+# come from .agents/specs/2026-12-03-merge-policy-enforce-operator-answer.md (Gate verdict, Output
+# of the plain step, Verbs), never from the evaluator's own output.
+GRUN=""
+# gate <point> [args…] → RC OUT ERR of the gate, run from the main checkout as its callers run it.
+gate() {
+  local p="$1"; shift
+  OUT="$(cd "$M" && HOME="$T/home" TMPDIR="${MPTMP:-$T/tmp}" bash "$WRAP" alfa --gate "$p" --run "${GRUN:-$RUN}" "$@" 2>"$T/err")"; RC=$?
+  ERR="$(cat "$T/err")"
+}
+ptip() { git -C "$O" rev-parse "refs/heads/$(jq -r .branch "$CL/.agents/team/team.json")"; }
+ltip() { git -C "$O" rev-parse "refs/heads/$(jq -r .line "$CL/.agents/team/team.json")"; }
+gi() { gate integrate --pin "project=$(ptip):$(ltip)" "$@"; }
+# sup_fixture → the registered Supervisor session and its transcript $SUPT (team-ask-test.sh's relay
+# fixture): the declared Claude profile names $T/cc, never the caller's environment.
+sup_fixture() {
+  mkdir -p "$T/cc" "$M/.agents/team/registry" || die "sup dirs"
+  printf '%s\n' "$T/cc" > "$M/.claude/claude-profile"
+  jq -n --arg c "$M" '{address: "Supervisor", session_id: "sup-1", cwd: $c}' > "$M/.agents/team/registry/Supervisor.json"
+  SUPT="$T/cc/projects/$(printf '%s' "$M" | sed 's/[^A-Za-z0-9]/-/g')/sup-1.jsonl"
+  mkdir -p "$(dirname "$SUPT")" && : > "$SUPT" || die "sup transcript"
+}
+say() {  # say <uuid> <text> [timestamp] — the Operator typed it in the Supervisor window
+  jq -nc --arg u "$1" --arg t "$2" --arg ts "${3:-2099-01-01T00:00:00Z}" \
+    '{type: "user", uuid: $u, timestamp: $ts, message: {role: "user", content: $t}}' >> "$SUPT"
+}
+sv() {  # sv <verb> [args…] → RC OUT ERR of a Supervisor verb run from the main checkout
+  OUT="$(cd "$M" && HOME="$T/home" TMPDIR="$T/tmp" TEAM_SESSION_ROLE=Supervisor bash "$WRAP" alfa "$@" 2>"$T/err")"; RC=$?
+  ERR="$(cat "$T/err")"
+}
+ans() { sv answer --text "$1"; }
+sent() { sv sent "$1"; }
+card_id() { rj '.cards[-1].id'; }
+nans() { rj '.answers | length'; }
+approve() { local c; c="$(card_id)"; say "$1" "alfa $c approve"; ans "alfa $c approve"; }
+efx() { fx "$@"; jput "$M/.agents/team/anchors/alfa.json" '.mode = "brainstorm"'; sup_fixture; }
+land() { OUT="$( (cd "$M" && HOME="$T/home" TMPDIR="$T/tmp" bash "$SRC/.claude/lib/team-starter-land.sh" alfa "$@") 2>&1)"; RC=$?; ERR=""; }
+outhas() { grep -qF -- "$1" <<<"$OUT"; }
+t_doc() { printf 'trunk line\n' >> docs/t.txt; }
+whook() { printf 'exit 1\n' >> "$W/.claude/hooks/guard-push.sh"; wcommit hook; }
+smain() { git -C "$SO" rev-parse main; }
+spush() {  # spush <name> → another commit on the starter's origin main, pushed from a side clone
+  git clone -q --no-local "$SO" "$D/$1" && printf '%s\n' "$1" > "$D/$1/$1.txt" && git -C "$D/$1" add -A \
+    && git -C "$D/$1" commit -qm "$1" && git -C "$D/$1" push -q origin main || die "starter side push $1"
+}
+
+# 1, 2, 3 — the gate refuses an ask with one card; the typed approve passes; any change expires it
+efx e1; set_policy '{"mode":"enforce"}'
+case_branch guards e_guards
+mp
+chk '[ "$RC" = 0 ] && [ "$(l1)" = "MERGE-POLICY: enforce · ask" ] && has "decision: open — card: merge-1 (unsent)"'
+gi
+chk '[ "$RC" = 1 ] && case "$OUT" in "merge policy: refused — ask — "*merge-1*) true ;; *) false ;; esac'
+mp
+chk '[ "$(card_id)" = merge-1 ] && [ "$(rj ".cards | length")" = 1 ] && lacks "merge-2"'
+fin "enforce: gate refuses an ask and issues one unsent card"
+say u1 "alfa merge-1 approve"; ans "alfa merge-1 approve"
+chk '[ "$RC" = 0 ]'
+gi
+chk '[ "$RC" = 0 ] && case "$OUT" in "merge policy: approved by the Operator (merge-1,"*) true ;; *) false ;; esac'
+chk '[ "$(rj ".answers[0].via")" = supervisor-window ] && [ "$(rj ".answers[0].uuid")" = u1 ] && [ "$(rj .pr)" = 7 ]'
+set_mode cli; mp
+chk '[ "$(rj .pr)" = 7 ]'
+set_mode brainstorm
+fin "enforce: approve from the typed line passes the gate"
+tpush doc1 t_doc; mp
+chk 'has "decision: open — card: merge-2 (unsent)"'
+gi; chk '[ "$RC" = 1 ]'
+say u2 "alfa merge-2 approve"; ans "alfa merge-2 approve"; chk '[ "$RC" = 0 ]'
+gi; chk '[ "$RC" = 0 ]'
+set_policy '{"mode":"enforce","rules":{"ci":false}}'
+gi; chk '[ "$RC" = 1 ] && [ "$(card_id)" = merge-3 ]'
+printf 'again\n' >> "$CL/docs/a.md"; git -C "$CL" commit -qam again && git -C "$CL" push -q origin feat/7-guards || die "e1 moved"
+gi; chk '[ "$RC" = 1 ] && outhas "blocked — source moved"'
+fin "enforce: moved target, changed digest and moved source expire the approve"
+
+# 4 — duplicates, the newest typed line, a uuid of another card
+efx e4; set_policy '{"mode":"enforce"}'; case_branch guards e_guards; mp
+say u1 "alfa merge-1 approve"; ans "alfa merge-1 approve"
+ans "alfa merge-1 approve"
+chk '[ "$RC" = 0 ] && outhas "already recorded" && [ "$(nans)" = 1 ]'
+tpush doc1 t_doc; mp
+chk '[ "$(card_id)" = merge-2 ]'
+ans "alfa merge-2 approve"; chk '[ "$RC" = 7 ]'
+say uA "alfa merge-2 approve"; say uB "alfa merge-2 hold"
+ans "alfa merge-2 hold"; chk '[ "$RC" = 0 ]'
+ans "alfa merge-2 approve"; chk '[ "$RC" = 7 ]'
+gi; chk '[ "$RC" = 1 ] && outhas "held by the Operator"'
+jput "$REC" '.answers += [{card: "merge-1", answer: "approve", words: "alfa merge-1 approve", uuid: "uX",
+  typed_at: "2099-01-01T00:00:00Z", recorded_at: "2099-01-01T00:00:00Z", via: "supervisor-window"}]'
+say uX "alfa merge-2 approve"; ans "alfa merge-2 approve"
+chk '[ "$RC" = 4 ]'
+fin "enforce: duplicate answer recorded once, uuid of another card refused"
+
+# 5 — hold, approve, close after a pass, close as the end of the run
+efx e5; set_policy '{"mode":"enforce"}'; case_branch guards e_guards; mp
+say h1 "alfa merge-1 hold"; ans "alfa merge-1 hold"; chk '[ "$RC" = 0 ]'
+gi; chk '[ "$RC" = 1 ] && outhas "held by the Operator"'
+say a1 "alfa merge-1 approve"; ans "alfa merge-1 approve"; chk '[ "$RC" = 0 ]'
+gi; chk '[ "$RC" = 0 ]'
+say c0 "alfa merge-1 close"; ans "alfa merge-1 close"
+chk '[ "$RC" = 4 ] && outhas "already cleared for publication"'
+tpush doc1 t_doc; mp
+chk '[ "$(card_id)" = merge-2 ]'
+say c1 "alfa merge-2 close"; ans "alfa merge-2 close"; chk '[ "$RC" = 0 ]'
+gi; chk '[ "$RC" = 1 ] && outhas "closed by the Operator"'
+tpush doc2 t_doc; mp
+chk '[ "$(card_id)" = merge-2 ]'
+say a2 "alfa merge-2 approve"; ans "alfa merge-2 approve"; chk '[ "$RC" = 4 ]'
+fin "enforce: hold refuses until approve; close is terminal"
+
+# 6 — the answer needs the Operator's typed line, after the card, in a whole transcript
+efx e6; set_policy '{"mode":"enforce"}'; case_branch guards e_guards; mp
+ans "alfa merge-1 approve"
+chk '[ "$RC" = 7 ] && outhas "alfa merge-1 approve"'
+say o1 "alfa merge-1 approve" 2000-01-01T00:00:00Z; ans "alfa merge-1 approve"
+chk '[ "$RC" = 7 ]'
+say v1 "alfa merge-1 approve"; printf '{"type": "user", "uuid": "cut", "message": {"content": "x"' >> "$SUPT"
+ans "alfa merge-1 approve"
+chk '[ "$RC" = 7 ] && [ "$(nans)" = 0 ]'
+: > "$SUPT"; say v2 "alfa merge-1 approve"
+jq -nc '{type: "user", uuid: "nt", message: {role: "user", content: "alfa merge-1 hold"}}' >> "$SUPT"
+ans "alfa merge-1 approve"
+chk '[ "$RC" = 7 ] && [ "$(nans)" = 0 ]'
+OUT="$(cd "$M" && env -u TEAM_SESSION_ROLE HOME="$T/home" TMPDIR="$T/tmp" bash "$WRAP" alfa answer --text "alfa merge-1 approve" 2>&1)"; RC=$?
+chk '[ "$RC" = 3 ]'
+OLDR=alfa-20261101-000002
+jq -n --arg r "$OLDR" '{schema: 2, team: "alfa", run: $r, cards: [{id: "merge-9"}], answers: []}' \
+  > "$M/.agents/team/merge-policy/alfa-$OLDR.json"
+: > "$SUPT"; say p9 "alfa merge-9 approve"; ans "alfa merge-9 approve"
+chk '[ "$RC" = 4 ]'
+fin "enforce: answer needs the typed line in a whole transcript, current card only"
+
+# 7 — one card per revision; sent is recorded and survives a restart
+efx e7; set_policy '{"mode":"enforce"}'; case_branch guards e_guards
+mp; C7="$(card_id)"; mp
+chk '[ "$(card_id)" = "$C7" ] && [ "$C7" = merge-1 ] && has "decision: open — card: merge-1 (unsent)"'
+sent merge-1; chk '[ "$RC" = 0 ]'
+mp; chk 'printf "%s\n" "$OUT" | grep -Eq "^decision: open — card: merge-1 \(sent [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z\)$"'
+sent merge-1; chk '[ "$RC" = 0 ]'
+tpush doc1 t_doc; mp
+chk '[ "$(card_id)" = merge-2 ] && has "decision: open — card: merge-2 (unsent)"'
+chk '[ -f "$M/.agents/team/merge-policy/alfa.seq" ]'
+fin "enforce: same binding reuses the card, a change issues a new id; sent survives a restart"
+
+# 8 — hits on both halves: the landing keeps the card; a partial landing asks the project half only
+efx e8; starter; set_policy '{"mode":"enforce"}'
+case_branch guards e_guards; whook
+mp; approve s1
+chk '[ "$RC" = 0 ] && [ "$(jq -c .obligations "$REC")" = "[\"guards@project\",\"guards@starter\"]" ]'
+land; chk '[ "$RC" = 0 ] && [ -f "$(RCPT)" ]'
+gi; chk '[ "$RC" = 0 ] && [ "$(card_id)" = merge-1 ]'
+efx e8b; starter; set_policy '{"mode":"enforce"}'
+case_branch guards e_guards; whook
+mp; approve s1; land
+chk '[ "$RC" = 0 ] && [ -f "$(RCPT)" ]'
+cp "$(RCPT)" "$T/rcpt.keep"; SLAND="$(smain)"
+tpush doc1 t_doc
+gi
+chk '[ "$RC" = 1 ] && outhas "starter published, project pending" && [ "$(card_id)" = merge-2 ]'
+chk '[ "$(jq -r ".cards[-1].obligations | all(endswith(\"@project\"))" "$REC")" = true ]'
+mp; chk 'has "starter: published (landing receipt) — project pending"'
+approve s2; chk '[ "$RC" = 0 ]'
+gi; chk '[ "$RC" = 0 ]'
+chk 'cmp -s "$T/rcpt.keep" "$(RCPT)" && [ "$(smain)" = "$SLAND" ]'
+fin "enforce: partial landing asks the project half only"
+
+# 9, 10 — the lander refuses an unanswered ask and lands an approved revision (also a renamed worktree)
+efx e9; starter; set_policy '{"mode":"enforce"}'; case_branch docs e_docs; whook
+SM0="$(smain)"
+land
+chk '[ "$RC" = 3 ] && outhas "merge policy: refused" && [ "$(smain)" = "$SM0" ] && [ -d "$W" ]'
+fin "enforce: lander refuses an unanswered ask, nothing merged"
+approve s1; chk '[ "$RC" = 0 ]'
+land
+chk '[ "$RC" = 0 ] && outhas "landed:" && [ -f "$(RCPT)" ]'
+efx e10; starter; set_policy '{"mode":"enforce"}'; case_branch docs e_docs
+git -C "$ST" worktree move "$W" "$D/wt-other" || die "e10 move"; W="$D/wt-other"; whook
+land --worktree "$W"; chk '[ "$RC" = 3 ] && outhas "merge policy: refused"'
+approve s1; chk '[ "$RC" = 0 ]'
+land --worktree "$W"; chk '[ "$RC" = 0 ] && outhas "landed:"'
+fin "enforce: lander lands an approved revision"
+
+# 11 — a merge tree that differs from the evaluated one is never pushed (a merge driver of the checkout)
+efx e11; starter; set_policy '{"mode":"enforce"}'; case_branch docs e_docs
+printf '1\n2\n3\n4\n5\n' > "$ST/s.txt"; printf 's.txt merge=weird\n' > "$ST/.gitattributes"
+git -C "$ST" add -A && git -C "$ST" commit -qm attr && git -C "$ST" push -q origin main || die "e11 attr"
+git -C "$W" merge -q --ff-only main || die "e11 ff"
+printf 'one\n2\n3\n4\n5\n' > "$W/s.txt"; whook
+printf '1\n2\n3\n4\nfive\n' > "$ST/s.txt"; git -C "$ST" commit -qam five && git -C "$ST" push -q origin main || die "e11 main"
+git -C "$ST" config merge.weird.driver 'printf custom > %A'
+SM0="$(smain)"
+mp; approve s1
+land
+chk '[ "$RC" = 4 ] && outhas "not pushed" && [ "$(smain)" = "$SM0" ]'
+fin "enforce: lander does not push a merge tree that differs from the evaluated one"
+
+# 12 — a conflict stops before the merge; the hand-resolved merge passes only through the gate
+efx e12; starter; set_policy '{"mode":"enforce"}'; case_branch docs e_docs
+printf 'wt\n' > "$W/s.txt"; wcommit wt
+printf 'main\n' > "$ST/s.txt"; git -C "$ST" commit -qam main && git -C "$ST" push -q origin main || die "e12 main"
+SM0="$(smain)"
+land
+chk '[ "$RC" = 3 ] && outhas "blocked — merge conflict (starter)" && [ "$(smain)" = "$SM0" ] && [ "$(git -C "$ST" rev-parse main)" = "$SM0" ]'
+git -C "$ST" merge -q --no-ff -m land feat/x >/dev/null 2>&1
+printf 'resolved\n' > "$ST/s.txt"; printf 'exit 2\n' >> "$ST/.claude/hooks/guard-push.sh"
+git -C "$ST" add -A && git -C "$ST" commit -q --no-edit || die "e12 resolve"
+MM="$(git -C "$ST" rev-parse HEAD)"
+gate land --starter-merge "$MM"
+chk '[ "$RC" = 1 ] && outhas "guards" && outhas "(card merge-1, unanswered)"'
+approve s1; chk '[ "$RC" = 0 ]'
+gate land --starter-merge "$MM"
+chk '[ "$RC" = 0 ] && case "$OUT" in "merge policy: approved by the Operator (merge-1,"*) true ;; *) false ;; esac'
+fin "enforce: recovery gate evaluates a hand-resolved merge"
+
+# 13 — the gate's policy read: an unverifiable trunk refuses; the legacy layout reads the default branch
+efx e13; set_policy '{"mode":"enforce"}'; case_branch guards e_guards
+git -C "$M" checkout -q -b side && printf 'side\n' > "$M/side.txt" && git -C "$M" add side.txt \
+  && git -C "$M" commit -qm side && git -C "$M" update-ref refs/remotes/origin/main side \
+  && git -C "$M" checkout -q main || die "e13 side"
+gi
+chk '[ "$RC" = 1 ] && case "$OUT" in "merge policy: refused — error — trunk unreadable"*) true ;; *) false ;; esac'
+efx e13l legacy; set_policy '{"mode":"enforce"}'; case_branch guards e_guards
+gi
+chk '[ "$RC" = 1 ] && case "$OUT" in "merge policy: refused — ask — "*) true ;; *) false ;; esac'
+approve s1; chk '[ "$RC" = 0 ]'
+gi; chk '[ "$RC" = 0 ]'
+efx e13n legacy; case_branch guards e_guards
+gi
+chk '[ "$RC" = 0 ] && [ -z "$OUT" ] && [ -z "$ERR" ]'
+fin "enforce gate: unverifiable trunk refuses, legacy layout reads the default branch"
+
+# 14 — absent, off and observe: the gate is silent; observe keeps #452's output
+efx e14; case_branch guards e_guards
+gi; chk '[ "$RC" = 0 ] && [ -z "$OUT" ] && [ -z "$ERR" ]'
+for pol in '{"mode":"off"}' '{"mode":"observe"}'; do
+  set_policy "$pol"; gi
+  chk '[ "$RC" = 0 ] && [ -z "$OUT" ] && [ -z "$ERR" ]'
+done
+mp
+chk '[ "$(l1)" = "MERGE-POLICY: observe · ask" ] && lacks "decision:"'
+fin "enforce gate: absent, off and observe policies are silent"
+
+# 15 — run-mode reads the mode the runner launched with (the anchor), never the clone's team.json
+efx e15; set_policy '{"mode":"enforce","rules":{"run-mode":{"modes":["cli"]}}}'; case_branch docs e_docs
+jput "$M/.agents/team/anchors/alfa.json" '.mode = "cli"'; mp
+chk '[ "$(l1)" = "MERGE-POLICY: enforce · blocked — run mode unbound" ]'
+jput "$M/.agents/team/anchors/alfa.json" 'del(.mode)'; mp
+chk '[ "$(l1)" = "MERGE-POLICY: enforce · blocked — run mode unbound" ]'
+set_mode cli; jput "$M/.agents/team/anchors/alfa.json" '.mode = "cli"'; mp
+chk '[ "$(l1)" = "MERGE-POLICY: enforce · ask" ] && has "ask — run-mode: mode cli"'
+fin "enforce gate: run-mode reads the anchor's mode"
+
+# 16 — the files that recognise an Operator answer are inside the gate rule
+efx e16; set_policy '{"mode":"observe","rules":{"guards":false}}'
+e_ap() { printf 'more\n' >> "$APF"; }
+i=0
+for APF in .claude/lib/team-evidence.sh .claude/lib/team-mandate.sh .claude/lib/team-lead-lib.sh \
+  .claude/lib/team-profile.sh .claude/claude-profile .claude/commands/pr-merge.md; do
+  i=$((i + 1)); case_branch "ap$i" e_ap; mp
+  chk '[ "$(nask)" = 1 ] && has "ask — gate: $APF"'
+done
+fin "enforce gate: answer-path files hit the gate rule"
+
+# 17 — identity and pins
+efx e17; set_policy '{"mode":"enforce"}'; case_branch docs e_docs
+gate integrate --pin "project=0000000000000000000000000000000000000000:$(ltip)"
+chk '[ "$RC" = 1 ] && outhas "moved — project"'
+GRUN=other-run; gi; GRUN=""
+chk '[ "$RC" = 1 ] && outhas "identity — run"'
+gi --pr 99
+chk '[ "$RC" = 1 ] && outhas "identity — pr"'
+gate land --pin "starter=aaaa:bbbb"
+chk '[ "$RC" = 1 ] && outhas "not evaluated — starter"'
+gi; chk '[ "$RC" = 0 ] && case "$OUT" in "merge policy: proceed · project-tree "*" · starter-tree -") true ;; *) false ;; esac'
+fin "enforce gate: identity and pin mismatch refuse"
+
+# 18 — a moved starter target alone expires the approve
+efx e18; starter; set_policy '{"mode":"enforce"}'; case_branch docs e_docs; whook
+mp; C18="$(card_id)"; approve s1
+gate land --pin "starter=$(git -C "$W" rev-parse HEAD):$(smain)"; chk '[ "$RC" = 0 ]'
+spush so18
+gate land --pin "starter=$(git -C "$W" rev-parse HEAD):$(smain)"
+chk '[ "$RC" = 1 ] && [ "$(card_id)" != "$C18" ]'
+fin "enforce gate: a moved starter target alone expires the approve"
+
+# 19 — a changed policy digest alone expires the approve (the team's line is not the trunk)
+efx e19; set_policy '{"mode":"enforce"}'
+git -C "$M" push -q origin main:refs/heads/rel || die "e19 rel"
+jput "$CL/.agents/team/team.json" '.line = "rel"'; jput "$M/.agents/team/anchors/alfa.json" '.line = "rel"'
+case_branch guards e_guards
+mp; approve s1; gi; chk '[ "$RC" = 0 ]'
+TGT19="$(rj .binding.project.target)"
+set_policy '{"mode":"enforce","rules":{"zz":{"paths":["nothing/**"]}}}'
+gi
+chk '[ "$RC" = 1 ] && [ "$(card_id)" = merge-2 ] && [ "$(rj .binding.project.target)" = "$TGT19" ]'
+fin "enforce gate: a changed digest alone expires the approve"
+
+# 20 — a new run gets a new card id; a reply to the old run's card is refused
+efx e20; set_policy '{"mode":"enforce"}'; case_branch guards e_guards
+mp; approve s1
+RUNB=alfa-20261202-000002
+mkdir -p "$CL/.agents/team/runs/$RUNB" && cp "$CL/.agents/team/runs/$RUN/"* "$CL/.agents/team/runs/$RUNB/" || die "e20 run"
+echo "$RUNB" > "$CL/.agents/team/run"; jput "$M/.agents/team/anchors/alfa.json" '.run = $r' --arg r "$RUNB"
+RECA="$REC"; REC="$M/.agents/team/merge-policy/alfa-$RUNB.json"
+mp; chk '[ "$(card_id)" = merge-2 ]'
+say s2 "alfa merge-1 approve"; ans "alfa merge-1 approve"
+chk '[ "$RC" = 4 ]'
+REC="$RECA"
+fin "enforce gate: a new run gets a new card id and the old reply is refused"
+
+# 21 — close on an expired card is refused; no enforce policy, no answer
+efx e21; set_policy '{"mode":"enforce"}'; case_branch guards e_guards; mp; C21="$(card_id)"
+tpush doc1 t_doc
+say c1 "alfa $C21 close"; ans "alfa $C21 close"
+chk '[ "$RC" = 4 ] && [ "$(nans)" = 0 ]'
+set_policy '{"mode":"observe"}'
+say c2 "alfa $C21 close"; ans "alfa $C21 close"
+chk '[ "$RC" = 3 ]'
+fin "enforce gate: close on an expired card is refused"
+
+# 22 — hits on both halves: a clean landing, then the integrator with the same card (also size)
+efx e22; starter; set_policy '{"mode":"enforce"}'; case_branch guards e_guards; whook
+mp; approve s1; C22="$(card_id)"
+land; chk '[ "$RC" = 0 ]'
+gi; chk '[ "$RC" = 0 ] && [ "$(card_id)" = "$C22" ] && [ "$(nans)" = 1 ]'
+efx e22s; starter; set_policy '{"mode":"enforce","rules":{"size":{"max_changed_lines":10}}}'
+e_big22() { e_guards && seq 1 30 > docs/b.md; }
+case_branch big e_big22; seq 1 30 > "$W/w.md"; whook
+mp; chk 'jq -e ".obligations | index(\"size@both\")" "$REC" >/dev/null'
+approve s1; C22="$(card_id)"; land; chk '[ "$RC" = 0 ]'
+gi
+chk '[ "$RC" = 0 ] && [ "$(card_id)" = "$C22" ] && jq -e ".obligations | index(\"size@project\")" "$REC" >/dev/null'
+fin "enforce gate: hits on both halves pass the integrator after a clean landing with the same card"
+
+# 23 — a refused starter push: the rebuilt merge is gated against origin, pushed by sha, then integrated
+efx e23; starter; set_policy '{"mode":"enforce"}'; case_branch docs e_docs; whook
+mp; approve s1
+printf '#!/bin/sh\n[ ! -e "%s" ] || exit 0\n: > "%s"\necho "remote: refused once" >&2\nexit 1\n' "$D/refused" "$D/refused" \
+  > "$SO/hooks/pre-receive" && chmod +x "$SO/hooks/pre-receive" || die "e23 hook"
+land; chk '[ "$RC" = 4 ]'
+spush so23
+git -C "$ST" pull -q --no-rebase --no-edit origin main >/dev/null 2>&1 || die "e23 pull"
+M2="$(git -C "$ST" rev-parse HEAD)"; OM2="$(smain)"
+gate land --starter-merge "$M2" --starter-base "$(git -C "$SO" rev-parse main^)"
+chk '[ "$RC" = 1 ] && outhas "moved — starter"'
+gate land --starter-merge "$M2" --starter-base "$OM2"
+chk '[ "$RC" = 1 ] && outhas "(card merge-2, unanswered)"'
+approve s2; chk '[ "$RC" = 0 ]'
+gate land --starter-merge "$M2" --starter-base "$OM2"; chk '[ "$RC" = 0 ]'
+git -C "$ST" push -q origin "$M2:refs/heads/main" || die "e23 push"
+land; chk '[ "$RC" = 0 ] && [ -f "$(RCPT)" ]'
+gi
+chk '[ "$RC" = 0 ] && [ "$(jq -c .binding.starter "$REC")" = "$(jq -c ".cards[] | select(.id == \"merge-2\") | .binding.starter" "$REC")" ]'
+fin "enforce gate: refused-push recovery evaluates the rebuilt merge against origin"
+
+# 24 — a wrapper failure after an enforce policy was read refuses; observe stays silent
+efx e24; set_policy '{"mode":"enforce"}'; case_branch guards e_guards
+mkdir -p "$T/ro" && chmod 555 "$T/ro"
+MPTMP="$T/ro"; gi; MPTMP=""
+chk '[ "$RC" = 1 ] && case "$OUT" in "merge policy: refused — error"*) true ;; *) false ;; esac'
+set_policy '{"mode":"observe"}'
+MPTMP="$T/ro"; gi; MPTMP=""
+chk '[ "$RC" = 0 ] && [ -z "$OUT" ]'
+chmod 755 "$T/ro"
+fin "enforce gate: a wrapper failure after the policy read refuses"
+
+# 25 — an unreadable record or card counter is an error, never overwritten
+efx e25; set_policy '{"mode":"enforce"}'; case_branch guards e_guards; mp
+printf 'not json\n' > "$REC"; cp "$REC" "$T/rec.keep"
+mp
+chk '[ "$(l1)" = "MERGE-POLICY: enforce · error — record unreadable" ] && cmp -s "$T/rec.keep" "$REC"'
+gi; chk '[ "$RC" = 1 ] && cmp -s "$T/rec.keep" "$REC"'
+rm -f "$REC"; SEQ="$M/.agents/team/merge-policy/alfa.seq"
+printf 'x\n' > "$SEQ"; cp "$SEQ" "$T/seq.keep"
+mp
+chk '[ "$(l1)" = "MERGE-POLICY: enforce · error — card counter unreadable" ] && cmp -s "$T/seq.keep" "$SEQ"'
+fin "enforce gate: an unreadable record or counter refuses without overwriting"
 
 # ================================================================================================
 # Task 7 — the ledger is the Supervisor's: the stage hook and the memory guard refuse an edit.

@@ -59,7 +59,7 @@ All under `.agents/team/` (git-ignored, local to the clone):
 | `<main checkout>/.agents/team/clearance.json` | `team-clearance.sh grant` (the Operator), or `team-delegate.sh grant` for a /delegate line naming permissions or both (#437) | the clearance switch record (security-egress.md → Supervisor clearance); its sha256 is the seal every launch carries |
 | `<main checkout>/.agents/team/delegated/<team>-<run>-d-<n>.json` | `team-lead.sh decision answer --delegated` (the Supervisor) | one pinned record per delegated answer; re-verified by the stage hook |
 | `<main checkout>/.agents/team/overlap/<team>-<run>.json`, `<team>-<run>.starter.json`, `<team>-<run>.list-<digest>.json` | `team-overlap.sh record` (the Supervisor), `team-starter-land.sh`; `--save-list` of the merge check and the starter land | the overlap reviews (place fingerprints, digest, by, note), the starter landing receipt, and the snapshot of a refused list |
-| `<main checkout>/.agents/team/merge-policy/<team>-<run>.json` | `team-merge-policy.sh` (the Supervisor) | the merge-policy observation of a run (#452): policy digest, trunk sha, rule hits, both halves' shas, outcome |
+| `<main checkout>/.agents/team/merge-policy/<team>-<run>.json` | `team-merge-policy.sh` (the Supervisor) | the merge-policy record of a run (#452, #453): policy digest, trunk sha, rule hits, both halves' shas, outcome; binding, obligations, cards, answers, decision; beside the records `<team>.seq` (the card counter) and `<team>.lock` |
 | `lock/` (`lock/pid`) | `team-run.sh` | runner mutex |
 | `cancel` | `team-run.sh stop` | stop request for a live runner |
 | `roles.override.json` | `team-run.sh roles` | per-ticket model/effort override, merged over `.claude/team/roles.json` at each launch |
@@ -75,7 +75,7 @@ All under `.agents/team/` (git-ignored, local to the clone):
 | `runs/<run>/pr-description.md` | qa, wrapup | PR body before publication |
 | `runs/<run>/wrapup-<attempt>.md` | wrapup | `target_rev: <sha>` + the plain-Polish summary |
 | `runs/<run>/cli-<attempt>.md` | cli | plain summary for the Supervisor |
-| `<main checkout>/.agents/team/anchors/<team>.json` | team-new/next, team-run (main checkout only) | ticket/branch/line/base_sha, run/role/attempt/session_id, `planner` on acceptance; trusted by the classes, a differing clone `team.json` → `mismatch` (no class) |
+| `<main checkout>/.agents/team/anchors/<team>.json` | team-new/next, team-run (main checkout only) | ticket/branch/line/base_sha, run/role/attempt/session_id, `mode` (the mode the launch ran under — the merge policy's run-mode rule reads it), `planner` on acceptance; trusted by the classes, a differing clone `team.json` → `mismatch` (no class) |
 | `runs/<run>/wrapup-state.json` | wrapup | tracker intents (`op`, `marker`, `state`, id/key) — makes retries safe (§2a) |
 | `runs/<run>/standards-render.json` | wrapup (`team_wrapup.py standards-add`) | the `target_rev` the standards writer rendered on, bound to its round by `qa_rev`; read by `check_wrapup_standards` and the merge-check overlap test |
 | `runs/<run>/attention` | `team-attention.sh` hook | one line per `Notification` |

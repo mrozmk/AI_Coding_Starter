@@ -13,19 +13,21 @@
 # Order: opt-in · the run is accepted and idle · the starter checkout is the starter_repo (fetch and
 # push URL) · the worktree and its branch from git's worktree registry · the starter is clean, on
 # main, not mid-merge · fetch, fast-forward, main = origin/main · overlap check (github, azure-devops;
-# team-overlap.sh) · merge --no-ff of the worktree tip · push that merge commit · verify origin main
-# · the landing receipt (.agents/team/overlap/<team>-<run>.starter.json) · remove the worktree,
-# delete the branch.
+# team-overlap.sh) · the merge policy gate (team-merge-policy.sh --gate land; silent unless enforce)
+# · merge --no-ff of the worktree tip · the merge tree is the tree the gate evaluated · push that
+# merge commit · verify origin main · the landing receipt (.agents/team/overlap/<team>-<run>.starter.json)
+# · remove the worktree, delete the branch.
 #
 # Exit: 0 landed (the cleanup lines tell the rest)
 #   2 usage / not configured / starter checkout missing or not the starter_repo (fetch or push URL)
 #   3 refused, nothing merged or pushed (main may be fast-forwarded to origin/main; an overlap
-#   review due or unresolved) · 4 merged locally, push refused · 5 merge conflict left for the
-#   Supervisor · 6 landed and pushed, the overlap receipt not written — rerun before the merge check
+#   review due or unresolved; a merge policy refusal) · 4 merged locally, push refused or the merge
+#   tree differs from the evaluated one · 5 merge conflict left for the Supervisor · 6 landed and
+#   pushed, the overlap receipt not written — rerun before the merge check
 # Never --force, never branch -D, never merge --abort. Bash 3.2 compatible (macOS /bin/bash).
 set -euo pipefail
 
-usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
 
 TEAM=""; ST_OPT=""; WT_OPT=""
@@ -247,6 +249,21 @@ else
   else
     echo "overlap: not checked — provider ${TEAM_PR_PROVIDER:-none}"
   fi
+  # 7b. The merge policy gate (#453): silent unless the trunk's policy is enforce; then the whole run
+  # must be cleared (proceed, or the Operator's approve of exactly this revision) before the merge.
+  GPINS=(--pin "starter=$TIP:$OM" --worktree "$W")
+  [ -z "${PS:-}" ] || GPINS+=(--pin "project=$PS:$PT")
+  grc=0
+  gout="$(cd "$root" && bash "$HERE/team-merge-policy.sh" "$TEAM" --gate land --run "$RUN" "${GPINS[@]}" 2>&1)" || grc=$?
+  [ "$grc" = 0 ] || die 3 "${gout:-merge policy: refused} — nothing merged"
+  ETREE=""
+  if [ -n "$gout" ]; then
+    case "$gout" in "merge policy: proceed"*|"merge policy: approved"*) ;;
+      *) die 3 "unrecognised merge policy answer: $gout — nothing merged" ;; esac
+    ETREE="$(sed -n 's/.* · starter-tree \([0-9a-f]*\)$/\1/p' <<<"$gout")"
+    [ -n "$ETREE" ] || die 3 "unrecognised merge policy answer: $gout — nothing merged"
+    echo "$gout"
+  fi
   [ "$(git -C "$ST" branch --show-current)" = main ] && [ "$(git -C "$ST" rev-parse main)" = "$OM" ] \
     || die 3 "starter checkout $ST changed before the merge — nothing merged, rerun"
   mrc=0
@@ -263,6 +280,9 @@ Two ways on:
       --starter-merge <the merge commit> --starter-target $OM --source <PR head> --target <line tip>
       then: git -C $ST push origin main, and rerun: $RERUN   (it finds the merge and cleans up)
   (b) git -C $ST merge --abort, and land the branch by hand
+Under an enforced merge policy, before the manual push run: bash .claude/lib/team-merge-policy.sh $TEAM
+  --gate land --run $RUN --starter-merge <the merge commit>, then push exactly that commit:
+  git -C $ST push origin <the merge commit>:refs/heads/main
 The resolution may change what the port must ship: before the merge-check, compare each resolved
 path that the team PR also carries (git -C $CLONE show <PR head>:<path> vs the starter's resolved
 file); a difference means the PR needs the same resolution first — stop and bring it to the Operator.
@@ -283,6 +303,12 @@ if [ "$FRESH" = 1 ]; then
     || die 4 "merge commit $M does not have the parents $OM $TIP — not pushed, check by hand"
   [ "$(git -C "$ST" branch --show-current)" = main ] \
     || die 4 "starter checkout $ST left main after the merge — M=$M not pushed, check by hand"
+  # The checkout's merge (its merge drivers, attributes) may differ from the gate's isolated one.
+  if [ -n "$ETREE" ]; then
+    mtree="$(git -C "$ST" rev-parse "$M^{tree}")"
+    [ "$mtree" = "$ETREE" ] \
+      || die 4 "merge commit $M has tree $mtree, the merge policy evaluated $ETREE — merged locally, not pushed; check by hand"
+  fi
   prc=0
   pout="$(git -C "$ST" push --porcelain origin "$M:refs/heads/main" 2>&1)" || prc=$?
   printf '%s\n' "$pout" | sed 's/^/  | /'
@@ -290,7 +316,10 @@ if [ "$FRESH" = 1 ]; then
     echo "merged locally, not pushed: M=$M. Recovery: git -C $ST pull --no-rebase origin main;" \
       "before the manual push, rerun bash .claude/lib/team-overlap.sh check $TEAM --starter $ST" \
       "--starter-merge $M --starter-target <origin/main sha> --source <PR head> --target <line tip>;" \
-      "then git -C $ST push origin main, and rerun: $RERUN (it finds M and cleans up)." >&2
+      "then git -C $ST push origin main, and rerun: $RERUN (it finds M and cleans up)." \
+      "Under an enforced merge policy, after the pull run: bash .claude/lib/team-merge-policy.sh $TEAM" \
+      "--gate land --run $RUN --starter-merge <the new HEAD> --starter-base <origin/main sha>, then push" \
+      "exactly that sha: git -C $ST push origin <the new HEAD>:refs/heads/main." >&2
     exit 4
   fi
   ro="$(git -C "$ST" ls-remote origin refs/heads/main 2>&1)" \

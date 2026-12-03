@@ -94,6 +94,26 @@ bash "$LIB/team-card.sh" --main "$M" >/dev/null 2>"$T/eu"; ru=$?
 card decision theta x-1 >/dev/null 2>&1; rx=$?
 ok '[ "$ru" = 2 ] && grep -q usage "$T/eu" && [ "$rx" = 2 ]' "no verb or a bad decision id is usage, exit 2"
 
+# ---- merge-policy card (#453): an enforced stop, read from the anchored run's record ---------------
+mkdir -p "$M/.agents/team/anchors" "$M/.agents/team/merge-policy" || die "merge-policy dirs"
+echo '{"team":"theta","ticket":"432","run":"theta-r1"}' > "$M/.agents/team/anchors/theta.json"
+TREC="$M/.agents/team/merge-policy/theta-theta-r1.json"
+B='{"run":"theta-r1","pr":"41","digest":"sha256:d","project":{"source":"aaa","target":"bbb","tree":"ccc"},"starter":null}'
+jq -n --argjson b "$B" '{schema: 2, team: "theta", run: "theta-r1", ticket: "432", mode: "enforce", outcome: "ask",
+  pr: "41", halves: {project: {source: "aaa", target: "bbb", tree: "ccc"}, starter: null},
+  hits: [{rule: "guards", half: "project", paths: [".claude/hooks/guard-push.sh"], detail: ""}],
+  binding: $b, obligations: ["guards@project"], decision: "open", answers: [],
+  cards: [{id: "merge-3", issued_at: "2026-12-03T10:00:00Z", sent_at: null, binding: $b, obligations: ["guards@project"]}]}' \
+  > "$TREC" || die "merge-policy record"
+out=$(card merge-policy theta 2>"$T/err"); rc=$?
+mb=$(before_card "$out")
+ok '[ "$rc" = 0 ] && [ "$(head -n 1 <<<"$out")" = "## 🔴 theta · #432 · scalanie czeka na Ciebie (merge-3)" ] && grep -qxF "**PR:** #41 · projekt" <<<"$mb" && grep -qF "**1. zatwierdź tę wersję**" <<<"$mb" && grep -qF "| 2. zamknij bez scalenia |" <<<"$mb" && grep -qF "| 3. wstrzymaj |" <<<"$mb" && [ "$(tail -n 1 <<<"$mb")" = "**Wpisz:** theta merge-3 approve | close | hold" ] && grep -qF "hooki i strażnicy" <<<"$mb" && ! grep -qF "guard-push.sh" <<<"$mb" && grep -qF "guard-push.sh" <<<"$out"' \
+  "merge-policy card renders head, options and reply line"
+jq '.answers = [{card: "merge-3", answer: "approve", uuid: "u1"}] | .decision = "approved"' "$TREC" > "$T/r" && mv "$T/r" "$TREC"
+card merge-policy theta >/dev/null 2>&1; rc=$?
+ok '[ "$rc" = 3 ]' "merge-policy card: no card when answered"
+rm -rf "$M/.agents/team/merge-policy" "$M/.agents/team/anchors"
+
 # ---- batch cards ---------------------------------------------------------------------------------
 P="$M/.agents/team/day-plan.md"
 cat > "$P" <<'EOF' || die "day plan"
@@ -127,8 +147,9 @@ MPD="$M/.agents/team/merge-policy"
 FX="$LIB/tests/fixtures/team-card/finish-b1-before.txt"
 mprec() {  # mprec <run> <outcome> <rule…> → the record of alfa's run
   local run="$1" outcome="$2"; shift 2
-  mkdir -p "$MPD" && jq -n --arg r "$run" --arg o "$outcome" '{team: "alfa", run: $r, ticket: "41", outcome: $o,
-    hits: [$ARGS.positional[] | {rule: .}]}' --args "$@" > "$MPD/alfa-$run.json" || die "merge-policy record"
+  mkdir -p "$MPD" && jq -n --arg r "$run" --arg o "$outcome" --arg m "${MPMODE:-observe}" '{team: "alfa", run: $r,
+    ticket: "41", mode: $m, outcome: $o, hits: [$ARGS.positional[] | {rule: .}]}' --args "$@" > "$MPD/alfa-$run.json" \
+    || die "merge-policy record"
 }
 echo alfa-r1 > "$A/run"
 b0=$(card finish b1 2>/dev/null | tail -n +2)
@@ -140,6 +161,11 @@ out=$(card finish b1 2>/dev/null)
 h=$(grep -nxF "**Polityka scalania (obserwacja):**" <<<"$out" | cut -d: -f1); y=$(grep -n "^\*\*Od Ciebie:\*\* " <<<"$out" | cut -d: -f1)
 ok '[ -n "$h" ] && [ -n "$y" ] && [ "$h" -lt "$y" ] && [ "$(sed -n "$((h + 1))p" <<<"$out")" = "- #41 · zapytałaby o: hooki i strażnicy, CI" ] && [ "$(grep -c "zapytałaby" <<<"$out")" = 1 ]' \
   "finish card shows one would-ask line per member from its exact run"
+# Under enforce a stop reaches the Operator as its own card: the observe heading is not rendered.
+MPMODE=enforce mprec alfa-r1 ask guards ci
+out=$(card finish b1 2>/dev/null)
+ok '! grep -qF "**Polityka scalania (obserwacja):**" <<<"$out" && ! grep -q "zapytałaby" <<<"$out"' \
+  "finish card: no observe heading for an enforce record"
 echo alfa-r2 > "$A/run"
 o1=$(card finish b1 2>/dev/null)
 cp "$A/team.json" "$T/alfa-team.json"

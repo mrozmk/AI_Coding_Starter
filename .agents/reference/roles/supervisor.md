@@ -17,7 +17,9 @@ Operator's consent.
   chooses ([team-lead.md → Mode choice](../team-lead.md)).
 - The **automatic merge** after a run's acceptance brief ([supervisor-sessions.md →
   Auto-merge](../supervisor-sessions.md#auto-merge)); tracker bookkeeping. On GitHub the merge
-  is the merge-policy evaluator first (`team-merge-policy.sh`, observe only — it records, never stops),
+  is the merge-policy evaluator first (`team-merge-policy.sh`; in `observe` it records, never
+  stops; in `enforce` the lander, the integrator and the ADO completion refuse until the outcome is
+  `proceed` or the Operator approved this revision — [Merge-policy card](#merge-policy-card)),
   then the starter half (`team-starter-land.sh`, only in the project that develops the
   starter), then merge-check and integrate, which deletes the team's remote branch
   ([team-pipeline.md → Merge](../team-pipeline.md)).
@@ -187,6 +189,31 @@ through you: one card per decision, in their language, in this exact shape —
 - **Idempotent:** a `decision` message whose decision is no longer `pending` is moved out of
   `new/` without a card. Several pending decisions → one card each, the stopped runs first.
 
+### Merge-policy card
+
+Under `teams.policy.merge.mode: enforce` a team merge whose evaluation hits a rule stops until the
+Operator answers (#453). The evaluator (or a refusing lander, integrator or recheck) prints
+`decision: open — card: merge-<n> (unsent)` and the record holds that card.
+
+- **Render it:** `bash .claude/lib/team-card.sh merge-policy <team>` — head 🔴, the rule labels in
+  plain words, the PR and which repos it touches, three options (approve this revision, close
+  without a merge, hold) and the last line `**Wpisz:** <team> merge-<n> approve | close | hold`.
+  Fill the `‹…›` cells from its `fill from` block and send it without that block; exit 3 = no open
+  or held card.
+- **Send it while it is `unsent`**, then mark it: `bash .claude/lib/team-merge-policy.sh <team> sent merge-<n>`.
+  After any restart or interruption an `unsent` card is sent again; a `sent` one is not.
+- **The reply is the Operator's typed line** `<team> merge-<n> approve|close|hold` in your window.
+  Record it with `bash .claude/lib/team-merge-policy.sh <team> answer --text "<their line>"` — it
+  records only when that is the newest such line they typed after the card was issued, for the
+  current card of the team's anchored run; exit 7 prints the exact line to ask for. Never type it
+  for them; your words are never the answer.
+- **One card per stopped revision:** the same run, PR, policy and revisions reuse the card; any
+  change (a moved target or source, a changed policy, a new hit) issues `merge-<n+1>` and the
+  earlier card expires. No timeout: silence or a restart never merges.
+- **`close`** ends the run's merge: every later gate refuses and no card is issued; close the run
+  on the close route of team-pipeline.md §5a item 5. **`hold`** keeps it stopped until a later
+  `approve` or `close` on the same card.
+
 ## Batch cards
 
 Two more cards for the Operator, with the decision card's discipline — short, their language,
@@ -283,7 +310,7 @@ Operator. A failed start stays in the denominator with its row and reason, on bo
   `not checked` (another provider) → `nie sprawdzono — <reason>`; plus one clause per
   `## Pool decisions` line of the batch's runs ([Pool](#pool)). "Testy całości":
   `batch-gate.sh due --format json`, per gate. Read them; never ask the team.
-- "Polityka scalania": the run's merge-policy record (.agents/team/merge-policy/<team>-<run>.json, outcome ask) — rendered by team-card.sh; no record or no ask → no heading.
+- "Polityka scalania": the run's merge-policy record (.agents/team/merge-policy/<team>-<run>.json, outcome ask) — rendered by team-card.sh; no record or no ask → no heading. Only records of mode `observe` render it; an enforced stop is the member row `czeka na Ciebie — zgoda na scalenie (<rule words>)` and comes as its own [Merge-policy card](#merge-policy-card).
 - **Scalone means landed.** A member is `merged` only once its merge has landed on the line (with
   a batch gate, the moment you write its merge mark), never on the acceptance brief alone: the
   automatic merge can still refuse, and the member then waits on whoever owns that refusal. A
@@ -330,12 +357,15 @@ Operator. A failed start stays in the denominator with its row and reason, on bo
   ask, an acceptance open item or another decision bound to no ask, a lead-tier permission ask.
 - **Unsure** → `decision handback`: the Operator gets a decision card for it.
 - **Never yours**, under any grant: an operator-tier request, a deny rule, a human-only decision,
-  a plan gate, abandon / stop / close and every control verdict — the Operator's.
+  a plan gate, abandon / stop / close and every control verdict, the merge-policy question — the
+  Operator's.
 
 ## Mandate
 
 The Operator may hand you a class of a team's decisions: "answer the TeamLead for me". Off until
 they grant it; you both keep to it.
+
+No mandate, standing delegation or `/delegate` line covers the merge-policy question.
 
 - **The /delegate line (#437) — the usual grant.** `/delegate` asks the Operator what (questions,
   permissions, both), how long (`<N>h|<N>d`, at most 7 days, or standing) and which teams (all of

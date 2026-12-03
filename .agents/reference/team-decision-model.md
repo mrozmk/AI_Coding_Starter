@@ -12,7 +12,7 @@ In brainstorm and quick mode the **per-run TeamLead** decides. The per-run contr
 | Role | What it is | Decides |
 |---|---|---|
 | **Operator** | the human owner of the project | human-only items, as pending decisions (§3) |
-| **Supervisor** | the operations session (merges, team start/stop, releases) | operational actions; reads its four inbox events (team-lead.md §3) — never a team question, except a decision the Operator's mandate covers, as their delegate (§3 → Mandate) |
+| **Supervisor** | the operations session (merges, team start/stop, releases) | operational actions; reads its four inbox events (team-lead.md §3) — never a team question or the merge-policy question, except a decision the Operator's mandate covers, as their delegate (§3 → Mandate) |
 | **TeamLead** | one session per team run, launched by the runner, gone when the run ends | every team question of its run on an authority: gates, prompts, stops, menus, acceptance, rework |
 | **Codex** | a second-opinion call the lead makes (`codex-bg.sh`), not a session | nothing; its opinion is cited in the lead's `--why` |
 
@@ -67,7 +67,7 @@ never as the Operator, or hands it back.
 | Class | Covers | Delegable |
 |---|---|---|
 | `no-rule`, `lead-unsure` | a question, a plan or a lead-tier prompt the lead escalated with that reason; for a lead with the #437 rule also a stop (text) ask and a decision bound to no ask on a run file (an acceptance open item) | when named |
-| — | every operator-tier request (a settings or profile edit, a production ask, an irreversible delete, egress — the #322 classifier's non-pass kinds), a deny rule, destructive SQL, a path outside the clone; a plan gate, an abandon decision, an `attention:` item, a batch, a source the Supervisor handed back, a control verdict on a delegated answer; an escalation with another reason | never — a human-only gate is not overridden |
+| — | every operator-tier request (a settings or profile edit, a production ask, an irreversible delete, egress — the #322 classifier's non-pass kinds), a deny rule, destructive SQL, a path outside the clone; a plan gate, an abandon decision, an `attention:` item, a batch, a source the Supervisor handed back, a control verdict on a delegated answer; an escalation with another reason; the merge-policy question (a stopped team merge — never delegable, answered only by the Operator's typed `<team> merge-<n>` line) | never — a human-only gate is not overridden |
 
 A delegated answer is refused wherever a binding cannot be established — the sender (the registered
 Supervisor session and its own standalone call, whose argv names the run, the decision, the ask,

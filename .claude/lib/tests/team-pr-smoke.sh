@@ -1394,6 +1394,48 @@ if [ -f "$WORK/claude-md.bak" ]; then mv "$WORK/claude-md.bak" "$MAIN/CLAUDE.md"
 expect 0 "kept: $BR_OM — long-lived branch" "a branch the Branch model protects is kept"
 has_ref "$BR_OM" || fail "a protected branch was deleted"
 
+# (C-enforce, #453) the merge policy gate under the integration lock: an unanswered ask refuses with
+# nothing pushed; the Operator's typed approve, recorded by the Supervisor, publishes. The cases above
+# ran with no policy: the gate read the trunk online and stayed silent.
+c_policy() {  # c_policy <jq filter> — one trunk commit changing the trunk profile
+  smoke_gh_wc "policy"
+  git -C "$SGW" checkout --quiet -B "$TRUNK" "origin/$TRUNK"
+  jq "$1" "$SGW/.claude/project-profile.json" > "$SGW/p.tmp" && mv "$SGW/p.tmp" "$SGW/.claude/project-profile.json"
+  git -C "$SGW" add .claude/project-profile.json && git -C "$SGW" commit --quiet -m "trunk policy: $1"
+  git -C "$SGW" push --quiet origin "$TRUNK"
+  rm -rf "$SGW"
+}
+c_policy '.teams.policy.merge = {"mode": "enforce"}'
+mk_ready enf 91
+c_head_append 91 .github/w.yml "on: push"
+# The runner's anchor fields the evaluator checks (team-run.sh writes run and mode at a launch).
+jq --arg r "$RUNC" '.run = $r | .mode = "cli"' "$MAIN/.agents/team/anchors/enf.json" > "$WORK/anc" \
+  && mv "$WORK/anc" "$MAIN/.agents/team/anchors/enf.json"
+run "$MAIN" $MC enf
+expect 0 "VERDICT: ok" "merge check enf"
+T_ENF="$(bare rev-parse "refs/heads/$TRUNK")"
+run "$MAIN" $IT enf
+expect 3 "merge policy: refused — ask" "enforce: integrate refuses an unanswered ask, nothing pushed"
+[ "$(bare rev-parse "refs/heads/$TRUNK")" = "$T_ENF" ] || fail "enforce: the trunk moved on a refusal"
+! has "github.com" "$WORK/out" || fail "enforce: the gate reached the network"
+echo "PASS [enforce: integrate refuses an unanswered ask, nothing pushed]"
+# The Supervisor's window: a registered session whose transcript holds the Operator's typed line.
+mkdir -p "$WORK/cc" "$MAIN/.agents/team/registry"
+printf '%s\n' "$WORK/cc" > "$MAIN/.claude/claude-profile"
+jq -n --arg c "$MAIN" '{address: "Supervisor", session_id: "sup-1", cwd: $c}' > "$MAIN/.agents/team/registry/Supervisor.json"
+SUPT="$WORK/cc/projects/$(printf '%s' "$MAIN" | sed 's/[^A-Za-z0-9]/-/g')/sup-1.jsonl"; mkdir -p "$(dirname "$SUPT")"
+CID="$(jq -r '.cards[-1].id' "$MAIN/.agents/team/merge-policy/enf-$RUNC.json")"
+jq -nc --arg t "enf $CID approve" '{type: "user", uuid: "u-enf", timestamp: "2099-01-01T00:00:00Z",
+  message: {role: "user", content: $t}}' >> "$SUPT"
+run "$MAIN" env TEAM_SESSION_ROLE=Supervisor bash .claude/lib/team-merge-policy.sh enf answer --text "enf $CID approve"
+expect 0 "recorded: enf $CID approve" "enforce: the Operator's typed approve is recorded"
+run "$MAIN" $IT enf
+expect 0 "integrated: PR #91 into $TRUNK" "enforce: integrate publishes an approved revision"
+has "merge policy: approved by the Operator ($CID," "$WORK/out" || fail "enforce: integrate names the approve"
+echo "PASS [enforce: integrate publishes an approved revision]"
+rm -f "$MAIN/.claude/claude-profile"
+c_policy 'del(.teams.policy.merge)'
+
 # ================================================================================================
 # (D1) dashboard attention: a github team awaiting merge gets the integrate command, ADO keeps /pr-merge
 # ================================================================================================

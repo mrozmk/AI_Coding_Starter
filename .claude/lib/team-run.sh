@@ -226,7 +226,7 @@ launch() {
       input_rev: $input_rev, launched_at: $launched_at, session_id: $session_id,
       permission_mode: $permission_mode}' \
     > "$TD/session.json"
-  team_anchor_launch "$root" "$TEAM" "$CLONE" "$RUN" "$role" "$attempt" "$sid" \
+  team_anchor_launch "$root" "$TEAM" "$CLONE" "$RUN" "$role" "$attempt" "$sid" "$MODE" \
     || echo "warn: anchor not written" >&2
   printf '%s\n' "$sid" > "$TD/runs/$(run_ref)/$role-$attempt.session"; stop_resolve
   render_prompt "$role" "$attempt" "$pf"
