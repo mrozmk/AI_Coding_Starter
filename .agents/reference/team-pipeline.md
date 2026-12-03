@@ -282,7 +282,7 @@ the contract is [team-lead.md](team-lead.md). Before you rely on it, read the li
 
    | Event | Means | Run |
    |---|---|---|
-   | `accepted` | the lead accepted the delivery and the wrapup is done (quick: right after the accept); the runner printed `ready:` | (github) `bash .claude/lib/team-starter-land.sh <team>` when the run has a starter half (§6), then `bash .claude/lib/team-merge-check.sh <team>`, then `bash .claude/lib/team-integrate.sh <team>`; (ADO) `bash .claude/lib/team-starter-land.sh <team>` when the run has a starter half (§6), then `bash .claude/lib/team-merge-check.sh <team>`, then `/pr-merge`; the brief is the event's `ref` |
+   | `accepted` | the lead accepted the delivery and the wrapup is done (quick: right after the accept); the runner printed `ready:` | (github) `bash .claude/lib/team-starter-land.sh <team>` when the run has a starter half (§6), then the auto-merge gate `bash .claude/lib/team-automerge-check.sh <team>` (it runs `team-merge-check.sh` itself), then `bash .claude/lib/team-integrate.sh <team>`; (ADO) `bash .claude/lib/team-starter-land.sh <team>` when the run has a starter half (§6), then `bash .claude/lib/team-merge-check.sh <team>`, then `/pr-merge`; the brief is the event's `ref` |
    | `closed` | the run ended without merge (exit 8); the body says `PR <id> to abandon before team-next`, `clone free`, or (reason `abandon-before-mode`) `clone free — release the claim` | reason `remode` → `bash .claude/lib/team-remode.sh <team> brainstorm`, then `/start-team <team>`; any other reason but `abandon-before-mode` → abandon the named PR (if any) and free the clone with `team-next`; reason `abandon-before-mode` (a close before the mode choice) → in this order: (1) the anchor `<main>/.agents/team/anchors/<team>.json` still names the event's ticket (`.ticket`) and run (`.lead_sessions.run`) — another ticket or run means the clone has moved on: mark **only this inbox file** done and stop (no cleanup, no release, no `team-next`: every later command addresses the team's current run); an unreadable or missing anchor is an error and the event stays pending; (2) `bash .claude/lib/team-run.sh <team> status` names the event's run, prints `closed: abandon-before-mode` and shows no live runner lock (`unlock` a stale one); then `bash .claude/lib/session-host.sh alive <team>-runner` → `kill` the idle `; read` session; (3) github `bash .claude/lib/team-claim.sh check <KEY> --who <team>` → `held id=<id> …` → `bash .claude/lib/team-claim.sh release <KEY> --id <id> --reason closed` (`free` → already released; `refused:` — a foreign holder, a closed or moved ticket — say so, post nothing, go on to (4)); jira the MCP release of `/start-team` step 4, with `CLAIM_ID` and the decoded `previous` taken only from a complete re-read (snapshot `.status` `complete`) whose `holder --who <team>` prints `self=yes` (`self=no`, verified by a complete read: this team no longer holds the ticket — no transition, no comment, go on to (4); `holder none` → already released → (4); an incomplete read keeps the event pending); none: nothing; (4) `bash .claude/lib/team-inbox.sh done Supervisor <file>`. The clone is then free: the next `/start-team <team> <KEY>` reuses it through `team-next` after its own steps 3a and 3b; nothing runs `team-next` by hand here (it needs the next ticket). A failed call (exit 4) keeps the event pending; rerun the steps from the tracker's state. **Release before reuse:** while such an event is pending, the clone gets no `team-next` and no `/start-team <team> <KEY>` — `team-next` rewrites the anchor step (1) binds to. Only `abandon-before-mode` releases a claim |
    | `collision` | the lead found another team's in-flight work touching this run | answer the lead: `bash .claude/lib/team-inbox.sh write <team> collision-answer --from Supervisor --ticket <k> --run <run> --message "<line>"` |
    | `session_dead` | the lead died, or a stage died with partial work (`ref` = its `.session`) | `/start-team <team>` (it relaunches the lead, or resumes the stage) |
@@ -340,12 +340,26 @@ team question.
    and after the landing it writes the receipt `.agents/team/overlap/<team>-<run>.starter.json`
    (exit 6 when that write fails: landed and pushed, rerun before step 4). On Azure DevOps the step
    is the same and comes before the merge check.
-4. `bash .claude/lib/team-merge-check.sh <team>` (below). It runs the overlap check (both
-   providers) after its memory checks and prints its `overlap:` line.
+4. **The auto-merge gate** — `bash .claude/lib/team-automerge-check.sh <team>`
+   ([supervisor-sessions.md → Auto-merge](supervisor-sessions.md#auto-merge)). It runs
+   `bash .claude/lib/team-merge-check.sh <team>` itself (below), which runs the overlap check
+   (both providers) after its memory checks and prints its `overlap:` line. After a reviewed
+   `memory overlap` refusal run the merge check alone with --memory-reviewed (the gate cannot pass the flag on), then go on to step 5.
 5. `bash .claude/lib/team-integrate.sh <team>` (§8a of team-mode.md). It deletes the team's remote
    branch itself: `deleted: <branch>`, `kept: <branch> moved to <sha> after validation`,
    `kept: <branch> — head of open PR #<n>` (or another `kept: … — <reason>`), or
    `delete failed: <error>` — none of them fails the integration, and a rerun retries the delete.
+   Under its lock, before the push, it runs the gate's settings classifier (`team_settings_diff.py`)
+   on the validated pair itself: a settings change the gate refuses is refused (exit 3,
+   `settings: … — refuse: …`, nothing pushed) even when step 4 was skipped — malformed JSON included
+   (`settings.json: unreadable — refuse: …`); any other settings file is refused by its path
+   (`<path> changed`), unread — read it before approving; a classifier failure (a failed git read, or
+   a `.claude/settings.json` blob that is not UTF-8 text) is `settings check failed` (exit 3, no
+   approval possible — rerun the merge check, then read the PR's settings files). A refused change the Operator approves is integrated by the Operator in a terminal:
+   `bash .claude/lib/team-integrate.sh <team> --base <line> --settings-approved`, typing the PR number
+   back at the prompt; the intent records `settings_approved`. The refusal protects this repo's PR
+   base only: a starter half is already public after step 3, so when the PR description shows a
+   `.claude/**/*settings*.json` change in the starter half, run the gate before the landing.
 
 ```bash
 bash .claude/lib/team-merge-check.sh alfa

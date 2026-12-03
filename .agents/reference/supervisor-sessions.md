@@ -273,6 +273,13 @@ every other verb runs first.
 Freeze: `supervisor-sessions.sh freeze on <release>|status` (the Supervisor's own call), `freeze
 off` (an Operator action — never cleared without the Operator). Denied to the Advisors.
 
+**GitHub.** A green gate (`AUTOMERGE: yes — PR <id> …`) is followed by `bash .claude/lib/team-integrate.sh <team> [--base <line>]` (`--base` for a team off the trunk),
+not `/pr-merge --auto` (the Azure DevOps path; pr-merge.md Step G2). A classified refusal
+`AUTOMERGE: no — settings: … — refuse: …` that the Operator approves is integrated by the Operator in a terminal:
+`bash .claude/lib/team-integrate.sh <team> --base <line> --settings-approved`, the PR number typed back;
+`AUTOMERGE: no — settings: settings check failed (exit <n>)` is no approval case — rerun the gate, then read the
+PR's settings files ([team-pipeline.md → Merge](team-pipeline.md)).
+
 ## Operator notifications
 
 A permission prompt or elicitation dialog in a role session notifies nobody: it waits in that

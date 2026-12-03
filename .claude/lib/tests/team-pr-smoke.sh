@@ -1436,6 +1436,117 @@ echo "PASS [enforce: integrate publishes an approved revision]"
 rm -f "$MAIN/.claude/claude-profile"
 c_policy 'del(.teams.policy.merge)'
 
+# (C-settings) #455 — integrate runs the settings classifier itself, under its lock
+pty_run() { if [ "$(uname)" = Darwin ]; then script -q /dev/null "$@"; else script -qec "$(printf '%q ' "$@")" /dev/null; fi; }
+pty_feed() {  # pty_feed <answer> — types <answer> once the prompt shows; never before it
+  local i=0
+  while [ "$i" -lt 40 ]; do
+    if grep -qF "type the PR number" "$WORK/pty.out" 2>/dev/null; then
+      printf '%s\n' "$1"; sleep 1; return 0
+    fi
+    ! grep -qF "integrate-rc=" "$WORK/pty.out" 2>/dev/null || return 0
+    sleep 0.5; i=$((i + 1))
+  done
+}
+pty_it() {  # pty_it <team> <answer> <label> — integrate --settings-approved on a real pty → $WORK/out
+  : > "$WORK/pty.out"
+  set +e
+  pty_feed "$2" | (cd "$MAIN" && pty_run bash -c \
+    'bash .claude/lib/team-integrate.sh "$1" --settings-approved; echo "integrate-rc=$?"' _ "$1") \
+    > "$WORK/pty.out" 2>&1
+  set -e
+  tr -d '\r' < "$WORK/pty.out" > "$WORK/out"
+  has "integrate-rc=" "$WORK/out" || fail "$3: no exit marker"
+}
+trunk_is() { [ "$(bare rev-parse "refs/heads/$TRUNK")" = "$1" ]; }
+
+mk_ready koppa 86
+c_head_write 86 .claude/settings.json "$(jq '.permissions.allow += ["Bash(curl:*)"]' "$CL/.claude/settings.json")"
+T_KO="$Tx"; M_KO="$Mx"; RUN_KO="$RUNC"
+KOINT="$MAIN/.agents/team/integrate/koppa-$RUN_KO.json"
+KO_LINE='settings.json: +1 allow — +allow Bash(curl:*) — refuse: class allow-offline is off or not enabled (teams.policy.classes.allow_offline)'
+run "$MAIN" $MC koppa
+expect 0 "VERDICT: ok" "merge check koppa"
+
+L="#455: a disallowed settings change is refused before the push"
+run "$MAIN" $IT koppa </dev/null
+expect 3 "refuse: " "$L"
+has "settings: $KO_LINE" "$WORK/out" || fail "$L: no classifier line"
+trunk_is "$T_KO" || fail "$L: the trunk moved"
+[ ! -f "$KOINT" ] || fail "$L: an intent was written"
+echo "PASS [$L]"
+
+L="#455: --settings-approved without a terminal is refused"
+run "$MAIN" $IT koppa --settings-approved </dev/null
+expect 2 "stdin is not a TTY" "$L"
+trunk_is "$T_KO" || fail "$L: the trunk moved"
+[ ! -f "$KOINT" ] || fail "$L: an intent was written"
+echo "PASS [$L]"
+
+L="#455: a wrong PR number typed is not an approval"
+pty_it koppa 99 "$L"
+has "integrate-rc=3" "$WORK/out" || fail "$L: exit is not 3"
+has "not confirmed" "$WORK/out" || fail "$L: no 'not confirmed'"
+trunk_is "$T_KO" || fail "$L: the trunk moved"
+[ ! -f "$KOINT" ] || fail "$L: an intent was written"
+echo "PASS [$L]"
+
+L="#455: an unapproved retry after a refused push is refused again"
+touch "$WORK/protect"
+pty_it koppa 86 "$L"
+rm -f "$WORK/protect"
+has "integrate-rc=4" "$WORK/out" || fail "$L: the protected push did not exit 4"
+has "server refused the push" "$WORK/out" || fail "$L: no server refusal"
+[ "$(jq -r .state "$KOINT")" = rejected ] || fail "$L: the intent is not rejected"
+[ "$(jq -r .settings_approved "$KOINT")" = "$KO_LINE" ] || fail "$L: the rejected intent lacks settings_approved"
+cp "$KOINT" "$WORK/koint.bak"
+run "$MAIN" $IT koppa </dev/null
+expect 3 "settings:" "$L"
+trunk_is "$T_KO" || fail "$L: the trunk moved"
+cmp -s "$KOINT" "$WORK/koint.bak" || fail "$L: the intent changed"
+echo "PASS [$L]"
+
+L="#455: the Operator's terminal approval integrates the tested M"
+pty_it koppa 86 "$L"
+has "integrate-rc=0" "$WORK/out" || fail "$L: exit is not 0"
+has "integrated: PR #86" "$WORK/out" || fail "$L: not integrated"
+trunk_is "$M_KO" || fail "$L: the trunk is not the tested M"
+[ "$(jq -r .state "$KOINT")" = done ] || fail "$L: the intent is not done"
+[ "$(jq -r '.settings_approved // ""' "$KOINT")" = "$KO_LINE" ] || fail "$L: settings_approved is not the classifier line"
+echo "PASS [$L]"
+
+# tsade before sampi: a run left open on .claude/settings.json would make tsade's overlap check refuse.
+mk_ready tsade 88
+c_head_write 88 .claude/settings.json "$(jq '.permissions.deny += ["Bash(curl:*)"]' "$CL/.claude/settings.json")"
+M_TS="$Mx"; TSINT="$MAIN/.agents/team/integrate/tsade-$RUNC.json"
+run "$MAIN" $MC tsade
+expect 0 "VERDICT: ok" "merge check tsade"
+
+L="#455: a settings change the classifier allows integrates as today"
+run "$MAIN" $IT tsade </dev/null
+expect 0 "integrated: PR #88" "$L"
+has "settings: settings.json: +1 deny" "$WORK/out" || fail "$L: no classifier line"
+trunk_is "$M_TS" || fail "$L: the trunk is not the tested M"
+jq -e 'has("settings_approved") | not' "$TSINT" >/dev/null || fail "$L: the intent carries settings_approved"
+echo "PASS [$L]"
+
+# sampi last: its run stays open, and nothing after part C runs a merge check.
+mk_ready sampi 87
+c_head_write 87 .claude/settings.json "$(printf '\377\376{}')"
+T_SA="$Tx"
+run "$MAIN" $MC sampi
+expect 0 "VERDICT: ok" "merge check sampi"
+
+L="#455: an unreadable settings change is a check failure, never approvable"
+run "$MAIN" $IT sampi </dev/null
+expect 3 "settings check failed" "$L"
+pty_it sampi 87 "$L"
+has "integrate-rc=3" "$WORK/out" || fail "$L: the flagged run did not exit 3"
+has "settings check failed" "$WORK/out" || fail "$L: the flagged run is no check failure"
+! has "type the PR number" "$WORK/out" || fail "$L: the confirmation prompt appeared"
+trunk_is "$T_SA" || fail "$L: the trunk moved"
+echo "PASS [$L]"
+
 # ================================================================================================
 # (D1) dashboard attention: a github team awaiting merge gets the integrate command, ADO keeps /pr-merge
 # ================================================================================================
