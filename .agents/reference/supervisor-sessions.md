@@ -271,11 +271,13 @@ every other verb runs first.
    `run_in_background: true` for the full overlap block (pins, place lines, the `list:` digest —
    or, with no list, the repair to make), then follow [roles/supervisor.md](roles/supervisor.md) →
    Cross-run reader, or fix the cause, and rerun the gate.
-7. `AUTOMERGE: no — merge-check: memory overlap: <files>` is **not** a `Merge <team>?` question
-   either: read those files in the PR against the line (team-pipeline.md §6); harmless → run
-   `bash .claude/lib/team-merge-check.sh <team> --memory-reviewed` alone (the gate cannot pass the
-   flag on), then go on as item 5; a real conflict → fix the memory on the team branch (memory
-   files only), then the same rerun.
+7. On GitHub, `AUTOMERGE: no — merge-check: memory overlap: <files>` is **not** a `Merge <team>?`
+   question either: read those files in the PR against the line (team-pipeline.md §6); harmless →
+   run `bash .claude/lib/team-merge-check.sh <team> --memory-reviewed` alone (the gate cannot pass
+   the flag on), then go on as item 5; a real conflict → fix the memory on the team branch (memory
+   files only), then the same rerun. On Azure DevOps this route does not apply — `/pr-merge <id>
+   --auto <team>` rechecks against the full gate's stored result, which a refused gate never
+   writes — so there a `memory overlap` refusal stays the `Merge <team>?` question of item 8.
 8. Any other `AUTOMERGE: no — <reason>` → ask the Operator `Merge <team>?` with that reason. A `merge policy:` refusal of the lander, the integrator or the recheck is not a `Merge <team>?` question — follow item 2.
    On Azure DevOps a plain `/pr-merge <id>` (without `--auto <team>`) on a team PR under an enforced merge policy stops before any change.
 

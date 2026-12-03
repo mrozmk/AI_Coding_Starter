@@ -347,8 +347,10 @@ team question.
 4. **The auto-merge gate** — `bash .claude/lib/team-automerge-check.sh <team>`
    ([supervisor-sessions.md → Auto-merge](supervisor-sessions.md#auto-merge)). It runs
    `bash .claude/lib/team-merge-check.sh <team>` itself (below), which runs the overlap check
-   (both providers) after its memory checks and prints its `overlap:` line. After a reviewed
-   `memory overlap` refusal run the merge check alone with --memory-reviewed (the gate cannot pass the flag on), then go on to step 5.
+   (both providers) after its memory checks and prints its `overlap:` line. On GitHub, after a reviewed
+   `memory overlap` refusal run the merge check alone with --memory-reviewed (the gate cannot pass the flag on), then go on to step 5;
+   on Azure DevOps a `memory overlap` refusal stays the Operator's `Merge <team>?` question
+   (supervisor-sessions.md → Auto-merge item 7).
 5. `bash .claude/lib/team-integrate.sh <team>` (§8a of team-mode.md). It deletes the team's remote
    branch itself: `deleted: <branch>`, `kept: <branch> moved to <sha> after validation`,
    `kept: <branch> — head of open PR #<n>` (or another `kept: … — <reason>`), or
