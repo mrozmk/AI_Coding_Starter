@@ -271,7 +271,7 @@ base_now="$(ls_rem "refs/heads/$B")" || die 4 "cannot read origin $B — nothing
 # The verdict carries PR-controlled permission strings: shown on one line, control characters visible.
 # Bytes >= 0x80 pass untouched (the classifier's em dashes are UTF-8); every other control byte → '?'.
 show_verdict() { printf '%s' "$1" | LC_ALL=C tr '\n\r\t' '   ' | LC_ALL=C tr '\001-\037\177' '?'; }
-SA=""; scrc=0
+SA=""; scrc=0  # unlike VHEAD, reset here: an approval never carries over to a retry
 sv="$(python3 -I "$root/.claude/lib/team_settings_diff.py" "$CLONE" "$root" "$T" "$S")" || scrc=$?
 svd="$(show_verdict "$sv")"
 case "$scrc:$sv" in

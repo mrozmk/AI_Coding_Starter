@@ -351,9 +351,10 @@ team question.
    `delete failed: <error>` — none of them fails the integration, and a rerun retries the delete.
    Under its lock, before the push, it runs the gate's settings classifier (`team_settings_diff.py`)
    on the validated pair itself: a settings change the gate refuses is refused (exit 3,
-   `settings: … — refuse: …`, nothing pushed) even when step 4 was skipped; an unreadable one is
-   `settings check failed` (exit 3, no approval possible — rerun the merge check, then read the PR's
-   settings files). A refused change the Operator approves is integrated by the Operator in a terminal:
+   `settings: … — refuse: …`, nothing pushed) even when step 4 was skipped — malformed JSON included
+   (`settings.json: unreadable — refuse: …`); a classifier failure (a failed git read, or a settings
+   blob that is not UTF-8 text) is `settings check failed` (exit 3, no approval possible — rerun the
+   merge check, then read the PR's settings files). A refused change the Operator approves is integrated by the Operator in a terminal:
    `bash .claude/lib/team-integrate.sh <team> --base <line> --settings-approved`, typing the PR number
    back at the prompt; the intent records `settings_approved`. The refusal protects this repo's PR
    base only: a starter half is already public after step 3, so when the PR description shows a
