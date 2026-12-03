@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Offline contract test of /brainstorm-ba: the certainty gate carries its sentence verbatim and has no
 # yield, the command refuses a team clone and an empty call, verifies Tasks through the checker and
-# the tracker in every state, routes through the six-row table and allocates no criterion id; the
+# the tracker in every state (Jira through the project-scoped, token-paged reader), routes through the six-row table and allocates no criterion id; the
 # wiring in /update-backlog, /plan-feature, /brainstorm, /prime-ba and the shared review reference
 # holds; the worked-proof fixture is complete and checker-clean. Text checks only — nothing is
 # spawned, no tracker is called; the fixture is checked in a temporary copy.
@@ -12,6 +12,7 @@ ROOT="${1:-$(cd "$(dirname "$0")/../../.." && pwd)}"
 
 CMD=.claude/commands/brainstorm-ba.md
 REF=.agents/reference/spec-cross-review.md
+JREF=.agents/reference/jira-mcp-atlassian.md
 FX=.claude/lib/tests/fixtures/brainstorm-ba
 FAILS=()
 N=0
@@ -42,6 +43,24 @@ has "$CMD" 'never the whole spec'
 check $? "create-task gets one ready Task, never the whole spec"
 has "$CMD" 'list --state all' && has "$CMD" 'start_at'
 check $? "tracker read in every state (github list --state all, jira paged with start_at)"
+has "$CMD" 'jira-search-read.mjs jql --project' && has "$CMD" 'jira-search-read.mjs page --state' \
+  && has "$CMD" '`jira.project`'
+check $? "jira read is project-scoped and paged through jira-search-read.mjs"
+lacks "$CMD" 'until a page returns fewer than 50'
+check $? "jira read no longer pages by start_at until a short page"
+has "$CMD" 'a reader line `incomplete` or `capped`'
+check $? "a reader incomplete or capped line is an incomplete read"
+has "$CMD" 'cites the JQL as the scope' && has "$CMD" 'needs the terms to'
+check $? "an absence verdict cites the JQL scope"
+has "$CMD" 'PROJ-42 (unverified)'
+check $? "known issue keys are read by their leading key"
+has "$CMD" 'every search (a narrower retry, a resumed run) gets a new state file' && has "$CMD" 'never the connector'
+check $? "each search has its own state file and bounded fail reasons"
+has "$JREF" '### Paging' && has "$JREF" '`page_token`' && has "$JREF" '`next_page_token`' \
+  && has "$JREF" 'jira-search-read.mjs'
+check $? "jira reference documents token paging"
+has .claude/project-profile.json.example 'project: the Jira project key of the client'
+check $? "profile example documents jira.project"
 has "$CMD" 'withdrawn: false' && has "$CMD" '--next-ids' && has "$CMD" '--impact'
 check $? "criteria and protection from the checker"
 has "$CMD" '--no-replace-objects' && has "$CMD" '[unverified — uncommitted]'

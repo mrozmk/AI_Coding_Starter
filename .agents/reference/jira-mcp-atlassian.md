@@ -91,7 +91,7 @@ Focus on tools the `jira` skill uses. Parameter notation: `name: type [required|
 
 **`jira_get_issue`**(`issue_key: string [required]`, `fields: string [optional — comma-separated]`, `expand: string [optional]`, `comment_limit: integer [optional]`, `properties: string [optional]`, `update_history: boolean [optional]`)
 
-**`jira_search`**(`jql: string [required]`, `fields: string [optional — comma-separated]`, `limit: integer [optional — max 50 per page]`, `start_at: integer [optional — pagination]`)
+**`jira_search`**(`jql: string [required]`, `fields: string [optional — comma-separated]`, `limit: integer [optional — 1–50 per page]`, `start_at: integer [optional — Server/DC only; ignored on Cloud]`, `page_token: string [optional — Cloud: the `next_page_token` of the previous page]`)
 
 **`jira_get_all_projects`**(`include_archived: boolean [optional]`)
 
@@ -142,6 +142,29 @@ way — stop and report, never auto-flip an existing link.
   confirms Jira actually stored the value *after*. A create that returns `success` is not evidence
   the estimate landed.
 - Record the working field id per project in `.agents/memory/domain/jira.md` so later runs skip the probe.
+
+### Paging
+
+- **Jira Cloud pages by token only.** mcp-atlassian (0.23.1 and main) calls
+  `rest/api/3/search/jql`: the response carries `next_page_token` while more pages exist, the next
+  call passes it back as `page_token`, and its absence means the last page. `start_at` is ignored
+  on Cloud — every call without a token returns page one — and `total` is always `-1`.
+- **Server/DC pages by offset:** `start_at` + `limit` (max 50); `total` is the real count.
+- **Stop rules** — the read is complete only when the paging ends normally: a token that repeats,
+  a page whose keys were all seen before, an empty page that still carries a token, or an offset
+  read that stops short of `total` is an **incomplete read**, never a short complete one.
+- **The reader** `.claude/lib/jira-search-read.mjs` applies these rules deterministically:
+  `jql --project <KEY> …` builds a project-scoped query (`ORDER BY key ASC`, no status clause);
+  `page --state <file> --page <saved result>` prints the next call (`next page_token=<t>` /
+  `next start_at=<n>`) or the outcome (`done keys=<n>` · `incomplete reason=<r> page=<n> keys=<n>`
+  · `capped keys=<n>`, exit 3 for the last two); `fail` records an MCP error; `summary` prints the
+  unique keys. `/brainstorm-ba` Step 1 uses it.
+- **Counting** — `jql --project <KEY> --all` with `page … --max-keys <threshold>`: `capped` means
+  "more than the threshold", `done keys=<n>` is the exact count.
+- **Known limits** (TeamLead decision, #461): a Server/DC response without `total` is serialised
+  as `total: -1` and cannot be told from Cloud, so its full first page reads as the last one; and
+  an offset read cannot see a swap in the result set that leaves `total` unchanged (one issue
+  leaves, another joins before the next page) — a key can be skipped. Both are Server/DC only.
 
 ### Known transport limits (mcp-atlassian 0.23.1)
 
