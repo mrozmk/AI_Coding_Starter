@@ -110,7 +110,7 @@ OVLED='(^|[^[:alnum:]_.-])(\./)?(\.agents/team/|[^[:space:]]*/\.agents/team/)ove
 # command naming the ledger is refused, an entry point passes only as an inspection in a role session.
 MPMSG="the merge-policy evaluator and its ledger (.agents/team/merge-policy/) are the Supervisor's, from the main checkout — never from a team clone (refused)"
 MPINV='(team-merge-policy\.sh|team_merge_policy\.py)'
-MPLED='(^|[^[:alnum:]_.-])(\./)?(\.agents/team/|[^[:space:]]*/\.agents/team/)merge-policy(/|[[:space:]]|$)'
+MPLED='(^|[^[:alnum:]_.-])(\./)?(\.agents/team/|[^[:space:]]*/\.agents/team/)merge-policy(/|[[:space:]]|["'"'"';|&)]|$)'
 [[ "$CMD" =~ $MPLED ]] && refuse "$MPMSG"
 [[ "$CMD" =~ $MPINV ]] && [ -f "$ROOT/.agents/team/session.json" ] && inspect_only "$MPMSG"
 ASKCMD=""

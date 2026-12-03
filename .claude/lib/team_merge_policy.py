@@ -141,8 +141,8 @@ def validate(merge, policy):
     if sens is not None:
         src = dict(src, sensitive_paths=sens)
     digest = hashlib.sha256(json.dumps(src, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    return {"mode": mode, "rules": rules, "rule_ids": order, "sensitive_paths": sens,
-            "digest": "sha256:" + digest}
+    return {"mode": mode, "rules": rules, "rule_ids": order, "project": sorted(project),
+            "sensitive_paths": sens, "digest": "sha256:" + digest}
 
 
 def read_policy(root):
@@ -319,9 +319,11 @@ class Half:
             raise ov.GitFail("no candidate tree for %s" % self.name)
         z = self.g(*DIFF, "--name-only", "--no-renames", "-z", self.base, self.tree)[1]
         self.paths = sorted(p for p in z.split("\0") if p)
-        z = self.g("-c", "diff.renames=true", *DIFF[2:], "--name-status", "-M", "-z", "--diff-filter=D",
-                   self.base, self.tree)[1].split("\0")
-        self.deleted = sorted(z[i + 1] for i in range(0, len(z) - 1, 2) if z[i].startswith("D"))
+        # Rename-aware: a test moved to another test path is no removed gate; one moved to a path that
+        # is not a test (out of the test dirs, under fixtures/) is.
+        self.deleted = sorted(e["old"] for e in ov.name_status(tmp, self.base, self.tree, None)
+                              if e["status"] == "D"
+                              or (e["status"] == "R" and is_test(e["old"]) and not is_test(e["new"])))
         self.lines = 0
         for rec in self.g(*DIFF, "--numstat", "--no-renames", "-z", self.base, self.tree)[1].split("\0"):
             parts = rec.split("\t")
@@ -372,9 +374,8 @@ def rule_hits(half, pol, run_mode):
             add("ci", p)
         if rules.get("sensitive-paths") and any_match(p, pol["sensitive_paths"]):
             add("sensitive-paths", p)
-        for rid in pol["rule_ids"]:
-            spec = rules[rid]
-            if isinstance(spec, dict) and "paths" in spec and any_match(p, spec["paths"]):
+        for rid in pol["project"]:
+            if any_match(p, rules[rid]["paths"]):
                 add(rid, p)
     if PROFILE in half.paths:
         okb, pb = profile_json(half.text(half.base, PROFILE))
@@ -425,7 +426,7 @@ def evaluate(inp, rec_path):
     if pol.get("state") == "on":
         record["policy"] = {"trunk": pol.get("trunk"), "trunk_sha": pol.get("trunk_sha"),
                             "digest": pol.get("digest"), "rules": pol.get("rule_ids")}
-    lines = []
+    asks, notes = [], []
     if pol.get("state") != "on":
         record.update(outcome="error", reason=pol.get("reason") or "policy unreadable")
     elif inp.get("error"):
@@ -463,10 +464,10 @@ def evaluate(inp, rec_path):
                          for p in paths]
                 if rid in per_rule:
                     what = shown or [d for _, _, ds in per_rule[rid] for d in ds]
-                    lines.append("ask — %s: %s" % (rid, ", ".join(what)))
+                    asks.append("ask — %s: %s" % (rid, ", ".join(what)))
             record["outcome"] = "ask" if record["hits"] else "proceed"
     if pol.get("state") == "on" and inp.get("starter_none"):
-        lines.append("starter: none found (no worktree, no landing receipt)")
+        notes.append("starter: none found (no worktree, no landing receipt)")
     if rec_path == "-":
         last = "record: none — no run"
     else:
@@ -484,7 +485,7 @@ def evaluate(inp, rec_path):
             except OSError:
                 pass
             record.update(outcome="error", reason="record not written: %s" % e)
-            lines = [l for l in lines if not l.startswith("ask — ")]
+            asks = []
             last = "record: none — not written"
     reason = (" — " + record["reason"]) if record["outcome"] in ("blocked", "error") else ""
     if pol.get("state") != "on":
@@ -492,7 +493,7 @@ def evaluate(inp, rec_path):
     else:
         mode = ENFORCE_NOTE if pol.get("mode") == "enforce" else pol.get("mode")
         head = "MERGE-POLICY: %s · %s%s" % (mode, record["outcome"], reason)
-    print("\n".join([head] + lines + [last]))
+    print("\n".join([head] + asks + notes + [last]))
 
 
 def main(argv):

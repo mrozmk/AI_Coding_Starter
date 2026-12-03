@@ -355,6 +355,21 @@ def would_ask(rec):
     return [MP_LABELS.get(r, r) for r in rules]
 
 
+def polityka_scalania(members, mpdir, clones):
+    """The would-ask lines of the finish card and their fill-from lines, from each member's record."""
+    asks, fill = [], []
+    for m in members:
+        if m["state"] == "failed":
+            continue
+        rec = merge_policy_record(mpdir, clones, m)
+        labels = would_ask(rec)
+        if labels:
+            asks.append(f"- #{m['key']} · zapytałaby o: {', '.join(labels)}")
+        if rec and rec.get("outcome") in ("blocked", "error"):
+            fill.append(f"merge-policy: {m['team']} {rec.get('run')} {rec.get('outcome')} — {rec.get('reason') or '-'}")
+    return asks, fill
+
+
 def label(m, tmap):
     if m["key"].startswith("(") and m["key"].endswith(")"):
         return cell(f"{m['team']} · {m['key'][1:-1]}")
@@ -489,16 +504,7 @@ def render_finish(b, a, tmap, batches, marks, pool):
         razem += ("; ‹jedna klauzula na każdą linię pool: kolejność zmieniona: ‹#a przed #b› — ‹dlaczego› |"
                   " odroczone: ‹#a› → popraw w ‹#b››")
     out += ["", razem, "", f"**Testy całości:** {testy}", ""]
-    asks, mfill = [], []
-    for m in b["members"]:
-        if m["state"] == "failed":
-            continue
-        rec = merge_policy_record(a.merge_policy, a.clone, m)
-        labels = would_ask(rec)
-        if labels:
-            asks.append(f"- #{m['key']} · zapytałaby o: {', '.join(labels)}")
-        if rec and rec.get("outcome") in ("blocked", "error"):
-            mfill.append(f"merge-policy: {m['team']} {rec.get('run')} {rec.get('outcome')} — {rec.get('reason') or '-'}")
+    asks, mfill = polityka_scalania(b["members"], a.merge_policy, a.clone)
     if asks:
         out += ["**Polityka scalania (obserwacja):**"] + asks + [""]
     out += ["**Od Ciebie:** ‹nic | jedna linia na sprawę; wybór przychodzi osobną kartą decyzji›", "", FILL]

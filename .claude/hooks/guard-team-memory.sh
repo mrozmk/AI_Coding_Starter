@@ -24,24 +24,20 @@ PAYLOAD=$(cat)
 FILE=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.file_path // ""' 2>/dev/null)
 [ -z "$FILE" ] && exit 0
 
-# The Supervisor's overlap review ledger (#394), for every role: checked on the absolute and on the
-# resolved path, case-folded (the macOS volume is case-insensitive), so `..`, symlinks and a
-# relative path collapse onto the same directory.
-ov_hit() { case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
-  */.agents/team/overlap|*/.agents/team/overlap/*) return 0 ;; esac
+# The Supervisor's ledgers — overlap review (#394) and merge policy (#452) — for every role: checked
+# on the absolute and on the resolved path, case-folded (the macOS volume is case-insensitive), so
+# `..`, symlinks and a relative path collapse onto the same directory.
+ledger_hit() { case "$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')" in
+  */.agents/team/"$1"|*/.agents/team/"$1"/*) return 0 ;; esac
   return 1; }
 real() { python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1" 2>/dev/null; }
 OVF="$FILE"; case "$OVF" in /*) ;; *) OVF="$ROOT/$OVF" ;; esac
 OVR="$(real "$OVF" || true)"
-if ov_hit "$OVF" || { [ -n "$OVR" ] && ov_hit "$OVR"; }; then
+if ledger_hit overlap "$OVF" || { [ -n "$OVR" ] && ledger_hit overlap "$OVR"; }; then
   echo "team mode: the overlap review ledger is the Supervisor's — team-overlap.sh record and team-starter-land.sh only (refused)" >&2
   exit 2
 fi
-# The Supervisor's merge-policy ledger (#452), the same resolution.
-mp_hit() { case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
-  */.agents/team/merge-policy|*/.agents/team/merge-policy/*) return 0 ;; esac
-  return 1; }
-if mp_hit "$OVF" || { [ -n "$OVR" ] && mp_hit "$OVR"; }; then
+if ledger_hit merge-policy "$OVF" || { [ -n "$OVR" ] && ledger_hit merge-policy "$OVR"; }; then
   echo "team mode: the merge-policy ledger is the Supervisor's — team-merge-policy.sh only (refused)" >&2
   exit 2
 fi

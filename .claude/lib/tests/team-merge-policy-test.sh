@@ -266,6 +266,10 @@ e_mvskip() { git mv tests/u.test.mjs tests/v.test.mjs && printf "it.skip('new', 
 case_branch mvskip e_mvskip; mp
 chk '[ "$(nask)" = 1 ] && has "ask — test-skip: tests/v.test.mjs"'
 fin "removed-gate: a renamed test file does not ask"
+e_mvout() { git mv tests/u.test.mjs docs/u.mjs; }
+case_branch mvout e_mvout; mp
+chk '[ "$(nask)" = 1 ] && has "ask — removed-gate: tests/u.test.mjs"'
+fin "removed-gate: a test moved to a path that is not a test asks"
 
 # 14, 15, 15b — skips
 e_itskip() { printf "it.skip('x', () => {});\n" >> tests/u.test.mjs; }

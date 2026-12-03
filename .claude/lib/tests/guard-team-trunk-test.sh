@@ -102,6 +102,8 @@ passes 'cat .claude/lib/team-merge-policy.sh'
 passes 'git add .claude/lib/team-merge-policy.sh .claude/lib/team_merge_policy.py'
 passes 'bash .claude/lib/tests/team-merge-policy-test.sh'
 expect 2 role ".agents/team/merge-policy/" 'cat > /m/.agents/team/merge-policy/alfa-r.json'
+expect 2 role ".agents/team/merge-policy/" 'rm -r "/m/.agents/team/merge-policy"'
+expect 2 role ".agents/team/merge-policy/" 'ls /m/.agents/team/merge-policy; true'
 expect 0 main "" 'bash .claude/lib/team-merge-policy.sh alfa'
 
 # --- the verdict rule is intact
