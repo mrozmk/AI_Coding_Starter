@@ -65,7 +65,7 @@ Write only with `jq --arg/--argjson` into `.claude/project-profile.json`: merge 
 ```
 
 - **(a) First interview (exit 3):** build the proposed profile from the Step 5 answers, pipe it through the program with `--arg mode ""` and write the result **once** (one temp file, one move — never the `teams` block first and the policy second: once a `teams` object exists, a retry no longer enters this interview). A saved `workflow.team_merge: policy` becomes `{"mode": "observe"}` — the shipped default rules, no `rules` key — with no question.
-- **(b) `--rerun`:** **first**, before the general interview, ask **Merge policy mode** via `AskUserQuestion`: the current `teams.policy.merge.mode` first, marked Recommended (`off` when the key is absent — absent = today's merge), then the other two of `off` · `observe` · `enforce`. A stored value outside the three → say it is invalid, offer the three and recommend `observe`; only these three are ever written. Copy: `observe` records before each merge which rules would have stopped it; `enforce` refuses such a merge from Merge policy 2/3 (before it, enforce is observed); `off` = today's merge. Then save the block below to a temp file in `.claude/` and run it from the repo root as `MODE=<answer> bash <that file>`: it writes nothing when the answer is the current mode, changes only `teams.policy.merge.mode` and leaves `workflow.team_merge` alone. Then ask *Also re-run the full profile interview?* — **No — mode only** (Recommended when the mode changed) goes straight to Step 5b; **Yes** runs the interview from the saved profile.
+- **(b) `--rerun` on a profile with a `teams` block** (exit 3 under `--rerun` — no `teams` block yet — runs (a) instead; switch the mode with a later `--rerun`): **first**, before the general interview, ask **Merge policy mode** via `AskUserQuestion`: the current `teams.policy.merge.mode` first, marked Recommended (`off` when the key is absent — absent = today's merge), then the other two of `off` · `observe` · `enforce`. A stored value outside the three → say it is invalid, offer the three and recommend `observe`; only these three are ever written. Copy: `observe` records before each merge which rules would have stopped it; `enforce` refuses such a merge from Merge policy 2/3 (before it, enforce is observed); `off` = today's merge. Then save the block below to a temp file in `.claude/` and run it from the repo root as `MODE=<answer> bash <that file>`: it writes nothing when the answer is the current mode, changes only `teams.policy.merge.mode` and leaves `workflow.team_merge` alone. Then ask *Also re-run the full profile interview?* — **No — mode only** (Recommended when the mode changed) goes straight to Step 5b; **Yes** runs the interview from the saved profile.
 
 ```bash
 # setup-teams:mode-write
@@ -73,6 +73,8 @@ Write only with `jq --arg/--argjson` into `.claude/project-profile.json`: merge 
 set -u
 : "${MODE:?MODE must be off, observe or enforce}"
 P=.claude/project-profile.json
+jq -e '(.teams | type) == "object"' "$P" > /dev/null \
+  || { echo "no teams block — run the first interview (/setup:teams without --rerun) first; nothing written" >&2; exit 1; }
 cur="$(jq -r '.teams.policy.merge.mode // "off"' "$P")" || exit 1
 if [ "$MODE" = "$cur" ]; then echo "kept (merge policy mode $cur)"; exit 0; fi
 W="$(mktemp -d .claude/.mode-write.XXXXXX)" || exit 1

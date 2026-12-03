@@ -221,6 +221,10 @@ d="$(fx c13same "$base")"; cp "$d/.claude/project-profile.json" "$W/c13.before"
 modewrite "$d" observe && cmp -s "$d/.claude/project-profile.json" "$W/c13.before" || ok=1
 modewrite "$d" bogus && ok=1
 cmp -s "$d/.claude/project-profile.json" "$W/c13.before" && ! left "$d" || ok=1
+# No teams block yet (the first interview has not run): the mode write refuses, nothing written.
+d="$(fx c13noteams "$FRESH")"; cp "$d/.claude/project-profile.json" "$W/c13n.before"
+modewrite "$d" enforce && ok=1
+cmp -s "$d/.claude/project-profile.json" "$W/c13n.before" && ! left "$d" || ok=1
 d="$(fx c13new "$INSTALLED")"
 modewrite "$d" enforce && eqj "$(prof "$d")" "$(inst '.teams.policy.merge = {"mode":"enforce"}')" || ok=1
 check "$ok" "teams: rerun mode switch changes only the mode"
