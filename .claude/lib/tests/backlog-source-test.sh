@@ -49,24 +49,25 @@ eline() { printf '%s\n' "$ERR" | grep -qF -- "$1"; }
 nlines() { printf '%s\n' "$OUT" | wc -l | tr -d ' '; }
 snap() { (cd "$1" && find . -type f -not -path '*/.git/*' -exec shasum {} + | sort); }
 
-backlog() {  # backlog <root> → a current-format backlog: E1 mapped, E2 not; Tasks E1-1, E1-2 mapped
+backlog() {  # backlog <root> [<E1 key> <E1-1 key> <E1-2 key>] → a current-format backlog: E1 mapped, E2 not; Tasks E1-1, E1-2 mapped
+  local epic="${2:-PROJ-1}" t1="${3:-PROJ-2}" t2="${4:-#7 (unverified)}"
   mkdir -p "$1/.agents"
-  cat > "$1/.agents/backlog.md" <<'EOF'
+  cat > "$1/.agents/backlog.md" <<EOF
 # Backlog
 
 ## Epic map
 
 | Epic | Title | Outcome | Key assumption | Pts | Depends on | Jira |
 |---|---|---|---|---|---|---|
-| E1 | One | o | a | 8 | — | PROJ-1 |
+| E1 | One | o | a | 8 | — | $epic |
 | E2 | Two | o | a | 4 | — | — |
 
 ## Tasks
 
 | ID | Epic | Task | Type | Size | Pts | Depends on | Scope | Node | Traces | Status | Jira | Ref |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| E1-1 | E1 | a | story | M | 4 | — | CORE | — | — | TODO | PROJ-2 | — |
-| E1-2 | E1 | b | story | M | 4 | — | CORE | — | — | TODO | #7 (unverified) | — |
+| E1-1 | E1 | a | story | M | 4 | — | CORE | — | — | TODO | $t1 | — |
+| E1-2 | E1 | b | story | M | 4 | — | CORE | — | — | TODO | $t2 | — |
 | E2-1 | E2 | c | tech | M | 4 | — | MUST | — | — | TODO | — | — |
 EOF
 }
@@ -389,5 +390,13 @@ j="$(node "$ROOT/.claude/lib/backlog-check.mjs" --mapped --root "$C15" 2> /dev/n
 node "$ROOT/.claude/lib/backlog-check.mjs" --mapped --json --root "$C15" > /dev/null 2>&1; rc=$?
 [ "$rc" -eq 2 ] || ok=1
 check "$ok" "backlog-check: --mapped prints the counts as JSON and refuses other flags"
+
+# ---- 28 ----  (#476: Jira allows `_` after the first letter of a project key)
+ok=0
+C28="$(fx c28 '{}')"; backlog "$C28" OPS_CORE-41 OPS_CORE-42 'OPS_CORE-42 (unverified)'
+j="$(node "$ROOT/.claude/lib/backlog-check.mjs" --mapped --root "$C28" 2> /dev/null)"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(printf '%s\n' "$j" | wc -l | tr -d ' ')" -eq 1 ] \
+  && printf '%s\n' "$j" | jq -e '.epics == 1 and .tasks == 2 and .reason == null' > /dev/null 2>&1 || ok=1
+check "$ok" "backlog-check: --mapped counts a Jira key with an underscore"
 
 finish

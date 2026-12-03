@@ -1735,8 +1735,12 @@ function reviewGate(root, backlogPath, md, epicFiles, command, unchecked) {
   return 0;
 }
 
+// A Jira issue key, unanchored; the project key may hold `_` after its first letter (#476).
+// ba-tasks.mjs builds its Target pattern from it.
+export const JIRA_ISSUE_KEY_SOURCE = '[A-Z][A-Z0-9_]*-\\d+';
+
 // A tracker key in a Jira cell: KEY-n or #n, optionally " (unverified)" (github-sync.mjs CELL + the Jira form).
-const MAPPED = /^(?:[A-Z][A-Z0-9]*-\d+|#\d+)(?: \(unverified\))?$/;
+const MAPPED = new RegExp(`^(?:${JIRA_ISSUE_KEY_SOURCE}|#\\d+)(?: \\(unverified\\))?$`);
 
 /** `--mapped`: the mapped Epic-map and Task rows of backlog.md alone — an unreadable Epic file never aborts it. */
 function printMapped(root) {
