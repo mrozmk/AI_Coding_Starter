@@ -42,8 +42,8 @@ has "$CMD" 'testing in this order:'
 check $? "pre-Scope is tested before new-format"
 has "$CMD" 'never the whole spec'
 check $? "create-task gets one ready Task, never the whole spec"
-has "$CMD" 'list --state all'
-check $? "tracker read in every state (github list --state all)"
+has "$CMD" 'list --state all' && has "$CMD" 'start_at'
+check $? "tracker read in every state (github list --state all, jira paged with start_at)"
 has "$CMD" 'jira-search-read.mjs jql --project' && has "$CMD" 'jira-search-read.mjs page --state' \
   && has "$CMD" '`jira.project`'
 check $? "jira read is project-scoped and paged through jira-search-read.mjs"
