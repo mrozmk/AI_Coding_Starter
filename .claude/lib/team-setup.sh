@@ -425,14 +425,14 @@ NEW="$(printf '%s' "$NEW" | jq --arg tm "$TEAM_MERGE" '
    "Bash(bash .claude/lib/costs/runtime-mark.sh:*)"] as $want
   # The team-*.sh allow would also cover the supervisor-only trunk writers; `ask` beats `allow`,
   # so a role can never integrate unattended and the supervisor still gets the Operator prompt.
-  # Under workflow.team_merge=auto or policy (policy only with the merge-policy program installed;
-  # the owner answer to /setup:start) the trunk writers are left out
-  # and removed — the roles in the clones lose the prompt, but guard-team-verdict.sh refuses the
-  # trunk writers (and team-automerge-check.sh) from any role session.
+  # Under workflow.team_merge=auto or policy (the owner answer to /setup:start) the trunk writers
+  # are left out and removed — the roles in the clones lose the prompt, but guard-team-verdict.sh
+  # refuses the trunk writers (and team-automerge-check.sh) from any role session.
   | ["Bash(bash .claude/lib/team-integrate.sh*)", "Bash(bash .claude/lib/team-integrate-lock.sh*)",
      "Bash(bash .claude/lib/team-merge-check.sh*)",
      "Bash(bash .claude/lib/team-starter-land.sh*)"] as $merge
-  | ((if ($tm == "auto" or $tm == "policy") then [] else $merge end) + [
+  | ($tm == "auto" or $tm == "policy") as $unasked
+  | ((if $unasked then [] else $merge end) + [
      # The channel step writes the machine registry and boxes outside the repo.
      "Bash(bash .claude/lib/team-mail-setup.sh*)",
      # The operator kit is installed outside the repo by the Operator only.
@@ -452,7 +452,7 @@ NEW="$(printf '%s' "$NEW" | jq --arg tm "$TEAM_MERGE" '
         "Bash(bash .claude/lib/team-watch.sh mode class*)"]) as $gone
   | .permissions = (.permissions // {})
   | .permissions.allow = ((.permissions.allow // []) - $gone)
-  | .permissions.ask = ((.permissions.ask // []) - $gone - (if ($tm == "auto" or $tm == "policy") then $merge else [] end))
+  | .permissions.ask = ((.permissions.ask // []) - $gone - (if $unasked then $merge else [] end))
   | .permissions.allow = ((.permissions.allow // []) + ($want - (.permissions.allow // [])))
   | .permissions.ask = ((.permissions.ask // []) + ($ask - (.permissions.ask // [])))')"
 
