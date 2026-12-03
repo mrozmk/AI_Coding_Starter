@@ -29,8 +29,9 @@ team_anchor_init() {
     --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 
-# Usage: team_anchor_launch <main> <team> <clone> <run> <role> <attempt> <session_id>
+# Usage: team_anchor_launch <main> <team> <clone> <run> <role> <attempt> <session_id> [<mode>]
 # Ticket/branch/line are never rewritten here: a clone team.json that differs marks a mismatch.
+# <mode>: the mode this launch ran under — the trusted copy the merge policy's run-mode rule reads.
 team_anchor_launch() {
   local f j="$3/.agents/team/team.json"
   f="$(team_anchor_file "$1" "$2")"
@@ -40,9 +41,10 @@ team_anchor_launch() {
       then .mismatch = true else . end)
     | (if .run != $run then del(.planner) else . end)
     | .run = $run | .role = $role | .attempt = $attempt | .session_id = $sid
-    | .launched_at = $now' \
+    | .launched_at = $now
+    | (if $mode != "" then .mode = $mode else . end)' \
     --argjson t "$(jq -c . "$j")" --arg run "$4" --arg role "$5" --argjson attempt "$6" \
-    --arg sid "$7" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    --arg sid "$7" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg mode "${8:-}"
 }
 
 # Usage: team_anchor_closed <main> <team> <run> <branch> <sha> <reason> — the receipt of a lead

@@ -3,9 +3,11 @@
 # filled from the files the contract names; the plain-language cells are ‹…› placeholders, and a
 # `-- fill from (not part of the card) --` block after the card lists the raw sources for them.
 # Usage: bash .claude/lib/team-card.sh [--main <dir>] decision <team> d-<n>
+#        bash .claude/lib/team-card.sh [--main <dir>] merge-policy <team>
 #        bash .claude/lib/team-card.sh [--main <dir>] start b<n> | finish b<n>
 #        bash .claude/lib/team-card.sh [--main <dir>] due
 #   decision: a TeamLead's pending decision (the clone's runs/<run>/decisions/d-<n>.md).
+#   merge-policy: the enforced merge stop of the team's anchored run (its open or held card).
 #   start / finish: a batch of the day plan's `## Batches` (.agents/team/day-plan.md); finish
 #   reads the batch gate through `batch-gate.sh due --format json`.
 #   due: one `card due: <card> — <render command>` line per card due now (a `decision` message in
@@ -14,10 +16,10 @@
 # Run from the main checkout. Read-only: writes nothing.
 # Exit: 0 card printed · 1 unreadable input (missing clone, decision, batch or a broken line) ·
 #   2 usage · 3 no card due (not pending, delegated, batch not due). `due` always exits 0.
-# Contract: .agents/reference/roles/supervisor.md → Decision cards, Batch cards
+# Contract: .agents/reference/roles/supervisor.md → Decision cards (Merge-policy card), Batch cards
 set -euo pipefail
 
-usage() { sed -n '5,12p' "$0" | sed 's/^# \{0,1\}//; s/^Usage:/usage:/' >&2; exit 2; }
+usage() { sed -n '5,14p' "$0" | sed 's/^# \{0,1\}//; s/^Usage:/usage:/' >&2; exit 2; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 MAIN=""
 if [ "${1:-}" = --main ]; then [ $# -ge 2 ] || usage; MAIN="$2"; shift 2; fi
@@ -57,6 +59,19 @@ case "$VERB" in
     exec python3 -I "$PY" decision --file "$TD/runs/$RUN/decisions/$id.md" --team "$team" --id "$id" \
       --ticket "$(jq -r '.ticket // ""' "$TD/team.json")" --ticket-json "$TD/ticket.json" \
       --mode "$MODE" --stages "$STAGES" --running "$RUNNING" ;;
+  merge-policy)
+    [ $# -eq 1 ] || usage
+    team="$1"
+    . "$HERE/team-lib.sh"
+    team_check_name "$team" || exit 2
+    team_profile_load "$MAIN"
+    TD="$(team_clone_dir "$team" "$MAIN")/.agents/team" || exit 1
+    [ -f "$TD/team.json" ] || { echo "error: no team clone for $team" >&2; exit 1; }
+    # The record follows the anchored run (the evaluator's rule), never the clone's own run file.
+    RUN="$(jq -r '.run // ""' "$MAIN/.agents/team/anchors/$team.json" 2>/dev/null || true)"
+    [[ "$RUN" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "error: team $team has no anchored run" >&2; exit 1; }
+    exec python3 -I "$PY" merge-policy --record "$MAIN/.agents/team/merge-policy/$team-$RUN.json" --team "$team" \
+      --ticket "$(jq -r '.ticket // ""' "$TD/team.json")" --ticket-json "$TD/ticket.json" ;;
   start|finish)
     [ $# -eq 1 ] || usage
     [[ "$1" =~ ^b[0-9]+$ ]] || { echo "error: batch id '$1' must be b<n>" >&2; exit 2; }

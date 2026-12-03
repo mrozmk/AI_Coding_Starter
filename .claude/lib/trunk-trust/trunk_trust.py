@@ -176,10 +176,13 @@ def trunk(root, sha, d):
     raise Refused("CLAUDE.md on origin/%s (origin's default branch) has no Trunk in its Branch model" % d)
 
 
-def verified_trunk(root, refresh=False):
+def verified_trunk(root, refresh=False, require_online=False):
     """(sha, label) of origin/<Trunk>, the Trunk name taken from origin's default branch; `label`
-    names the ref used in every message. Online, each ref is checked against what origin has."""
+    names the ref used in every message. Online, each ref is checked against what origin has.
+    `require_online`: refuse the offline rule (a publication gate needs origin to answer)."""
     dsha, d, online = default_branch(root, refresh)
+    if require_online and not online:
+        raise Refused("origin did not answer — a publication gate needs the trunk verified online")
     t = trunk(root, dsha, d)
     if t == d:
         return dsha, "origin/%s" % t

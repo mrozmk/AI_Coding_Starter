@@ -98,6 +98,10 @@ expect 0 main "" 'bash .claude/lib/team-overlap.sh record alfa --list d --by a -
 # --- the merge-policy evaluator and its ledger (#452): the Supervisor's, like the trunk writers
 refused 'bash .claude/lib/team-merge-policy.sh alfa'
 refused 'python3 -I .claude/lib/team_merge_policy.py evaluate in.json -'
+# #453: the gate and the Supervisor's verbs stay out of a role session too
+refused 'bash .claude/lib/team-merge-policy.sh alfa answer --text "alfa merge-1 approve"'
+refused 'bash .claude/lib/team-merge-policy.sh alfa sent merge-1'
+refused 'bash .claude/lib/team-merge-policy.sh alfa --gate integrate --run r'
 passes 'cat .claude/lib/team-merge-policy.sh'
 passes 'git add .claude/lib/team-merge-policy.sh .claude/lib/team_merge_policy.py'
 passes 'bash .claude/lib/tests/team-merge-policy-test.sh'

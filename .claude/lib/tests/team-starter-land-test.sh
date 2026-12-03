@@ -51,6 +51,10 @@ fx() {
   jq -n --arg r "$O" '{starter_repo: $r}' > "$D/main/.claude/.starter-sync.json"
   git -C "$D/main" init -q -b main . && git -C "$D/main" add -A && git -C "$D/main" commit -qm main \
     || die "main $1"
+  # An origin that answers: the merge policy gate reads the trunk online (silent with no policy).
+  git init -q --bare -b main "$D/main-origin.git" && git -C "$D/main" remote add origin "$D/main-origin.git" \
+    && git -C "$D/main" push -q origin main && git -C "$D/main" remote set-head origin main \
+    || die "main origin $1"
   # The team clone (default name <main>-<team> beside main): an accepted, finished run.
   jq -n '{team: "alfa", ticket: "254", branch: "feat/254-x", line: "main", mode: "brainstorm"}' \
     > "$CL/.agents/team/team.json"

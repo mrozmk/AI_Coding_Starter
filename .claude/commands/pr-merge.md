@@ -64,6 +64,19 @@ Azure DevOps origin → `azure-devops`) — the `/pr-create` Step 3 rule: `git_h
   passed — team-decision-model.md §5): never Step 5b, never `Monitor`; before
   Step 5a run `bash .claude/lib/team-automerge-check.sh <team> --recheck <PR_ID>` — exit ≠ 0 →
   STOP with its line, nothing changed. Without `--auto` every step below is unchanged.
+- **Team PR under an enforced merge policy** (Azure DevOps, without `--auto`): before Step 4, run
+  `bash .claude/lib/team-merge-policy.sh --policy-mode` (read-only). `enforce` → decide whose PR it
+  is, as GitHub's Step G3 (b) and (c) check it: the checkout's own `.agents/team/team.json` or an
+  anchor in `.agents/team/anchors/` names `SOURCE` as its `branch` → when `autoComplete` is set,
+  first clear it (`az repos pr update --id <PR_ID> --org "$ORG_URL" --auto-complete false -o none`),
+  re-read Step 3 (still set → STOP `auto-complete is still set on a team PR — clear it on the PR`)
+  and carry `auto-complete disarmed` into the STOP; then STOP `team PR under an enforced merge policy — run the Supervisor's Auto-merge sequence (/pr-merge <id> --auto <team>)`.
+  Not named by a team.json or an anchor → unless the PR is already `completed`, local
+  `refs/heads/<SOURCE>` must equal the PR's `lastMergeSourceCommit` (Step 3's `sourceCommit`) — else STOP `<SOURCE> is not
+  this checkout's branch at the PR head — a team PR from another machine, or unpulled work; merge
+  it where it was made` (anchors exist only on the machine that runs the team). Nothing else
+  changes on any STOP; never Step 5b for a team PR; `error — …` → STOP with it. Any other mode →
+  every step unchanged. GitHub is unaffected (team PRs merge through `team-integrate.sh`).
 - **GitHub:** never `--admin`, never `--auto`, never `--delete-branch`. A pending, failing or
   unreadable required check is reported, not worked around.
 
@@ -98,7 +111,7 @@ Pass flags inline — in zsh a `$VAR` holding several flags is not word-split.
 
 Run in parallel:
 
-- `az repos pr show --id <PR_ID> --org "$ORG_URL" --query "{title:title,status:status,isDraft:isDraft,mergeStatus:mergeStatus,source:sourceRefName,target:targetRefName,autoComplete:autoCompleteSetBy.displayName,deleteSource:completionOptions.deleteSourceBranch,commit:lastMergeCommit.commitId,reviewers:reviewers[].{name:displayName,vote:vote,required:isRequired}}" -o json`
+- `az repos pr show --id <PR_ID> --org "$ORG_URL" --query "{title:title,status:status,isDraft:isDraft,mergeStatus:mergeStatus,source:sourceRefName,target:targetRefName,autoComplete:autoCompleteSetBy.displayName,deleteSource:completionOptions.deleteSourceBranch,commit:lastMergeCommit.commitId,sourceCommit:lastMergeSourceCommit.commitId,reviewers:reviewers[].{name:displayName,vote:vote,required:isRequired}}" -o json`
 - `az repos pr policy list --id <PR_ID> --org "$ORG_URL" --query "[].{policy:configuration.type.displayName,blocking:configuration.isBlocking,status:status}" -o json`
 
 **`--auto`, first action after this read:** `autoComplete` is set (a legacy-armed PR could
@@ -160,7 +173,7 @@ Azure DevOps completes asynchronously — re-read `az repos pr show` (a few read
 `completed`, then → Step 6a. With `--auto`, compare the completed PR's
 `lastMergeSourceCommit.commitId` with the gate's `source` in
 `.agents/team/watch/automerge/<AUTO>.json`; a mismatch → report `merged unvalidated commit <sha>`
-to the Operator (the merge stands; nothing is undone).
+to the Operator (the merge stands; nothing is undone). Under an enforced merge policy a `merged unvalidated commit` is reported to the Operator as a merge of a revision the merge policy did not clear.
 
 **5b. Set auto-complete** (Azure DevOps merges by itself once every blocking policy passes):
 ```bash
