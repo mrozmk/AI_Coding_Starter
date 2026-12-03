@@ -19,10 +19,11 @@ run() {  # run <args…> → RC; stdout in $WORK/out, stderr in $WORK/err
   set +e; bt "$@" >"$WORK/out" 2>"$WORK/err"; RC=$?; set -e; N=$((N + 1))
 }
 q() { jq -e "$@" "$WORK/out" >/dev/null || fail "jq $* on: $(head -c 400 "$WORK/out")"; }
-refused() {  # refused <args…> — RC 1, nothing on stdout
+refused() {  # refused <args…> — RC 1, nothing on stdout, stderr only `ba-tasks: ` problems (a crash fails)
   run "$@"
   [ "$RC" -eq 1 ] || fail "$* → rc $RC, want 1"
   [ ! -s "$WORK/out" ] || fail "$* printed on stdout"
+  [ -s "$WORK/err" ] && ! grep -qv '^ba-tasks: ' "$WORK/err" || fail "$* → stderr is not a refusal: $(cat "$WORK/err")"
 }
 err_has() { grep -qF -- "$1" "$WORK/err" || fail "stderr lacks '$1': $(cat "$WORK/err")"; }
 
@@ -60,6 +61,7 @@ q '.tasks | map(.id) == ["T2"]'
 refused "$FX/approved-spec.md" --task T3
 err_has T3; err_has Q-1
 refused "$FX/approved-spec.md" --task T7
+err_has 'no such Task'
 pass
 
 NAME="refuses a Draft or non-requirements spec"
@@ -71,7 +73,9 @@ pass
 
 NAME="refuses a free-form Tasks section"
 refused "$FX/freeform-spec.md"
+err_has 'has no "### T<n> — <title>" block'
 refused "$FX/empty-tasks-spec.md"
+err_has 'has no "### T<n> — <title>" block'
 pass
 
 NAME="refuses a malformed Task block"
@@ -79,11 +83,17 @@ refused "$FX/malformed-spec.md"
 for id in T1 T2 T3 T4 T5 T7; do err_has "$id:"; done
 err_has 'T8: empty title'
 refused "$FX/malformed-spec.md" --task T6
+err_has 'T1: missing - **Size:** line'; err_has 'T8: empty title'
 refused "$FX/stray-spec.md"
+err_has 'stray line 25'
 refused "$FX/stray-spec.md" --task T1
+err_has 'stray line 25'
 refused "$FX/twostatus-spec.md"
+err_has 'status is not Approved'
 refused "$FX/twotasks-spec.md"
+err_has 'more than one ## Tasks section'
 refused "$FX/twotasks-spec.md" --task T1
+err_has 'more than one ## Tasks section'
 pass
 
 NAME="a longer fence hides an example Tasks section"
