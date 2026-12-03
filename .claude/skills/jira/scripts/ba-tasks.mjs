@@ -8,7 +8,7 @@
 // Exits 0 ok (JSON {spec, tasks, held} on stdout) · 1 refusal (every problem on stderr, nothing on
 // stdout) · 2 usage / unreadable spec. Read-only: no network, no write.
 import { readFileSync } from 'node:fs';
-import { fenceScanner } from '../../../lib/backlog-check.mjs';
+import { fenceScanner, JIRA_ISSUE_KEY_SOURCE } from '../../../lib/backlog-check.mjs';
 
 const usage = 'usage: node ba-tasks.mjs <spec> [--task <id>]';
 const die = (msg) => { process.stderr.write(`ba-tasks: ${msg}\n`); process.exit(2); };
@@ -120,7 +120,7 @@ if (tasksSections > 0 && blocks.length === 0) {
   problems.push('## Tasks has no "### T<n> — <title>" block — not a Task-block spec (written before #462 or with a backlog)');
 }
 
-const TARGET = /^jira (Task|Bug) · parent ([A-Z][A-Z0-9]*-\d+) · labels (.+)$/;
+const TARGET = new RegExp(`^jira (Task|Bug) · parent (${JIRA_ISSUE_KEY_SOURCE}) · labels (.+)$`);
 const seen = new Set();
 const tasks = [];
 const held = [];

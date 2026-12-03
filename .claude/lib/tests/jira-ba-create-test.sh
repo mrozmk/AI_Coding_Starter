@@ -126,6 +126,17 @@ run "$FX/held-only-spec.md"
 q '.tasks == [] and (.held | length) == 1'
 pass
 
+NAME="a parent key with an underscore is accepted"
+sed 's/parent PROJ-100/parent OPS_CORE-42/' "$FX/approved-spec.md" >"$WORK/underscore-spec.md"
+run "$WORK/underscore-spec.md"
+[ "$RC" -eq 0 ] || fail "rc $RC: $(cat "$WORK/err")"
+q '.tasks | map(.id) == ["T1","T2"]'
+for i in 0 1; do
+  q ".tasks[$i].create.additional_fields | fromjson | .parent == \"OPS_CORE-42\""
+  q ".tasks[$i].create.project_key == \"OPS_CORE\""
+done
+pass
+
 NAME="usage error exits 2"
 run
 [ "$RC" -eq 2 ] || fail "no argument → rc $RC"

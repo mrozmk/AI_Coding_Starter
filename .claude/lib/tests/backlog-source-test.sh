@@ -390,4 +390,16 @@ node "$ROOT/.claude/lib/backlog-check.mjs" --mapped --json --root "$C15" > /dev/
 [ "$rc" -eq 2 ] || ok=1
 check "$ok" "backlog-check: --mapped prints the counts as JSON and refuses other flags"
 
+# ---- 28 ----  (#476: Jira allows `_` after the first letter of a project key)
+ok=0
+C28="$(fx c28 '{}')"; backlog "$C28"
+sed -e 's/| PROJ-1 |/| OPS_CORE-41 |/' -e 's/| PROJ-2 |/| OPS_CORE-42 |/' \
+  -e 's/| #7 (unverified) |/| OPS_CORE-42 (unverified) |/' \
+  "$C28/.agents/backlog.md" > "$W/c28-backlog.md" && mv "$W/c28-backlog.md" "$C28/.agents/backlog.md" || ok=1
+grep -qF '| OPS_CORE-42 (unverified) |' "$C28/.agents/backlog.md" || ok=1
+j="$(node "$ROOT/.claude/lib/backlog-check.mjs" --mapped --root "$C28" 2> /dev/null)"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(printf '%s\n' "$j" | wc -l | tr -d ' ')" -eq 1 ] \
+  && printf '%s\n' "$j" | jq -e '.epics == 1 and .tasks == 2 and .reason == null' > /dev/null 2>&1 || ok=1
+check "$ok" "backlog-check: --mapped counts a Jira key with an underscore"
+
 finish
