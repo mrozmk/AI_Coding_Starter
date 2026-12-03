@@ -122,7 +122,7 @@ establish **what is already there** for the area the input touches, on four surf
        `.agents/memory/domain/jira.md` records; absent → asked once (CERTAINTY-GATE), not stored.
        Never a cross-project search.
      - *Known issues first:* the issues the input names and the tracker keys `--impact` returns
-       are read directly (`jira_get_issue`, with the leading `[A-Z]+-\d+` token of a cell such as
+       are read directly (`jira_get_issue`, with the leading `[A-Z][A-Z0-9_]+-\d+` token of a cell such as
        `PROJ-42 (unverified)`) — candidates whatever the search returns; their summaries add
        terms to the narrowing.
      - *JQL:* `node .claude/lib/jira-search-read.mjs jql --project <KEY> --term <t> … [--component <c>] … [--epic <KEY-n>] [--epic-field parent|epic-link]`

@@ -62,14 +62,16 @@ const intFlag = (args, name, dflt) => {
   return Number(v);
 };
 
+function readState(path) {
+  const st = readJson(path, 'state');
+  if (!st || st.v !== 1 || !Array.isArray(st.keys)) die(`state ${path} is not a jira-search-read state`);
+  return st;
+}
+
 function loadState(args) {
   const path = flag(args, '--state');
   if (!path) die('--state <file> is required');
-  if (existsSync(path)) {
-    const st = readJson(path, 'state');
-    if (!st || st.v !== 1 || !Array.isArray(st.keys)) die(`state ${path} is not a jira-search-read state`);
-    return [path, st];
-  }
+  if (existsSync(path)) return [path, readState(path)];
   return [path, { v: 1, limit: intFlag(args, '--limit', 50), max_keys: intFlag(args, '--max-keys', 500),
     mode: 'offset', next_start: 0, first_total: null, pages: 0, tokens: [], keys: [], overlap: 0, final: null }];
 }
@@ -138,11 +140,10 @@ function page(args) {
   // Cloud enhanced search: the token is the only paging, so its absence is the last page.
   if (st.mode === 'token' || obj.total === -1) return finish(path, st, 'complete');
   const total = Number.isInteger(obj.total) && obj.total >= 0 ? obj.total : null;
-  if (total !== null || st.first_total !== null) {
-    if (total !== null) {
-      if (st.first_total === null) st.first_total = total;
-      else if (total !== st.first_total) return finish(path, st, 'incomplete', 'total changed');
-    }
+  if (total !== null && st.first_total !== null && total !== st.first_total)
+    return finish(path, st, 'incomplete', 'total changed');
+  st.first_total ??= total;
+  if (st.first_total !== null) {
     if (st.keys.length >= st.first_total) return finish(path, st, 'complete');
     if (!issues.length) return finish(path, st, 'incomplete', 'short read');
   } else if (issues.length < st.limit) return finish(path, st, 'complete');
@@ -160,8 +161,7 @@ function fail(args) {
 function summary(args) {
   const path = flag(args, '--state');
   if (!path || !existsSync(path)) die('summary needs an existing --state <file>');
-  const st = readJson(path, 'state');
-  if (!st || st.v !== 1 || !Array.isArray(st.keys)) die(`state ${path} is not a jira-search-read state`);
+  const st = readState(path);
   console.log(JSON.stringify({
     status: st.final ? st.final.status : 'in-progress',
     reason: st.final ? st.final.reason : null,
