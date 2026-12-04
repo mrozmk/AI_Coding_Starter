@@ -208,10 +208,12 @@ line. A tracker failure is reported, never a reason to stop the cleanup.
 
 0. Re-read the completed PR (Step 3's read predates completion):
    `az repos pr show --id <PR_ID> --org "$ORG_URL" --query "{title:title,source:sourceRefName,commit:lastMergeCommit.commitId}" -o json`.
-   `COMMIT` = that `commit`; empty → write `merge commit unavailable` in the comment and the report.
+   `COMMIT` = that `commit`; empty → pass it empty (`--commit ''`): `plan` writes
+   `merge commit unavailable` into the comment, and the report says the same.
 1. `TEAM` = the `--auto` team, else the team an anchor names for `SOURCE` without `refs/heads/`
    (`find .agents/team/anchors -maxdepth 1 -name '*.json' -exec jq -r --arg b '<SOURCE without refs/heads/>' 'select(.branch == $b) | .team' {} +`,
-   the branch single-quoted with each `'` written as `'\''` — a branch name is provider data).
+   the branch single-quoted with each `'` written as `'\''` — a branch name is provider data;
+   no `.agents/team/anchors` directory, as in a project without teams, means no team).
    Several teams → `Tracker: ambiguous team ownership (<teams>) — not transitioned`, no Jira call,
    go to Step 6. With a `TEAM`, the team form — the run's ticket, whatever the PR title names:
    `bash .claude/lib/team-tracker-merged.sh plan --team '<TEAM>' --pr <PR_ID> --commit '<COMMIT>' --source '<SOURCE>'`.
