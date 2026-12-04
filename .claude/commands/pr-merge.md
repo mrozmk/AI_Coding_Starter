@@ -1,7 +1,7 @@
 ---
 description: Merge (complete) a pull request on Azure DevOps or GitHub — invoking it IS the go-ahead. Azure DevOps — publishes a draft, self-approves, completes with the Branch-model strategy (or sets auto-complete and waits while policies run), then cleans up remote and local branches, then (tracker jira) moves the ticket to its merged status; GitHub — publishes a draft, checks the required checks, merges with the Branch-model strategy, cleans up branches, never with --admin. Stops only on a real blocker; never bypasses policies.
 argument-hint: "[PR-ID] [--auto <team>]"
-allowed-tools: Bash(git status:*), Bash(git branch:*), Bash(git log:*), Bash(git ls-remote:*), Bash(git push origin --delete:*), Bash(git rev-parse:*), Bash(git remote:*), Bash(git switch:*), Bash(git fetch:*), Bash(cat:*), Bash(az account show:*), Bash(az repos show:*), Bash(az repos pr show:*), Bash(az repos pr list:*), Bash(az repos pr policy list:*), Bash(az repos pr update:*), Bash(az repos pr set-vote:*), Bash(bash .claude/lib/team-automerge-check.sh:*), Bash(bash .claude/lib/team-lead.sh:*), Bash(bash .claude/lib/team-tracker.sh show:*), Bash(node .claude/lib/tracker-snapshot.mjs:*), Monitor, Skill, mcp__atlassian__jira_get_issue, mcp__atlassian__jira_get_transitions, mcp__atlassian__jira_transition_issue, Bash(bash .claude/lib/costs/runtime-mark.sh:*), Bash(gh api user:*), Bash(gh pr view:*), Bash(gh pr list:*), Bash(gh pr checks:*), Bash(git pull --ff-only:*), Bash(git merge-base:*), Bash(bash .claude/lib/branch-model.sh:*), Bash(gh repo view:*), Bash(bash .claude/lib/batch-gate.sh due:*)
+allowed-tools: Bash(git status:*), Bash(git branch:*), Bash(git log:*), Bash(git ls-remote:*), Bash(git push origin --delete:*), Bash(git rev-parse:*), Bash(git remote:*), Bash(git switch:*), Bash(git fetch:*), Bash(cat:*), Bash(az account show:*), Bash(az repos show:*), Bash(az repos pr show:*), Bash(az repos pr list:*), Bash(az repos pr policy list:*), Bash(az repos pr update:*), Bash(az repos pr set-vote:*), Bash(bash .claude/lib/team-automerge-check.sh:*), Bash(bash .claude/lib/team-lead.sh:*), Bash(bash .claude/lib/team-tracker.sh show:*), Bash(node .claude/lib/tracker-snapshot.mjs:*), Bash(bash .claude/lib/team-tracker-merged.sh:*), Monitor, Skill, mcp__atlassian__jira_get_issue, mcp__atlassian__jira_get_transitions, mcp__atlassian__jira_transition_issue, Bash(bash .claude/lib/costs/runtime-mark.sh:*), Bash(gh api user:*), Bash(gh pr view:*), Bash(gh pr list:*), Bash(gh pr checks:*), Bash(git pull --ff-only:*), Bash(git merge-base:*), Bash(bash .claude/lib/branch-model.sh:*), Bash(gh repo view:*), Bash(bash .claude/lib/batch-gate.sh due:*)
 ---
 
 # /pr-merge — Merge a Pull Request (Azure DevOps or GitHub)
@@ -97,7 +97,7 @@ Pass flags inline — in zsh a `$VAR` holding several flags is not word-split.
 ### Step 2 — Find the PR
 
 - `$ARGUMENTS` = `<PR-ID> [--auto <team>]`: the first token is the PR id. `--auto` must be
-  followed by a team name matching `^[a-z][a-z0-9-]*$`, else STOP with the usage line
+  followed by a team name matching `^[a-z0-9-]+$`, else STOP with the usage line
   `/pr-merge [PR-ID] [--auto <team>]`. `--auto` without a numeric PR id → STOP with the same line
   (the id comes from the gate's stored `pr_id`, never from the branch). `AUTO` = the team, else
   empty.
@@ -201,28 +201,24 @@ other flags, never `--bypass-policy`.
 
 ### Step 6a — Tracker: move the ticket
 
-Runs on every path that reaches `completed`, including a rerun on an already completed PR, and
-only when `.claude/project-profile.json → teams.tracker` is `jira` (github: the team's wrapup
-already set the delivered status; none: nothing to do). A tracker failure is reported, never a
-reason to stop the cleanup.
+Runs on every path that reaches `completed`, including a rerun on an already completed PR. The
+tracker, the key and every Jira decision come from `.claude/lib/team-tracker-merged.sh`
+([tracker-merged.md](../../.agents/reference/tracker-merged.md)); github and none print a `skip:`
+line. A tracker failure is reported, never a reason to stop the cleanup.
 
 0. Re-read the completed PR (Step 3's read predates completion):
    `az repos pr show --id <PR_ID> --org "$ORG_URL" --query "{title:title,source:sourceRefName,commit:lastMergeCommit.commitId}" -o json`.
    `COMMIT` = that `commit`; empty → write `merge commit unavailable` in the comment and the report.
-1. `KEY` = the first `[A-Z][A-Z0-9]+-[0-9]+` in the PR title, else in `SOURCE`. None → Tracker:
-   `no ticket key — not transitioned`; go to Step 6.
-2. **Target:** the merged status named in `.agents/memory/domain/jira.md` (`Merged status:`), else
-   `Done`. `mcp__atlassian__jira_get_issue(KEY, fields="status")`.
-3. **Status guard:** current status equals the target (case-insensitive) → `already <target>`; go
-   to Step 6 — do not comment again. Otherwise transition only from `To Do` / `In Progress`; any
-   other status → `not transitioned — status <X>` (never back, never sideways); go to Step 6.
-4. **Transition:** `mcp__atlassian__jira_get_transitions(KEY)` returns `[{id, name, to_status?}]`.
-   Pick the transition whose `to_status`, if present, else `name`, equals the target
-   (case-insensitive) — never a hard-coded id. None → `no <target> transition from <status> —
-   available: <names>`; go to Step 6. Never walk several steps.
-5. **Comment** — `mcp__atlassian__jira_transition_issue(KEY, <id>, comment="Merged in PR
-   #<PR_ID>, merge commit <COMMIT>")`, one call, so there is no "moved without comment" state
-   (`.agents/reference/jira-mcp-atlassian.md`). Any error → the error verbatim; go to Step 6.
+1. `TEAM` = the `--auto` team, else the team an anchor names for `SOURCE` without `refs/heads/`
+   (`find .agents/team/anchors -maxdepth 1 -name '*.json' -exec jq -r --arg b '<SOURCE without refs/heads/>' 'select(.branch == $b) | .team' {} +`,
+   the branch single-quoted with each `'` written as `'\''` — a branch name is provider data).
+   Several teams → `Tracker: ambiguous team ownership (<teams>) — not transitioned`, no Jira call,
+   go to Step 6. With a `TEAM`, the team form — the run's ticket, whatever the PR title names:
+   `bash .claude/lib/team-tracker-merged.sh plan --team '<TEAM>' --pr <PR_ID> --commit '<COMMIT>' --source '<SOURCE>'`.
+   Without one, the PR form:
+   `bash .claude/lib/team-tracker-merged.sh plan --pr <PR_ID> --commit '<COMMIT>' --title '<title>' --source '<SOURCE>'`.
+   Every value is single-quoted, each `'` written as `'\''`. Then follow the procedure; its
+   `Tracker:` line goes into the report, and every outcome → Step 6.
 
 ### Step 6b — Team run: end its TeamLead
 
@@ -234,7 +230,7 @@ reported with its retry command, never a reason to stop the cleanup.
 
 ### Step 6 — Cleanup (only after `completed`)
 
-Step 6b runs first on every path that reaches this step (the "go to Step 6" exits of Step 6a too).
+Step 6b runs first on every path that reaches this step (after Step 6a, whatever its outcome).
 
 1. **Remote branch.** `MERGED_SRC` =
    `az repos pr show --id <PR_ID> --org "$ORG_URL" --query lastMergeSourceCommit.commitId -o tsv`
@@ -275,7 +271,7 @@ local step skipped — why (dirty tree, failed switch); never "removed" for a br
 URL `<ORG_URL>/<project>/_git/<repo>/pullrequest/<id>`. Then one line on
 what happens next per `.agents/reference/git-policy.md` (the project's build/deploy after a merge).
 Add `Tracker comments: <none new … | the STOP line | skipped — <reason>>` when Step 4a ran.
-Add `Tracker: <KEY> → <status> | already <status> | not transitioned — <reason>` (tracker jira).
+Add Step 6a's `Tracker:` line (tracker jira; its forms are in tracker-merged.md → Procedure).
 Then run `bash .claude/lib/batch-gate.sh due --merged here=<lastMergeCommit>@<TARGET>` from the
 checkout `/pr-merge` runs in and add its lines to the report verbatim; no output, or no such
 script → nothing; it never changes the outcome.
@@ -285,7 +281,7 @@ leaves the PR's own setting — and, when Step 4 disarmed one armed with source 
 `auto-complete (armed with source deletion) disarmed` as history (with no 5b after it the PR does
 not complete by itself); and that the source branch is deleted only by a re-run
 (`/pr-merge <id>`) after the PR completes. With `--auto` the report is the one-line note
-`auto-merge <team> PR #<id> <merge commit> (QA <Verdict>)` for Supervisor · plus the batch-gate lines, if any.
+`auto-merge <team> PR #<id> <merge commit> (QA <Verdict>)` for Supervisor, then Step 6a's `Tracker:` line (skip, refusal and error included) · plus the batch-gate lines, if any.
 
 ---
 
@@ -417,13 +413,12 @@ nothing cleaned up; resolve it on the host".
 
 ### Step G6 — Tracker
 
-Effective tracker as `/pr-create` resolves it (`teams.tracker` when a `teams` block exists, else
-the top-level `tracker`, else `none`). `github` / `none` → nothing (the PR's closing keyword closes
-the issue on GitHub). `jira` → Step 6a from item 1 on, reading its `SOURCE` as `HEAD` and every
-"go to Step 6" as "go to Step G7", with `COMMIT` = `MERGE_SHA` (Step G5, or on a rerun the
-Step G4 `MERGED` row) and the comment
-`Merged in PR #<n>, merge commit <COMMIT>`. A tracker failure is reported, never a reason to skip
-Step G7.
+The procedure of [tracker-merged.md](../../.agents/reference/tracker-merged.md) in its PR form,
+`bash .claude/lib/team-tracker-merged.sh plan --pr <n> --commit '<MERGE_SHA>' --title '<PR title>' --source '<HEAD>'`
+(values quoted as in Step 6a), with `MERGE_SHA` from Step G5 (or, on a rerun, the Step G4 `MERGED`
+row). A team PR with an anchor on this machine stops at Step G3 (b); one merged from another
+machine has no anchor here and takes the PR form (tracker-merged.md → Rules). Its `Tracker:` line
+goes into the report; a tracker failure never skips Step G7.
 
 ### Step G7 — Cleanup (only after `MERGED`)
 

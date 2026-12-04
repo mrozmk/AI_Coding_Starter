@@ -268,7 +268,9 @@ every other verb runs first.
    restart not available for <provider>`.
 5. `AUTOMERGE: yes — PR <id> …` → on Azure DevOps `/pr-merge <id> --auto <team>`, which runs
    `team-automerge-check.sh <team> --recheck <id>` immediately before completing; on GitHub
-   `bash .claude/lib/team-integrate.sh <team> [--base <line>]`, not `/pr-merge --auto` (**GitHub.** below).
+   `bash .claude/lib/team-integrate.sh <team> [--base <line>]`, then the tracker step
+   `bash .claude/lib/team-tracker-merged.sh plan --team <team> --run <run>` (team-pipeline.md §6
+   step 6), not `/pr-merge --auto` (**GitHub.** below).
 6. `AUTOMERGE: no — merge-check: overlap: …` (review due or unresolved) is **not** a
    `Merge <team>?` question: run `bash .claude/lib/team-merge-check.sh <team>` with
    `run_in_background: true` for the full overlap block (pins, place lines, the `list:` digest —
@@ -295,6 +297,7 @@ off` (an Operator action — never cleared without the Operator). Denied to the 
 not `/pr-merge --auto` (the Azure DevOps path; pr-merge.md Step G2). A classified refusal
 `AUTOMERGE: no — settings: … — refuse: …` that the Operator approves is integrated by the Operator in a terminal:
 `bash .claude/lib/team-integrate.sh <team> --base <line> --settings-approved`, the PR number typed back;
+after that integration the Supervisor runs the tracker step from the done intent;
 `AUTOMERGE: no — settings: settings check failed (exit <n>)` is no approval case — rerun the gate, then read the
 PR's settings files ([team-pipeline.md → Merge](team-pipeline.md)). The terminal `--settings-approved` path covers
 the project half only; a `settings (starter): …` refusal follows item 8.

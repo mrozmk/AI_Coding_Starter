@@ -323,4 +323,30 @@ printf '%s\n' "$A7SEC" | grep -qF -- 'whether auto-complete is set now — after
   || fail "Azure Step 7 does not report the current auto-complete state"
 N=$((N + 6))
 
+# (23) Tracker: both tracker steps run team-tracker-merged.sh — the helper resolves the effective
+#      tracker, so neither step reads teams.tracker itself; a team PR takes the team form.
+T6A=$(az_line '### Step 6a') || fail "no Azure Step 6a"
+T6B=$(az_line '### Step 6b' "$T6A") || fail "no Azure Step 6b"
+S6A=$(slice "$T6A" "$T6B")
+SG6=$(slice "$G6" "$G7")
+printf '%s\n' "$S6A" | grep -qF -- 'teams.tracker' && fail "Step 6a still reads teams.tracker itself"
+printf '%s\n' "$SG6" | grep -qF -- 'teams.tracker' && fail "Step G6 still reads teams.tracker itself"
+for p in "bash .claude/lib/team-tracker-merged.sh plan --team '<TEAM>' --pr <PR_ID> --commit '<COMMIT>' --source '<SOURCE>'" \
+  "bash .claude/lib/team-tracker-merged.sh plan --pr <PR_ID> --commit '<COMMIT>'" \
+  'select(.branch == $b) | .team' 'Tracker: ambiguous team ownership'; do
+  printf '%s\n' "$S6A" | grep -qF -- "$p" || fail "Step 6a lacks: $p"
+done
+printf '%s\n' "$SG6" | grep -qF -- "bash .claude/lib/team-tracker-merged.sh plan --pr <n> --commit '<MERGE_SHA>'" \
+  || fail "Step G6 does not run the PR form of team-tracker-merged.sh"
+printf '%s\n' "$S6A" | grep -qF -- '.agents/reference/tracker-merged.md' || fail "Step 6a does not name tracker-merged.md"
+printf '%s\n' "$SG6" | grep -qF -- '.agents/reference/tracker-merged.md' || fail "Step G6 does not name tracker-merged.md"
+case "$TOOLS" in *'Bash(bash .claude/lib/team-tracker-merged.sh:*)'*) ;; *) fail "allowed-tools lacks team-tracker-merged.sh" ;; esac
+T2=$(az_line '### Step 2 ') || fail "no Azure Step 2"
+T3=$(az_line '### Step 3' "$T2") || fail "no Azure Step 3"
+slice "$T2" "$T3" | grep -qF -- 'followed by a team name matching `^[a-z0-9-]+$`' \
+  || fail "Azure Step 2 does not take /start-team's team-name rule"
+printf '%s\n' "$A7SEC" | grep -qF -- "then Step 6a's \`Tracker:\` line" \
+  || fail "Azure Step 7's --auto report lacks Step 6a's Tracker: line"
+N=$((N + 6))
+
 echo "pr-merge-github-test: OK ($N checks)"

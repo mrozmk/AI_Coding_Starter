@@ -458,7 +458,7 @@ github goes only through `.claude/lib/team-pr.sh` (needs `gh`, `teams.github.rep
   CAS T -> M (the window between the last `ls-remote` and the push), and consciously accepted.
 - Branch protection that rejects the push -> rc 4, stop. There is no `gh pr merge` fallback and no
   admin override; the Operator decides.
-- The ticket status `Merged` is set by the supervisor by hand after the `integrated:` line.
+- The ticket's merged status (tracker jira) is set by the tracker step after the `integrated:` line — [tracker-merged.md](tracker-merged.md), team-pipeline.md §6 step 6.
 
 ## 9. Never in team mode
 

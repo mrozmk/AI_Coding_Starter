@@ -65,7 +65,7 @@ STANDALONE=(team-setup-smoke team-profile-smoke team-tracker-smoke team-tracker-
   finder-model-test codex-bg-model-test subagent-policy-test check-impl-contract-test qa-ledger-test qa-batch-test runtime-walk-test runtime-walk-contract-test executable-proof-contract-test coding-standards-contract-test coding-standards-gen-test qa-verify-contract-test refresh-brief-contract-test check-backlog-upkeep-contract-test backlog-review-gate-contract-test check-backlog-design-contract-test start-claim-contract-test setup-team-merge-contract-test backlog-source-test delegate-command-contract-test team-scope-test create-task-contract-test brainstorm-ba-contract-test jira-ba-create-test team-inbox-test team-card-test team-ask-test team-batch-test team-clearance-test herdr-dock-test herdr-kit-test herdr-kit-sync-test herdr-rate-limits-test notify-resolve-test touches-test prompt-replay-test
   prime-probes-test prime-ba-test arch-assess-test upkeep-test checks-verification-test batch-gate-test
   starter-fork-commit-test team-starter-land-test team-overlap-test team-merge-policy-test branch-model-test guard-push-protected-test
-  guard-jira-transition-test tracker-snapshot-test jira-search-read-test tracker-pointers-test pr-create-open-test pr-merge-github-test
+  guard-jira-transition-test tracker-snapshot-test jira-search-read-test tracker-pointers-test pr-create-open-test pr-merge-github-test tracker-merged-test
   guarded-writes-az-test guarded-writes-ops-sql-test local-env-test trunk-trust-test remote-build-test
   portable-userland-test wcag-audit-test browser-close-test design-gate-live-test seo-geo-audit-test regression-test regression-backlog-contract-test regression-delivery-contract-test)
 ALL=()
