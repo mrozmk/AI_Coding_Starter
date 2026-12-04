@@ -563,6 +563,79 @@ chk '[ "$(l1)" = "MERGE-POLICY: observe · proceed" ]'
 [ "$SIZE_PROJ" = 1 ] || G=0
 fin "project rules: sensitive-paths, size, run-mode and a path rule ask"
 
+# 8b — GitLab and Bitbucket CI files (#488). Expected lines come from
+# .agents/specs/2026-12-04-merge-policy-gitlab-bitbucket-ci.md → Acceptance Criteria.
+# t_gl → on the trunk: a .gitlab-ci.yml with every documented include form, the files it names (and
+# the ones it must not protect) and the Bitbucket files. `$[[` is written only inside single quotes.
+t_gl() {
+  local q="'" f
+  mkdir -p ci/jobs .bitbucket || return 1
+  printf '%s\n' 'spec:' '  include:' '    - local: ci/inputs.yml' '---' 'stages: [build]' 'include:' \
+    '  - "local": ci/qlocal.yml' \
+    "  - local: $q"'ci/env-$[[ inputs.env ]].yml'"$q" \
+    "  - local: ${q}ci/build[1].yml${q}" \
+    '    rules:' '      - if: $X == "1"' '    inputs:' '      name: "a"' \
+    "  - ${q}/ci/a #1.yml${q}" \
+    "  - ${q}https://example.invalid/ci/remote.yml${q}" \
+    '  - local: ci/jobs/*.yml' '  - local: ci/old.yml' \
+    "  - project: ${q}grp/other${q}" '    file:' "      - ${q}/ci/proj.yml${q}" \
+    '    inputs:' "      local: ${q}ci/input.yml${q}" \
+    'job:' '  script: |' '    trigger:' '      include: ci/script-fake.yml' \
+    'child:' '  trigger:' '    include:' '      - local: ci/child.yml' '      - artifact: gen.yml' \
+    '        job: gen' '    strategy: depend' > .gitlab-ci.yml || return 1
+  printf '%s\n' "include: ${q}ci/deep.yml${q}" 'b: {script: echo}' > 'ci/build[1].yml' || return 1
+  printf '%s\n' 'include:' '  rules:' '    - if: $Y' '  local: ci/wild-child.yml' > ci/jobs/x.yml || return 1
+  for f in ci/deep.yml ci/wild-child.yml ci/child.yml ci/inputs.yml ci/qlocal.yml ci/env-prod.yml \
+    'ci/a #1.yml' ci/old.yml ci/proj.yml ci/input.yml ci/remote.yml ci/other.yml ci/build1.yml \
+    ci/script-fake.yml gen.yml .bitbucket/shared-pipelines.yml; do
+    printf 'k: %s\n' "$f" > "$f" || return 1
+  done
+  printf '%s\n' 'pipelines: {default: []}' > bitbucket-pipelines.yml
+}
+g_ci() { printf 'x: 1\n' >> .gitlab-ci.yml; }
+g_bb() { printf 'x: 1\n' >> bitbucket-pipelines.yml; }
+g_build() { printf 'x: 1\n' >> 'ci/build[1].yml'; }
+g_slash() { printf 'x: 1\n' >> 'ci/a #1.yml'; }
+g_wild() { printf 'x: 1\n' >> ci/jobs/x.yml; }
+g_wchild() { printf 'x: 1\n' >> ci/wild-child.yml; }
+g_child() { printf 'x: 1\n' >> ci/child.yml; }
+g_qlocal() { printf 'x: 1\n' >> ci/qlocal.yml; }
+g_env() { printf 'x: 1\n' >> ci/env-prod.yml; }
+g_inputs() { printf 'x: 1\n' >> ci/inputs.yml; }
+g_deep() { printf 'x: 1\n' >> ci/deep.yml; }
+g_bbimp() { printf 'x: 1\n' >> .bitbucket/shared-pipelines.yml; }
+# gl_ask <name> <function> <path> → the case's branch evaluated: exactly one ask, the ci rule on <path>.
+gl_ask() { GP="$3"; case_branch "$1" "$2"; mp; chk '[ "$(nask)" = 1 ] && has "ask — ci: $GP"'; }
+fx gl; set_policy '{"mode":"observe"}'; tpush gl t_gl
+gl_ask glci g_ci .gitlab-ci.yml; fin "ci: .gitlab-ci.yml asks"
+gl_ask glbb g_bb bitbucket-pipelines.yml; fin "ci: bitbucket-pipelines.yml asks"
+gl_ask glbuild g_build 'ci/build[1].yml'; fin "ci: a local include item with rules and inputs asks"
+gl_ask glslash g_slash 'ci/a #1.yml'; fin "ci: a quoted bare include with a leading slash asks"
+gl_ask glwild g_wild ci/jobs/x.yml; fin "ci: a wildcard include asks"
+gl_ask glwchild g_wchild ci/wild-child.yml; fin "ci: a wildcard-matched file's single-mapping include asks"
+gl_ask glchild g_child ci/child.yml; fin "ci: a child pipeline local include asks"
+gl_ask glqlocal g_qlocal ci/qlocal.yml; fin "ci: a quoted local key asks"
+gl_ask glenv g_env ci/env-prod.yml; fin "ci: an input-interpolated include asks"
+gl_ask glinputs g_inputs ci/inputs.yml; fin "ci: a spec header include asks"
+gl_ask gldeep g_deep ci/deep.yml; fin "ci: a nested single-string include asks"
+chk '[ "$(rj ".hits[0].detail")" = "gitlab-ci include" ]'
+fin "ci: an include path carries the gitlab-ci include detail"
+gl_ask glbbimp g_bbimp .bitbucket/shared-pipelines.yml; fin "ci: a Bitbucket import file asks"
+g_switch() {
+  awk '{ if ($0 == "  - local: ci/old.yml") print "  - local: ci/new.yml"; else print }' .gitlab-ci.yml > gl.tmp \
+    && mv gl.tmp .gitlab-ci.yml && printf 'x: 1\n' >> ci/old.yml && printf 'k: new\n' > ci/new.yml
+}
+case_branch glswitch g_switch; mp
+SW="$(rj '[.hits[] | select(.rule == "ci") | .paths[]] | sort | join(",")')"
+chk '[ "$SW" = ".gitlab-ci.yml,ci/new.yml,ci/old.yml" ]'
+fin "ci: a switched include reads base and tree"
+for f in ci/proj.yml ci/input.yml ci/remote.yml ci/other.yml ci/build1.yml gen.yml ci/script-fake.yml; do
+  GF="$f"; g_neg() { printf 'x: 1\n' >> "$GF"; }
+  case_branch "glneg-$(basename "$f" .yml)" g_neg; mp
+  chk '[ "$(l1)" = "MERGE-POLICY: observe · proceed" ] && lacks "ask — ci"'
+done
+fin "ci: project, input, remote and unrelated files proceed"
+
 # ================================================================================================
 # ==== Merge policy 2/3 — enforce (#453): the gate, the card, the answer, the lander. Expected lines
 # come from .agents/specs/2026-12-03-merge-policy-enforce-operator-answer.md (Gate verdict, Output
@@ -602,6 +675,37 @@ spush() {  # spush <name> → another commit on the starter's origin main, pushe
   git clone -q --no-local "$SO" "$D/$1" && printf '%s\n' "$1" > "$D/$1/$1.txt" && git -C "$D/$1" add -A \
     && git -C "$D/$1" commit -qm "$1" && git -C "$D/$1" push -q origin main || die "starter side push $1"
 }
+
+# 8c — incomplete GitLab includes (#488): a trunk include the reader cannot fully read asks on
+# .gitlab-ci.yml for a docs-only branch, under observe; the gate refuses it under enforce.
+# gl_incomplete <name> <function> <reason> <label>
+EINC=1
+gl_incomplete() {
+  efx "$1"; set_policy '{"mode":"observe"}'; tpush "$1" "$2"
+  case_branch docs e_docs; mp
+  GD="$(rj '[.hits[] | select(.rule == "ci") | .detail] | join("; ")')"; GR="gitlab-ci includes incomplete — $3"
+  chk 'has "ask — ci: .gitlab-ci.yml" && case "$GD" in *"$GR"*) true ;; *) false ;; esac'
+  fin "$4"
+  set_policy '{"mode":"enforce"}'; mp; gi
+  chk '[ "$RC" = 1 ] && case "$OUT" in "merge policy: refused — ask — ci (card "*) true ;; *) false ;; esac'
+  [ "$G" = 1 ] || EINC=0; G=1
+}
+t_gla() {
+  printf '%s\n' ".inc: &inc ['ci/a.yml']" 'include: *inc' 'job: {script: echo}' > .gitlab-ci.yml \
+    && mkdir -p ci && printf 'k: a\n' > ci/a.yml
+}
+t_glf() { printf '%s\n' "\"include\": ['ci/a.yml'," "  'ci/b.yml']" 'job: {script: echo}' > .gitlab-ci.yml; }
+t_glc() {
+  local i
+  printf '%s\n' 'include:' "  - local: 'ci/n/*.yml'" > .gitlab-ci.yml && mkdir -p ci/n || return 1
+  for i in $(seq 1 151); do printf 'k: %s\n' "$i" > "ci/n/f$i.yml" || return 1; done
+}
+gl_incomplete gla t_gla "unsupported include form in .gitlab-ci.yml" "ci: an unsupported include form asks on .gitlab-ci.yml"
+gl_incomplete glf t_glf "unsupported include form in .gitlab-ci.yml" \
+  "ci: a quoted include key with a multiline flow list asks on .gitlab-ci.yml"
+gl_incomplete glc t_glc "cap 150 reached in base" "ci: the include cap asks on .gitlab-ci.yml"
+G=$EINC
+fin "enforce: incomplete includes are refused at the gate"
 
 # 1, 2, 3 — the gate refuses an ask with one card; the typed approve passes; any change expires it
 efx e1; set_policy '{"mode":"enforce"}'
@@ -927,6 +1031,14 @@ land; chk '[ "$RC" = 0 ] && [ -f "$(RCPT)" ]'
 gi
 chk '[ "$RC" = 0 ] && [ "$(jq -c .binding.starter "$REC")" = "$(jq -c ".cards[] | select(.id == \"merge-2\") | .binding.starter" "$REC")" ]'
 fin "enforce gate: refused-push recovery evaluates the rebuilt merge against origin"
+
+# 8b (enforce) — every GitLab and Bitbucket CI file change of #488 is refused at the gate
+efx gle; set_policy '{"mode":"enforce"}'; tpush gl t_gl
+for fn in g_ci g_bb g_build g_slash g_wild g_wchild g_child g_qlocal g_env g_inputs g_deep g_bbimp; do
+  case_branch "$fn-e" "$fn"; mp; gi
+  chk '[ "$RC" = 1 ] && case "$OUT" in "merge policy: refused — ask — ci (card "*) true ;; *) false ;; esac'
+done
+fin "enforce: every CI file change is refused at the gate"
 
 # 24 — a wrapper failure after an enforce policy was read refuses; observe stays silent
 efx e24; set_policy '{"mode":"enforce"}'; case_branch guards e_guards

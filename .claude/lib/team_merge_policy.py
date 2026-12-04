@@ -59,7 +59,11 @@ GUARDS = [".claude/hooks/**", "**/guard-*", "**/guard_*", ".claude/team/stage-ho
           ".claude/lib/team-pr*.sh", ".claude/lib/team-mandate.sh", ".claude/lib/team-delegate.sh",
           ".claude/lib/team-clearance.sh", ".claude/lib/team_prompt_authority.py",
           ".claude/lib/team_prompt_check.py", ".claude/lib/team_prompt_settings.py"]
-CI = [".github/**"]
+# `*` crosses `/`, so `*pipelines.yml` covers every same-repository Bitbucket import, which Atlassian
+# requires to end in `pipelines.yml`.
+CI = [".github/**", ".gitlab-ci.yml", "*pipelines.yml"]
+GITLAB_CI = ".gitlab-ci.yml"
+INCLUDE_CAP = 150
 TEST_BASE = ["*.test.*", "*.spec.*", "*_test.*", "test_*.py", "*-test.sh", "*-smoke.sh"]
 TEST_DIR = [".claude/lib/tests/*", "tests/*", "*/tests/*", "*/test/*", "*/__tests__/*"]
 FIXTURE_DIRS = ("fixtures", "__fixtures__")
@@ -330,6 +334,433 @@ def smoke_parts(text):
     return out
 
 
+# ---- GitLab CI includes (#488) --------------------------------------------------------------------
+# A line-based, quote-aware reader of the `include:` forms GitLab documents. It never raises on
+# content: a form it cannot read in full is reported as unsupported, and the caller asks.
+
+KEY = r"""(?:{0}|"{0}"|'{0}')\s*:(.*)$"""
+KEYTOK = re.compile(r"""([A-Za-z_][\w-]*|"[^"]*"|'[^']*')\s*:(?=\s|$)(.*)$""")
+FIRSTKEY = re.compile(r"""(?:-\s+)?(?:"[^"]*"|'[^']*'|[^\s"'#][^:#]*?)\s*:(?:\s+(.*))?$""")
+BLOCK_SCALAR = re.compile(r"""(?:-\s+)?(?:(?:"[^"]*"|'[^']*'|[^\s"'#][^#]*?)\s*:\s+)?[|>][1-9]?[-+]?[1-9]?$""")
+FLOW_JOB = re.compile(r"""\s*(?:trigger|include|"(?:trigger|include)"|'(?:trigger|include)')\s*:""")
+SPECIAL = tuple("*&|>!")
+
+
+def indent(line):
+    return len(line) - len(line.lstrip(" "))
+
+
+def content(line):
+    s = line.strip()
+    return bool(s) and not s.startswith("#")
+
+
+def unq(key):
+    return key[1:-1] if len(key) >= 2 and key[0] == key[-1] and key[0] in "\"'" else key
+
+
+def unquoted(s):
+    """→ (index, char) of every character of s outside YAML quotes (a quote opens only at a token start)."""
+    q, i = None, 0
+    while i < len(s):
+        c = s[i]
+        if q == '"':
+            if c == "\\":
+                i += 2
+                continue
+            if c == '"':
+                q = None
+        elif q == "'":
+            if c == "'":
+                if s.startswith("''", i):
+                    i += 2
+                    continue
+                q = None
+        elif c in "\"'" and (i == 0 or s[i - 1] in " \t[{,:"):
+            q = c
+        else:
+            yield i, c
+        i += 1
+
+
+def strip_comment(s):
+    for i, c in unquoted(s):
+        if c == "#" and (i == 0 or s[i - 1] in " \t"):
+            return s[:i].rstrip()
+    return s.rstrip()
+
+
+def flow_end(s):
+    """→ the index of the bracket closing the flow collection s opens; -1 when it is not on this line."""
+    depth = 0
+    for i, c in unquoted(s):
+        if c in "[{":
+            depth += 1
+        elif c in "]}":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
+def flow_split(s):
+    """→ the top-level comma-separated items of a flow collection's inner text."""
+    parts, depth, last = [], 0, 0
+    for i, c in unquoted(s):
+        if c in "[{":
+            depth += 1
+        elif c in "]}":
+            depth -= 1
+        elif c == "," and depth == 0:
+            parts.append(s[last:i].strip())
+            last = i + 1
+    parts.append(s[last:].strip())
+    return [p for p in parts if p]
+
+
+def yaml_scalar(s, flow=False):
+    """→ (value, bad) of one scalar: quotes decoded; a plain one cut at ` #` (in a flow also at , ] })."""
+    s = s.strip()
+    if s[:1] == "'":
+        if len(s) < 2 or not s.endswith("'"):
+            return None, True
+        return s[1:-1].replace("''", "'"), False
+    if s[:1] == '"':
+        if len(s) < 2 or not s.endswith('"'):
+            return None, True
+        out, i, body = [], 0, s[1:-1]
+        while i < len(body):
+            if body[i] == "\\":
+                nxt = body[i + 1:i + 2]
+                if nxt not in ('"', "\\", "/"):
+                    return None, True
+                out.append(nxt)
+                i += 2
+                continue
+            out.append(body[i])
+            i += 1
+        return "".join(out), False
+    s = re.split(r"\s#", s, 1)[0]
+    if flow:
+        s = re.split(r"[,\]}]", s, 1)[0]
+    return s.strip(), False
+
+
+def norm_target(t):
+    """→ (repository path | None, bad): a remote skipped, leading `/` dropped, interpolations made `*`."""
+    if t.lower().startswith(("http://", "https://")):
+        return None, False
+    t = t.lstrip("/")
+    if not t or ".." in t.split("/") or any(ord(c) < 32 or ord(c) == 127 for c in t):
+        return None, True
+    t = re.sub(r"\$\[\[.*?\]\]", "*", t)
+    return re.sub(r"\$\{?[A-Za-z_][A-Za-z0-9_]*\}?", "*", t), False
+
+
+def scalar_target(raw, flow=False):
+    """→ (target | None, bad) of an include given as a bare scalar."""
+    raw = raw.strip()
+    if not raw or raw.startswith(SPECIAL) or raw.startswith("<<"):
+        return None, True
+    v, bad = yaml_scalar(raw, flow)
+    return (None, True) if bad else norm_target(v)
+
+
+def key_target(key, val, targets, flow=False):
+    """One immediate key of an include item; `local` adds its target → True when unsupported."""
+    if val.startswith(SPECIAL):
+        return True
+    if key != "local":
+        return False
+    t, bad = scalar_target(val, flow) if val else (None, True)
+    if t:
+        targets.append(t)
+    return bad
+
+
+def flow_map(inner):
+    """→ (targets, bad) of one flow mapping's inner text: its `local` key."""
+    targets, bad = [], False
+    for part in flow_split(inner):
+        m = KEYTOK.match(part)
+        if m:
+            bad |= key_target(unq(m.group(1)), m.group(2).strip(), targets, flow=True)
+        elif part.startswith("<<"):
+            bad = True
+    return targets, bad
+
+
+def flow_value(v):
+    """→ (targets, bad) of an include value on one line: a flow sequence, a flow mapping or a scalar."""
+    if not v.startswith(("[", "{")):
+        t, bad = scalar_target(v)
+        return ([t] if t else []), bad
+    end = flow_end(v)
+    if end < 0:
+        return [], True
+    if v[0] == "{":
+        return flow_map(v[1:end])
+    targets, bad = [], False
+    for item in flow_split(v[1:end]):
+        if item.startswith("{"):
+            e = flow_end(item)
+            t, b = flow_map(item[1:e]) if e > 0 else ([], True)
+        elif item.startswith("["):
+            t, b = [], True
+        else:
+            t1, b = scalar_target(item, flow=True)
+            t = [t1] if t1 else []
+        targets += t
+        bad |= b
+    return targets, bad
+
+
+def map_keys(lines, rows, kc):
+    """→ (targets, bad) of the immediate keys at column kc among rows; deeper lines are children."""
+    targets, bad = [], False
+    for j in rows:
+        if indent(lines[j]) != kc:
+            continue
+        t = strip_comment(lines[j].strip())
+        if t.startswith("<<"):
+            bad = True
+            continue
+        m = KEYTOK.match(t)
+        if m:
+            bad |= key_target(unq(m.group(1)), m.group(2).strip(), targets)
+    return targets, bad
+
+
+def seq_items(lines, rows, ii):
+    """→ (targets, bad) of a block sequence whose items start at column ii."""
+    targets, bad = [], False
+    for k, j in enumerate(rows):
+        ln = lines[j]
+        if indent(ln) != ii or not ln.lstrip().startswith("-"):
+            continue
+        pos = ln.index("-") + 1
+        after = strip_comment(ln[pos:]).strip()
+        kc = pos + len(ln[pos:]) - len(ln[pos:].lstrip(" "))
+        region = []
+        for r in rows[k + 1:]:
+            if indent(lines[r]) <= ii:
+                break
+            region.append(r)
+        if not after:
+            first = strip_comment(lines[region[0]].strip()) if region else ""
+            if not KEYTOK.match(first) and not first.startswith("<<"):
+                bad = True
+                continue
+            t, b = map_keys(lines, region, indent(lines[region[0]]))
+        elif after.startswith("{"):
+            e = flow_end(after)
+            t, b = flow_map(after[1:e]) if e > 0 else ([], True)
+        elif after.startswith(("[", "<<")):
+            t, b = [], True
+        elif KEYTOK.match(after):
+            m, t = KEYTOK.match(after), []
+            b = key_target(unq(m.group(1)), m.group(2).strip(), t)
+            t2, b2 = map_keys(lines, region, kc)
+            t, b = t + t2, b or b2
+        else:
+            t1, b = scalar_target(after)
+            t = [t1] if t1 else []
+        targets += t
+        bad |= b
+    return targets, bad
+
+
+def include_value(lines, i, col):
+    """→ (targets, unsupported) of the `include` key on line i, whose key starts at column col."""
+    rem = strip_comment(re.match(r"\s*" + KEY.format("include"), lines[i]).group(1)).strip()
+    if rem:
+        return flow_value(rem)
+    body = []
+    for j in range(i + 1, len(lines)):
+        ln = lines[j]
+        if not content(ln):
+            continue
+        if indent(ln) > col or (indent(ln) == col and ln.lstrip().startswith("-")):
+            body.append(j)
+        else:
+            break
+    if not body:
+        return [], False
+    fi, ft = indent(lines[body[0]]), strip_comment(lines[body[0]].strip())
+    if ft == "-" or ft.startswith("- "):
+        return seq_items(lines, body, fi)
+    if ft.startswith(("[", "{")):
+        return flow_value(ft)
+    if ft.startswith("<<"):
+        return [], True
+    if KEYTOK.match(ft):
+        return map_keys(lines, body, fi)
+    t, bad = scalar_target(ft)
+    return ([t] if t else []), bad
+
+
+def child_keys(lines, i):
+    """→ [(line, key)] — the immediate keys of the block mapping that is line i's value."""
+    out, ind, kc = [], indent(lines[i]), None
+    for j in range(i + 1, len(lines)):
+        if not content(lines[j]):
+            continue
+        d = indent(lines[j])
+        if d <= ind:
+            break
+        kc = d if kc is None else kc
+        if d == kc:
+            m = KEYTOK.match(strip_comment(lines[j].strip()))
+            if m:
+                out.append((j, unq(m.group(1))))
+    return out
+
+
+def trigger_value(lines, i, rem):
+    """→ (targets, bad) of a job's `trigger:` on line i, whose inline value is rem."""
+    if not rem:
+        targets, bad = [], False
+        for j, k in child_keys(lines, i):
+            if k == "include":
+                t, b = include_value(lines, j, indent(lines[j]))
+                targets += t
+                bad |= b
+        return targets, bad
+    if rem.startswith("{"):
+        e = flow_end(rem)
+        if e < 0:
+            return [], True
+        targets, bad = [], False
+        for part in flow_split(rem[1:e]):
+            m = KEYTOK.match(part)
+            if m and unq(m.group(1)) == "include":
+                v = m.group(2).strip()
+                t, b = flow_value(v) if v else ([], True)
+                targets += t
+                bad |= b
+        return targets, bad
+    # An inline scalar is a multi-project downstream: another repository, nothing to read here.
+    return [], rem.startswith(SPECIAL + ("[",))
+
+
+def flow_job(t):
+    """True when a line's value is a flow collection holding a `trigger` or `include` key."""
+    m = FIRSTKEY.match(t)
+    v = (m.group(1) or "") if m else ""
+    if not v.startswith(("{", "[")):
+        return False
+    return any(c in "{[," and FLOW_JOB.match(v, i + 1) for i, c in unquoted(v))
+
+
+def local_includes(text):
+    """→ (local include targets, unsupported) of one GitLab CI file: the top-level `include`, the
+    `spec:` header's `include` and every job's `trigger: include`; targets normalised (norm_target)."""
+    if text.startswith("﻿"):
+        text = text[1:]
+    docs, cur = [], []
+    for ln in text.split("\n"):
+        ln = ln.rstrip("\r")
+        if ln == "---" or ln.startswith("--- "):
+            docs.append(cur)
+            cur = []
+        else:
+            cur.append(ln)
+    docs.append(cur)
+    raw, bad = [], False
+    for lines in docs:
+        root = next((indent(ln) for ln in lines if content(ln) and not ln.lstrip().startswith("%")), 0)
+        masked = set()
+        for i, ln in enumerate(lines):
+            if i in masked or not content(ln) or not BLOCK_SCALAR.match(strip_comment(ln.strip())):
+                continue
+            for j in range(i + 1, len(lines)):
+                if content(lines[j]) and indent(lines[j]) <= indent(ln):
+                    break
+                masked.add(j)
+        for i, ln in enumerate(lines):
+            if i in masked or not content(ln):
+                continue
+            d, t, b = indent(ln), [], False
+            inc = re.match(r"\s*" + KEY.format("include"), ln) if d == root else None
+            spec = re.match(r"\s*" + KEY.format("spec"), ln) if d == root else None
+            trig = re.match(r"\s+" + KEY.format("trigger"), ln) if d > root else None
+            if inc:
+                t, b = include_value(lines, i, root)
+            elif spec and not strip_comment(spec.group(1)).strip():
+                for j, k in child_keys(lines, i):
+                    if k == "include":
+                        tj, bj = include_value(lines, j, indent(lines[j]))
+                        t, b = t + tj, b or bj
+            elif trig:
+                t, b = trigger_value(lines, i, strip_comment(trig.group(1)).strip())
+            else:
+                b = flow_job(strip_comment(ln.strip()))
+            raw += t
+            bad |= b
+    return raw, bad
+
+
+def wild_match(path, pat):
+    """`*` (crossing `/`) is the only wildcard; case-folded, linear, no backtracking."""
+    p, parts = path.lower(), pat.lower().split("*")
+    if len(parts) == 1:
+        return p == parts[0]
+    head, tail = parts[0], parts[-1]
+    if len(p) < len(head) + len(tail) or not p.startswith(head) or not p.endswith(tail):
+        return False
+    i, end = len(head), len(p) - len(tail)
+    for mid in parts[1:-1]:
+        k = p.find(mid, i, end)
+        if k < 0:
+            return False
+        i = k + len(mid)
+    return True
+
+
+def gitlab_includes(half):
+    """→ (literal targets, wildcard patterns, reasons discovery was incomplete) of the local includes
+    `.gitlab-ci.yml` pulls in, nested, read at the half's base and at its tree."""
+    lits, pats, why = set(), set(), []
+    for role, rev in (("base", half.base), ("tree", half.tree)):
+        queue, seen, opened, files = [GITLAB_CI], set(), 0, None
+        while queue:
+            path = queue.pop(0)
+            if path in seen:
+                continue
+            seen.add(path)
+            # The type comes from the tree entry: cat-file on a directory or a gitlink would raise.
+            out = half.g("--literal-pathspecs", "ls-tree", "-z", rev, "--", path)[1]
+            ent = [r for r in out.split("\0") if "\t" in r and r.split("\t", 1)[1] == path]
+            if not ent:
+                continue
+            if ent[0].split("\t", 1)[0].split(" ")[1] != "blob":
+                why.append("not a file %s" % path)
+                continue
+            if path != GITLAB_CI:
+                if opened >= INCLUDE_CAP:
+                    why.append("cap %d reached in %s" % (INCLUDE_CAP, role))
+                    break
+                opened += 1
+            try:
+                text = half.raw(rev, path).decode("utf-8")
+            except UnicodeDecodeError:
+                why.append("unreadable %s" % path)
+                continue
+            targets, bad = local_includes(text)
+            if bad:
+                why.append("unsupported include form in %s" % path)
+            for t in targets:
+                if "*" in t:
+                    pats.add(t)
+                    if files is None:
+                        files = [f for f in half.g("ls-tree", "-r", "--name-only", "-z", rev)[1].split("\0") if f]
+                    queue.extend(f for f in files if wild_match(f, t))
+                else:
+                    lits.add(t)
+                    queue.append(t)
+    return lits, pats, list(dict.fromkeys(why))
+
+
 class Half:
     """One half's facts, read in an isolated bare repository whose alternates are the half's object
     store: the repository's config (a merge driver) never takes part and no object lands in it."""
@@ -415,6 +846,8 @@ def rule_hits(half, pol, run_mode):
         if detail and detail not in ds:
             ds.append(detail)
 
+    lits, pats, why = gitlab_includes(half) if "ci" in rules else (set(), set(), [])
+    low = {lit.lower() for lit in lits}
     for p in half.paths:
         if any_match(p, GATE):
             add("gate", p)
@@ -424,11 +857,15 @@ def rule_hits(half, pol, run_mode):
             add("guards", p)
         if any_match(p, CI):
             add("ci", p)
+        elif p.lower() in low or any(wild_match(p, q) for q in pats):
+            add("ci", p, "gitlab-ci include")
         if rules.get("sensitive-paths") and any_match(p, pol["sensitive_paths"]):
             add("sensitive-paths", p)
         for rid in pol["project"]:
             if any_match(p, rules[rid]["paths"]):
                 add(rid, p)
+    for reason in why:
+        add("ci", GITLAB_CI, "gitlab-ci includes incomplete — " + reason)
     if PROFILE in half.paths:
         okb, pb = profile_json(half.raw(half.base, PROFILE))
         okc, pc = profile_json(half.raw(half.tree, PROFILE))
