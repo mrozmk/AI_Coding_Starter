@@ -1,0 +1,19 @@
+{
+  "id": 1007,
+  "iid": 7,
+  "state": "opened",
+  "draft": false,
+  "title": "Add x",
+  "sha": "<FIXTURE_SHA>",
+  "source_branch": "feat/7-x",
+  "target_branch": "main",
+  "source_project_id": 42,
+  "target_project_id": 42,
+  "detailed_merge_status": "checking",
+  "force_remove_source_branch": false,
+  "squash_on_merge": false,
+  "merge_when_pipeline_succeeds": false,
+  "merge_commit_sha": null,
+  "squash_commit_sha": null,
+  "web_url": "https://gl.example.com:8443/group/sub/repo/-/merge_requests/7"
+}

@@ -3,8 +3,8 @@
 One procedure moves a Jira ticket to its merged status after a merge, on every provider and every
 merge path. Its callers:
 
-- `/pr-merge` Step 6a (Azure DevOps — the team form for a team PR, else the PR form) and Step G6
-  (GitHub, the PR form);
+- `/pr-merge` Step 6a (Azure DevOps — the team form for a team PR, else the PR form), Step G6
+  (GitHub) and Step L6 (GitLab), both in the PR form;
 - the Supervisor's GitHub merge order, after `team-integrate.sh` (`team-pipeline.md` §6 step 6),
   and its recovery of an `accepted` event (`roles/supervisor.md` → Inbox, Bootstrap).
 

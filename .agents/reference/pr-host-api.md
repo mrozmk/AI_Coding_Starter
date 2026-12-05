@@ -224,6 +224,63 @@ quickest way to confirm a replacement token really carries the scopes you clicke
 | `403` on `reply` only | token scoped `read_api` | recreate with `api` |
 | `404` on the project | token owner is not a member, or the project path is wrong | check membership; the path is taken verbatim from `origin` |
 
+### Merge requests (solo commands — gitlab-mr.sh)
+
+`/pr-create` Step 7a (opt-in `workflow.pr_open`) opens a merge request and `/pr-merge`
+`## GitLab path` merges one; both send every GitLab request through `.claude/lib/gitlab-mr.sh`
+(REST through `glab api --hostname <web host>`, not `curl` + `GITLAB_TOKEN` as the comment kit
+above). The solo commands call this core helper, not the team adapter. Why: `team-pr*.sh` ship
+only with the team harness (`.claude/team/manifest.txt`) and are being split by #482; the helper is
+core (no `team-` name, no manifest entry), so a solo GitLab project has it with the starter itself.
+The team GitLab adapter (#490) may reuse its one outside-call wrapper `glc`.
+
+**glab binding.** Before any request, `coords` resolves `kind gitlab`, the recorded `git_web` (null
+→ "run /setup:start --rerun") and `auth_ok` (https on the origin's host), then reads glab's
+per-host configuration — `glab config get api_host --host <host>`, `api_protocol`, `subfolder` — and
+refuses locally unless the API endpoint is that host, the web address's port (443 when none) and
+`https`, with no subfolder (also none in `GITLAB_SUBFOLDER`). The fix line: `glab auth login
+--hostname <host> --api-host <host>:<port> --api-protocol https`. The per-host key names are the
+ones `glab auth login --api-host/--api-protocol` writes — ⏳ (§5). Then one authenticated read of
+the project binds `origin`'s fetch URL to its `ssh_url_to_repo` / `http_url_to_repo` (same family,
+host, port and path), so no write runs against a checkout of another instance.
+
+| Op | Request | Notes |
+| --- | --- | --- |
+| identity | `GET /user` | `username` — the confirmed author |
+| project | `GET /projects/<path>` | `id`, `merge_method`, `squash_option`, `only_allow_merge_if_pipeline_succeeds`, `allow_merge_on_skipped_pipeline`, `merge_trains_enabled`, clone URLs |
+| find | `GET /projects/<path>/merge_requests` `-X GET -f source_branch -f state -f per_page=100 --paginate` | kept: `source_project_id == target_project_id ==` the project id (fork-safe) |
+| create | `POST /projects/<path>/merge_requests` `source_branch, target_branch, title, description=@<file>, remove_source_branch=false` | no `draft` field — draft by the `Draft: ` title prefix; the lookup runs again after the POST (a lost answer) |
+| state | `GET /projects/<path>/merge_requests/<iid>` | `state, draft, sha, branches, project ids, detailed_merge_status, head_pipeline.status, force_remove_source_branch, squash_on_merge, merge_when_pipeline_succeeds, merge_commit_sha, squash_commit_sha, lock_version` |
+| ready | `PUT …/merge_requests/<iid>` `title` (+ `lock_version` when read) | publish = the title without its draft prefix |
+| clear flags | `PUT …/merge_requests/<iid>` `remove_source_branch=false` · `squash=false` | then re-read; still set → refuse |
+| merge | `PUT …/merge_requests/<iid>/merge` `sha, squash, should_remove_source_branch=false, auto_merge=false` | never `merge_when_pipeline_succeeds` (deprecated 17.11); 405/409/422 → the error verbatim, STOP |
+| open-MR check | `GET /merge_requests` `-X GET -f scope=all -f state=opened -f source_branch --paginate` | any target project; failure → keep the branch |
+
+**`decision`** (first match): `merged` · `closed` (`closed`, `locked`, `not_open`) · `armed`
+(`merge_when_pipeline_succeeds`) · `draft` · `wait — host computing` (`checking`, `unchecked`,
+`preparing`, `approvals_syncing`) · `wait — pipeline <s>` (`ci_still_running`) · `refuse — …`
+(`ci_must_pass`, `conflict`, `need_rebase`, `not_approved`, merge trains enabled,
+`discussions_not_resolved`, `requested_changes`, any other non-`mergeable` value) · `mergeable`.
+**Pipeline evidence** on `mergeable` when the project requires a pipeline: `success` (or `skipped`
+with the allowance) → `mergeable`; `created`/`waiting_for_resource`/`preparing`/`pending`/`running`/
+`scheduled` → `wait`; `head_pipeline` absent (also no pipeline visibility) → `refuse — required
+pipeline not readable`; anything else → `refuse — required pipeline <s>`. `landed_sha` of a merged
+MR: `merge_commit_sha`, else `squash_commit_sha`, else empty — never the source `sha`.
+
+**Method vs project settings** (refused before any write when incompatible):
+
+| Branch model | `merge_method` | `squash_option` | Sent |
+| --- | --- | --- | --- |
+| squash | any | not `never` | `squash=true` (on `merge`/`rebase_merge`: a squash commit plus a merge commit) |
+| merge commit | `merge` / `rebase_merge` | not `always` | `squash=false` |
+| rebase | `ff` | not `always` | `squash=false` |
+
+**Facts the docs leave open** (the helper re-reads after each write, so a wrong assumption is a STOP,
+never a silent merge): publishing a draft by the title; whether `should_remove_source_branch=false`
+overrides the MR's `force_remove_source_branch` (the helper clears the MR flag first); a stored
+`squash_on_merge` against a falsy merge-time `squash` (cleared first); the exit code and stream of
+`glab api` on a 4xx (any non-zero exit is a failure, its stderr shown redacted).
+
 ---
 
 ## 5. Live-validation status
@@ -241,6 +298,8 @@ once a path is exercised, and paste the response shape if it diverges.
 | POST reply threads correctly | ⏳ `in_reply_to` | ⏳ **inline anchor inherited from parent — validate before relying** | ⏳ discussion-id mapping |
 | Does the documented read scope permit commenting? | n/a — write is explicit | ⏳ **open question** (scope catalogue says `read:pullrequest` covers "commenting") | n/a — `api` is explicit |
 | Diff fallback (`/changes`) | n/a | n/a | ⏳ only on GitLab < 15.7 |
+| glab per-host keys `api_host` / `api_protocol` (gitlab-mr.sh) | n/a | n/a | ⏳ #481 probes them |
+| MR create / publish / merge (gitlab-mr.sh) | n/a | n/a | ⏳ #481 probes them |
 
 ---
 

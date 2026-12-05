@@ -5,7 +5,9 @@
 # the Azure DevOps strings other tests pin; the /push hints; long-lived branches (KEEP); the
 # pre-merge reads of Step G5; the argument-less rerun lookup; the failed-switch skip; exact
 # ls-remote refs; the quoted Azure message; G3(c) push-vs-pull; the Azure cleanup, report and timeout.
-set -euo pipefail
+# No pipefail: the readers below stop early (`awk … exit`, `grep -q`), and on a body larger than the
+# pipe buffer the writing `printf` then dies of SIGPIPE — under pipefail an exit 141 with no message.
+set -eu
 
 ST=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 F="$ST/.claude/commands/pr-merge.md"
@@ -50,7 +52,8 @@ for t in 'Bash(gh pr view:*)' 'Bash(gh pr list:*)' 'Bash(gh pr checks:*)' 'Bash(
 done
 case "$TOOLS" in *"pr merge"*|*"pr ready"*|*"--admin"*) fail "allowed-tools pre-approves a write: $TOOLS" ;; esac
 case "$TOOLS" in *"gh api graphql"*|*"gh api:"*) fail "allowed-tools pre-approves gh api graphql" ;; esac
-N=$((N + 2))
+case "$TOOLS" in *"gitlab-mr.sh create"*|*"gitlab-mr.sh merge"*|*"gitlab-mr.sh ready"*) fail "allowed-tools pre-approves a GitLab write: $TOOLS" ;; esac
+N=$((N + 3))
 
 # (2) ## Provider comes first, names the profile keys, STOPs only on a `none` read from
 #     teams.pr_provider, and falls back to the origin host on git_host: none.
@@ -65,6 +68,9 @@ for p in 'teams.pr_provider' 'git_host' 'teams.pr_provider is none' 'git_host: n
   printf '%s\n' "$PSEC" | grep -qF -- "$p" || fail "## Provider lacks: $p"
 done
 printf '%s\n' "$PSEC" | grep -qF -- '- `none` → STOP' && fail "## Provider still STOPs on any none"
+printf '%s\n' "$PSEC" | grep -qF -- '`gitlab`' || fail "## Provider does not route gitlab"
+printf '%s\n' "$PSEC" | grep -qF -- 'merging is supported for azure-devops, github and gitlab only' \
+  || fail "## Provider lacks the three-provider STOP line"
 N=$((N + 5))
 
 # (3) Refusals before any write: role session, team anchor and own-branch check precede the

@@ -1,13 +1,13 @@
 ---
-description: Merge (complete) a pull request on Azure DevOps or GitHub — invoking it IS the go-ahead. Azure DevOps — publishes a draft, self-approves, completes with the Branch-model strategy (or sets auto-complete and waits while policies run), then cleans up remote and local branches, then (tracker jira) moves the ticket to its merged status; GitHub — publishes a draft, checks the required checks, merges with the Branch-model strategy, cleans up branches, never with --admin. Stops only on a real blocker; never bypasses policies.
+description: Merge (complete) a pull request on Azure DevOps or GitHub — invoking it IS the go-ahead. Azure DevOps — publishes a draft, self-approves, completes with the Branch-model strategy (or sets auto-complete and waits while policies run), then cleans up remote and local branches, then (tracker jira) moves the ticket to its merged status; GitHub — publishes a draft, checks the required checks, merges with the Branch-model strategy, cleans up branches, never with --admin; GitLab — publishes a draft, reads the pipeline and approval state, merges with the head pinned and the Branch-model method, never with auto-merge or host source deletion. Stops only on a real blocker; never bypasses policies.
 argument-hint: "[PR-ID] [--auto <team>]"
-allowed-tools: Bash(git status:*), Bash(git branch:*), Bash(git log:*), Bash(git ls-remote:*), Bash(git push origin --delete:*), Bash(git rev-parse:*), Bash(git remote:*), Bash(git switch:*), Bash(git fetch:*), Bash(cat:*), Bash(az account show:*), Bash(az repos show:*), Bash(az repos pr show:*), Bash(az repos pr list:*), Bash(az repos pr policy list:*), Bash(az repos pr update:*), Bash(az repos pr set-vote:*), Bash(bash .claude/lib/team-automerge-check.sh:*), Bash(bash .claude/lib/team-lead.sh:*), Bash(bash .claude/lib/team-tracker.sh show:*), Bash(node .claude/lib/tracker-snapshot.mjs:*), Bash(bash .claude/lib/team-tracker-merged.sh:*), Monitor, Skill, mcp__atlassian__jira_get_issue, mcp__atlassian__jira_get_transitions, mcp__atlassian__jira_transition_issue, Bash(bash .claude/lib/costs/runtime-mark.sh:*), Bash(gh api user:*), Bash(gh pr view:*), Bash(gh pr list:*), Bash(gh pr checks:*), Bash(git pull --ff-only:*), Bash(git merge-base:*), Bash(bash .claude/lib/branch-model.sh:*), Bash(gh repo view:*), Bash(bash .claude/lib/batch-gate.sh due:*)
+allowed-tools: Bash(git status:*), Bash(git branch:*), Bash(git log:*), Bash(git ls-remote:*), Bash(git push origin --delete:*), Bash(git rev-parse:*), Bash(git remote:*), Bash(git switch:*), Bash(git fetch:*), Bash(cat:*), Bash(az account show:*), Bash(az repos show:*), Bash(az repos pr show:*), Bash(az repos pr list:*), Bash(az repos pr policy list:*), Bash(az repos pr update:*), Bash(az repos pr set-vote:*), Bash(bash .claude/lib/team-automerge-check.sh:*), Bash(bash .claude/lib/team-lead.sh:*), Bash(bash .claude/lib/team-tracker.sh show:*), Bash(node .claude/lib/tracker-snapshot.mjs:*), Bash(bash .claude/lib/team-tracker-merged.sh:*), Monitor, Skill, mcp__atlassian__jira_get_issue, mcp__atlassian__jira_get_transitions, mcp__atlassian__jira_transition_issue, Bash(bash .claude/lib/costs/runtime-mark.sh:*), Bash(gh api user:*), Bash(gh pr view:*), Bash(gh pr list:*), Bash(gh pr checks:*), Bash(git pull --ff-only:*), Bash(git merge-base:*), Bash(bash .claude/lib/branch-model.sh:*), Bash(gh repo view:*), Bash(bash .claude/lib/batch-gate.sh due:*), Bash(bash .claude/lib/gitlab-mr.sh coords:*), Bash(bash .claude/lib/gitlab-mr.sh identity:*), Bash(bash .claude/lib/gitlab-mr.sh find:*), Bash(bash .claude/lib/gitlab-mr.sh state:*), Bash(bash .claude/lib/gitlab-mr.sh check:*), Bash(bash .claude/lib/gitlab-mr.sh cleanup-check:*), Bash(git push --no-follow-tags origin --delete:*)
 ---
 
-# /pr-merge — Merge a Pull Request (Azure DevOps or GitHub)
+# /pr-merge — Merge a Pull Request (Azure DevOps, GitHub or GitLab)
 
-> **Provider:** see `## Provider` below — Azure DevOps or GitHub (GitHub team PRs still merge
-> through `team-integrate.sh`). In Azure Repos "merge" is called **Complete**.
+> **Provider:** see `## Provider` below — Azure DevOps, GitHub or GitLab (GitHub team PRs still
+> merge through `team-integrate.sh`). In Azure Repos "merge" is called **Complete**.
 > **Running `/pr-merge` is the user's decision to merge** — the command asks nothing. It resolves
 > every state it can on its own (draft → publish, missing approval → self-approve, policies running
 > → auto-complete + wait), cleans up the branches, and stops only on a blocker it must not work
@@ -27,7 +27,9 @@ Azure DevOps origin → `azure-devops`) — the `/pr-create` Step 3 rule: `git_h
 - `none` read from `teams.pr_provider` → STOP: "teams.pr_provider is none — the PR layer is off".
 - `azure-devops` → `## Azure DevOps path`.
 - `github` → `## GitHub path`.
-- Anything else → STOP: "merging is supported for azure-devops and github only".
+- `gitlab` → `## GitLab path` — from `teams.pr_provider`, or, when there is no `teams` block, the
+  resolved kind `gitlab` of `python3 -I .claude/lib/git_origin.py resolve`.
+- Anything else → STOP: "merging is supported for azure-devops, github and gitlab only".
 
 ---
 
@@ -45,7 +47,7 @@ Azure DevOps origin → `azure-devops`) — the `/pr-create` Step 3 rule: `git_h
   or an `az` error → report verbatim and stop.
 - **Branch deletion only after the merge.** Remote `git push origin --delete <source>` and local
   `git branch -D <source>` (ask-tier) run only once the host reports the PR merged (Azure DevOps
-  `completed`, GitHub `MERGED`).
+  `completed`, GitHub `MERGED`, GitLab `merged`).
   Never force anything else locally.
 - **Long-lived branches are never deleted.** `KEEP` = the `trunk`, `integration`, `maintenance`
   and `protected` lists of `bash .claude/lib/branch-model.sh fields`. Its exit 3 (no Branch model
@@ -54,7 +56,7 @@ Azure DevOps origin → `azure-devops`) — the `/pr-create` Step 3 rule: `git_h
   Any other non-zero exit → `KEEP` is unreadable: every source/head branch counts as in `KEEP`
   (nothing is deleted; report "Branch model unreadable — `<branch>` kept" with the script's error).
   A source/head branch in `KEEP` (e.g. a `develop → main` PR) is merged but never deleted by this
-  command, remote or local.
+  command, remote or local (GitLab `merged` too: `gitlab-mr.sh cleanup-check` reads the same list).
 - **Tracker comments gate the completion** (Step 4a, opt-in `workflow.tracker_comments`): new, edited
   or uncertain ticket input since the baseline → STOP, no merge. The decision is the user's, recorded
   outside this command; then re-run.
@@ -79,6 +81,10 @@ Azure DevOps origin → `azure-devops`) — the `/pr-create` Step 3 rule: `git_h
   every step unchanged. GitHub is unaffected (team PRs merge through `team-integrate.sh`).
 - **GitHub:** never `--admin`, never `--auto`, never `--delete-branch`. A pending, failing or
   unreadable required check is reported, not worked around.
+- **GitLab:** every host call goes through `.claude/lib/gitlab-mr.sh`; never `glab mr merge` (it arms auto-merge by default),
+  never `should_remove_source_branch` true, never `auto_merge` true (the merge call sends
+  `auto_merge=false`); a pending, failing or unreadable required pipeline is reported, not worked
+  around; a team MR is refused (the settings gate lives in `team-integrate.sh`).
 
 ---
 
@@ -470,6 +476,198 @@ skipped — why, with no base-state line) · URL. Add `Tracker comments: …` wh
 jira) as in Step 7. Then run `bash .claude/lib/batch-gate.sh due --merged here=<MERGE_SHA>@<BASE>`
 from the checkout `/pr-merge` runs in and add its lines to the report verbatim; no output, or no
 such script → nothing; it never changes the outcome. On a STOP: what blocks and the fix.
+
+## GitLab path
+
+Every GitLab request goes through `.claude/lib/gitlab-mr.sh` (run from the repo root; exit `0` ok ·
+`2` coordinates or configuration · `3` a refusal naming its fix · `4` a recoverable host error) —
+REST through `glab api` against the web address `/setup:start` recorded, the project by its full
+path. The read ops are pre-approved; `ready` and `merge` prompt. Values in single quotes, each `'`
+written as `'\''`. The merge request number is its `iid`, written `!<iid>`. No step asks a
+question; every STOP names its fix.
+
+### Step L1 — Guards and auth
+
+- `.agents/team/session.json` exists → STOP: "a team role never merges — the Supervisor merges
+  team PRs (team-mode.md §9)".
+- Coordinates and identity:
+
+```bash
+# gitlab-mr:coords
+bash .claude/lib/gitlab-mr.sh coords
+bash .claude/lib/gitlab-mr.sh identity
+```
+
+  A failure → STOP with the helper's line (no recorded web address → `/setup:start --rerun`; a
+  glab configuration for another API host, port or protocol, or a failed identity read → the
+  `glab auth login --hostname <host> --api-host <host>:<port> --api-protocol https` line). Nothing
+  is sent before `coords` has bound glab's endpoint to the recorded web address.
+
+### Step L2 — Find the MR
+
+Same argument grammar as Step 2. `--auto` → STOP: "--auto is the Azure DevOps team path only".
+
+- `<iid>` → `IID`.
+- Empty → `BRANCH` = `git rev-parse --abbrev-ref HEAD`, then
+
+```bash
+# gitlab-mr:find
+bash .claude/lib/gitlab-mr.sh find --source '<BRANCH>' --state opened
+```
+
+  (this project's own MRs only — the fork-safe filter). Exactly one → its `iid`. Several → STOP,
+  list them: "run `/pr-merge <iid>`" (never guess). None → the rerun lookup:
+
+```bash
+# gitlab-mr:find-merged
+bash .claude/lib/gitlab-mr.sh find --source '<BRANCH>' --state merged
+```
+
+  - Exactly one, and `git rev-parse --verify --quiet refs/heads/<BRANCH>` equals its `sha` → its
+    `iid` (Step L4 routes it as `merged`).
+  - Exactly one, local tip different or absent → STOP: "No open MR for `<BRANCH>`; merged MR
+    `!<iid>` (head `<sha>`) is not this branch's tip — run `/pr-merge <iid>` to finish its cleanup,
+    or /pr-create".
+  - Several → STOP, list them: "run `/pr-merge <iid>`".
+  - None → STOP: "No open MR for `<BRANCH>` — run /pr-create first."
+
+### Step L3 — Whose MR is it, and the method
+
+Before any write:
+
+```bash
+# gitlab-mr:check
+bash .claude/lib/gitlab-mr.sh check <IID>
+```
+
+It refuses a fork's MR, a team role session, a checkout whose `.agents/team/team.json` names the
+source branch and an anchor in `.agents/team/anchors/` that does (team MRs merge through
+team-merge-check.sh → team-integrate.sh), and — unless the MR is already merged — a local
+`refs/heads/<source>` other than the MR head (ahead → "run /push"; absent or diverged → the
+cross-machine line of Step G3 (c)). Exit 3 → STOP with its line. On `ok <source> <target> <sha>`:
+`HEAD` = source, `BASE` = target, `HEAD_SHA` = sha — fixed here, with the project ids; every later
+read that differs in any of them → STOP "the MR moved after the ownership check — re-run" (the
+helper's `ready` and `merge` compare them again themselves).
+
+`MERGE` from Step 3's rule (`CLAUDE.md` → Branch model **Merge**; absent → squash for working types,
+merge commit for `release` / `hotfix`) → `METHOD`: merge commit → `merge`, squash → `squash`,
+rebase → `rebase`. Every write below carries it, so a project whose merge settings cannot produce
+it is refused before any write (the method/settings table in `.agents/reference/pr-host-api.md` §4).
+
+### Step L4 — Decide (no questions)
+
+```bash
+# gitlab-mr:state
+bash .claude/lib/gitlab-mr.sh state <IID>
+```
+
+Apply the row of its `decision` (GitLab's `detailed_merge_status`, made stricter by the required
+pipeline); after a *resolve* action read `state` again (at most 3 loops), with the Step L3
+comparison:
+
+| `decision` | Action |
+|---|---|
+| `merged` | `MERGE_SHA` = `landed_sha` (empty when GitLab reports no merge or squash commit), then → **Step L6**, then **Step L7** (a rerun finishes the tracker step and the cleanup) |
+| `closed` | **STOP** — closed without merge |
+| `armed` | **STOP** "auto-merge is armed on !<iid> — cancel it on the host, then re-run", naming the MR's `force_remove_source_branch` (an armed MR could merge on its own during a wait) |
+| `draft` | *resolve:* publish it (below) |
+| `wait — host computing` | *resolve:* read again |
+| `wait — pipeline …` | start a `Monitor` (background until-loop, one `state` read every 60 s, **max 30 min**, ending when the decision no longer starts with `wait`) and end the turn; the notification resumes here. Timeout → report what still runs and "re-run `/pr-merge <iid>`". Never merge while it waits — the helper refuses too |
+| `refuse — …` | **STOP** with the line (it carries the fix: approval, conflicts, rebase, discussions, a failed or unreadable required pipeline, a merge train) |
+| `mergeable` | → **Step L5** |
+
+Publish a draft:
+
+```bash
+# gitlab-mr:ready
+bash .claude/lib/gitlab-mr.sh ready <IID> --sha '<HEAD_SHA>' --source '<HEAD>' --target '<BASE>' --method <METHOD>
+```
+
+It re-checks ownership, the coordinates and the method before it removes the `Draft:` prefix of the
+title (GitLab's API has no draft field); exit ≠ 0 → STOP with its line.
+
+### Step L5 — Merge
+
+Step 4a (tracker comments, opt-in) exactly as written there, reading its `SOURCE` as `HEAD` and its
+"5a or 5b" as the merge below. Then:
+
+```bash
+# gitlab-mr:merge
+bash .claude/lib/gitlab-mr.sh merge <IID> --sha '<HEAD_SHA>' --source '<HEAD>' --target '<BASE>' --method <METHOD>
+```
+
+The helper re-reads right before the call — after the wait and Step 4a — and refuses unless the MR
+is still `mergeable` at `HEAD_SHA`, `HEAD` → `BASE`, in this project, with a compatible method; it
+clears the MR's own "delete source branch" flag (and, for merge commit and rebase, a stored squash
+choice) first, then reads once more and checks everything together. The call pins `sha`, sends
+`squash` from `METHOD`, `should_remove_source_branch=false` and `auto_merge=false`; it waits for
+`merged` and prints `{"landed_sha","target_branch"}` → `MERGE_SHA` = `landed_sha`. Any exit ≠ 0 →
+its line verbatim, STOP; never retry with other flags. `merged into <t>, not <BASE>` → STOP with no
+Step L6 / L7 (the target was changed in the seconds between the read and the call — GitLab pins only
+the source `sha`; the window Step G5 states, caught after the fact).
+
+### Step L6 — Tracker
+
+The procedure of [tracker-merged.md](../../.agents/reference/tracker-merged.md) in its PR form, with
+`MERGE_SHA` from Step L5 (or the Step L4 `merged` row) — empty passed empty, and the report says
+"merge commit unavailable":
+
+```bash
+# gitlab-mr:tracker
+bash .claude/lib/team-tracker-merged.sh plan --pr <IID> --commit '<MERGE_SHA>' --title '<TITLE>' --source '<HEAD>'
+```
+
+`<TITLE>` is the MR title. Its `Tracker:` line goes into the report; a tracker failure never skips
+Step L7.
+
+### Step L7 — Cleanup (only after `merged`)
+
+1. **Remote branch.**
+
+```bash
+# gitlab-mr:cleanup-check
+bash .claude/lib/gitlab-mr.sh cleanup-check <IID> --head-sha '<HEAD_SHA>'
+```
+
+   One line decides:
+   - `delete-remote <HEAD>` (merged, not long-lived, no open MR of this project uses it, every push
+     URL of `origin` is the API project, origin's branch still at `HEAD_SHA`) →
+
+```bash
+# gitlab-mr:delete-remote
+git push --no-follow-tags origin --delete 'refs/heads/<HEAD>'
+```
+
+     (the full ref, so a tag of the same name is never the target; `--no-follow-tags`, so
+     `push.followTags` adds nothing).
+   - `keep-both — long-lived` → nothing is deleted, remote or local; report with G7's exact-ref
+     read `git ls-remote --exit-code origin refs/heads/<HEAD>`: found → "`<HEAD>` is a long-lived
+     branch — kept"; exit 2 → "`<HEAD>` is a long-lived branch — gone from origin; restore it on
+     the host"; any other exit → "`<HEAD>` is a long-lived branch — existence on origin unknown".
+   - `keep-both — …` (an open MR still uses it, or the lookup failed; the Branch model unreadable)
+     → remote and local branch kept, report why.
+   - `keep-remote — …` (moved after the merge, another push destination, origin unreadable) and
+     `nothing-remote` → reported; the local item still runs.
+
+   The check and the delete are two calls: a push in between is not caught (no compare-and-swap
+   without `--force-with-lease`, which the deny list blocks; Step G7 item 1) — stated, accepted.
+2. **Local** — Step G7 item 2 with `<BASE>` and `<HEAD>`: clean tree only; `git switch <BASE>` (a
+   failure → report it, skip the rest of this item); `git pull --ff-only origin <BASE>`; then
+   `git branch -D <HEAD>` only when local `<HEAD>` is at `HEAD_SHA` and the cleanup-check line was not `keep-both`
+   (a different tip → "local `<HEAD>` has commits after the merged head — kept"); `git fetch origin --prune`.
+3. **Base state** — only when item 2 reached its pull and `MERGE_SHA` is not empty: as Step G7
+   item 3.
+
+### Step L8 — Report
+
+✅ MR `!<iid>` merged · method and the history it produced (squash on a merge-commit project: a
+squash commit plus a merge commit) · `MERGE_SHA`, or "merge commit unavailable" · remote branch
+(deleted by this command / kept — the cleanup-check line; a long-lived head with its exact-ref read)
+· local state as Step L7 ran it · URL. Add `Tracker comments: …` when Step 4a ran and `Tracker: …`
+from Step L6. Then — only with a non-empty `MERGE_SHA` —
+`bash .claude/lib/batch-gate.sh due --merged here=<MERGE_SHA>@<BASE>` from the checkout
+`/pr-merge` runs in, its lines added verbatim; no output, or no such script → nothing. On a STOP:
+what blocks and the fix.
 
 ## Stage end marker (token usage)
 

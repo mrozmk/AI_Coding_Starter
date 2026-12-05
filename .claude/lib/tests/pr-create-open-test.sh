@@ -17,7 +17,8 @@ BODY=$(awk 'NR == 1 && /^---$/ { f = 1; next } f && /^---$/ { f = 0; b = 1; next
 TOOLS=$(printf '%s\n' "$FRONT" | sed -n 's/^allowed-tools: //p')
 [ -n "$TOOLS" ] || fail "no allowed-tools line"
 case "$TOOLS" in *"pr create"*|*"pr merge"*|*"pr update"*|*"pr ready"*) fail "allowed-tools pre-approves a PR write: $TOOLS" ;; esac
-N=$((N + 1))
+case "$TOOLS" in *"gitlab-mr.sh create"*|*"gitlab-mr.sh merge"*|*"gitlab-mr.sh ready"*) fail "allowed-tools pre-approves a GitLab write: $TOOLS" ;; esac
+N=$((N + 2))
 
 # (2) Off path: inside the body, the Step 7a opt-in skip rule comes before every executable host
 #     call and before the Create question; the steps before 7a never call a host PR API.
