@@ -648,12 +648,13 @@ git push --no-follow-tags origin --delete 'refs/heads/<HEAD>'
      → remote and local branch kept, report why.
    - `keep-remote — …` (moved after the merge, another push destination, origin unreadable) and
      `nothing-remote` → reported; the local item still runs.
+   - Exit ≠ 0, or any other output → nothing is deleted, remote or local; report the helper's line.
 
    The check and the delete are two calls: a push in between is not caught (no compare-and-swap
    without `--force-with-lease`, which the deny list blocks; Step G7 item 1) — stated, accepted.
 2. **Local** — Step G7 item 2 with `<BASE>` and `<HEAD>`: clean tree only; `git switch <BASE>` (a
    failure → report it, skip the rest of this item); `git pull --ff-only origin <BASE>`; then
-   `git branch -D <HEAD>` only when local `<HEAD>` is at `HEAD_SHA` and the cleanup-check line was not `keep-both`
+   `git branch -D <HEAD>` only when local `<HEAD>` is at `HEAD_SHA` and the cleanup-check exited 0 with `delete-remote`, `keep-remote` or `nothing-remote` (never `keep-both`)
    (a different tip → "local `<HEAD>` has commits after the merged head — kept"); `git fetch origin --prune`.
 3. **Base state** — only when item 2 reached its pull and `MERGE_SHA` is not empty: as Step G7
    item 3.
