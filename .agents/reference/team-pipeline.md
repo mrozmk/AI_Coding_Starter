@@ -336,7 +336,8 @@ team question.
    stops for the Operator); 5 — a merge conflict left in the starter checkout for you — resolve it
    on the starter's `main`, commit, and rerun the lander with
    `--resolved <the merge commit>`, which checks and pushes it (below). A refusal stops both halves: nothing is merge-checked or integrated
-   until the starter half is landed. After an exit-5 conflict resolved in the starter, compare each
+   until the starter half is landed. After a starter conflict resolved in the starter (exit 5 or an
+   enforced-policy conflict), compare each
    resolved path the team PR also carries with the PR's version before step 4 — a difference stops
    for the Operator (the PR must carry the same resolution). A rerun after a successful landing
    finds no worktree (exit 3): the earlier `landed: … M=<sha>` line, or that merge on the starter's
