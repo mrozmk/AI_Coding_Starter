@@ -51,16 +51,14 @@ set -euo pipefail
 # --- platform / project from git_origin.py resolve ----------------------------
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-ORIGIN_CLI="$HERE/../../../lib/git_origin.py"
-RES="$(python3 -I "$ORIGIN_CLI" resolve --root "$ROOT")" || { echo "ERROR: could not read the platform (git_origin.py resolve failed)." >&2; exit 7; }
+RES="$(python3 -I "$HERE/../../../lib/git_origin.py" resolve --root "$ROOT")" || { echo "ERROR: could not read the platform (git_origin.py resolve failed)." >&2; exit 7; }
 KIND="$(printf '%s' "$RES" | jq -r '.kind // ""')"
 WEB="$(printf '%s' "$RES" | jq -r '.web // ""')"
-RPATH="$(printf '%s' "$RES" | jq -r '.path // ""')"
+SLUG="$(printf '%s' "$RES" | jq -r '.path // ""')"
 OHOST="$(printf '%s' "$RES" | jq -r '.host // ""')"
 AUTH_OK="$(printf '%s' "$RES" | jq -r '.auth_ok // ""')"
-DISPLAY="$(printf '%s' "$RES" | jq -r '.display // ""')"
+ODISPLAY="$(printf '%s' "$RES" | jq -r '.display // ""')"
 PUBLIC="$(printf '%s' "$RES" | jq -r '.public_kind // ""')"
-SLUG="$RPATH"
 OWNER="${SLUG%%/*}"
 REPO="${SLUG#*/}"
 PROJECT_ENC=""
@@ -115,14 +113,14 @@ case "$KIND" in
     # Nested groups are legal, so the whole path is one URL-encoded project id.
     PROJECT_ENC="$(printf '%s' "$SLUG" | jq -sRr @uri)" ;;
   "")
-    echo "ERROR: unknown platform for '${DISPLAY:-no origin}' — run /setup:start to record it (GitHub Enterprise: set GITHUB_API_URL=https://<host>/api/v3)." >&2
+    echo "ERROR: unknown platform for '${ODISPLAY:-no origin}' — run /setup:start to record it (GitHub Enterprise: set GITHUB_API_URL=https://<host>/api/v3)." >&2
     exit 7 ;;
   *)
     echo "ERROR: /pr-comments does not support $KIND yet." >&2
     exit 7 ;;
 esac
 if [ "$KIND" != gitlab ] && { [ -z "$OWNER" ] || [ -z "$REPO" ] || [ "$OWNER" = "$SLUG" ]; }; then
-  echo "ERROR: could not derive owner/repo from origin remote ('$DISPLAY')." >&2
+  echo "ERROR: could not derive owner/repo from origin remote ('$ODISPLAY')." >&2
   exit 7
 fi
 
@@ -140,7 +138,7 @@ trap 'rm -rf "$TMP"' EXIT
 BB_AUTH_MODE=""
 
 # --- credentials: env first, then repo-root .env; never echoed --------------
-ENV_FILE="$(git rev-parse --show-toplevel 2>/dev/null || echo .)/.env"
+ENV_FILE="$ROOT/.env"
 
 # The trailing `|| true` is load-bearing: under `set -euo pipefail` a grep that matches
 # nothing fails the whole pipeline, and the caller's assignment is the last command of an

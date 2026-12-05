@@ -27,7 +27,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 from git_address import UNREADABLE, address_detail, public_kind  # noqa: E402
 
-KINDS = {"github", "bitbucket", "bitbucket-dc", "gitlab", "other", "none"}
 WEB_KINDS = {"github", "bitbucket", "gitlab", "bitbucket-dc"}
 DEFAULT_PORT = {"https": 443, "http": 80}
 URL_USER = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/\s]*@")
@@ -98,7 +97,7 @@ def resolve(root):
         d = None
     ohost = d["host"] if d else None
     prof = load_profile(root)
-    git_host = prof.get("git_host") if prof.get("git_host") in KINDS else None
+    git_host = prof.get("git_host")  # outside WEB_KINDS and "other": the origin's public host decides
     pk = public_kind(ohost)
     pub_web = "https://" + ("dev.azure.com" if ohost == "ssh.dev.azure.com" else ohost) if pk else None
     web = web_host = None
