@@ -46,6 +46,8 @@
 !.claude/lib/trunk-trust/**
 # core, not team: the destructive-SQL classifier sqlcmd-write.sh imports (the hook script stays team)
 !.claude/hooks/lib/guard_destructive_sql.py
+# core, not team: the git address parser the egress guard and git_origin.py share (#485)
+!.claude/hooks/lib/git_address.py
 # core, not team: the stage-end marker the core pipeline commands run (a no-op without the stage hook)
 !.claude/lib/costs/runtime-mark.sh
 # core, not team: the sub-agent policy helper the shared codex-bg.sh and roles.sh call
