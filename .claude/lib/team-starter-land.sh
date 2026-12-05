@@ -170,7 +170,6 @@ esac
 RERUN="bash .claude/lib/team-starter-land.sh $(printf '%q' "$TEAM")"
 [ -z "$ST_OPT" ] || RERUN="$RERUN --starter $(printf '%q' "$ST")"
 [ -z "$WT_OPT" ] || RERUN="$RERUN --worktree $(printf '%q' "$W")"
-RERUN_R="$RERUN"
 
 # KEEP: the starter's long-lived branches are never landed from (nor deleted).
 # keep_check <dir> → runs <dir>'s branch-model.sh against <dir>'s CLAUDE.md; dies on a KEEP branch.
@@ -249,6 +248,20 @@ run_overlap() {
   bash .claude/lib/team-overlap.sh record $(printf '%q' "$TEAM")$(printf ' %q' "${OPINS[@]}") --list $dig --by <who> --note \"<what you read>\"
   then rerun: $2"
 }
+# run_gate → grc, gout: the merge policy gate (#453) on GPINS; silent unless the policy is enforce.
+run_gate() {
+  grc=0
+  gout="$(cd "$root" && bash "$HERE/team-merge-policy.sh" "$TEAM" --gate land --run "$RUN" "${GPINS[@]}" 2>&1)" || grc=$?
+}
+# gate_tree <outcome> → ETREE, the tree a pass line of gout evaluated (none when the gate was silent);
+# an answer it cannot read ends in <outcome>.
+gate_tree() {
+  [ -n "$gout" ] || return 0
+  case "$gout" in "merge policy: proceed"*|"merge policy: approved"*) ;;
+    *) die 3 "unrecognised merge policy answer: $gout — $1" ;; esac
+  ETREE="$(sed -n 's/.* · starter-tree \([0-9a-f]*\)$/\1/p' <<<"$gout")"
+  [ -n "$ETREE" ] || die 3 "unrecognised merge policy answer: $gout — $1"
+}
 team_profile_load "$root"
 FRESH=0 SPRE="" ETREE=""
 
@@ -283,8 +296,7 @@ else
   # must be cleared (proceed, or the Operator's approve of exactly this revision) before the merge.
   GPINS=(--pin "starter=$TIP:$OM" --worktree "$W")
   [ -z "${PS:-}" ] || GPINS+=(--pin "project=$PS:$PT")
-  grc=0
-  gout="$(cd "$root" && bash "$HERE/team-merge-policy.sh" "$TEAM" --gate land --run "$RUN" "${GPINS[@]}" 2>&1)" || grc=$?
+  run_gate
   if [ "$grc" != 0 ]; then
     # The policy saw the conflict in isolation, so no merge was started: say how to make and gate one.
     case "$gout" in *"merge conflict (starter)"*)
@@ -292,13 +304,8 @@ else
     esac
     die 3 "${gout:-merge policy: refused} — nothing merged"
   fi
-  if [ -n "$gout" ]; then
-    case "$gout" in "merge policy: proceed"*|"merge policy: approved"*) ;;
-      *) die 3 "unrecognised merge policy answer: $gout — nothing merged" ;; esac
-    ETREE="$(sed -n 's/.* · starter-tree \([0-9a-f]*\)$/\1/p' <<<"$gout")"
-    [ -n "$ETREE" ] || die 3 "unrecognised merge policy answer: $gout — nothing merged"
-    echo "$gout"
-  fi
+  gate_tree "nothing merged"
+  [ -z "$gout" ] || echo "$gout"
   # 7c. The starter half's settings (#475): the same classifier and outcome rule as the gate, before
   # the merge, so the lander never publishes a settings change nobody read. No approval flag: an
   # approved change is landed by hand (the recipe below), and the rerun finds it already merged.
@@ -349,7 +356,6 @@ hgit_env() {
     -c core.hooksPath=/dev/null -c core.commitGraph=false -c core.attributesFile=/dev/null "$@"
 }
 hgit() { hgit_env -C "$BMD/replay.git" "$@"; }
-hgit_attr() { local a="$1"; shift; hgit_env -C "$BMD/replay.git" --attr-source "$a" "$@"; }
 # is_anc <a> <b> → rc 0 / 1; any other git answer stops.
 is_anc() {
   local rc=0
@@ -404,7 +410,7 @@ else
   fi
   # The conflict binding: R is a real conflict's resolution and changes only the conflicted paths.
   rrc=0
-  hgit_attr "$OM" merge-tree --write-tree --name-only --no-messages -z "$OM" "$TIP" \
+  hgit --attr-source "$OM" merge-tree --write-tree --name-only --no-messages -z "$OM" "$TIP" \
     > "$BMD/replay.out" 2> "$BMD/replay.err" || rrc=$?
   case "$rrc" in
     1) ;;
@@ -445,18 +451,14 @@ PY
   OPINS=(--starter "$ST" --worktree "$W" --starter-merge "$R" --starter-target "$OM" --source "$PS" --target "$PT")
   run_overlap "not pushed" "$RERUN_R"
   GPINS=(--pin "starter=$TIP:$OM" --pin "project=$PS:$PT" --worktree "$W" --starter-merge "$R")
-  grc=0
-  gout="$(cd "$root" && bash "$HERE/team-merge-policy.sh" "$TEAM" --gate land --run "$RUN" "${GPINS[@]}" 2>&1)" || grc=$?
+  run_gate
   [ "$grc" = 0 ] || die 3 "${gout:-merge policy: refused} — not pushed; rerun: $RERUN_R"
-  if [ -n "$gout" ]; then
-    case "$gout" in "merge policy: proceed"*|"merge policy: approved"*) ;;
-      *) die 3 "unrecognised merge policy answer: $gout — not pushed" ;; esac
-    ETREE="$(sed -n 's/.* · starter-tree \([0-9a-f]*\)$/\1/p' <<<"$gout")"
+  gate_tree "not pushed"
+  if [ -n "$ETREE" ]; then
     rtree="$(git -C "$ST" rev-parse "$R^{tree}")"
-    [ -n "$ETREE" ] || die 3 "unrecognised merge policy answer: $gout — not pushed"
     [ "$ETREE" = "$rtree" ] || die 3 "merge policy evaluated tree $ETREE, $R has $rtree — not pushed"
-    echo "$gout"
   fi
+  [ -z "$gout" ] || echo "$gout"
   # Both pairs are classified before any outcome: the tip (as the plain path does) and exactly R.
   team_settings_verdict "$ST" "$root" "$OM" "$TIP"; TK="$TSV_KIND"; TT="$TSV_TEXT"
   team_settings_verdict "$ST" "$root" "$OM" "$R"; MK="$TSV_KIND"; MT="$TSV_TEXT"
@@ -493,12 +495,14 @@ if [ "$FRESH" = 1 ]; then
   fi
   # The checkout's merge may write settings the 7c verdict never saw (a merge driver): classify what is
   # pushed. In --resolved mode 6r has classified exactly R.
-  [ -n "$RS_OPT" ] || team_settings_verdict "$ST" "$root" "$OM" "$M"
-  [ -n "$RS_OPT" ] || case "$TSV_KIND" in
-    pass) [ "$TSV_TEXT" = "$SPRE" ] || [ -z "$TSV_TEXT" ] || echo "settings (starter, merge): $TSV_TEXT" ;;
-    refuse) die 4 "settings (starter, merge): $TSV_TEXT — merge commit $M writes settings the checked tip did not; merged locally, not pushed (local main is ahead of origin). Needs the Operator: they read the settings diff of $M against $OM (every file the verdict names by path too); then on $M: the overlap check (bash .claude/lib/team-overlap.sh check $TEAM --starter $ST --starter-merge $M --starter-target $OM …) → the merge-policy gate (enforce) → the settings check → the push of exactly that commit, the push only on the Operator's word: git -C $ST push origin $M:refs/heads/main (origin main still $OM), then rerun: $RERUN" ;;
-    *) die 4 "settings (starter, merge): $TSV_TEXT — merged locally, not pushed, nothing to approve; check $M by hand, then on $M: the overlap check (--starter-merge $M --starter-target $OM) → the merge-policy gate (enforce) → the settings check (python3 -I .claude/lib/team_settings_diff.py $ST $root $OM $M) → the push of exactly that commit, only on its exit 0" ;;
-  esac
+  if [ -z "$RS_OPT" ]; then
+    team_settings_verdict "$ST" "$root" "$OM" "$M"
+    case "$TSV_KIND" in
+      pass) [ "$TSV_TEXT" = "$SPRE" ] || [ -z "$TSV_TEXT" ] || echo "settings (starter, merge): $TSV_TEXT" ;;
+      refuse) die 4 "settings (starter, merge): $TSV_TEXT — merge commit $M writes settings the checked tip did not; merged locally, not pushed (local main is ahead of origin). Needs the Operator: they read the settings diff of $M against $OM (every file the verdict names by path too); then on $M: the overlap check (bash .claude/lib/team-overlap.sh check $TEAM --starter $ST --starter-merge $M --starter-target $OM …) → the merge-policy gate (enforce) → the settings check → the push of exactly that commit, the push only on the Operator's word: git -C $ST push origin $M:refs/heads/main (origin main still $OM), then rerun: $RERUN" ;;
+      *) die 4 "settings (starter, merge): $TSV_TEXT — merged locally, not pushed, nothing to approve; check $M by hand, then on $M: the overlap check (--starter-merge $M --starter-target $OM) → the merge-policy gate (enforce) → the settings check (python3 -I .claude/lib/team_settings_diff.py $ST $root $OM $M) → the push of exactly that commit, only on its exit 0" ;;
+    esac
+  fi
   prc=0
   if [ -n "$RS_OPT" ]; then
     # An object expression: git matches a bare sha against local refs first. No tag rides along.
@@ -507,21 +511,21 @@ if [ "$FRESH" = 1 ]; then
     pout="$(git -C "$ST" push --porcelain origin "$M:refs/heads/main" 2>&1)" || prc=$?
   fi
   printf '%s\n' "$pout" | sed 's/^/  | /'
-  if [ "$prc" != 0 ] && [ -n "$RS_OPT" ]; then
-    echo "resolved merge $M not pushed — origin main moved or refused the push; stop for the Operator (no reconcile: a pull would make a merge no check has seen)" >&2
-    exit 4
-  fi
   if [ "$prc" != 0 ]; then
-    echo "merged locally, not pushed: M=$M. Recovery: git -C $ST pull --no-rebase origin main;" \
-      "then <origin/main sha> = git -C $ST rev-parse origin/main and <the new HEAD> = git -C $ST rev-parse HEAD;" \
-      "before the manual push, rerun bash .claude/lib/team-overlap.sh check $TEAM --starter $ST" \
-      "--starter-merge $M --starter-target <origin/main sha> --source <PR head> --target <line tip>;" \
-      "under an enforced merge policy then: bash .claude/lib/team-merge-policy.sh $TEAM --gate land --run $RUN" \
-      "--starter-merge <the new HEAD> --starter-base <origin/main sha>;" \
-      "then the settings check: python3 -I .claude/lib/team_settings_diff.py $ST $root <origin/main sha> <the new HEAD>" \
-      "(exit 0 → push; exit 1 with a — refuse: verdict → stop for the Operator, push only on their word; anything else → no push);" \
-      "then push exactly that sha on both policy paths: git -C $ST push origin <the new HEAD>:refs/heads/main," \
-      "and rerun: $RERUN (it finds M and cleans up)." >&2
+    if [ -n "$RS_OPT" ]; then
+      echo "resolved merge $M not pushed — origin main moved or refused the push; stop for the Operator (no reconcile: a pull would make a merge no check has seen)" >&2
+    else
+      echo "merged locally, not pushed: M=$M. Recovery: git -C $ST pull --no-rebase origin main;" \
+        "then <origin/main sha> = git -C $ST rev-parse origin/main and <the new HEAD> = git -C $ST rev-parse HEAD;" \
+        "before the manual push, rerun bash .claude/lib/team-overlap.sh check $TEAM --starter $ST" \
+        "--starter-merge $M --starter-target <origin/main sha> --source <PR head> --target <line tip>;" \
+        "under an enforced merge policy then: bash .claude/lib/team-merge-policy.sh $TEAM --gate land --run $RUN" \
+        "--starter-merge <the new HEAD> --starter-base <origin/main sha>;" \
+        "then the settings check: python3 -I .claude/lib/team_settings_diff.py $ST $root <origin/main sha> <the new HEAD>" \
+        "(exit 0 → push; exit 1 with a — refuse: verdict → stop for the Operator, push only on their word; anything else → no push);" \
+        "then push exactly that sha on both policy paths: git -C $ST push origin <the new HEAD>:refs/heads/main," \
+        "and rerun: $RERUN (it finds M and cleans up)." >&2
+    fi
     exit 4
   fi
   ro="$(git -C "$ST" ls-remote origin refs/heads/main 2>&1)" \

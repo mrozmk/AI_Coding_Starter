@@ -869,9 +869,9 @@ printf 'main\n' > "$ST/s.txt"; git -C "$ST" commit -qam main && git -C "$ST" pus
 SM0="$(smain)"
 land
 chk '[ "$RC" = 3 ] && outhas "blocked — merge conflict (starter)" && [ "$(smain)" = "$SM0" ] && [ "$(git -C "$ST" rev-parse main)" = "$SM0" ]'
-# Nothing was merged, so the refusal itself names the way: merge by hand, then the --starter-merge gate.
+# Nothing was merged, so the refusal itself names the way: merge by hand, then rerun with --resolved.
 chk 'outhas "resolve by hand: git -C $ST merge --no-ff" && outhas "--resolved <the merge commit>"'
-chk '! grep -qF "push origin" <<<"$OUT"'
+chk 'lacks "push origin"'
 git -C "$ST" merge -q --no-ff -m land feat/x >/dev/null 2>&1
 printf 'resolved\n' > "$ST/s.txt"; printf 'exit 2\n' >> "$ST/.claude/hooks/guard-push.sh"
 git -C "$ST" add -A && git -C "$ST" commit -q --no-edit || die "e12 resolve"
