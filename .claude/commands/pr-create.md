@@ -246,7 +246,7 @@ Otherwise:
      … — GitLab runs them on create): exit 3 → show the line, back to Edit. It re-runs the lookup
      after the POST itself — its printed MR is the result; exit 4 → the error verbatim, stop.
 
-   Whatever the create printed, run step 5 again — a create that succeeded and lost its answer must
+   github / azure-devops: whatever the create printed, run step 5 again — a create that succeeded and lost its answer must
    not lead to a second PR. Exactly one → the result. None → the create's error verbatim; stop (no
    retry with other flags).
 7. **Report:** ✅ PR `#<n>` (GitLab: MR `!<iid>`; draft or published) + URL, title, `DEST`, author line; next: review, then

@@ -305,7 +305,7 @@ method_ok() {
   esac || die 3 "the project's merge settings ($mm, squash $so) cannot produce the Branch model's $1 — change Settings → Merge requests or the Branch model"
 }
 
-# same_coords <iid> — the last read still names the checked head, branches and project.
+# same_coords — the last read still names the checked head, branches and project.
 same_coords() {
   [ "$(sv .sha)" = "$A_SHA" ] && [ "$(sv .source_branch)" = "$A_SRC" ] \
     && [ "$(sv .target_branch)" = "$A_TGT" ] && [ "$(sv .source_project_id)" = "$PID" ] \
@@ -348,19 +348,18 @@ op_ready() {
   dec="$(sv .decision)"
   case "$dec" in draft) ;; *) refuse_decision "$iid" "$dec" ;; esac
   title="$(sv .title)"; new="$(strip_draft "$title")"; lv="$(sv .lock_version)"
+  local lock=""
   if [ -n "$lv" ]; then
-    api "$TMP/upd.json" -X PUT "projects/$PROJECT/merge_requests/$iid" -f "title=$new" -F "lock_version=$lv" \
-      || { grep -q '409' "$TMP/err" && die 3 "the MR changed while publishing — re-run"
-           host_err; die 4 "publishing !$iid failed"; }
+    lock="lock_version=$lv"
   else
     # No lock_version (GitLab before 19.7): re-read right before the PUT; the seconds after are open.
     read_state "$iid"
     same_coords
     [ "$(sv .title)" = "$title" ] || die 3 "the MR changed while publishing — re-run"
-    api "$TMP/upd.json" -X PUT "projects/$PROJECT/merge_requests/$iid" -f "title=$new" \
-      || { grep -q '409' "$TMP/err" && die 3 "the MR changed while publishing — re-run"
-           host_err; die 4 "publishing !$iid failed"; }
   fi
+  api "$TMP/upd.json" -X PUT "projects/$PROJECT/merge_requests/$iid" -f "title=$new" ${lock:+-F "$lock"} \
+    || { grep -q '409' "$TMP/err" && die 3 "the MR changed while publishing — re-run"
+         host_err; die 4 "publishing !$iid failed"; }
   read_state "$iid"
   [ "$(sv .draft)" = false ] || die 3 "could not publish the draft — mark it ready on the host"
   printf 'published !%s\n' "$iid"
@@ -425,7 +424,7 @@ op_merge() {
 # ---- cleanup --------------------------------------------------------------------------------------
 
 op_cleanup_check() {
-  local iid="${1:-}" head="" src out rc keep b open fkey u live
+  local iid="${1:-}" head="" src out rc keep prot b open fkey u live
   norm_iid "$iid"; shift
   while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage
@@ -440,9 +439,9 @@ op_cleanup_check() {
   out="$(cd "$ROOT" && bash .claude/lib/branch-model.sh fields 2>/dev/null)"; rc=$?
   if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then echo "keep-both — Branch model unreadable"; return 0; fi
   keep="$(printf '%s\n' "$out" | sed -n -e 's/^trunk=//p' -e 's/^integration=//p' -e 's/^maintenance=//p')"
-  b="$(printf '%s\n' "$out" | sed -n 's/^protected=//p')"
-  [ -n "$b" ] || b="main master trunk develop"
-  for b in $keep $b; do
+  prot="$(printf '%s\n' "$out" | sed -n 's/^protected=//p')"
+  [ -n "$prot" ] || prot="main master trunk develop"
+  for b in $keep $prot; do
     [ "$b" != "$src" ] || { echo "keep-both — long-lived"; return 0; }
   done
 
