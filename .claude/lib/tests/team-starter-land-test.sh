@@ -205,20 +205,19 @@ if ok "$L" 5 "f.txt"; then
   [ "$(omain)" = "$OM0" ] || bad "$L" "origin main moved"
   git -C "$ST" rev-parse -q --verify MERGE_HEAD >/dev/null || bad "$L" "the merge is not left in progress"
   [ -d "$W" ] && has_branch feat/x || bad "$L" "worktree or branch removed"
-  L="conflict: the recipe classifies the merge before its push"
-  mainp="$(cd "$D/main" && pwd -P)"
-  lc="$(printf '%s\n' "$OUT" | grep -nF "team_settings_diff.py $ST $mainp $OM0 <the merge commit>" | head -n 1 | cut -d: -f1)"
-  lp="$(printf '%s\n' "$OUT" | grep -nF 'push origin <the merge commit>:refs/heads/main' | head -n 1 | cut -d: -f1)"
-  [ -n "$lc" ] && [ -n "$lp" ] && [ "$lc" -lt "$lp" ] && ! printf '%s\n' "$OUT" | grep -qF 'push origin main,' \
-    && pass "$L" || bad "$L" "classifier line ${lc:-none}, push line ${lp:-none}; out: $OUT"
+  L="conflict: the recipe names --resolved and no hand push"
+  if ok "$L" 5 "--resolved <the merge commit>"; then
+    ! printf '%s\n' "$OUT" | grep -qF 'push origin' && pass "$L" || bad "$L" "the recipe prints a hand push; out: $OUT"
+  fi
 fi
-L="conflict recovery: resolve, push, rerun cleans up"
+L="resolved: provider none refuses — the overlap check cannot run"
 printf 'resolved\n' > "$ST/f.txt"
-git -C "$ST" add f.txt && git -C "$ST" commit -q --no-edit && git -C "$ST" push -q origin main \
-  || die "conflict resolution"
-land
-if ok "$L" 0 "already merged" "removed: worktree" "deleted: branch feat/x"; then
-  [ ! -d "$W" ] && ! has_branch feat/x || bad "$L" "worktree or branch still there"
+git -C "$ST" add f.txt && git -C "$ST" commit -q --no-edit || die "conflict resolution"
+R="$(git -C "$ST" rev-parse HEAD)"
+land --resolved "$R"
+if ok "$L" 3 "overlap check cannot run"; then
+  [ "$(omain)" = "$OM0" ] && [ -d "$W" ] && has_branch feat/x && [ ! -e "$(RCPT)" ] \
+    && pass "$L" || bad "$L" "origin moved, a receipt, or worktree/branch removed; out: $OUT"
 fi
 L="conflict with --worktree: the recovery rerun names it"
 fx conflictwt
@@ -419,7 +418,7 @@ printf 'worktree\n' > "$W/f.txt"; git -C "$W" commit -qam wt || die "x5 wt"
 printf 'main\n' > "$ST/f.txt"; printf '{"merge_sha": "x"}\n' > "$ST/rec.json"
 git -C "$ST" add -A && git -C "$ST" commit -qm main && git -C "$ST" push -q origin main || die "x5 main"
 land
-if ok "$L" 5 "team-overlap.sh check alfa" "--starter-merge"; then
+if ok "$L" 5 "--resolved <the merge commit>"; then
   printf 'resolved\n' > "$ST/f.txt"; printf 'jq .merge_sha rec.json\n' > "$ST/use.sh"
   git -C "$ST" add -A && git -C "$ST" commit -q --no-edit || die "x5 resolve"
   MX="$(git -C "$ST" rev-parse HEAD)"
@@ -559,6 +558,253 @@ if ok "$L" 4 "settings (starter, merge):" "— refuse:" "merged locally, not pus
   ok "$L" 3 "ahead of origin/main" "a merge this lander left" || true
   [ "$(omain)" = "$OM0" ] || bad "$L" "origin main moved on the rerun"
   [ "$nbad" != "$n0" ] || pass "$L"
+fi
+
+# ---- --resolved: the lander pushes a hand-resolved conflict merge (#501) ------------------------
+# rec_rerun <label> [land args…] → land; while a review is due, record the printed command and land
+# again (at most 3 records; a fourth review due is a failure). RC, OUT of the last land.
+rec_rerun() {
+  local l="$1" i=0 cmd rout; shift
+  land "$@"
+  while printf '%s\n' "$OUT" | grep -qF "review due"; do
+    i=$((i + 1))
+    [ "$i" -le 3 ] || { bad "$l" "review due a fourth time; out: $OUT"; return 1; }
+    cmd="$(printf '%s\n' "$OUT" | sed -n 's/^  bash \.claude\/lib\/team-overlap\.sh record //p' | sed 's/ --by <who>.*$//')"
+    [ -n "$cmd" ] || { bad "$l" "no record command; out: $OUT"; return 1; }
+    rout="$(cd "$D/main" && eval "bash \"\$OVL\" record $cmd --by op --note \"read both\"" 2>&1)" \
+      || { bad "$l" "record failed: $rout"; return 1; }
+    land "$@"
+  done
+  return 0
+}
+# cedits → the exit-5 fixture's conflicting f.txt edits; refreshes TIPX, sets OM0.
+cedits() {
+  printf 'worktree\n' > "$W/f.txt"; git -C "$W" commit -qam wt || die "cedits wt"
+  TIPX="$(git -C "$W" rev-parse HEAD)"
+  printf 'main\n' > "$ST/f.txt"; git -C "$ST" commit -qam main && git -C "$ST" push -q origin main || die "cedits main"
+  OM0="$(omain)"
+}
+c5() {  # c5 <label> [land args…] → the plain land must stop on the conflict (exit 5)
+  local l="$1"; shift
+  rec_rerun "$l" "$@" || return 1
+  [ "$RC" = 5 ] || { bad "$l" "fixture: expected the exit-5 conflict, rc=$RC; out: $OUT"; return 1; }
+}
+rcommit() {  # resolve f.txt, commit the merge on main; R = HEAD
+  printf 'resolved\n' > "$ST/f.txt"; git -C "$ST" add f.txt && git -C "$ST" commit -q --no-edit || die "resolve"
+  R="$(git -C "$ST" rev-parse HEAD)"
+}
+lacks() { ! printf '%s\n' "$OUT" | grep -qF -- "$1"; }
+kept() { [ -d "$W" ] && has_branch feat/x && [ ! -e "$(RCPT)" ]; }
+
+L="resolved: a resolved conflict is pushed after the overlap review on the merge"
+fx rsok; proj; ghprof; cedits
+if c5 "$L"; then
+  n0="$nbad"; rcommit
+  land --resolved "$R"
+  if ok "$L" 3 "review due" "rerun: bash .claude/lib/team-starter-land.sh alfa --resolved $R"; then
+    printf '%s\n' "$OUT" | grep -F '  bash .claude/lib/team-overlap.sh record ' | grep -qF -- "--starter-merge $R" \
+      || bad "$L" "the record command does not pin the merge; out: $OUT"
+    [ "$(omain)" = "$OM0" ] || bad "$L" "a red overlap check pushed"
+    printf '#!/bin/sh\nexit 1\n' > "$O/hooks/pre-receive" && chmod +x "$O/hooks/pre-receive" || die "rsok hook"
+    rec_rerun "$L" --resolved "$R"
+    if ok "$L" 4 "stop for the Operator"; then
+      lacks "pull --no-rebase" || bad "$L" "a reconcile recipe in resolved mode; out: $OUT"
+      [ "$(omain)" = "$OM0" ] && kept || bad "$L" "a refused push moved origin, wrote a receipt or cleaned up"
+    fi
+    rm -f "$O/hooks/pre-receive"
+    git -C "$ST" config push.followTags true && git -C "$ST" tag -a v9.9.9 -m t "$R" || die "rsok tag"
+    rec_rerun "$L" --resolved "${R:0:12}"
+    if ok "$L" 0 "landed: feat/x into main M=$R"; then
+      ! git --git-dir="$O" rev-parse -q --verify refs/tags/v9.9.9 >/dev/null || bad "$L" "the tag rode along"
+      [ "$(omain)" = "$R" ] || bad "$L" "origin main is not R"
+      [ "$(jq -r .M "$(RCPT)" 2>/dev/null)" = "$R" ] && [ "$(jq -r .tip "$(RCPT)")" = "$TIPX" ] \
+        || bad "$L" "receipt: $(cat "$(RCPT)" 2>&1)"
+      [ ! -d "$W" ] && ! has_branch feat/x || bad "$L" "worktree or branch still there"
+    fi
+  fi
+  [ "$nbad" != "$n0" ] || pass "$L"
+fi
+
+L="resolved: wrong shape pushes nothing"
+fx rsshape; cedits
+if c5 "$L"; then
+  n0="$nbad"; rcommit
+  printf 'x\n' > "$ST/extra.txt"; git -C "$ST" add extra.txt && git -C "$ST" commit -qm extra || die "rsshape extra"
+  land --resolved "$R"; ok "$L" 3 "not the resolved merge" || true
+  land --resolved "$(git -C "$ST" rev-parse HEAD)"; ok "$L" 3 "has parents" || true
+  [ "$(omain)" = "$OM0" ] && kept || bad "$L" "origin moved, a receipt, or worktree/branch removed"
+  [ "$nbad" != "$n0" ] || pass "$L"
+fi
+
+L="resolved: origin moved since the merge pushes nothing"
+fx rsmoved; cedits
+if c5 "$L"; then
+  rcommit
+  git -C "$D/seed" pull -q --ff-only "$O" main && printf 'o\n' > "$D/seed/o.txt" && git -C "$D/seed" add o.txt \
+    && git -C "$D/seed" commit -qm o && git -C "$D/seed" push -q "$O" main || die "rsmoved push"
+  OM1="$(omain)"
+  land --resolved "$R"
+  ok "$L" 3 "origin main moved" "Operator" && { [ "$(omain)" = "$OM1" ] && pass "$L" || bad "$L" "origin main changed"; }
+fi
+
+L="resolved: a clean pair is refused — no conflict"
+fx rsclean; OM0="$(omain)"
+git -C "$ST" merge -q --no-ff --no-edit feat/x || die "rsclean merge"
+R="$(git -C "$ST" rev-parse HEAD)"
+land --resolved "$R"
+if ok "$L" 3 "no conflict" "stop for the Operator"; then
+  lacks "rerun:" && [ "$(omain)" = "$OM0" ] && pass "$L" || bad "$L" "a rerun line or origin moved; out: $OUT"
+fi
+
+L="resolved: an edit outside the conflicted paths is refused"
+fx rsextra; cedits
+if c5 "$L"; then
+  printf 'resolved\n' > "$ST/f.txt"; printf 'other\n' > "$ST/m.txt"
+  git -C "$ST" add f.txt m.txt && git -C "$ST" commit -q --no-edit || die "rsextra resolve"
+  land --resolved "$(git -C "$ST" rev-parse HEAD)"
+  ok "$L" 3 "m.txt" "only conflicted paths" && { [ "$(omain)" = "$OM0" ] && pass "$L" || bad "$L" "origin moved"; }
+fi
+
+L="resolved: a settings refusal of the merge pushes nothing"
+fx rsset; proj; ghprof
+ssettings "$ST" '{"permissions":{"deny":["Bash(a *)"]}}'; git -C "$ST" push -q origin main || die "rsset main"
+git -C "$W" merge -q --no-edit main || die "rsset base"
+ssettings "$W" '{"permissions":{"deny":["Bash(a *)","Bash(b *)"]}}'
+ssettings "$ST" '{"permissions":{"deny":["Bash(a *)","Bash(c *)"]}}'
+git -C "$ST" push -q origin main || die "rsset main 2"
+OM0="$(omain)"
+if c5 "$L"; then
+  printf '%s\n' "$CURL" > "$ST/.claude/settings.json"
+  git -C "$ST" add .claude/settings.json && git -C "$ST" commit -q --no-edit || die "rsset resolve"
+  rec_rerun "$L" --resolved "$(git -C "$ST" rev-parse HEAD)"
+  ok "$L" 3 "settings (starter, merge):" "— refuse:" "Operator" "not pushed" \
+    && { [ "$(omain)" = "$OM0" ] && pass "$L" || bad "$L" "origin moved"; }
+fi
+
+# tipfx <name> <resolution fn> → main adds a deny settings file, the worktree adds $CURL (add/add);
+# the hand merge is resolved by the function and committed; sets R OM0.
+tipfx() {
+  fx "$1"; proj; ghprof
+  ssettings "$ST" '{"permissions":{"deny":["Bash(a *)"]}}'; git -C "$ST" push -q origin main || die "$1 main"
+  ssettings "$W" "$CURL"; OM0="$(omain)"
+  git -C "$ST" merge -q --no-ff --no-edit feat/x >/dev/null 2>&1
+  git -C "$ST" rev-parse -q --verify MERGE_HEAD >/dev/null || die "$1: the hand merge did not conflict"
+  "$2" && git -C "$ST" add .claude/settings.json && git -C "$ST" commit -q --no-edit || die "$1 resolve"
+  R="$(git -C "$ST" rev-parse HEAD)"
+}
+ours() { git -C "$ST" checkout -q --ours .claude/settings.json; }
+badutf() { printf '\377\376{}' > "$ST/.claude/settings.json"; }
+
+L="resolved: a tip settings refusal the resolution reverts pushes nothing"
+tipfx rstip ours
+rec_rerun "$L" --resolved "$R"
+ok "$L" 3 "settings (starter):" "— refuse:" "Operator" && { [ "$(omain)" = "$OM0" ] && pass "$L" || bad "$L" "origin moved"; }
+
+L="resolved: a settings check failure offers no push"
+tipfx rsbadutf badutf
+rec_rerun "$L" --resolved "$R"
+if ok "$L" 3 "nothing to approve"; then
+  lacks "push origin" && [ "$(omain)" = "$OM0" ] && pass "$L" || bad "$L" "a push line or origin moved; out: $OUT"
+fi
+
+L="resolved: already on origin — cleanup only"
+fx rspub; cedits
+if c5 "$L"; then
+  rcommit; git -C "$ST" push -q origin "$R:refs/heads/main" || die "rspub publish"
+  land --resolved "$R"
+  if ok "$L" 0 "already merged" "M=$R (resolved, already on origin/main)"; then
+    [ "$(jq -r .M "$(RCPT)" 2>/dev/null)" = "$R" ] && [ ! -d "$W" ] && ! has_branch feat/x \
+      && pass "$L" || bad "$L" "receipt or cleanup; out: $OUT"
+  fi
+fi
+
+L="resolved: an unrelated published sha is refused"
+fx rsunrel; OM0="$(omain)"
+land --resolved "$OM0"
+ok "$L" 3 "has parents" && { [ "$(omain)" = "$OM0" ] && kept && pass "$L" || bad "$L" "origin moved, receipt or cleanup"; }
+
+L="resolved: a symbolic revision is usage"
+fx rssym; OM0="$(omain)"
+land --resolved HEAD
+ok "$L" 2 && { [ "$(omain)" = "$OM0" ] && pass "$L" || bad "$L" "origin moved"; }
+
+L="resolved: a shadowing origin/main tag is not trusted"
+fx rsshadow; cedits
+if c5 "$L"; then
+  rcommit; git -C "$ST" tag origin/main "$R" || die "rsshadow tag"
+  land --resolved "$R"
+  ok "$L" 3 "overlap check cannot run" && { lacks "already merged" && kept && pass "$L" || bad "$L" "trusted the tag; out: $OUT"; }
+fi
+
+L="resolved: the replay never runs the checkout's merge driver"
+fx rsdrv
+printf 'f.txt merge=rec\n' > "$ST/.gitattributes"
+git -C "$ST" add .gitattributes && git -C "$ST" commit -qm attr && git -C "$ST" push -q origin main || die "rsdrv attr"
+git -C "$W" merge -q --no-edit main || die "rsdrv base"
+cedits
+printf 'touch "%s/drv-ran"; exit 1\n' "$D" > "$D/rec.sh"
+git -C "$ST" config merge.rec.driver "sh $D/rec.sh"
+if c5 "$L"; then
+  n0="$nbad"
+  [ -e "$D/drv-ran" ] || bad "$L" "fixture: the checkout's merge did not run the driver"
+  rm -f "$D/drv-ran"; rcommit
+  land --resolved "$R"
+  ok "$L" 3 "overlap check cannot run" && { [ ! -e "$D/drv-ran" ] || bad "$L" "the driver ran"; }
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=merge.rec.driver GIT_CONFIG_VALUE_0="sh $D/rec.sh"
+  land --resolved "$R"
+  unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+  ok "$L" 3 "overlap check cannot run" && { [ ! -e "$D/drv-ran" ] || bad "$L" "the runtime-config driver ran"; }
+  [ "$nbad" != "$n0" ] || pass "$L"
+fi
+
+L="resolved: a ref named like the sha selects nothing"
+fx rsref; cedits
+if c5 "$L"; then
+  rcommit; git -C "$ST" branch "${R:0:12}" "$OM0" 2>/dev/null || die "rsref branch"
+  land --resolved "${R:0:12}"
+  ok "$L" 3 "overlap check cannot run" && { [ "$(omain)" = "$OM0" ] && pass "$L" || bad "$L" "origin moved"; }
+fi
+
+L="resolved: a newline in a path cannot pass the conflict binding"
+fx rsnl; NL="$(printf 'a\nb')"
+printf 'w\n' > "$W/$NL"; git -C "$W" add -A && git -C "$W" commit -qm nl || die "rsnl wt"
+printf 'm\n' > "$ST/$NL"; git -C "$ST" add -A && git -C "$ST" commit -qm nl && git -C "$ST" push -q origin main || die "rsnl main"
+OM0="$(omain)"
+if c5 "$L"; then
+  printf 'r\n' > "$ST/$NL"; printf 'b\n' > "$ST/b"
+  git -C "$ST" add -A && git -C "$ST" commit -q --no-edit || die "rsnl resolve"
+  land --resolved "$(git -C "$ST" rev-parse HEAD)"
+  ok "$L" 3 "only conflicted paths" && { [ "$(omain)" = "$OM0" ] && [ ! -e "$(RCPT)" ] && pass "$L" || bad "$L" "origin moved or a receipt"; }
+fi
+
+L="resolved: a moved path outside the conflict is refused; a dash-named conflict is not"
+fx rsmv; cedits
+if c5 "$L"; then
+  n0="$nbad"
+  printf 'resolved\n' > "$ST/f.txt"; git -C "$ST" add f.txt && git -C "$ST" mv m.txt m2.txt \
+    && git -C "$ST" commit -q --no-edit || die "rsmv resolve"
+  land --resolved "$(git -C "$ST" rev-parse HEAD)"
+  ok "$L" 3 "m.txt" "only conflicted paths" || true
+  fx rsdash
+  printf 'w\n' > "$W/-x.txt"; git -C "$W" add -- -x.txt && git -C "$W" commit -qm dash || die "rsdash wt"
+  printf 'm\n' > "$ST/-x.txt"; git -C "$ST" add -- -x.txt && git -C "$ST" commit -qm dash \
+    && git -C "$ST" push -q origin main || die "rsdash main"
+  if c5 "$L"; then
+    printf 'r\n' > "$ST/-x.txt"; git -C "$ST" add -- -x.txt && git -C "$ST" commit -q --no-edit || die "rsdash resolve"
+    land --resolved "$(git -C "$ST" rev-parse HEAD)"
+    ok "$L" 3 "overlap check cannot run" && { lacks "only conflicted paths" || bad "$L" "the dash path failed the binding"; }
+  fi
+  [ "$nbad" != "$n0" ] || pass "$L"
+fi
+
+L="resolved: the branch model is read from origin/main"
+fx rsbm
+printf '#!/usr/bin/env bash\nexit 7\n' > "$W/.claude/lib/branch-model.sh"; git -C "$W" commit -qam bm || die "rsbm wt"
+cedits
+if c5 "$L"; then
+  rcommit
+  land --resolved "$R"
+  ok "$L" 3 "overlap check cannot run" && { lacks "branch model of the starter unreadable" && pass "$L" || bad "$L" "read the candidate helper; out: $OUT"; }
 fi
 
 # ---- static -------------------------------------------------------------------------------------
