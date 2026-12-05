@@ -238,6 +238,10 @@ p '[{"id":"61","name":"Finish","to_status":"Done"}]'
 is "transition 61" "to_status"
 p '[{"id":"71","name":"done"}]'
 is "transition 71" "name only"
+p '{"result":"[{\"id\":\"81\",\"name\":\"Finish\",\"to\":{\"name\":\"Done\"}}]"}'
+is "transition 81" "MCP envelope"
+p '"[{\"id\":\"91\",\"name\":\"Finish\",\"to\":{\"name\":\"Done\"}}]"'
+is "transition 91" "JSON string"
 run "$R" $TM pick --target Done --transitions "$WORK/none.json"
 [ "$RC" = 2 ] && grep -q 'transitions unreadable' "$WORK/out" || fail "missing transitions file: exit $RC"; ok
 

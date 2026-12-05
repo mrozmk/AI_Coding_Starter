@@ -140,8 +140,13 @@ op_guard() {
 op_pick() {
   [ -n "$TARGET" ] && [ -n "$FILE" ] || usage
   [ -r "$FILE" ] || die 2 "transitions unreadable"
+  # The same read shapes as guard: an MCP envelope or a JSON string around the array or object.
   jq -r --arg t "$TARGET" '
-    (if type == "array" then .
+    def decode: if type == "string" then fromjson
+      elif type == "object" and (.result | type) == "string" then .result | fromjson
+      else . end;
+    decode | decode
+    | (if type == "array" then .
      elif type == "object" and (.transitions | type) == "array" then .transitions
      else error("shape") end) as $ts
     | def dest: (if (.to | type) == "object" then .to.name elif (.to | type) == "string" then .to else null end)
