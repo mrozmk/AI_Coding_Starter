@@ -6,8 +6,11 @@
   "_mode_doc": "greenfield | brownfield. Detected from the project file count (>= 50 files => brownfield), confirmed in the interview.",
   "mode": "greenfield",
 
-  "_git_host_doc": "github | bitbucket | gitlab | none. Detected from `origin`, confirmed. `none` = no remote yet; PR credentials are deferred until one exists.",
+  "_git_host_doc": "github | bitbucket | bitbucket-dc | gitlab | other | none. Detected from origin for public hosts; asked for any other host (/setup:start Q2). none = no remote yet.",
   "git_host": "github",
+
+  "_git_web_doc": "The web address of the platform: scheme (https | http), host, port (null = the scheme's default). Written together with git_host by /setup:start, absent for other / none; read only through .claude/lib/git_origin.py resolve. A token is sent only when it is https on the origin's host.",
+  "git_web": {"scheme": "https", "host": "github.com", "port": null},
 
   "_workflow_doc": "Asked: preset + pr_required (Screen 1, Q3), team_merge (Screen 2, Q7) and backlog_source (Screen 2 follow-up, Q9). Everything else is DERIVED once from the preset table in create-CLAUDE_MD → Identify Git Workflow and never asked. preset is one of trunk | feature-branch | gitflow — `custom` is not a profile value; a custom workflow goes through /setup:create-CLAUDE_MD instead. pr_required=false (\"I push straight to main\") overrides pr_dest / protected / merge as shown here.",
   "workflow": {

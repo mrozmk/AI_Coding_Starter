@@ -282,7 +282,7 @@ the contract is [team-lead.md](team-lead.md). Before you rely on it, read the li
 
    | Event | Means | Run |
    |---|---|---|
-   | `accepted` | the lead accepted the delivery and the wrapup is done (quick: right after the accept); the runner printed `ready:` | (both providers, first) the merge-policy evaluator `bash .claude/lib/team-merge-policy.sh <team>` ([supervisor-sessions.md → Auto-merge](supervisor-sessions.md#auto-merge) item 2; §6 step 2); then (github) `bash .claude/lib/team-starter-land.sh <team>` when the run has a starter half (§6), then the auto-merge gate `bash .claude/lib/team-automerge-check.sh <team>` (it runs `team-merge-check.sh` itself), then `bash .claude/lib/team-integrate.sh <team>`; (ADO) `bash .claude/lib/team-starter-land.sh <team>` when the run has a starter half (§6), then `bash .claude/lib/team-merge-check.sh <team>`, then `/pr-merge`; the brief is the event's `ref` |
+   | `accepted` | the lead accepted the delivery and the wrapup is done (quick: right after the accept); the runner printed `ready:` | (both providers, first) the merge-policy evaluator `bash .claude/lib/team-merge-policy.sh <team>` ([supervisor-sessions.md → Auto-merge](supervisor-sessions.md#auto-merge) item 2; §6 step 2); then (github) `bash .claude/lib/team-starter-land.sh <team>` when the run has a starter half (§6), then the auto-merge gate `bash .claude/lib/team-automerge-check.sh <team>` (it runs `team-merge-check.sh` itself), then `bash .claude/lib/team-integrate.sh <team>`, then the tracker step (§6 step 6); (ADO) `bash .claude/lib/team-starter-land.sh <team>` when the run has a starter half (§6), then `bash .claude/lib/team-merge-check.sh <team>`, then `/pr-merge` (its Step 6a is the same tracker step); the brief is the event's `ref` |
    | `closed` | the run ended without merge (exit 8); the body says `PR <id> to abandon before team-next`, `clone free`, or (reason `abandon-before-mode`) `clone free — release the claim` | reason `remode` → `bash .claude/lib/team-remode.sh <team> brainstorm`, then `/start-team <team>`; any other reason but `abandon-before-mode` → abandon the named PR (if any) and free the clone with `team-next`; reason `abandon-before-mode` (a close before the mode choice) → in this order: (1) the anchor `<main>/.agents/team/anchors/<team>.json` still names the event's ticket (`.ticket`) and run (`.lead_sessions.run`) — another ticket or run means the clone has moved on: mark **only this inbox file** done and stop (no cleanup, no release, no `team-next`: every later command addresses the team's current run); an unreadable or missing anchor is an error and the event stays pending; (2) `bash .claude/lib/team-run.sh <team> status` names the event's run, prints `closed: abandon-before-mode` and shows no live runner lock (`unlock` a stale one); then `bash .claude/lib/session-host.sh alive <team>-runner` → `kill` the idle `; read` session; (3) github `bash .claude/lib/team-claim.sh check <KEY> --who <team>` → `held id=<id> …` → `bash .claude/lib/team-claim.sh release <KEY> --id <id> --reason closed` (`free` → already released; `refused:` — a foreign holder, a closed or moved ticket — say so, post nothing, go on to (4)); jira the MCP release of `/start-team` step 4, with `CLAIM_ID` and the decoded `previous` taken only from a complete re-read (snapshot `.status` `complete`) whose `holder --who <team>` prints `self=yes` (`self=no`, verified by a complete read: this team no longer holds the ticket — no transition, no comment, go on to (4); `holder none` → already released → (4); an incomplete read keeps the event pending); none: nothing; (4) `bash .claude/lib/team-inbox.sh done Supervisor <file>`. The clone is then free: the next `/start-team <team> <KEY>` reuses it through `team-next` after its own steps 3a and 3b; nothing runs `team-next` by hand here (it needs the next ticket). A failed call (exit 4) keeps the event pending; rerun the steps from the tracker's state. **Release before reuse:** while such an event is pending, the clone gets no `team-next` and no `/start-team <team> <KEY>` — `team-next` rewrites the anchor step (1) binds to. Only `abandon-before-mode` releases a claim |
    | `collision` | the lead found another team's in-flight work touching this run | answer the lead: `bash .claude/lib/team-inbox.sh write <team> collision-answer --from Supervisor --ticket <k> --run <run> --message "<line>"` |
    | `session_dead` | the lead died, or a stage died with partial work (`ref` = its `.session`) | `/start-team <team>` (it relaunches the lead, or resumes the stage) |
@@ -391,6 +391,26 @@ team question.
    answered after the landing: land (step 3), confirm the receipt, then the Operator's terminal
    `--settings-approved` integrate for the project half; never integrate the project PR while its
    starter half is unlanded.
+6. **Tracker** — after `integrated:` or `already integrated:`, the procedure of
+   [tracker-merged.md](tracker-merged.md) in its team form:
+   `bash .claude/lib/team-tracker-merged.sh plan --team <team> --run <run>` — `<run>` is the
+   `accepted` event's run (cli mode, started by the runner's `ready:` line: omit `--run`, the
+   anchor's run is the run just accepted); the PR and M come from that run's done integration
+   intent, so a reused clone cannot move another ticket. Tracker github or none prints `skip:`;
+   jira moves the ticket once. A tracker failure goes into the report to the Operator and never
+   undoes the merge. After a restart, or after the Operator's terminal `--settings-approved`
+   integration, first bind the event: its ticket and run must equal the anchor's `ticket` and
+   `run`, as for a delayed `closed` event (§5 table). Another run means the clone moved on: report
+   the stale event, then neither integrate, finalize nor clean up. Then dispatch by the run's
+   integration intent:
+   - `done` → this step, then the integrator once more for its remaining cleanup. Its done-state
+     rerun re-reads the base and retries the branch delete, the TeamLead finalize and the
+     batch-gate line. A refusal there (`base moved past M — manual check`) goes to the Operator as
+     the outstanding cleanup.
+   - Any other state → the event stays pending. The integrator's own recovery runs first (step 5),
+     then this step.
+
+   `Tracker: refused — …` keeps the event pending.
 
 ```bash
 bash .claude/lib/team-merge-check.sh alfa
@@ -409,7 +429,7 @@ the gate ends. Behind another clone's gate it waits up to 30 min; a timeout is e
 the holder.
 
 **cli mode:** the accepted cli record replaces qa + wrapup — the PR source must be the cli revision;
-there are no memory checks. After `/pr-merge` the Jira ticket moves to Merged or Done (Step 6a).
+there are no memory checks. The tracker step (§6 step 6 on GitHub, `/pr-merge` Step 6a on Azure DevOps) moves a Jira ticket to its merged status.
 
 `memory overlap: <files>` → read those files in the PR against the line; harmless → rerun with
 `--memory-reviewed`; a real conflict → fix the memory in the clone, commit and push on the team

@@ -19,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # python3 -I drops the script dir from sys.path
 
 from guard_team_egress_read import _json, dynamic, option_values, plain, positional  # noqa: E402
+from git_address import GIT_FAMILY, GIT_PORT, GITHUB_HOSTS, UNREADABLE, git_address  # noqa: E402,F401
 
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
@@ -65,39 +66,6 @@ def own_repos(project):
     for entry in listed_repos(project):
         slugs.add(repo_slug(entry) if "://" in entry or "@" in entry or ":" in entry else entry.lower())
     return frozenset(slugs - {""})
-
-
-UNREADABLE = ("?",)
-GIT_FAMILY = {"ssh": "ssh", "git+ssh": "ssh", "ssh+git": "ssh", "https": "https", "http": "http", "git": "git"}
-GIT_PORT = {"ssh": 22, "https": 443, "http": 80, "git": 9418}
-GITHUB_HOSTS = {"github.com", "www.github.com", "ssh.github.com"}
-
-
-def git_address(word):
-    """(family, host, port, path) of a git address, one canonical form for every spelling; None
-    for no address (a remote name, a local path); UNREADABLE for an address the guard cannot read
-    (another scheme, a `transport::address` remote helper — the helper defines its meaning).
-    github.com folds `www.` / `ssh.`, family, port and path case; another host keeps its family,
-    port and path case, and an ssh path keeps being absolute (`/x`) or home-relative (`x`)."""
-    if "::" in word:
-        return UNREADABLE
-    m = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*)://([^/]*)(/.*)?$", word)
-    if m:
-        fam = GIT_FAMILY.get(m.group(1).lower())
-        hm = re.match(r"^([^:\[\]]+)(?::(\d*))?$", m.group(2).rpartition("@")[2]) if fam else None
-        if not hm:
-            return UNREADABLE
-        host, port, path = hm.group(1).lower(), int(hm.group(2) or GIT_PORT[fam]), m.group(3) or ""
-        path = path[3:] if fam == "ssh" and path.startswith("/~/") else path if fam == "ssh" else path.lstrip("/")
-    else:
-        m = re.match(r"^(?:[^@/:]+@)?([^/:@]+):(.*)$", word)  # scp: no `/` before the first `:`
-        if not m or len(m.group(1)) < 2:  # a one-letter host is a Windows drive: a local path
-            return None
-        fam, host, port, path = "ssh", m.group(1).lower(), 22, re.sub(r"^~/", "", m.group(2))
-    path = re.sub(r"\.git$", "", path.rstrip("/"))
-    if host in GITHUB_HOSTS:
-        return ("github", "github.com", None, path.strip("/").lower())
-    return (fam, host, port, path)
 
 
 @functools.lru_cache(maxsize=16)

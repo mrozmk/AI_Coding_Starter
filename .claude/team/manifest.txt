@@ -28,6 +28,8 @@
 !.claude/lib/team-profile.sh
 # core, not team: the start's claim /start-task and /start-team run (it composes the adapter)
 !.claude/lib/team-claim.sh
+# core, not team: the tracker move after a merge /pr-merge and the Supervisor's merge order run
+!.claude/lib/team-tracker-merged.sh
 # core, not team: the opt-in guarded-write kit (inert until workflow.guarded_writes; solo uses it too)
 !.claude/lib/guarded-writes/**
 # core, not team: the opt-in local env runner (inert until workflow.local_env) and the trunk-trust
@@ -44,6 +46,8 @@
 !.claude/lib/trunk-trust/**
 # core, not team: the destructive-SQL classifier sqlcmd-write.sh imports (the hook script stays team)
 !.claude/hooks/lib/guard_destructive_sql.py
+# core, not team: the git address parser the egress guard and git_origin.py share (#485)
+!.claude/hooks/lib/git_address.py
 # core, not team: the stage-end marker the core pipeline commands run (a no-op without the stage hook)
 !.claude/lib/costs/runtime-mark.sh
 # core, not team: the sub-agent policy helper the shared codex-bg.sh and roles.sh call

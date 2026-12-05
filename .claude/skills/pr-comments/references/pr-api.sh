@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
 # Host-agnostic pull-request comment helper for the /pr-comments skill.
 #
-# The ONLY thing in the skill that touches the network. Detects the host from the `origin`
-# remote and speaks its REST dialect, but every subcommand prints the SAME normalised JSON
-# regardless of host, so the skill never branches on host.
+# The ONLY thing in the skill that touches the network. Speaks the REST dialect of the
+# repository's platform, but every subcommand prints the SAME normalised JSON regardless of
+# host, so the skill never branches on host. The platform comes from
+# `.claude/lib/git_origin.py resolve` — the profile's `git_host` / `git_web` (written by
+# `/setup:start`), else the public host of `origin`:
 #
-#   github.com          GitHub REST v3        https://api.github.com   (GITHUB_API_URL for GHE)
-#   bitbucket.org       Bitbucket Cloud v2    https://api.bitbucket.org/2.0
-#   gitlab.*            GitLab v4             https://<host>/api/v4
+#   github              GitHub REST v3        https://api.github.com   (GITHUB_API_URL for GHE)
+#   bitbucket           Bitbucket Cloud v2    https://api.bitbucket.org/2.0
+#   gitlab              GitLab v4             <web>/api/v4   (gitlab.com, or the recorded git_web)
 #
 # Credentials — read from the environment first, then the repo-root .env. NEVER echoed;
 # they travel only in request headers, never in a URL, so curl's own error text (which
-# may repeat the URL) cannot leak them.
+# may repeat the URL) cannot leak them. A token is sent only to an HTTPS web address on the
+# origin's host (GitLab's git_web; GITHUB_API_URL may also use api.<origin host>); anything else
+# exits 7 before a token is read.
 #   GitHub     GITHUB_TOKEN                     Bearer  (fine-grained PAT: Pull requests r/w)
 #   Bitbucket  BITBUCKET_EMAIL + BITBUCKET_TOKEN Basic  (personal Atlassian API token — a
 #              personal token so replies post as YOU, not as a repo bot)
@@ -27,13 +31,14 @@
 #   comments <PR>                    Every non-deleted comment, all pages, resolution NOT filtered.
 #   diff <PR>                        Raw unified diff (text, not JSON).
 #   reply <PR> <PARENT_ID> <FILE>    POST the file's content as a reply threaded under PARENT_ID.
+#   coords                           Offline: { kind, api_base, project, web } — no token read.
 #
 # Normalised output:
 #   PR rows       { id, title, branch, author, comment_count, url }
 #   comment rows  { id, body, author, path, line, parent_id, resolved (bool|null), created_at }
 #   reply         { id, created_at, url }
 #
-# Exit codes: 2 bad args · 3 no token · 4 HTTP error · 7 unsupported host ·
+# Exit codes: 2 bad args · 3 no token · 4 HTTP error · 7 unsupported platform or refused destination ·
 #             5 whoami/--mine could not identify you (incl. Bitbucket bearer mode — no identity).
 #
 # Offline testing — PR_API_FIXTURE_DIR=<dir> makes api_get / api_post read canned responses
@@ -44,31 +49,88 @@
 # A missing fixture behaves like HTTP 404 (exit 4) and names the file it looked for.
 set -euo pipefail
 
-# --- host / owner / repo from origin ----------------------------------------
-ORIGIN_URL="$(git remote get-url origin 2>/dev/null || true)"
-HOST="$(printf '%s' "$ORIGIN_URL" | sed -E 's#^[a-z+]+://##; s#^[^@]+@##; s#[:/].*$##')"
-SLUG="$(printf '%s' "$ORIGIN_URL" | sed -E 's#^[a-z+]+://[^/]+/##; s#^[^@]+@[^:]+:##; s#\.git$##; s#^/##')"
+# --- platform / project from git_origin.py resolve ----------------------------
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+RES="$(python3 -I "$HERE/../../../lib/git_origin.py" resolve --root "$ROOT")" || { echo "ERROR: could not read the platform (git_origin.py resolve failed)." >&2; exit 7; }
+KIND="$(printf '%s' "$RES" | jq -r '.kind // ""')"
+WEB="$(printf '%s' "$RES" | jq -r '.web // ""')"
+SLUG="$(printf '%s' "$RES" | jq -r '.path // ""')"
+OHOST="$(printf '%s' "$RES" | jq -r '.host // ""')"
+AUTH_OK="$(printf '%s' "$RES" | jq -r '.auth_ok // ""')"
+ODISPLAY="$(printf '%s' "$RES" | jq -r '.display // ""')"
+PUBLIC="$(printf '%s' "$RES" | jq -r '.public_kind // ""')"
 OWNER="${SLUG%%/*}"
 REPO="${SLUG#*/}"
-if [ -z "$HOST" ] || [ -z "$OWNER" ] || [ -z "$REPO" ] || [ "$OWNER" = "$SLUG" ]; then
-  echo "ERROR: could not derive host/owner/repo from origin remote ('$ORIGIN_URL')." >&2
+PROJECT_ENC=""
+
+# An explicit git_host wins; a recorded kind never sends a token to a public API for a private
+# origin. No recorded kind (or `other`) on a private host with GITHUB_API_URL set keeps the
+# GitHub Enterprise path an unknown host always had.
+if { [ -z "$KIND" ] || [ "$KIND" = other ]; } && [ -n "${GITHUB_API_URL:-}" ] && [ -n "$OHOST" ] && [ -z "$PUBLIC" ]; then
+  KIND=github
+fi
+case "$KIND" in
+  github)
+    if [ "$OHOST" = github.com ]; then
+      API_BASE="https://api.github.com"
+    elif [ -n "${GITHUB_API_URL:-}" ]; then
+      # GitHub Enterprise: GITHUB_TOKEN goes only to an https GITHUB_API_URL on the origin's host
+      # or on api.<origin host> (Enterprise Cloud with data residency: <sub>.ghe.com → api.<sub>.ghe.com).
+      G="${GITHUB_API_URL%/}"
+      G_SCHEME=""
+      case "$G" in *://*) G_SCHEME="$(printf '%s' "${G%%://*}" | tr '[:upper:]' '[:lower:]')" ;; esac
+      G_AUTH="${G#*://}"
+      G_AUTH="${G_AUTH%%/*}"
+      case "$G_AUTH" in
+        *@*) echo "ERROR: GITHUB_API_URL carries user info — put the token in GITHUB_TOKEN, not in the URL." >&2; exit 7 ;;
+      esac
+      G_HOST="$(printf '%s' "${G_AUTH%%:*}" | tr '[:upper:]' '[:lower:]')"
+      if [ "$G_SCHEME" != https ] || { [ "$G_HOST" != "$OHOST" ] && [ "$G_HOST" != "api.$OHOST" ]; }; then
+        echo "ERROR: refusing to send GITHUB_TOKEN to GITHUB_API_URL (host $G_HOST, scheme ${G_SCHEME:-none}) — it must be https on the origin's host ($OHOST) or on api.$OHOST." >&2
+        exit 7
+      fi
+      API_BASE="$G"
+    else
+      echo "ERROR: $OHOST is not github.com — set GITHUB_API_URL=https://$OHOST/api/v3 for GitHub Enterprise." >&2
+      exit 7
+    fi ;;
+  bitbucket)
+    if [ "$OHOST" != bitbucket.org ]; then
+      echo "ERROR: /pr-comments supports Bitbucket Cloud (bitbucket.org) only; $OHOST is not." >&2
+      exit 7
+    fi
+    API_BASE="https://api.bitbucket.org/2.0" ;;
+  gitlab)
+    if [ -z "$WEB" ]; then
+      echo "ERROR: git_web is not recorded for $OHOST — run /setup:start --rerun to record the web address." >&2
+      exit 7
+    fi
+    if [ "$AUTH_OK" != true ]; then
+      echo "ERROR: refusing to send GITLAB_TOKEN to $WEB — the web address must be https on the origin's host ($OHOST)." >&2
+      exit 7
+    fi
+    API_BASE="${WEB}/api/v4"
+    # Nested groups are legal, so the whole path is one URL-encoded project id.
+    PROJECT_ENC="$(printf '%s' "$SLUG" | jq -sRr @uri)" ;;
+  "")
+    echo "ERROR: unknown platform for '${ODISPLAY:-no origin}' — run /setup:start to record it (GitHub Enterprise: set GITHUB_API_URL=https://<host>/api/v3)." >&2
+    exit 7 ;;
+  *)
+    echo "ERROR: /pr-comments does not support $KIND yet." >&2
+    exit 7 ;;
+esac
+if [ "$KIND" != gitlab ] && { [ -z "$OWNER" ] || [ -z "$REPO" ] || [ "$OWNER" = "$SLUG" ]; }; then
+  echo "ERROR: could not derive owner/repo from origin remote ('$ODISPLAY')." >&2
   exit 7
 fi
 
-case "$HOST" in
-  github.com)  KIND=github; API_BASE="https://api.github.com" ;;
-  bitbucket.org) KIND=bitbucket; API_BASE="https://api.bitbucket.org/2.0" ;;
-  gitlab.*)    KIND=gitlab; API_BASE="https://${HOST}/api/v4" ;;
-  *)
-    # A self-hosted GitHub Enterprise host is indistinguishable from "unknown" by name alone.
-    if [ -n "${GITHUB_API_URL:-}" ]; then
-      KIND=github; API_BASE="${GITHUB_API_URL%/}"
-    else
-      echo "ERROR: unsupported host '$HOST' (supported: github.com, bitbucket.org, gitlab.*;" >&2
-      echo "       GitHub Enterprise: set GITHUB_API_URL=https://<host>/api/v3)." >&2
-      exit 7
-    fi ;;
-esac
+if [ "${1:-}" = coords ]; then
+  if [ "$KIND" = gitlab ]; then PROJECT="$PROJECT_ENC"; else PROJECT="$OWNER/$REPO"; fi
+  jq -n --arg k "$KIND" --arg a "$API_BASE" --arg p "$PROJECT" --arg w "$WEB" \
+    '{kind:$k, api_base:$a, project:$p, web:$w}'
+  exit 0
+fi
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -77,7 +139,7 @@ trap 'rm -rf "$TMP"' EXIT
 BB_AUTH_MODE=""
 
 # --- credentials: env first, then repo-root .env; never echoed --------------
-ENV_FILE="$(git rev-parse --show-toplevel 2>/dev/null || echo .)/.env"
+ENV_FILE="$ROOT/.env"
 
 # The trailing `|| true` is load-bearing: under `set -euo pipefail` a grep that matches
 # nothing fails the whole pipeline, and the caller's assignment is the last command of an
@@ -143,10 +205,7 @@ esac
 case "$KIND" in
   github)    API="${API_BASE}/repos/${OWNER}/${REPO}" ;;
   bitbucket) API="${API_BASE}/repositories/${OWNER}/${REPO}" ;;
-  gitlab)
-    # Nested groups are legal, so the whole path is one URL-encoded project id.
-    PROJECT_ENC="$(printf '%s' "$SLUG" | jq -sRr @uri)"
-    API="${API_BASE}/projects/${PROJECT_ENC}" ;;
+  gitlab)    API="${API_BASE}/projects/${PROJECT_ENC}" ;;
 esac
 
 # --- transport ----------------------------------------------------------------
@@ -313,7 +372,7 @@ bearer_has_no_identity() {
 }
 
 usage() {
-  echo "usage: pr-api.sh {resolve-pr <KEY>|whoami|list-open-with-comments [--mine]|comments <PR>|diff <PR>|reply <PR> <PARENT_ID> <FILE>}" >&2
+  echo "usage: pr-api.sh {resolve-pr <KEY>|whoami|list-open-with-comments [--mine]|comments <PR>|diff <PR>|reply <PR> <PARENT_ID> <FILE>|coords}" >&2
   exit 2
 }
 
@@ -413,8 +472,11 @@ case "$CMD" in
       [ -f "$f" ] || { echo "ERROR: diff fixture missing: $f" >&2; exit 4; }
       cat "$f"; exit 0
     fi
-    # Text, not JSON — may 302 to the raw blob (Bitbucket), so follow redirects.
-    diff_code="$(curl -sSL -o "$TMP/diff.txt" -w '%{http_code}' "${AUTH[@]}" \
+    # Text, not JSON — may 302 to the raw blob (Bitbucket), so follow redirects there only:
+    # a GitLab / GitHub token header never follows a redirect to another host.
+    FOLLOW=()
+    if [ "$KIND" = bitbucket ]; then FOLLOW=(-L); fi
+    diff_code="$(curl -sS ${FOLLOW[@]+"${FOLLOW[@]}"} -o "$TMP/diff.txt" -w '%{http_code}' "${AUTH[@]}" \
       -H "Accept: $DIFF_ACCEPT" "$DIFF_URL" || true)"
     if [ "$diff_code" != "200" ] && [ "$KIND" = "gitlab" ]; then
       # raw_diffs needs GitLab >= 15.7; older instances still serve /changes as JSON.
@@ -468,7 +530,7 @@ case "$CMD" in
         fi
         jq -n --rawfile raw "$BODY_FILE" '{ body: $raw }' > "$TMP/body.json"
         api_post "$API/merge_requests/$PR/discussions/$DISC/notes" "$TMP/body.json" "$TMP/resp.json"
-        jq --arg u "https://${HOST}/${SLUG}/-/merge_requests/${PR}" \
+        jq --arg u "${WEB}/${SLUG}/-/merge_requests/${PR}" \
           '{ id, created_at, url: ($u + "#note_" + (.id | tostring)) }' "$TMP/resp.json"
         ;;
     esac

@@ -172,9 +172,10 @@ fi
 # different from the starter's copy → the project has not synced, and the newer team scripts would
 # fail on its old adapter/profile. Refused here, before any write.
 for p in .claude/lib/team-profile.sh .claude/lib/team-tracker.sh .claude/lib/costs/runtime-mark.sh \
-         .claude/hooks/lib/guard_destructive_sql.py .claude/lib/lockq/lockq.py .claude/lib/subagent-policy.sh \
+         .claude/hooks/lib/guard_destructive_sql.py .claude/hooks/lib/git_address.py \
+         .claude/lib/lockq/lockq.py .claude/lib/subagent-policy.sh \
          .claude/lib/trunk-trust/trunk_trust.py \
-         .claude/lib/qa-ledger.sh; do
+         .claude/lib/qa-ledger.sh .claude/lib/team-tracker-merged.sh .agents/reference/tracker-merged.md; do
   [ -f "$TARGET/$p" ] || die 2 "core file $p is missing — run /maintain:sync-from-starter first"
   cmp -s "$STARTER/$p" "$TARGET/$p" \
     || die 2 "core file $p differs from the starter's — run /maintain:sync-from-starter first"

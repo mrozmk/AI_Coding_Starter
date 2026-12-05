@@ -20,7 +20,7 @@ posted, committed, or resolved without the author's explicit per-thread `y`.
 
 All network I/O goes through the bundled helper `.claude/skills/pr-comments/references/pr-api.sh`
 (reference the script by its **full repo-relative path** — a skill runs from the repo root, not its
-own folder). The helper detects the host from `git remote get-url origin` and prints the **same
+own folder). The helper reads the platform with `.claude/lib/git_origin.py resolve` and prints the **same
 normalised JSON on every host**, so nothing below branches on GitHub vs Bitbucket vs GitLab. Auth,
 scopes, endpoints and per-host quirks: [.agents/reference/pr-host-api.md](../../../.agents/reference/pr-host-api.md).
 
@@ -75,7 +75,7 @@ bash .claude/skills/pr-comments/references/pr-api.sh list-open-with-comments --m
   | `2` | all | bad arguments | internal — fix the call |
   | `3` | all | token missing (`GITHUB_TOKEN` / `BITBUCKET_TOKEN` / `GITLAB_TOKEN`) | Dodaj token do `.env` — link i zakresy w `pr-host-api.md` |
   | `6` | Bitbucket | no `BITBUCKET_EMAIL` | Basic auth wymaga e-maila konta Atlassian jako loginu |
-  | `7` | — | unsupported host (or GHE without `GITHUB_API_URL`) | Skill obsługuje github.com, bitbucket.org, gitlab.\* |
+  | `7` | — | unsupported platform or refused token destination | relay the helper's own stderr reason verbatim (it names the fix: `/setup:start`, `/setup:start --rerun`, `GITHUB_API_URL`, or an unsupported platform) |
   | `4` + `401` | all | expired / wrong token; Bitbucket: **or** a wrong email alias, **or** a personal token sent as Bearer because `BITBUCKET_EMAIL` is unset (the helper prints a NOTE) | Wygeneruj nowy token; na Bitbucket sprawdź alias e-mail lub dodaj `BITBUCKET_EMAIL` do `.env` |
   | `4` + `403` on everything | all | token has no scopes for this repo | Utwórz token ponownie z właściwymi zakresami |
   | `4` + `403` on `reply` only | all | read-only token | GitHub: *Pull requests: write* · Bitbucket: `write:pullrequest:bitbucket` · GitLab: scope `api` |
@@ -145,6 +145,8 @@ bash .claude/skills/pr-comments/references/pr-api.sh diff 1231       # raw unifi
 - Save the `diff` output to a temp file in the system temp dir (e.g. `pr-<id>.diff` under `mktemp -d`)
   so Phase 3 can locate hunks by `path` + `line` without re-fetching.
 - If `comments` returns `[]` → "PR #<id> nie ma komentarzy — nie ma czego obsłużyć." Stop.
+- `coords` (offline: platform, API base, project — no token) shows which endpoint the helper would
+  call; use it when a host question comes up, never as a connectivity probe.
 
 ---
 
@@ -248,5 +250,6 @@ Then:
   subprocesses, so the script's internal `curl` is invisible to the deny globs either way. The
   compensating control is HARD-GATE 1: a fresh `y` with the exact reply text and target
   re-displayed before any post, and credentials that travel only as request headers.
+  Self-hosted GitLab: the base comes from the recorded `git_web` (`/setup:start`); a token goes only to an HTTPS web address on the origin's host.
 - **Out of scope (v1):** auto-resolve, no-approval automation, auto-commit/push, hosts other than
   GitHub / Bitbucket Cloud / GitLab, one-key→many-PRs without a prompt, rewriting mention tokens.

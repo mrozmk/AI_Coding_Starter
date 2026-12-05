@@ -44,9 +44,10 @@ echo README > "$TPL/README"; git -C "$TPL" add README; git -C "$TPL" commit --qu
 # The core files a synced project already has (team-setup.sh refuses without them, see (20)).
 mkdir -p "$TPL/.claude/lib/costs" "$TPL/.claude/hooks/lib"
 cp "$ST/.claude/lib/team-profile.sh" "$ST/.claude/lib/team-tracker.sh" "$ST/.claude/lib/subagent-policy.sh" \
-  "$ST/.claude/lib/qa-ledger.sh" "$TPL/.claude/lib/"
+  "$ST/.claude/lib/qa-ledger.sh" "$ST/.claude/lib/team-tracker-merged.sh" "$TPL/.claude/lib/"
+mkdir -p "$TPL/.agents/reference" && cp "$ST/.agents/reference/tracker-merged.md" "$TPL/.agents/reference/"
 cp "$ST/.claude/lib/costs/runtime-mark.sh" "$TPL/.claude/lib/costs/"
-cp "$ST/.claude/hooks/lib/guard_destructive_sql.py" "$TPL/.claude/hooks/lib/"
+cp "$ST/.claude/hooks/lib/guard_destructive_sql.py" "$ST/.claude/hooks/lib/git_address.py" "$TPL/.claude/hooks/lib/"
 mkdir -p "$TPL/.claude/lib/lockq" && cp "$ST/.claude/lib/lockq/lockq.py" "$TPL/.claude/lib/lockq/"
 mkdir -p "$TPL/.claude/lib/trunk-trust" && cp "$ST/.claude/lib/trunk-trust/trunk_trust.py" "$TPL/.claude/lib/trunk-trust/"
 # Plain cp -R (no -p): every copy gets fresh mtimes, as a fresh build did.
@@ -506,6 +507,21 @@ for c in missing stale; do
   has "sync-from-starter" || fail "20: the refusal does not say how to fix it"
   [ "$(treehash "$T")" = "$before" ] || fail "20: a refused install ($c) wrote to the target"
 done
+# … the tracker move after a merge: /pr-merge, team-pipeline.md and roles/supervisor.md call it
+T=$(mktarget core-tracker-merged-sh)
+rm -f "$T/.claude/lib/team-tracker-merged.sh"
+before=$(treehash "$T")
+setup "$T"
+[ "$RC" = 2 ] && has "core file .claude/lib/team-tracker-merged.sh is missing" && has "sync-from-starter" \
+  || fail "20: a missing team-tracker-merged.sh is not refused: $RC"
+[ "$(treehash "$T")" = "$before" ] || fail "20: a refused install (team-tracker-merged.sh) wrote to the target"
+T=$(mktarget core-tracker-merged-md)
+rm -f "$T/.agents/reference/tracker-merged.md"
+before=$(treehash "$T")
+setup "$T"
+[ "$RC" = 2 ] && has "core file .agents/reference/tracker-merged.md is missing" && has "sync-from-starter" \
+  || fail "20: a missing tracker-merged.md is not refused: $RC"
+[ "$(treehash "$T")" = "$before" ] || fail "20: a refused install (tracker-merged.md) wrote to the target"
 # … the destructive-SQL classifier is core too (sqlcmd-write.sh and the team guards import it)
 T=$(mktarget core-classifier)
 rm -f "$T/.claude/hooks/lib/guard_destructive_sql.py"
@@ -514,6 +530,14 @@ setup "$T"
 [ "$RC" = 2 ] && has "core file .claude/hooks/lib/guard_destructive_sql.py is missing" \
   || fail "20: a missing classifier is not refused: $RC"
 [ "$(treehash "$T")" = "$before" ] || fail "20: a refused install (classifier) wrote to the target"
+# … and the git address parser the egress guard and git_origin.py import (#485)
+T=$(mktarget core-git-address)
+rm -f "$T/.claude/hooks/lib/git_address.py"
+before=$(treehash "$T")
+setup "$T"
+[ "$RC" = 2 ] && has "core file .claude/hooks/lib/git_address.py is missing" \
+  || fail "20: a missing git address parser is not refused: $RC"
+[ "$(treehash "$T")" = "$before" ] || fail "20: a refused install (git address parser) wrote to the target"
 # … and the queue primitives gate_lock.py imports (#379): a partial install would break its gates
 T=$(mktarget core-lockq)
 rm -f "$T/.claude/lib/lockq/lockq.py"
@@ -550,13 +574,17 @@ git -C "$ST" ls-files | awk -v m="$MANIFEST" '
   $0 in man { next }
   /^\.claude\/lib\/.*\// || /^\.claude\/lib\/.*\.(sh|mjs)$/ { print; next }
   /^\.claude\/lib\/touches\.py$/ { print; next }
+  /^\.claude\/lib\/git_origin\.py$/ { print; next }
   /^\.claude\/lib\// { next }
   { print }' > "$WORK/solo.list"
 (cd "$ST" && tar cf - -T "$WORK/solo.list") | (cd "$D" && tar xf -)
 git -C "$D" init --quiet
-for f in team-tracker.sh team-profile.sh github-sync.mjs backlog-check.mjs prime-ba.mjs yaml-subset.mjs delivery-plan.mjs backlog-migrate.mjs touches.sh touches.py; do
+for f in team-tracker.sh team-profile.sh github-sync.mjs backlog-check.mjs prime-ba.mjs yaml-subset.mjs delivery-plan.mjs backlog-migrate.mjs touches.sh touches.py git_origin.py; do
   [ -f "$D/.claude/lib/$f" ] || fail "21: a project without teams lacks .claude/lib/$f"
 done
+# The platform reader resolves its core import (.claude/hooks/lib/git_address.py) in the solo tree.
+set +e; (cd "$D" && python3 -I .claude/lib/git_origin.py parse git@h.example.com:g/r.git) > "$WORK/out" 2>&1; RC=$?; set -e
+[ "$RC" = 0 ] && has '"host": "h.example.com"' || fail "21: git_origin.py does not load in a project without teams (exit $RC)"
 mkdir -p "$D/.agents"
 set +e; bash "$D/.claude/lib/touches.sh" report --main "$D" > "$WORK/out" 2>&1; RC=$?; set -e
 [ "$RC" = 0 ] || fail "21: the distributed touches.sh does not find its worker (exit $RC)"

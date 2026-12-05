@@ -8,6 +8,7 @@
                        "warm-lsp.sh"],
   "reserved_gh": ["pr merge", "release", "repo", "secret", "variable", "workflow"],
   "trusted_code": [".claude/hooks/lib/clearance-classes.json",
+                   ".claude/hooks/lib/git_address.py",
                    ".claude/hooks/lib/guard_destructive_sql.py",
                    ".claude/hooks/lib/guard_team_egress.py",
                    ".claude/hooks/lib/guard_team_egress_ask.py",

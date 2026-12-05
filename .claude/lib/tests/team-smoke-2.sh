@@ -610,6 +610,15 @@ perm_launch manual "preflight: clone without the egress hook"
 has "warn: coder launches in manual mode — the clone has no guard-team-egress hook" "$WORK/out" \
   || fail "missing hook gave no manual-mode warning"
 mv "$WORK/egress.bak" "$H"
+# The core parser is a transitive import the guard_* loop does not see (#485).
+A="$CLONE/.claude/hooks/lib/git_address.py"
+git -C "$CLONE" update-index --skip-worktree .claude/hooks/lib/git_address.py
+mv "$A" "$WORK/git_address.bak"
+perm_launch manual "preflight: clone without the core git address parser"
+has "warn: coder launches in manual mode — the clone's egress guard lacks lib/git_address.py" "$WORK/out" \
+  || fail "missing git address parser gave no manual-mode warning"
+mv "$WORK/git_address.bak" "$A"
+git -C "$CLONE" update-index --no-skip-worktree .claude/hooks/lib/git_address.py
 S="$CLONE/.claude/settings.json"; cp "$S" "$WORK/settings.bak"
 jq 'del(.hooks.PreToolUse[1].hooks[0].onFailure)' "$WORK/settings.bak" > "$S"
 perm_launch manual "preflight: Bash hook without onFailure block"
