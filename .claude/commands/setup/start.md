@@ -1,7 +1,7 @@
 ---
 description: Guided bootstrap — interview, configure day-one files, prune unused command groups, print the next commands
 argument-hint: "[--rerun]"
-allowed-tools: Bash(bash .claude/lib/backlog-source.sh:*)
+allowed-tools: Bash(bash .claude/lib/backlog-source.sh:*), Bash(python3 -I .claude/lib/git_origin.py:*)
 ---
 
 # Setup: Start — the front door of a fresh clone
@@ -32,7 +32,7 @@ Every detection probe below follows the Probe Convention (`.agents/memory/index.
 Run these probes and keep the results for the screens:
 
 ```bash
-git remote get-url origin 2>/dev/null || echo "(no remote)"
+python3 -I .claude/lib/git_origin.py parse --origin || echo "(no remote or not a git address)"   # host, port, path, transport, kind and the redacted display — never the raw URL
 git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null || echo "(no origin HEAD)"
 git branch --list 2>/dev/null || echo "(no branches)"
 rg --files 2>/dev/null | wc -l          # rg skips .claude/ and .agents/ (hidden) — counts only project files
@@ -44,7 +44,7 @@ find . -maxdepth 2 -name 'project-profile.json' -path './.claude/*' 2>/dev/null 
 
 Derived facts:
 
-- **`git_host`** from the remote URL: `github.com` → `github`, `bitbucket.org` → `bitbucket`, host containing `gitlab` → `gitlab`, no remote → `none`.
+- **`git_host`** from the parse's `kind`: a public host → `github` / `bitbucket` / `gitlab` (github.com, bitbucket.org, gitlab.com); Azure DevOps → as before (Q2 unchanged, no `git_web`); any other host → asked on Q2 (never guessed from the host name); no remote → `none`. Show the origin only as the parse's `display` (user info removed).
 - **`mode`**: project file count (`rg --files | wc -l`, harness dirs excluded by `rg`'s hidden-dir rule) ≥ 50 → `brownfield`, else `greenfield` — the same threshold `/setup:map-codebase` uses (`map-codebase.md:19`). Shown for confirmation in Q1, never silently applied.
 - **Workflow hint**: `develop` present → suggest (c); `origin/HEAD` = `main`/`master` with no `develop` → suggest (b) when a remote exists, (a) when it does not.
 - **User-scope shadowing**: every file under `~/.claude/commands/` whose relative path matches a file under `.claude/commands/` (e.g. `pr-create.md`, `start-task.md`) **overrides the repo version** for this machine. Print one warning line per match: `⚠️ ~/.claude/commands/<path> shadows the repo command — the repo version will not run on this machine until you remove or rename the user-scope file.` Warn only.
@@ -72,6 +72,15 @@ Shaping rule: 3 screens, ≤4 questions each — yields only when a detected val
    *Wykryłem z `origin`: <host>.* / *Detected from `origin`: …*
    GitHub · Bitbucket · GitLab · Jeszcze nigdzie / Nowhere yet
    *Potrzebne do: linków do Pull Requestów i narzędzia do czytania komentarzy z review. "Jeszcze nigdzie" niczego nie psuje — wrócisz tu po `git remote add`.* / *Needed for: Pull Request links and the review-comment tool. "Nowhere yet" breaks nothing — come back after `git remote add`.* → `git_host`
+
+   **Unknown host** (the parse's `kind` is null — not github.com, bitbucket.org, gitlab.com or Azure DevOps): the options become
+   GitLab (self-hosted) · Bitbucket Data Center · Inna platforma (np. GitHub Enterprise) / Another platform (e.g. GitHub Enterprise) · Jeszcze nigdzie / Nowhere yet
+   — *GitLab (self-hosted)* is marked (Recommended) only when the host name contains `gitlab`; nothing is preselected otherwise. *Another platform* carries the description *Linki do PR otworzysz ręcznie; /pr-comments dla GitHub Enterprise potrzebuje GITHUB_API_URL.* / */pr-comments then needs GITHUB_API_URL for GitHub Enterprise; PR links are opened by hand.* → `gitlab` | `bitbucket-dc` | `other` | `none`
+
+   **Web-address follow-up** (its own `AskUserQuestion` call after Screen 1 — Screen 1 already holds four questions): asked when the kind is GitLab or Bitbucket Data Center and the origin is not port-less HTTPS — SSH/scp, an explicit port, `http://` or `git://`; for a port-less HTTPS origin the web address is derived (`https://<host>`) without a question. The web address is asked unless the origin is HTTPS without an explicit port.
+   **Pod jakim adresem otwierasz <host> w przeglądarce?** / **At what address do you open <host> in the browser?**
+   `https://<host>` (plus the origin's explicit HTTPS port, when it carries one) (Recommended) · free text
+   *Wpisz sam adres: schemat, host i port. Bez ścieżki i bez loginu.* / *Type the address only: scheme, host and port. No path, no login.* — the answer is normalised to scheme + host + port; a path, a query or user info is refused and the question asked again; `http` is accepted with the note *PR comments will not send a token over http.* → `git_web`
 3. **Jak kod trafia do głównej gałęzi?** / **How does code reach the main branch?**
    *Wykryłem: <branches>.* / *Detected: …*
    (a) Pushuję prosto na `main` — pracuję sam lub w małym zespole / I push straight to `main` — solo or a small team
@@ -124,6 +133,8 @@ Expand the answers into `.claude/project-profile.json` (schema and field docs: `
 - `app_surface` = **the answer given in this rerun** to the app-surface question (*Re-run*) when one was given, else the profile's existing value when present (`/architect` writes it from the published stack), else `unknown` (keeps all QA tooling; `/setup:create-CLAUDE_MD` detects it from the stack later). So the merge below never overwrites `/architect`'s value, and an `unknown → web` answer is written and read by step 5 in the same run.
 - `commands`: `pr` = `git_host != none || <user keeps PR tooling>` (with `git_host=none` recommend **keep**), `jira` = **Jira in use** (below), `confluence`, `codex` = the Screen 2 answer, `qa_runtime_ui` = `true` when `app_surface` is `unknown` or `web`, else `false`, `herdr` = the profile's existing `commands.herdr` when the key is present, else `true` (no question: `/maintain:sync-herdr-kit` is a no-op without a Herdr app home, and a plain derived `true` would overwrite a project's `false` through the merge below).
 - **Jira in use** = `tracker == jira`, or the profile keeps a `teams` block with `teams.tracker == jira`. `commands.jira`, the step 1 Jira block and the step 2 `atlassian` removal key on it — never on the Q4 answer alone — so a kept `teams.tracker=jira` keeps the Jira tooling until the two tracker answers agree.
+- `git_host` + `git_web` are one result, derived together from Q2 and its web-address follow-up: `git_web` = `{"scheme", "host", "port"}` for `github` / `bitbucket` / `gitlab` / `bitbucket-dc` (a public host → `https`, that host, `null`; a port-less HTTPS origin → derived from it; otherwise the follow-up answer), never for `other` or `none` (and not for Azure DevOps). The profile-write block removes a recorded `git_web` the derived keys lack, so a change to `none` or `other` drops it and a new host replaces it.
+- A kept Platform answer copies the recorded git_host and git_web into the derived keys (on a rerun), so the removal rule never drops an address the user kept — except the legacy case in *Re-run*.
 - `workflow.team_merge` = the Q7 answer (`confirm` | `auto` | `policy`).
 - `workflow.backlog_source` = the Q9 answer, in both entry paths (the fresh-write block and the profile-write block). A legacy profile whose user picks **Leave unset (legacy)** → not derived, so not written. Its only writer is this command; `/setup:teams` never writes it.
 - `upkeep` = the Q8 answer: **Yes** + an existing `upkeep` object → that object, unchanged; **Yes** + absent or `false` → `{"cleanup_workflow": {"commits": 200, "min_days": 14}, "architecture_review": {"feat_commits": 40, "min_days": 14, "repo": ""}, "refresh_brief": true}`; **No** → `false`. It goes through the merge below like any derived top-level key.
@@ -157,7 +168,7 @@ prepare)
   fail() { rm -rf "$W"; exit "${1:-1}"; }
   cp "$P" "$W/source.json" || fail
   prev="$(jq -r '.workflow.team_merge // ""' "$W/source.json")" || fail
-  jq --argjson d "$(cat "$D")" --argjson own "$OWN" '. as $p | $p + ($d | del(.workflow, .commands)) | .commands = (($p.commands // {}) + $d.commands) | .workflow = ((($p.workflow // {}) | with_entries(select(.key as $k | $own | index($k) | not))) + $d.workflow)' "$W/source.json" > "$W/merged.json" || fail
+  jq --argjson d "$(cat "$D")" --argjson own "$OWN" '. as $p | $p + ($d | del(.workflow, .commands)) | .commands = (($p.commands // {}) + $d.commands) | .workflow = ((($p.workflow // {}) | with_entries(select(.key as $k | $own | index($k) | not))) + $d.workflow) | if ($d | has("git_web")) then . else del(.git_web) end' "$W/source.json" > "$W/merged.json" || fail
   if [ -n "${JIRA_STARTED:-}" ]; then
     jq --arg s "$JIRA_STARTED" '.jira = ((.jira // {}) + {started_status: $s})' "$W/merged.json" > "$W/jira.json" \
       && mv "$W/jira.json" "$W/merged.json" || fail
@@ -215,7 +226,7 @@ Ten ordered steps (0–9). Each reports one line `created | kept | skipped(<why>
 **1. `.env.example` contract.** Toggle blocks by commenting/uncommenting whole lines (keep the explanatory comments):
 - Jira block (`JIRA_URL`, `JIRA_USERNAME`, `JIRA_API_TOKEN`) active **iff** Jira is in use (A.3).
 - Confluence block (`CONFLUENCE_*`) active **iff** `confluence=true`.
-- PR blocks: with `commands.pr && git_host != none` activate **exactly one** — `GITHUB_TOKEN` | `BITBUCKET_EMAIL`+`BITBUCKET_TOKEN` | `GITLAB_TOKEN` — and leave the other two commented. With `commands.pr && git_host=none` leave all three commented and report `PR credentials deferred — rerun /setup:start after git remote add origin`. With `!commands.pr` all three commented.
+- PR blocks: with `commands.pr && git_host != none` activate **exactly one** — `GITHUB_TOKEN` | `BITBUCKET_EMAIL`+`BITBUCKET_TOKEN` | `GITLAB_TOKEN` — and leave the other two commented. With `git_host` `bitbucket-dc` or `other` leave all three commented and report `PR comments not supported for <kind> — no token activated`. With `commands.pr && git_host=none` leave all three commented and report `PR credentials deferred — rerun /setup:start after git remote add origin`. With `!commands.pr` all three commented.
 - Then print, verbatim, the human step (Claude must not run it):
   ```
   ! cp .env.example .env && chmod 600 .env
@@ -371,6 +382,8 @@ UI-heavy product: `/design-ui` after `/architect` for the critical flow's key sc
 - Enabled → disabled for a group: the normal pruning path (step 7).
 - A profile without `workflow.team_merge` shows Q7 as `confirm (default)`; `policy` shows with its mode (`policy — merge policy <mode | pending>`); step 9 reconciles on every approved run, an all-keep rerun included.
 - A profile without `upkeep` shows Q8 as `yes (default)`; a kept answer keeps the block as it is.
+- Platform: `git_host` + `git_web` — one row, keep / change (change re-asks Q2 and the web-address follow-up).
+- Legacy profile: a recorded gitlab or bitbucket-dc platform without a valid git_web asks the web address even when kept (the follow-up, or the derived address of a port-less HTTPS origin; then the pair is written with it) — the recovery `pr-api.sh` and `/pr-create` point a legacy profile to.
 - A recorded valid `workflow.backlog_source` shows as Q9's current answer and a kept Screen 2 keeps it (A.3 derives the recorded value). Keep is not offered for Q9 whenever recommend prints current_source=invalid — an invalid value (`"jira"`, `null`, `""`, a number) or a recorded `tracker` whose effective tracker is or becomes `none`: Q9 is asked again from `recommend`, so the write never carries an invalid value. A tracker profile that does not load (`show` exits 2 with `tracker=unresolved`) is not a Q9 question: print the adapter's message and stop before the write until it is fixed. A profile without the key shows Q9 as `unset (legacy — commands keep their file-presence behaviour)`; Q9 is then asked right after Screen 2, before A.3 prepares the candidate, with the extra answer **Zostaw bez zmian / Leave unset (legacy)**, which writes nothing — so Screen 3 shows the chosen owner and its effect before approval.
 - While `app_surface` is still `unknown`, ask one question after the screens: *Which surface do users operate?* — `web` · `none` · `mobile` · `desktop` · `tui` · `still unknown`. The answer goes through A.3 (it wins over the stored value) and step 5; `still unknown` changes nothing. A known value is never asked again (`/architect` or an earlier answer set it).
 - **Disabled → enabled for a pruned group is refused.** Print exactly: `Group <x> was pruned. To restore: remove its paths from .claude/.starter-sync.json → excluded, then run /maintain:sync-from-starter — it re-offers them.` Restoring is not built into this command.

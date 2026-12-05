@@ -1,3 +1,8 @@
+---
+description: Push local commits to origin/<current-branch>
+allowed-tools: Bash(python3 -I .claude/lib/git_origin.py:*)
+---
+
 # /push - Push to GitHub
 
 Push local commits to `origin/<current-branch>`. Branch is detected dynamically — works with any workflow (trunk-based, feature-branch, GitFlow).
@@ -9,7 +14,7 @@ Push local commits to `origin/<current-branch>`. Branch is detected dynamically 
 - Run `git rev-parse --abbrev-ref HEAD` — its output is the current branch name. Substitute that literal name into the commands below wherever `<branch>` appears (do not rely on a shell variable — each command runs in a fresh shell, so the value would not carry over).
 - If `<branch>` is literal `HEAD` (detached HEAD):
   - Stop and inform the user: "Detached HEAD — checkout a branch before pushing."
-- Run `git remote get-url origin` — show the remote URL to the user
+- Run `python3 -I .claude/lib/git_origin.py redact --origin` — show the remote URL (user info removed) to the user
 - Run `git status --short` — confirm working tree state
 - Run `git log --oneline origin/<branch>..HEAD` — show commits about to be pushed
   - If `origin/<branch>` does not exist yet (new branch), fall back to `git log --oneline -10`

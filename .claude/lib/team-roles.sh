@@ -200,6 +200,8 @@ auto_blocker() {
       "$h/lib/guard_team_egress.py" | sort -u); do
     [ -f "$h/lib/$p.py" ] || { echo "the clone's egress guard lacks lib/$p.py"; return 0; }
   done
+  # A transitive import under another name: the loop above sees only the guard's direct guard_* imports.
+  [ -f "$h/lib/git_address.py" ] || { echo "the clone's egress guard lacks lib/git_address.py"; return 0; }
   if ! jq -e 'def reg($m): any(.hooks.PreToolUse[]? | select(.matcher == $m) | .hooks[]?;
       ((.command // "") | contains("guard-team-egress.sh")) and .onFailure == "block");
       reg("WebFetch") and reg("Bash")' "$CLONE/.claude/settings.json" >/dev/null 2>&1; then

@@ -1,7 +1,7 @@
 ---
 description: Prepare a pull request — push the branch, derive title + dest from the Branch model and the tracker, fill the repo's PR template honestly, print the create-PR URL. Opens the PR only with the workflow.pr_open opt-in and an explicit Create answer; never merges.
 argument-hint: "[ISSUE-KEY | github: 42 or #42 (optional — derived from the branch name if omitted)]"
-allowed-tools: Bash(git status:*), Bash(git branch:*), Bash(git rev-parse:*), Bash(git remote:*), Bash(git log:*), Bash(git diff:*), Bash(git fetch:*), Bash(git ls-remote:*), Bash(git show:*), Bash(ls:*), Bash(cat:*), Bash(bash .claude/lib/team-tracker.sh show:*), Bash(bash .claude/lib/branch-model.sh:*), Bash(gh api user:*), Bash(gh pr list:*), Bash(az repos show:*), Bash(az repos pr list:*), mcp__atlassian__jira_get_issue, Skill, AskUserQuestion
+allowed-tools: Bash(git status:*), Bash(git branch:*), Bash(git rev-parse:*), Bash(git remote:*), Bash(git log:*), Bash(git diff:*), Bash(git fetch:*), Bash(git ls-remote:*), Bash(git show:*), Bash(ls:*), Bash(cat:*), Bash(bash .claude/lib/team-tracker.sh show:*), Bash(bash .claude/lib/branch-model.sh:*), Bash(gh api user:*), Bash(gh pr list:*), Bash(az repos show:*), Bash(az repos pr list:*), Bash(python3 -I .claude/lib/git_origin.py:*), mcp__atlassian__jira_get_issue, Skill, AskUserQuestion
 ---
 
 # /pr-create — Prepare a Pull Request (host-agnostic)
@@ -45,7 +45,9 @@ Issue key argument: **$ARGUMENTS** (optional)
 ### Step 1 — Preflight
 
 Run in parallel: `git rev-parse --abbrev-ref HEAD` (→ `BRANCH`), `git status --porcelain`,
-`git remote get-url origin`, and `cat CLAUDE.md` sections **Branch model** + **Validation**.
+`python3 -I .claude/lib/git_origin.py resolve` (→ `KIND`, `WEB`, `RPATH` — the project path; its
+`display` is the origin with user info removed, the only form ever printed), and `cat CLAUDE.md`
+sections **Branch model** + **Validation**.
 
 - Detached `HEAD` → stop. Protected branch → refuse per Guardrails.
 - Dirty tree with un-committed owned changes → STOP: run `/commit` first. Unrelated untracked
@@ -87,17 +89,18 @@ Run in parallel: `git rev-parse --abbrev-ref HEAD` (→ `BRANCH`), `git status -
 
 ### Step 3 — Host detection
 
-Read `git_host` from `.claude/project-profile.json` first (`github` | `bitbucket` | `gitlab`); fall back to parsing `origin` only when the profile is absent or `git_host` is `none`. Parse the `origin` URL (`git@<host>:<owner>/<repo>.git` or `https://<host>/<owner>/<repo>.git`;
-strip `.git`):
+Read the platform with `python3 -I .claude/lib/git_origin.py resolve` (the profile's `git_host` / `git_web`, else the public host of `origin`) — Step 1's result: `KIND`, `WEB`, and `RPATH` as `<owner>/<repo>` / `<path>` below (`.git` already stripped; nested groups kept; a GitHub path in the origin's own spelling).
 
 | Host | Create-PR URL | PR template lookup order |
 |------|---------------|--------------------------|
 | `github.com` | `https://github.com/<owner>/<repo>/compare/<DEST>...<BRANCH>?expand=1` | `.github/PULL_REQUEST_TEMPLATE.md`, `.github/pull_request_template.md`, `PULL_REQUEST_TEMPLATE.md`, `docs/PULL_REQUEST_TEMPLATE.md` |
 | `bitbucket.org` | `https://bitbucket.org/<owner>/<repo>/pull-requests/new?source=<BRANCH>&dest=<DEST>` | `.bitbucket/pull_request_template.md` |
-| `gitlab.*` | `https://<host>/<owner>/<repo>/-/merge_requests/new?merge_request[source_branch]=<BRANCH>&merge_request[target_branch]=<DEST>` | `.gitlab/merge_request_templates/Default.md` (else first file there) |
+| `kind gitlab` (gitlab.com or self-hosted) | the link printed by `python3 -I .claude/lib/git_origin.py pr-link --source '<BRANCH>' --dest '<DEST>'` (both values single-quoted; a `'` inside a name is written `'\''`) — shape `<web>/<path>/-/merge_requests/new?merge_request%5Bsource_branch%5D=…&merge_request%5Btarget_branch%5D=…`, web port and nested groups kept, branches URL-encoded | `.gitlab/merge_request_templates/Default.md` (else first file there) |
+| `kind bitbucket-dc` (the Bitbucket Data Center form) | the link printed by the same `pr-link` command — shape `<web>/projects/<KEY>/repos/<slug>/pull-requests?create&sourceBranch=refs%2Fheads%2F…&targetBranch=refs%2Fheads%2F…` | none |
 | Azure DevOps (`dev.azure.com/<org>/<project>/_git/<repo>`, `dev.azure.com/<org>/_git/<repo>` → project = repo, `ssh.dev.azure.com:v3/<org>/<project>/<repo>`, `<org>.visualstudio.com/[DefaultCollection/]<project>/_git/<repo>`; URL-decode, `ORG_URL = https://dev.azure.com/<org>`) | `<ORG_URL>/<project>/_git/<repo>/pullrequestcreate?sourceRef=<BRANCH>&targetRef=<DEST>` | read from the default branch (`git show origin/<default>:<path>`; Azure Repos applies only those): `.azuredevops/`, `.vsts/`, `docs/`, root — `pull_request_template/branches/<DEST>.md` first, then `pull_request_template.md` |
-| other | none — print `BRANCH` and `DEST` and tell the user to open the PR manually | none |
+| `kind other`, a null kind, or `pr-link` exit 1 | none — print `BRANCH` and `DEST` and tell the user to open the PR manually; a null `WEB` of `gitlab` / `bitbucket-dc` (a profile from before the web address was recorded) adds "run /setup:start --rerun to record the web address" | none |
 
+The Azure DevOps forms are read from resolve's `display` (the origin with user info removed).
 GitHub's compare URL prefills nothing beyond the branches; Bitbucket Cloud ignores title/body
 params — so in every case the title and description are pasted from the blocks below.
 
@@ -122,8 +125,8 @@ No `KEY` → concise human title from the slug, no prefix.
 ### Step 5 — Push
 
 Invoke `/push`. It sets the upstream on first push, runs the secret scan, and asks before a
-protected-branch push (which Step 1 already ruled out). Push rejected → surface the error
-verbatim and stop.
+protected-branch push (which Step 1 already ruled out). Push rejected → surface the error with
+URL user info masked (`python3 -I .claude/lib/git_origin.py redact -`) and stop.
 
 ### Step 6 — Build the description
 

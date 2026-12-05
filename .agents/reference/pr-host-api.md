@@ -34,7 +34,15 @@ host-specific lives in the script and in this file.
   host's own threading model (§2–4).
 
 Exit codes: **2** bad args · **3** no token · **4** HTTP error · **5** `--mine` could not identify
-you · **6** `BITBUCKET_EMAIL` missing · **7** unsupported host.
+you · **6** `BITBUCKET_EMAIL` missing · **7** unsupported platform or refused token destination
+(the stderr line names the fix).
+
+The platform comes from `.claude/lib/git_origin.py resolve`: the profile's `git_host` / `git_web`
+(written together by `/setup:start`), else the public host of `origin` — never a guess from a host
+name. A token goes only to an HTTPS web address on the origin's host. Two exit 7 wordings for a
+self-hosted GitLab: `git_web is not recorded for <host> — run /setup:start --rerun to record the web
+address.` and `refusing to send GITLAB_TOKEN to <web> — the web address must be https on the origin's
+host (<host>).`
 
 Credentials are read from the environment first, then the repo-root `.env` (**last** occurrence
 wins, duplicates warned), and are sent **only as request headers** — never in a URL, never echoed.
@@ -56,7 +64,8 @@ wins, duplicates warned), and are sent **only as request headers** — never in 
 - **Header:** `Authorization: Bearer <token>` + `Accept: application/vnd.github+json` +
   `X-GitHub-Api-Version: 2022-11-28`.
 - **Base:** `https://api.github.com/repos/{owner}/{repo}`. GHE: set `GITHUB_API_URL=https://<host>/api/v3`
-  in `.env` — a self-hosted host name is otherwise indistinguishable from "unsupported" (exit 7).
+  in `.env` — an unrecorded private host otherwise exits 7 ("run /setup:start"). The value must be
+  `https` on the origin's host and carry no user info, or the helper exits 7 before reading the token.
 - `.env`: `GITHUB_TOKEN=<token>`.
 
 ### Endpoints used
@@ -170,7 +179,7 @@ quickest way to confirm a replacement token really carries the scopes you clicke
 
 ---
 
-## 4. GitLab (gitlab.com and self-hosted `gitlab.*`)
+## 4. GitLab (gitlab.com and self-hosted)
 
 ### Auth
 
@@ -178,7 +187,8 @@ quickest way to confirm a replacement token really carries the scopes you clicke
   (self-hosted: `https://<host>/-/user_settings/personal_access_tokens`). Scope: **`api`** (the only
   scope that allows writing notes; `read_api` covers everything except `reply`).
 - **Header:** `PRIVATE-TOKEN: <token>`.
-- **Base:** `https://<host>/api/v4/projects/{url-encoded owner/group/.../repo}` — nested groups are
+- **Base:** `<web>/api/v4/projects/{url-encoded owner/group/.../repo}` (`<web>` = `https://gitlab.com`,
+  or the recorded `git_web`, port included) — nested groups are
   legal, so the whole path from `origin` is one URL-encoded project id. `GET /user` at the API root.
 - `.env`: `GITLAB_TOKEN=<token>`.
 
@@ -200,7 +210,7 @@ quickest way to confirm a replacement token really carries the scopes you clicke
   `PARENT_ID`. Unknown note → exit 2.
 - System notes (`system: true` — "changed the description", pushes) are dropped.
 - `resolved` is meaningful only when `resolvable` is true (diff notes); otherwise normalised to `null`.
-- The reply `url` is constructed as `https://<host>/<project>/-/merge_requests/<iid>#note_<id>`.
+- The reply `url` is constructed as `<web>/<project>/-/merge_requests/<iid>#note_<id>`.
 - Pagination: `X-Next-Page` response header (a page number, empty on the last page) — the helper
   rewrites the `page=` query param.
 
