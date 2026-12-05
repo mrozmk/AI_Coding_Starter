@@ -226,7 +226,7 @@ Ten ordered steps (0–9). Each reports one line `created | kept | skipped(<why>
 **1. `.env.example` contract.** Toggle blocks by commenting/uncommenting whole lines (keep the explanatory comments):
 - Jira block (`JIRA_URL`, `JIRA_USERNAME`, `JIRA_API_TOKEN`) active **iff** Jira is in use (A.3).
 - Confluence block (`CONFLUENCE_*`) active **iff** `confluence=true`.
-- PR blocks: with `commands.pr && git_host != none` activate **exactly one** — `GITHUB_TOKEN` | `BITBUCKET_EMAIL`+`BITBUCKET_TOKEN` | `GITLAB_TOKEN` — and leave the other two commented. With `git_host` `bitbucket-dc` or `other` leave all three commented and report `PR comments not supported for <kind> — no token activated`. With `commands.pr && git_host=none` leave all three commented and report `PR credentials deferred — rerun /setup:start after git remote add origin`. With `!commands.pr` all three commented.
+- PR blocks: with `commands.pr` and `git_host` `github`, `bitbucket` or `gitlab` activate **exactly one** — `GITHUB_TOKEN` | `BITBUCKET_EMAIL`+`BITBUCKET_TOKEN` | `GITLAB_TOKEN` — and leave the other two commented. With `git_host` `bitbucket-dc` or `other` leave all three commented and report `PR comments not supported for <kind> — no token activated`. With `commands.pr && git_host=none` leave all three commented and report `PR credentials deferred — rerun /setup:start after git remote add origin`. With `!commands.pr` all three commented.
 - Then print, verbatim, the human step (Claude must not run it):
   ```
   ! cp .env.example .env && chmod 600 .env

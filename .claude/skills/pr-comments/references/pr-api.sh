@@ -102,7 +102,6 @@ case "$KIND" in
     fi
     API_BASE="https://api.bitbucket.org/2.0" ;;
   gitlab)
-    # The base is the recorded web address; GITLAB_TOKEN goes only to https on the origin's host.
     if [ -z "$WEB" ]; then
       echo "ERROR: git_web is not recorded for $OHOST — run /setup:start --rerun to record the web address." >&2
       exit 7
