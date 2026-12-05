@@ -44,11 +44,8 @@ die() { echo "error: $2" >&2; exit "$1"; }
 [ "$TEAM_PR_PROVIDER" = azure-devops ] || die 2 "team-pr-azure-devops.sh is for pr_provider=azure-devops"
 
 op="${1:-}"; [ $# -eq 0 ] || shift
-GATE=""
 case "$op" in
-  create|publish|by-branch) ;;
-  state|identity|url) GATE=1 ;;
-  facts|preflight) ;;
+  create|publish|by-branch|state|identity|url|facts|preflight) ;;
   *) die 2 "azure-devops uses the team-lib.sh helpers (team-pr.sh is github-only)" ;;
 esac
 case "$op" in facts|url|preflight) [ $# -eq 0 ] || die 2 "$op takes no arguments" ;; esac
@@ -62,8 +59,12 @@ case "$op" in
     fi
     exit 0 ;;
 esac
-[ -n "$GATE" ] \
-  || team_ado_coords 2>/dev/null || die 2 "cannot resolve the Azure DevOps org/project/repo from origin"
+# The PR writers resolve the origin before their options (today's error order); state, identity and
+# url check their arguments first and pass team_ado_coords' own error through, in their arms below.
+case "$op" in
+  create|publish|by-branch)
+    team_ado_coords 2>/dev/null || die 2 "cannot resolve the Azure DevOps org/project/repo from origin" ;;
+esac
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -190,19 +191,6 @@ done
 [ -z "$IDENT" ] || [ "$op" = state ] || die 2 "unknown option '--identity'"
 set -- ${POS[@]+"${POS[@]}"}
 
-# The gate verbs check their arguments before the origin and before any az call.
-if [ -n "$GATE" ]; then
-  case "$op" in
-    state)
-      [ $# -eq 1 ] || die 2 "usage: state <pr> [--identity <source> <target>]"
-      norm_pr "$1" ;;
-    identity)
-      [ $# -eq 3 ] || die 2 "usage: identity <pr> <source branch> <target branch>"
-      norm_pr "$1" ;;
-  esac
-  team_ado_coords || exit 2
-fi
-
 case "$op" in
   create)
     [ $# -eq 0 ] || die 2 "create takes no positional arguments"
@@ -225,6 +213,8 @@ case "$op" in
       || die 4 "the PR list for $1 is not parseable"
     echo "${ids:-none}" ;;
   state)
+    [ $# -eq 1 ] || die 2 "usage: state <pr> [--identity <source> <target>]"
+    norm_pr "$1"; team_ado_coords || exit 2
     pr_read "$1"
     if [ -n "$IDENT" ]; then
       refuse_fork "$1"
@@ -232,9 +222,12 @@ case "$op" in
     fi
     state_doc "$1" ;;
   identity)
+    [ $# -eq 3 ] || die 2 "usage: identity <pr> <source branch> <target branch>"
+    norm_pr "$1"; team_ado_coords || exit 2
     pr_read "$1"
     refuse_fork "$1"
     team_pr_identity "$J" "$2" "$3" || die 3 "PR #$1 identity mismatch" ;;
   url)
+    team_ado_coords || exit 2
     printf '%s\n' "$ADO_ORG_URL" ;;
 esac

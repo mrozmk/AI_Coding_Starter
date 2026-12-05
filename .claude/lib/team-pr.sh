@@ -24,8 +24,8 @@
 #   (exit 2). `prs` and `merged` also run on a solo profile (no teams block): they go to the github
 #   adapter, which reads the repo itself.
 #
-# Three roots: the profile is read from $TEAM_PR_PROFILE_ROOT (the main checkout, set by every team
-# caller) or else the working repository's top level; the adapter is the one beside this file; the
+# Three roots: the profile is read from $TEAM_PR_PROFILE_ROOT (the main checkout, set by the team
+# callers team-mode.md §8a names) or else the working repository's top level; the adapter is the one beside this file; the
 # origin and the coordinates are the working directory's.
 #
 # Never merges, never forces: the contract suite (team-pr-smoke.sh) greps every adapter.

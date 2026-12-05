@@ -430,8 +430,9 @@ the reader after the merge.
 marked adapter is refused (exit 2) by the profile load and the dispatcher alike; `none` turns the
 layer off, and team runs, PRs and merges refuse with a message naming the setting. Every caller goes
 through the dispatcher `.claude/lib/team-pr.sh`, which execs the adapter with the same arguments;
-team callers set `TEAM_PR_PROFILE_ROOT` (the main checkout's profile), origin is the working
-directory's. `gh pr` runs only in `team-pr-github.sh` (needs `gh`, `teams.github.repo` — or the
+the runner, validator, merge check, `team-next.sh`, TeamLead and dashboard set `TEAM_PR_PROFILE_ROOT`
+(the main checkout's profile) — the close check and the integrator still read the clone's committed
+profile —; origin is the working directory's. `gh pr` runs only in `team-pr-github.sh` (needs `gh`, `teams.github.repo` — or the
 top-level `github.repo` when `teams.github` is absent — and `origin` matching it).
 
 - `team-pr.sh` ops: `coords`, `state [--identity <source> <target>]` (the common state document;

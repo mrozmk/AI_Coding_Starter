@@ -140,6 +140,14 @@ refuse_fork_or_inactive() {  # refuse_fork_or_inactive <pr>
   [ "$(jq -r '.status' "$TMP/state.json")" = active ] || die 3 "PR #$1 identity mismatch"
 }
 
+# The identity rule on the one response state_json read: `identity` and `state --identity` share it.
+check_identity() {  # check_identity <pr> <source branch> <target branch>
+  refuse_fork_or_inactive "$1"
+  jq -e --arg s "refs/heads/$2" --arg t "refs/heads/$3" \
+    '.source_ref == $s and .target_ref == $t' "$TMP/state.json" >/dev/null \
+    || die 3 "PR #$1 identity mismatch"
+}
+
 # ---- readiness ----------------------------------------------------------------------------------
 
 ls_remote() {  # ls_remote <ref> → the sha, empty when the ref is absent
@@ -454,12 +462,7 @@ case "$op" in
   state)
     [ $# -eq 1 ] || die 2 "usage: state <pr> [--identity <source> <target>]"
     norm_pr "$1"; state_json "$1"
-    if [ -n "$IDENT" ]; then
-      refuse_fork_or_inactive "$1"
-      jq -e --arg s "refs/heads/$IDENT_S" --arg t "refs/heads/$IDENT_T" \
-        '.source_ref == $s and .target_ref == $t' "$TMP/state.json" >/dev/null \
-        || die 3 "PR #$1 identity mismatch"
-    fi
+    if [ -n "$IDENT" ]; then check_identity "$1" "$IDENT_S" "$IDENT_T"; fi
     cat "$TMP/state.json" ;;
   url)
     printf 'https://github.com/%s\n' "$GH_OR" ;;
@@ -467,10 +470,7 @@ case "$op" in
     [ $# -eq 3 ] || die 2 "usage: identity <pr> <source branch> <target branch>"
     norm_pr "$1"
     state_json "$1"
-    refuse_fork_or_inactive "$1"
-    jq -e --arg s "refs/heads/$2" --arg t "refs/heads/$3" \
-      '.source_ref == $s and .target_ref == $t' "$TMP/state.json" >/dev/null \
-      || die 3 "PR #$1 identity mismatch" ;;
+    check_identity "$1" "$2" "$3" ;;
   readiness)
     [ $# -eq 1 ] || die 2 "usage: readiness <pr>"
     norm_pr "$1"; op_readiness "$1" ;;
