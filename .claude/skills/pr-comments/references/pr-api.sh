@@ -59,20 +59,38 @@ RPATH="$(printf '%s' "$RES" | jq -r '.path // ""')"
 OHOST="$(printf '%s' "$RES" | jq -r '.host // ""')"
 AUTH_OK="$(printf '%s' "$RES" | jq -r '.auth_ok // ""')"
 DISPLAY="$(printf '%s' "$RES" | jq -r '.display // ""')"
+PUBLIC="$(printf '%s' "$RES" | jq -r '.public_kind // ""')"
 SLUG="$RPATH"
 OWNER="${SLUG%%/*}"
 REPO="${SLUG#*/}"
-GHE=0
+PROJECT_ENC=""
 
 # An explicit git_host wins; a recorded kind never sends a token to a public API for a private
 # origin. No recorded kind (or `other`) on a private host with GITHUB_API_URL set keeps the
 # GitHub Enterprise path an unknown host always had.
+if { [ -z "$KIND" ] || [ "$KIND" = other ]; } && [ -n "${GITHUB_API_URL:-}" ] && [ -n "$OHOST" ] && [ -z "$PUBLIC" ]; then
+  KIND=github
+fi
 case "$KIND" in
   github)
     if [ "$OHOST" = github.com ]; then
       API_BASE="https://api.github.com"
     elif [ -n "${GITHUB_API_URL:-}" ]; then
-      GHE=1
+      # GitHub Enterprise: GITHUB_TOKEN goes only to an https GITHUB_API_URL on the origin's host.
+      G="${GITHUB_API_URL%/}"
+      G_SCHEME=""
+      case "$G" in *://*) G_SCHEME="$(printf '%s' "${G%%://*}" | tr '[:upper:]' '[:lower:]')" ;; esac
+      G_AUTH="${G#*://}"
+      G_AUTH="${G_AUTH%%/*}"
+      case "$G_AUTH" in
+        *@*) echo "ERROR: GITHUB_API_URL carries user info — put the token in GITHUB_TOKEN, not in the URL." >&2; exit 7 ;;
+      esac
+      G_HOST="$(printf '%s' "${G_AUTH%%:*}" | tr '[:upper:]' '[:lower:]')"
+      if [ "$G_SCHEME" != https ] || [ "$G_HOST" != "$OHOST" ]; then
+        echo "ERROR: refusing to send GITHUB_TOKEN to GITHUB_API_URL (host $G_HOST, scheme ${G_SCHEME:-none}) — it must be https on the origin's host ($OHOST)." >&2
+        exit 7
+      fi
+      API_BASE="$G"
     else
       echo "ERROR: $OHOST is not github.com — set GITHUB_API_URL=https://$OHOST/api/v3 for GitHub Enterprise." >&2
       exit 7
@@ -84,56 +102,28 @@ case "$KIND" in
     fi
     API_BASE="https://api.bitbucket.org/2.0" ;;
   gitlab)
-    API_BASE="${WEB}/api/v4" ;;
+    # The base is the recorded web address; GITLAB_TOKEN goes only to https on the origin's host.
+    if [ -z "$WEB" ]; then
+      echo "ERROR: git_web is not recorded for $OHOST — run /setup:start --rerun to record the web address." >&2
+      exit 7
+    fi
+    if [ "$AUTH_OK" != true ]; then
+      echo "ERROR: refusing to send GITLAB_TOKEN to $WEB — the web address must be https on the origin's host ($OHOST)." >&2
+      exit 7
+    fi
+    API_BASE="${WEB}/api/v4"
+    # Nested groups are legal, so the whole path is one URL-encoded project id.
+    PROJECT_ENC="$(printf '%s' "$SLUG" | jq -sRr @uri)" ;;
+  "")
+    echo "ERROR: unknown platform for '${DISPLAY:-no origin}' — run /setup:start to record it (GitHub Enterprise: set GITHUB_API_URL=https://<host>/api/v3)." >&2
+    exit 7 ;;
   *)
-    PUBLIC=""
-    [ -z "$OHOST" ] || PUBLIC="$(python3 -I "$ORIGIN_CLI" parse --origin --root "$ROOT" | jq -r '.kind // ""' || true)"
-    if { [ -z "$KIND" ] || [ "$KIND" = other ]; } && [ -n "${GITHUB_API_URL:-}" ] && [ -n "$OHOST" ] && [ -z "$PUBLIC" ]; then
-      KIND=github; GHE=1
-    elif [ -z "$KIND" ]; then
-      echo "ERROR: unknown platform for '${DISPLAY:-no origin}' — run /setup:start to record it (GitHub Enterprise: set GITHUB_API_URL=https://<host>/api/v3)." >&2
-      exit 7
-    else
-      echo "ERROR: /pr-comments does not support $KIND yet." >&2
-      exit 7
-    fi ;;
+    echo "ERROR: /pr-comments does not support $KIND yet." >&2
+    exit 7 ;;
 esac
 if [ "$KIND" != gitlab ] && { [ -z "$OWNER" ] || [ -z "$REPO" ] || [ "$OWNER" = "$SLUG" ]; }; then
   echo "ERROR: could not derive owner/repo from origin remote ('$DISPLAY')." >&2
   exit 7
-fi
-
-# GitHub Enterprise: GITHUB_TOKEN goes only to an https GITHUB_API_URL on the origin's host.
-if [ "$GHE" = 1 ]; then
-  G="${GITHUB_API_URL%/}"
-  G_SCHEME=""
-  case "$G" in *://*) G_SCHEME="$(printf '%s' "${G%%://*}" | tr '[:upper:]' '[:lower:]')" ;; esac
-  G_AUTH="${G#*://}"
-  G_AUTH="${G_AUTH%%/*}"
-  case "$G_AUTH" in
-    *@*) echo "ERROR: GITHUB_API_URL carries user info — put the token in GITHUB_TOKEN, not in the URL." >&2; exit 7 ;;
-  esac
-  G_HOST="$(printf '%s' "${G_AUTH%%:*}" | tr '[:upper:]' '[:lower:]')"
-  if [ "$G_SCHEME" != https ] || [ "$G_HOST" != "$OHOST" ]; then
-    echo "ERROR: refusing to send GITHUB_TOKEN to GITHUB_API_URL (host $G_HOST, scheme ${G_SCHEME:-none}) — it must be https on the origin's host ($OHOST)." >&2
-    exit 7
-  fi
-  API_BASE="$G"
-fi
-
-# GitLab: the base is the recorded web address; GITLAB_TOKEN goes only to https on the origin's host.
-PROJECT_ENC=""
-if [ "$KIND" = gitlab ]; then
-  if [ -z "$WEB" ]; then
-    echo "ERROR: git_web is not recorded for $OHOST — run /setup:start --rerun to record the web address." >&2
-    exit 7
-  fi
-  if [ "$AUTH_OK" != true ]; then
-    echo "ERROR: refusing to send GITLAB_TOKEN to $WEB — the web address must be https on the origin's host ($OHOST)." >&2
-    exit 7
-  fi
-  # Nested groups are legal, so the whole path is one URL-encoded project id.
-  PROJECT_ENC="$(printf '%s' "$SLUG" | jq -sRr @uri)"
 fi
 
 if [ "${1:-}" = coords ]; then

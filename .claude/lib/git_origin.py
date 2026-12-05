@@ -8,7 +8,8 @@
 
 `parse` reads one address with the egress guard's own parser (.claude/hooks/lib/git_address.py);
 `redact` removes URL user info; `resolve` joins `origin` with the profile's `git_host` / `git_web`
-(written together by /setup:start) into {kind, web, path, host, source, auth_ok, display};
+(written together by /setup:start) into {kind, web, path, host, source, auth_ok, display,
+public_kind} (`public_kind`: the origin host's own platform, null for a private host);
 `pr-link` prints the create-PR link for a self-hosted GitLab or Bitbucket Data Center. No network,
 no writes, the raw origin is never printed. Exit: 0 ok · 1 no link (pr-link) · 2 usage or an
 invalid `git_web` · 3 no readable address (parse).
@@ -120,7 +121,8 @@ def resolve(root):
             path = re.sub(r"^scm/", "", path, flags=re.I)
     auth_ok = bool(web and web.startswith("https://") and ohost and web_host == ohost)
     return {"kind": kind, "web": web, "path": path, "host": ohost, "source": source,
-            "auth_ok": auth_ok, "display": redact_word(origin) if origin else None}
+            "auth_ok": auth_ok, "display": redact_word(origin) if origin else None,
+            "public_kind": pk}
 
 
 def pr_link(res, source, dest):
@@ -139,18 +141,13 @@ def pr_link(res, source, dest):
 
 
 def options(args, names):
-    """{name: value} of `--name value` pairs, plus the flags in `names` that take none."""
+    """{name: value} of `--name value` pairs; any other word is a usage error."""
     out, i = {}, 0
     while i < len(args):
         a = args[i]
-        if a in names and names[a]:
-            if i + 1 >= len(args):
-                usage()
-            out[a], i = args[i + 1], i + 2
-        elif a in names:
-            out[a], i = True, i + 1
-        else:
+        if a not in names or i + 1 >= len(args):
             usage()
+        out[a], i = args[i + 1], i + 2
     return out
 
 
@@ -160,7 +157,7 @@ def main(argv):
     cmd, rest = argv[0], argv[1:]
     if cmd == "parse":
         if rest and rest[0] == "--origin":
-            o = options(rest[1:], {"--root": True})
+            o = options(rest[1:], ("--root",))
             word = origin_url(o.get("--root", "."))
         elif len(rest) == 1:
             word = rest[0]
@@ -177,7 +174,7 @@ def main(argv):
         if rest == ["-"]:
             sys.stdout.write(redact(sys.stdin.read()))
         elif rest and rest[0] == "--origin":
-            o = options(rest[1:], {"--root": True})
+            o = options(rest[1:], ("--root",))
             word = origin_url(o.get("--root", "."))
             print(redact_word(word) if word else "(no remote)")
         elif len(rest) == 1:
@@ -186,11 +183,11 @@ def main(argv):
             usage()
         return 0
     if cmd == "resolve":
-        o = options(rest, {"--root": True})
+        o = options(rest, ("--root",))
         print(json.dumps(resolve(o.get("--root", "."))))
         return 0
     if cmd == "pr-link":
-        o = options(rest, {"--root": True, "--source": True, "--dest": True})
+        o = options(rest, ("--root", "--source", "--dest"))
         if "--source" not in o or "--dest" not in o:
             usage()
         link = pr_link(resolve(o.get("--root", ".")), o["--source"], o["--dest"])
