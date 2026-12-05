@@ -153,6 +153,21 @@ run "$R9" GITHUB_API_URL=https://evil.example.net/api/v3 -- resolve-pr X
 check "$ok" "refuse: a GITHUB_API_URL on another host reads no token"
 
 ok=0
+d="$(repo r18 https://acme.ghe.com/o/r.git)"
+fx "$d" "$GHE_PULLS" '[]'
+run "$d" GITHUB_API_URL=https://api.acme.ghe.com -- coords
+[ "$RC" -eq 0 ] && jqe "$OUT" '.kind == "github" and .api_base == "https://api.acme.ghe.com"' || ok=1
+run "$d" GITHUB_API_URL=https://api.acme.ghe.com GITHUB_TOKEN=dummy -- resolve-pr X
+[ "$RC" -eq 0 ] && [ "$OUT" = "[]" ] || ok=1
+[ "$ok" -eq 0 ] || echo "  observed: exit $RC — $ERR"
+check "$ok" "legacy: Enterprise Cloud data residency (api.<origin host>) reads the endpoint"
+
+ok=0
+run "$d" GITHUB_API_URL=https://api.evil.example.net -- resolve-pr X
+[ "$RC" -eq 7 ] && has "$ERR" api.evil.example.net && has "$ERR" api.acme.ghe.com && ! has "$ERR" "GITHUB_TOKEN not found" || ok=1
+check "$ok" "refuse: a GITHUB_API_URL on a foreign host of the data-residency path reads no token"
+
+ok=0
 fx "$R9" "$GHE_PULLS" '[]'
 run "$R9" GITHUB_API_URL="$GHE_API" GITHUB_TOKEN=dummy -- resolve-pr X
 [ "$RC" -eq 0 ] && [ "$OUT" = "[]" ] || ok=1

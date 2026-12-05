@@ -65,7 +65,9 @@ wins, duplicates warned), and are sent **only as request headers** — never in 
   `X-GitHub-Api-Version: 2022-11-28`.
 - **Base:** `https://api.github.com/repos/{owner}/{repo}`. GHE: export `GITHUB_API_URL=https://<host>/api/v3`
   in the helper's environment (it is not read from `.env`, unlike the token) — an unrecorded private host otherwise exits 7 ("run /setup:start"). The value must be
-  `https` on the origin's host and carry no user info, or the helper exits 7 before reading the token.
+  `https` on the origin's host or on `api.<origin host>` (GitHub Enterprise Cloud with data residency:
+  origin `<sub>.ghe.com`, `GITHUB_API_URL=https://api.<sub>.ghe.com`) and carry no user info, or the
+  helper exits 7 before reading the token.
 - `.env`: `GITHUB_TOKEN=<token>`.
 
 ### Endpoints used

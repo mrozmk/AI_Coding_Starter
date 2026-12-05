@@ -14,7 +14,8 @@
 # Credentials — read from the environment first, then the repo-root .env. NEVER echoed;
 # they travel only in request headers, never in a URL, so curl's own error text (which
 # may repeat the URL) cannot leak them. A token is sent only to an HTTPS web address on the
-# origin's host (GitLab's git_web, GITHUB_API_URL); anything else exits 7 before a token is read.
+# origin's host (GitLab's git_web; GITHUB_API_URL may also use api.<origin host>); anything else
+# exits 7 before a token is read.
 #   GitHub     GITHUB_TOKEN                     Bearer  (fine-grained PAT: Pull requests r/w)
 #   Bitbucket  BITBUCKET_EMAIL + BITBUCKET_TOKEN Basic  (personal Atlassian API token — a
 #              personal token so replies post as YOU, not as a repo bot)
@@ -74,7 +75,8 @@ case "$KIND" in
     if [ "$OHOST" = github.com ]; then
       API_BASE="https://api.github.com"
     elif [ -n "${GITHUB_API_URL:-}" ]; then
-      # GitHub Enterprise: GITHUB_TOKEN goes only to an https GITHUB_API_URL on the origin's host.
+      # GitHub Enterprise: GITHUB_TOKEN goes only to an https GITHUB_API_URL on the origin's host
+      # or on api.<origin host> (Enterprise Cloud with data residency: <sub>.ghe.com → api.<sub>.ghe.com).
       G="${GITHUB_API_URL%/}"
       G_SCHEME=""
       case "$G" in *://*) G_SCHEME="$(printf '%s' "${G%%://*}" | tr '[:upper:]' '[:lower:]')" ;; esac
@@ -84,8 +86,8 @@ case "$KIND" in
         *@*) echo "ERROR: GITHUB_API_URL carries user info — put the token in GITHUB_TOKEN, not in the URL." >&2; exit 7 ;;
       esac
       G_HOST="$(printf '%s' "${G_AUTH%%:*}" | tr '[:upper:]' '[:lower:]')"
-      if [ "$G_SCHEME" != https ] || [ "$G_HOST" != "$OHOST" ]; then
-        echo "ERROR: refusing to send GITHUB_TOKEN to GITHUB_API_URL (host $G_HOST, scheme ${G_SCHEME:-none}) — it must be https on the origin's host ($OHOST)." >&2
+      if [ "$G_SCHEME" != https ] || { [ "$G_HOST" != "$OHOST" ] && [ "$G_HOST" != "api.$OHOST" ]; }; then
+        echo "ERROR: refusing to send GITHUB_TOKEN to GITHUB_API_URL (host $G_HOST, scheme ${G_SCHEME:-none}) — it must be https on the origin's host ($OHOST) or on api.$OHOST." >&2
         exit 7
       fi
       API_BASE="$G"
