@@ -339,6 +339,9 @@ def smoke_parts(text):
 # content: a form it cannot read in full is reported as unsupported, and the caller asks.
 
 KEY = r"""(?:{0}|"{0}"|'{0}')\s*:(.*)$"""
+INCLUDE_KEY = re.compile(r"\s*" + KEY.format("include"))
+SPEC_KEY = re.compile(r"\s*" + KEY.format("spec"))
+TRIGGER_KEY = re.compile(r"\s+" + KEY.format("trigger"))
 KEYTOK = re.compile(r"""([A-Za-z_][\w-]*|"[^"]*"|'[^']*')\s*:(?=\s|$)(.*)$""")
 FIRSTKEY = re.compile(r"""(?:-\s+)?(?:"[^"]*"|'[^']*'|[^\s"'#][^:#]*?)\s*:(?:\s+(.*))?$""")
 BLOCK_SCALAR = re.compile(r"""(?:-\s+)?(?:(?:"[^"]*"|'[^']*'|[^\s"'#][^#]*?)\s*:\s+)?[|>][1-9]?[-+]?[1-9]?$""")
@@ -458,12 +461,15 @@ def norm_target(t):
 
 
 def scalar_target(raw, flow=False):
-    """→ (target | None, bad) of an include given as a bare scalar."""
+    """→ (targets, bad) of an include given as a bare scalar: at most one target."""
     raw = raw.strip()
     if not raw or raw.startswith(SPECIAL) or raw.startswith("<<"):
-        return None, True
+        return [], True
     v, bad = yaml_scalar(raw, flow)
-    return (None, True) if bad else norm_target(v)
+    if bad:
+        return [], True
+    t, bad = norm_target(v)
+    return ([t] if t else []), bad
 
 
 def key_target(key, val, targets, flow=False):
@@ -472,16 +478,18 @@ def key_target(key, val, targets, flow=False):
         return True
     if key != "local":
         return False
-    t, bad = scalar_target(val, flow) if val else (None, True)
-    if t:
-        targets.append(t)
+    t, bad = scalar_target(val, flow) if val else ([], True)
+    targets += t
     return bad
 
 
-def flow_map(inner):
-    """→ (targets, bad) of one flow mapping's inner text: its `local` key."""
+def flow_map(s):
+    """→ (targets, bad) of one flow mapping `{…}`: its `local` key; unclosed on this line → bad."""
+    end = flow_end(s)
+    if end < 0:
+        return [], True
     targets, bad = [], False
-    for part in flow_split(inner):
+    for part in flow_split(s[1:end]):
         m = KEYTOK.match(part)
         if m:
             bad |= key_target(unq(m.group(1)), m.group(2).strip(), targets, flow=True)
@@ -493,23 +501,20 @@ def flow_map(inner):
 def flow_value(v):
     """→ (targets, bad) of an include value on one line: a flow sequence, a flow mapping or a scalar."""
     if not v.startswith(("[", "{")):
-        t, bad = scalar_target(v)
-        return ([t] if t else []), bad
+        return scalar_target(v)
+    if v[0] == "{":
+        return flow_map(v)
     end = flow_end(v)
     if end < 0:
         return [], True
-    if v[0] == "{":
-        return flow_map(v[1:end])
     targets, bad = [], False
     for item in flow_split(v[1:end]):
         if item.startswith("{"):
-            e = flow_end(item)
-            t, b = flow_map(item[1:e]) if e > 0 else ([], True)
+            t, b = flow_map(item)
         elif item.startswith("["):
             t, b = [], True
         else:
-            t1, b = scalar_target(item, flow=True)
-            t = [t1] if t1 else []
+            t, b = scalar_target(item, flow=True)
         targets += t
         bad |= b
     return targets, bad
@@ -553,8 +558,7 @@ def seq_items(lines, rows, ii):
                 continue
             t, b = map_keys(lines, region, indent(lines[region[0]]))
         elif after.startswith("{"):
-            e = flow_end(after)
-            t, b = flow_map(after[1:e]) if e > 0 else ([], True)
+            t, b = flow_map(after)
         elif after.startswith(("[", "<<")):
             t, b = [], True
         elif KEYTOK.match(after):
@@ -563,16 +567,16 @@ def seq_items(lines, rows, ii):
             t2, b2 = map_keys(lines, region, kc)
             t, b = t + t2, b or b2
         else:
-            t1, b = scalar_target(after)
-            t = [t1] if t1 else []
+            t, b = scalar_target(after)
         targets += t
         bad |= b
     return targets, bad
 
 
-def include_value(lines, i, col):
-    """→ (targets, unsupported) of the `include` key on line i, whose key starts at column col."""
-    rem = strip_comment(re.match(r"\s*" + KEY.format("include"), lines[i]).group(1)).strip()
+def include_value(lines, i):
+    """→ (targets, unsupported) of the `include` key on line i."""
+    col = indent(lines[i])
+    rem = strip_comment(INCLUDE_KEY.match(lines[i]).group(1)).strip()
     if rem:
         return flow_value(rem)
     body = []
@@ -595,8 +599,7 @@ def include_value(lines, i, col):
         return [], True
     if KEYTOK.match(ft):
         return map_keys(lines, body, fi)
-    t, bad = scalar_target(ft)
-    return ([t] if t else []), bad
+    return scalar_target(ft)
 
 
 def child_keys(lines, i):
@@ -622,7 +625,7 @@ def trigger_value(lines, i, rem):
         targets, bad = [], False
         for j, k in child_keys(lines, i):
             if k == "include":
-                t, b = include_value(lines, j, indent(lines[j]))
+                t, b = include_value(lines, j)
                 targets += t
                 bad |= b
         return targets, bad
@@ -657,18 +660,24 @@ def local_includes(text):
     `spec:` header's `include` and every job's `trigger: include`; targets normalised (norm_target)."""
     if text.startswith("﻿"):
         text = text[1:]
-    docs, cur = [], []
+    docs, cur, raw, bad = [], [], [], False
     for ln in text.split("\n"):
         ln = ln.rstrip("\r")
         if ln == "---" or ln.startswith("--- "):
             docs.append(cur)
             cur = []
+            # Content on the separator line itself (`--- {include: …}`) is not read: ask.
+            bad |= content(ln[4:])
         else:
             cur.append(ln)
     docs.append(cur)
-    raw, bad = [], False
     for lines in docs:
-        root = next((indent(ln) for ln in lines if content(ln) and not ln.lstrip().startswith("%")), 0)
+        head = next((ln for ln in lines if content(ln) and not ln.lstrip().startswith("%")), "")
+        if head.lstrip().startswith(("{", "[")):
+            # A flow-style (JSON) document: its keys are not lines this reader reads, so it asks.
+            bad = True
+            continue
+        root = indent(head)
         masked = set()
         for i, ln in enumerate(lines):
             if i in masked or not content(ln) or not BLOCK_SCALAR.match(strip_comment(ln.strip())):
@@ -681,15 +690,15 @@ def local_includes(text):
             if i in masked or not content(ln):
                 continue
             d, t, b = indent(ln), [], False
-            inc = re.match(r"\s*" + KEY.format("include"), ln) if d == root else None
-            spec = re.match(r"\s*" + KEY.format("spec"), ln) if d == root else None
-            trig = re.match(r"\s+" + KEY.format("trigger"), ln) if d > root else None
+            inc = INCLUDE_KEY.match(ln) if d == root else None
+            spec = SPEC_KEY.match(ln) if d == root else None
+            trig = TRIGGER_KEY.match(ln) if d > root else None
             if inc:
-                t, b = include_value(lines, i, root)
+                t, b = include_value(lines, i)
             elif spec and not strip_comment(spec.group(1)).strip():
                 for j, k in child_keys(lines, i):
                     if k == "include":
-                        tj, bj = include_value(lines, j, indent(lines[j]))
+                        tj, bj = include_value(lines, j)
                         t, b = t + tj, b or bj
             elif trig:
                 t, b = trigger_value(lines, i, strip_comment(trig.group(1)).strip())

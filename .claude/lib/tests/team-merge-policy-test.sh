@@ -592,35 +592,25 @@ t_gl() {
   done
   printf '%s\n' 'pipelines: {default: []}' > bitbucket-pipelines.yml
 }
-g_ci() { printf 'x: 1\n' >> .gitlab-ci.yml; }
-g_bb() { printf 'x: 1\n' >> bitbucket-pipelines.yml; }
-g_build() { printf 'x: 1\n' >> 'ci/build[1].yml'; }
-g_slash() { printf 'x: 1\n' >> 'ci/a #1.yml'; }
-g_wild() { printf 'x: 1\n' >> ci/jobs/x.yml; }
-g_wchild() { printf 'x: 1\n' >> ci/wild-child.yml; }
-g_child() { printf 'x: 1\n' >> ci/child.yml; }
-g_qlocal() { printf 'x: 1\n' >> ci/qlocal.yml; }
-g_env() { printf 'x: 1\n' >> ci/env-prod.yml; }
-g_inputs() { printf 'x: 1\n' >> ci/inputs.yml; }
-g_deep() { printf 'x: 1\n' >> ci/deep.yml; }
-g_bbimp() { printf 'x: 1\n' >> .bitbucket/shared-pipelines.yml; }
-# gl_ask <name> <function> <path> → the case's branch evaluated: exactly one ask, the ci rule on <path>.
-gl_ask() { GP="$3"; case_branch "$1" "$2"; mp; chk '[ "$(nask)" = 1 ] && has "ask — ci: $GP"'; }
+# g_touch → one line appended to the file $GP names (paths with `[`, `#` or spaces stay quoted).
+g_touch() { printf 'x: 1\n' >> "$GP"; }
+# gl_ask <name> <path> → the case's branch evaluated: exactly one ask, the ci rule on <path>.
+gl_ask() { GP="$2"; case_branch "$1" g_touch; mp; chk '[ "$(nask)" = 1 ] && has "ask — ci: $GP"'; }
 fx gl; set_policy '{"mode":"observe"}'; tpush gl t_gl
-gl_ask glci g_ci .gitlab-ci.yml; fin "ci: .gitlab-ci.yml asks"
-gl_ask glbb g_bb bitbucket-pipelines.yml; fin "ci: bitbucket-pipelines.yml asks"
-gl_ask glbuild g_build 'ci/build[1].yml'; fin "ci: a local include item with rules and inputs asks"
-gl_ask glslash g_slash 'ci/a #1.yml'; fin "ci: a quoted bare include with a leading slash asks"
-gl_ask glwild g_wild ci/jobs/x.yml; fin "ci: a wildcard include asks"
-gl_ask glwchild g_wchild ci/wild-child.yml; fin "ci: a wildcard-matched file's single-mapping include asks"
-gl_ask glchild g_child ci/child.yml; fin "ci: a child pipeline local include asks"
-gl_ask glqlocal g_qlocal ci/qlocal.yml; fin "ci: a quoted local key asks"
-gl_ask glenv g_env ci/env-prod.yml; fin "ci: an input-interpolated include asks"
-gl_ask glinputs g_inputs ci/inputs.yml; fin "ci: a spec header include asks"
-gl_ask gldeep g_deep ci/deep.yml; fin "ci: a nested single-string include asks"
+gl_ask glci .gitlab-ci.yml; fin "ci: .gitlab-ci.yml asks"
+gl_ask glbb bitbucket-pipelines.yml; fin "ci: bitbucket-pipelines.yml asks"
+gl_ask glbuild 'ci/build[1].yml'; fin "ci: a local include item with rules and inputs asks"
+gl_ask glslash 'ci/a #1.yml'; fin "ci: a quoted bare include with a leading slash asks"
+gl_ask glwild ci/jobs/x.yml; fin "ci: a wildcard include asks"
+gl_ask glwchild ci/wild-child.yml; fin "ci: a wildcard-matched file's single-mapping include asks"
+gl_ask glchild ci/child.yml; fin "ci: a child pipeline local include asks"
+gl_ask glqlocal ci/qlocal.yml; fin "ci: a quoted local key asks"
+gl_ask glenv ci/env-prod.yml; fin "ci: an input-interpolated include asks"
+gl_ask glinputs ci/inputs.yml; fin "ci: a spec header include asks"
+gl_ask gldeep ci/deep.yml; fin "ci: a nested single-string include asks"
 chk '[ "$(rj ".hits[0].detail")" = "gitlab-ci include" ]'
 fin "ci: an include path carries the gitlab-ci include detail"
-gl_ask glbbimp g_bbimp .bitbucket/shared-pipelines.yml; fin "ci: a Bitbucket import file asks"
+gl_ask glbbimp .bitbucket/shared-pipelines.yml; fin "ci: a Bitbucket import file asks"
 g_switch() {
   awk '{ if ($0 == "  - local: ci/old.yml") print "  - local: ci/new.yml"; else print }' .gitlab-ci.yml > gl.tmp \
     && mv gl.tmp .gitlab-ci.yml && printf 'x: 1\n' >> ci/old.yml && printf 'k: new\n' > ci/new.yml
@@ -630,8 +620,7 @@ SW="$(rj '[.hits[] | select(.rule == "ci") | .paths[]] | sort | join(",")')"
 chk '[ "$SW" = ".gitlab-ci.yml,ci/new.yml,ci/old.yml" ]'
 fin "ci: a switched include reads base and tree"
 for f in ci/proj.yml ci/input.yml ci/remote.yml ci/other.yml ci/build1.yml gen.yml ci/script-fake.yml; do
-  GF="$f"; g_neg() { printf 'x: 1\n' >> "$GF"; }
-  case_branch "glneg-$(basename "$f" .yml)" g_neg; mp
+  GP="$f"; case_branch "glneg-$(basename "$f" .yml)" g_touch; mp
   chk '[ "$(l1)" = "MERGE-POLICY: observe · proceed" ] && lacks "ask — ci"'
 done
 fin "ci: project, input, remote and unrelated files proceed"
@@ -704,6 +693,12 @@ gl_incomplete gla t_gla "unsupported include form in .gitlab-ci.yml" "ci: an uns
 gl_incomplete glf t_glf "unsupported include form in .gitlab-ci.yml" \
   "ci: a quoted include key with a multiline flow list asks on .gitlab-ci.yml"
 gl_incomplete glc t_glc "cap 150 reached in base" "ci: the include cap asks on .gitlab-ci.yml"
+t_glj() {
+  printf '%s\n' '{' '  "include": ["ci/a.yml"],' '  "job": {"script": "echo"}' '}' > .gitlab-ci.yml \
+    && mkdir -p ci && printf 'k: a\n' > ci/a.yml
+}
+gl_incomplete glj t_glj "unsupported include form in .gitlab-ci.yml" \
+  "ci: a flow-style (JSON) .gitlab-ci.yml asks on .gitlab-ci.yml"
 G=$EINC
 fin "enforce: incomplete includes are refused at the gate"
 
@@ -1034,8 +1029,11 @@ fin "enforce gate: refused-push recovery evaluates the rebuilt merge against ori
 
 # 8b (enforce) — every GitLab and Bitbucket CI file change of #488 is refused at the gate
 efx gle; set_policy '{"mode":"enforce"}'; tpush gl t_gl
-for fn in g_ci g_bb g_build g_slash g_wild g_wchild g_child g_qlocal g_env g_inputs g_deep g_bbimp; do
-  case_branch "$fn-e" "$fn"; mp; gi
+GLE=0  # a counter names the branches: paths such as ci/build[1].yml are no valid branch names
+for GP in .gitlab-ci.yml bitbucket-pipelines.yml 'ci/build[1].yml' 'ci/a #1.yml' ci/jobs/x.yml \
+  ci/wild-child.yml ci/child.yml ci/qlocal.yml ci/env-prod.yml ci/inputs.yml ci/deep.yml \
+  .bitbucket/shared-pipelines.yml; do
+  GLE=$((GLE + 1)); case_branch "gle$GLE" g_touch; mp; gi
   chk '[ "$RC" = 1 ] && case "$OUT" in "merge policy: refused — ask — ci (card "*) true ;; *) false ;; esac'
 done
 fin "enforce: every CI file change is refused at the gate"
