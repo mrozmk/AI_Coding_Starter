@@ -186,6 +186,7 @@ own .claude/hooks/lib/guard_team_egress.py
 own .claude/hooks/lib/guard_team_egress_read.py
 own .claude/hooks/lib/guard_team_egress_deny.py
 own .claude/hooks/lib/guard_team_egress_ask.py
+own .claude/hooks/lib/guard_team_egress_glab.py
 own .claude/hooks/lib/guard_team_egress_clear.py
 own .claude/hooks/lib/clearance-classes.json
 own .claude/lib/gate-lock.sh

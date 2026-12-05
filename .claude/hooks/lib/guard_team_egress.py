@@ -6,7 +6,8 @@ allows: no output leaves the decision to Claude Code's own rules, so a deny rule
 
   row  effect                                                   verdict
   1    a secret sent in a request body (a file or stdin as the  deny
-       body, an upload, a credential header, a token in it)
+       body, an upload, a credential header, a token in it;
+       curl, wget, gh, glab)
   2    a secret sent through a raw socket (/dev/tcp, /dev/udp;  deny
        localhost and a loopback address pass)
   3    downloaded code executed (a download piped into a shell  deny
@@ -14,9 +15,9 @@ allows: no output leaves the decision to Claude Code's own rules, so a deny rule
        `curl -o x.sh … && bash x.sh`)
   4    code pushed to a foreign host (also a remote the same    ask
        command defines)
-  5    a write to someone else's repo or account (gh)           ask
-  6    heavy account operations (gh repo create / delete,       ask
-       secret, release, workflow run)
+  5    a write to someone else's repo or account (gh, glab)     ask
+  6    heavy account operations (gh, glab: repo create /        ask
+       delete, secret, release, workflow run)
   7    the guard layer switched off from the shell (a Bash      deny
        write into .claude/settings*.json, a role profile,
        .claude/hooks/**)
@@ -32,7 +33,8 @@ address: the URL, a proxy the command or its text sets, gh's host. Honest limit:
 this reads command text, it is not a guarantee — data in a GET query, a script with its own HTTP
 client and a command hidden behind a variable or an unread wrapper are not caught.
 Parts: guard_team_egress_read.py (the reader), guard_team_egress_deny.py (rows 1-3, 7),
-guard_team_egress_ask.py (rows 4-6, 8, 9). Contract: .agents/reference/security-egress.md.
+guard_team_egress_ask.py (rows 4-6, 8, 9), guard_team_egress_glab.py (the glab detectors of rows 1,
+5, 6). Contract: .agents/reference/security-egress.md.
 """
 import json
 import os
@@ -54,8 +56,10 @@ from guard_team_egress_deny import (  # noqa: E402,F401
     runs_download, secret_names, target_class, write_targets)
 from guard_team_egress_ask import (  # noqa: E402,F401
     NPM_INSTALL, foreign_push, gh_effect, install, npm_sub_index, pip_form, remote_defs, remote_shell)
+from guard_team_egress_glab import glab_effect, glab_secret  # noqa: E402,F401
 
 SHELLS = {"bash", "sh", "zsh"}  # team_prompt_check reads a -c string of these as commands
+HEAVY = "a heavy account operation"  # every row-6 reason of gh and glab starts with it
 
 # --- the verdict ----------------------------------------------------------------------------------
 
@@ -84,7 +88,7 @@ def bash_effect(cmd, project, cwd=None):
         except Exception:  # noqa: BLE001 — unreadable passes
             return ""
     for c in found:
-        for row, why in ((1, run(body_secret, c, tainted, proxies)),
+        for row, why in ((1, run(body_secret, c, tainted, proxies) or run(glab_secret, c, tainted, proxies, exported)),
                          (2, "a bash socket path (/dev/tcp or /dev/udp)" if run(raw_socket, c) else ""),
                          (3, run(download_run, c) or run(runs_download, c, got)),
                          (7, run(guard_write, c, project))):
@@ -92,10 +96,11 @@ def bash_effect(cmd, project, cwd=None):
                 return "deny", "%s (row %d) — %s" % (plain(why).strip(), row, DENY_HELP[row])
         got |= run(download_outputs, c) or set()
         for row, why in ((4, run(foreign_push, c, project, remotes) if c.verb == "git" else ""),
-                         (5, run(gh_effect, c, project, exported) if c.verb == "gh" else ""),
+                         (5, run(gh_effect, c, project, exported) if c.verb == "gh"
+                          else run(glab_effect, c, project, exported, remotes) if c.verb == "glab" else ""),
                          (8, run(remote_shell, c)), (9, run(install, c, project))):
             if why:
-                asks.append("%s (row %d)" % (plain(why).strip(), 6 if "heavy" in why else row))
+                asks.append("%s (row %d)" % (plain(why).strip(), 6 if plain(why).strip().startswith(HEAVY) else row))
         for name, urls in (run(remote_defs, c) or {}).items() if c.verb == "git" else ():
             remotes.setdefault(name, []).extend(urls)
     # The tier sends an install-only ask (row 9) to the TeamLead: any other row is named first.
