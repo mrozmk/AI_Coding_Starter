@@ -37,6 +37,14 @@ root="$(git rev-parse --show-toplevel)"
 team_profile_load "$root"
 export HARNESS_MAIN="$root"  # build_check may name a kit here; never an inherited value
 team_profile_require_supported
+# The merge mode, never the provider name: push (we push the tested merge, team-integrate.sh) or
+# host (the host merges, /pr-merge).
+facts="$(TEAM_PR_PROFILE_ROOT="$root" bash "$root/.claude/lib/team-pr.sh" facts)" || exit $?
+MERGE_MODE="$(jq -r '.merge_mode' <<<"$facts")"
+case "$MERGE_MODE" in
+  push|host) ;;
+  *) echo "unknown merge mode '$MERGE_MODE'" >&2; exit 2 ;;
+esac
 CLONE="$(team_clone_dir "$TEAM" "$root")"
 [ -f "$CLONE/.agents/team/team.json" ] || { echo "error: no team clone at $CLONE" >&2; exit 1; }
 cd "$CLONE"
@@ -51,10 +59,10 @@ BRANCH="$(team_json branch)"; LINE="$(team_json line)"
 RUN="$(cat "$TD/run" 2>/dev/null || true)"
 MODE="$(team_mode "$TD/team.json")" || die 1 "cannot read the mode of $TD/team.json"
 # Taken BEFORE the qualification and confirmed after the gates: the verdict this writes is only
-# about the records that were in the run when it started (Amendment 3 point 2). github only — on
-# ADO this script adds only the overlap check (#410).
+# about the records that were in the run when it started (Amendment 3 point 2). push only — in
+# host mode this script adds only the overlap check (#410).
 digest0=""
-[ "$TEAM_PR_PROVIDER" != github ] || digest0="$(team_records_digest "$TD" "$RUN")"
+[ "$MERGE_MODE" != push ] || digest0="$(team_records_digest "$TD" "$RUN")"
 
 [ ! -f "$TD/session.json" ] || die 3 "a role is still live ($(jq -r .role "$TD/session.json")) — wait for it to finish"
 # The final record is the mode's last role: cli in cli, qa in quick, wrapup otherwise.
@@ -188,7 +196,7 @@ if [ "$orc" != 0 ]; then
   bash .claude/lib/team-overlap.sh record $TEAM $ov_pins --list $dig --by <who> --note \"<what you read>\""
 fi
 
-if [ "$TEAM_PR_PROVIDER" = github ]; then
+if [ "$MERGE_MODE" = push ]; then
   # Same check integrate runs again under the lock, so the gate verdict and the push agree on what
   # "eligible" means. It also leaves the tested merge commit under $IE_MERGE_REF (GitHub's
   # `refs/team-pr/<pr>/merge`, or `refs/team-pr/<pr>/local-merge` when that one is stale).
@@ -203,26 +211,35 @@ if [ "$TEAM_PR_PROVIDER" = github ]; then
   # readiness read the tips itself; if they disagree with ours, something moved mid-check already.
   [ "$IE_SRC" = "$SRC" ] && [ "$IE_TGT" = "$TGT" ] \
     || die 3 "PR head/base differ from origin tips — rerun"
-else
-team_ado_coords
-j="$(team_pr_json "$pr")"
-team_pr_identity "$j" "$BRANCH" "$LINE" || die 3 "PR identity mismatch (#$pr)"
-ms="$(jq -r '.mergeStatus // "notSet"' <<<"$j")"
+elif [ "$MERGE_MODE" = host ]; then
+# One read, judged whole: identity (fork included) on the same response the merge fields come from.
+# Exit 3 is the identity refusal, 2 the coordinate failure (the adapter printed it), anything else
+# the read's own status, as before.
+rc=0
+j="$(TEAM_PR_PROFILE_ROOT="$root" bash "$root/.claude/lib/team-pr.sh" state "$pr" --identity "$BRANCH" "$LINE")" \
+  || rc=$?
+case "$rc" in
+  0) ;;
+  3) die 3 "PR identity mismatch (#$pr)" ;;
+  2) exit 1 ;;
+  *) exit "$rc" ;;
+esac
+ms="$(jq -r '.host_merge.status' <<<"$j")"
 case "$ms" in
   succeeded) ;;
   queued|notSet) die 3 "ADO merge not recalculated yet, rerun later (mergeStatus $ms)" ;;
   *) die 3 "ADO merge status is $ms — resolve on the PR first" ;;
 esac
-[ "$(jq -r '.lastMergeSourceCommit.commitId // ""' <<<"$j")" = "$SRC" ] \
+[ "$(jq -r '.host_merge.source_sha' <<<"$j")" = "$SRC" ] \
   || die 3 "ADO merge not recalculated yet, rerun later (lastMergeSourceCommit is not $SRC)"
 # Target-push recompute is undocumented, so a stale merge is detected against the live target tip.
-[ "$(jq -r '.lastMergeTargetCommit.commitId // ""' <<<"$j")" = "$TGT" ] \
+[ "$(jq -r '.host_merge.target_sha' <<<"$j")" = "$TGT" ] \
   || die 3 "stale merge — target moved; team-automerge-check.sh restarts it once, else click Restart merge in ADO and rerun"
-merge_commit="$(jq -r '.lastMergeCommit.commitId // ""' <<<"$j")"
+merge_commit="$(jq -r '.host_merge.commit' <<<"$j")"
 fi
 
 [ -z "$(git status --porcelain)" ] || die 1 "clone $CLONE is dirty — refusing to switch"
-if [ "$TEAM_PR_PROVIDER" = github ]; then
+if [ "$MERGE_MODE" = push ]; then
   # The ref is only the delivery vehicle — readiness fetched the commit (or eligibility built it)
   # into a ref we own (FETCH_HEAD is global and any concurrent fetch rewrites it). What we check
   # out is the IMMUTABLE SHA: a ref is mutable, so checking out the ref could put the gates on an
@@ -231,7 +248,7 @@ if [ "$TEAM_PR_PROVIDER" = github ]; then
   [ "$(git rev-parse -q --verify "$merge_ref" || true)" = "$merge_commit" ] \
     || die 4 "$merge_ref is not $merge_commit — rerun"
   MERGE_OBJ="$merge_commit"
-else
+elif [ "$MERGE_MODE" = host ]; then
   MERGE_OBJ=FETCH_HEAD
   echo "fetching refs/pull/$pr/merge"
   git fetch --quiet origin "refs/pull/$pr/merge"
@@ -262,7 +279,7 @@ fi
 #
 # It is taken BEFORE `orig` is read and before any trap is armed: a process that LOSES this mkdir
 # must not go on to own a restore trap, or its exit would `git switch` the clone back while the
-# winner's gates are mid-build. ADO takes no runner lock here (TT is read-only).
+# winner's gates are mid-build. Host mode takes no runner lock here (TT is read-only).
 OWN_RUN_LOCK=""
 # Only the process whose pid is in the lock removes it — the rule of team-run.sh's own trap.
 # `OWN_RUN_LOCK=1` means "WE created this lock in this run", which is also the only case in which a
@@ -280,7 +297,7 @@ mc_run_lock_free() {
   fi
   OWN_RUN_LOCK=""
 }
-if [ "$TEAM_PR_PROVIDER" = github ]; then
+if [ "$MERGE_MODE" = push ]; then
   mkdir "$TD/lock" 2>/dev/null \
     || die 3 "team runner active — runner lock held by pid $(cat "$TD/lock/pid" 2>/dev/null || echo unknown)"
   # Armed BEFORE the pid is written: a failed write must not leave the lock behind. Until our own
@@ -292,10 +309,10 @@ fi
 orig="$(git rev-parse --abbrev-ref HEAD)"
 git switch --quiet --detach "$MERGE_OBJ" || die 3 "cannot check out $MERGE_OBJ"
 # What the gates are about to run on, by sha. The verdict below reports THIS commit, so if the
-# checkout did not land where we think it did, there is no verdict to write. github only: ADO
+# checkout did not land where we think it did, there is no verdict to write. push only: host mode
 # keeps its pre-#394 checks here; only the overlap check is shared (#410).
 tested=""
-if [ "$TEAM_PR_PROVIDER" = github ]; then
+if [ "$MERGE_MODE" = push ]; then
   tested="$(git rev-parse HEAD)"
   [ "$tested" = "$merge_commit" ] \
     || die 3 "the clone is at $tested, not the merge commit $merge_commit"
@@ -319,7 +336,7 @@ set -e
 
 # Still on the commit the gates were started on: a build check that switched the clone underneath
 # itself would otherwise have its result recorded against a commit it never built.
-[ "$TEAM_PR_PROVIDER" != github ] || [ "$(git rev-parse HEAD)" = "$tested" ] \
+[ "$MERGE_MODE" != push ] || [ "$(git rev-parse HEAD)" = "$tested" ] \
   || die 3 "void: the clone moved off $tested during the check — rerun"
 git switch --quiet "$orig"
 orig=""
@@ -329,7 +346,7 @@ gate_lock_release
 old_src="$SRC"; old_tgt="$TGT"
 tips
 [ "$SRC" = "$old_src" ] && [ "$TGT" = "$old_tgt" ] || die 3 "void: tips moved during check — rerun"
-if [ "$TEAM_PR_PROVIDER" = github ]; then
+if [ "$MERGE_MODE" = push ]; then
   # The tips can sit still while the WORK moves: a new accepted record after the verdict means the
   # gates ran on a workflow state that no longer exists.
   [ "$(team_records_digest "$TD" "$RUN")" = "$digest0" ] \
@@ -343,9 +360,9 @@ fi
 
 verdict=ok
 [ "$build_rc" = 0 ] && [ "$gate_rc" = 0 ] || verdict=fail
-# github only: `merge-check.json` is the integrator's input, and ADO merges by hand through
-# /pr-merge.
-[ "$TEAM_PR_PROVIDER" != github ] \
+# push only: `merge-check.json` is the integrator's input; in host mode the PR is merged by hand
+# through /pr-merge.
+[ "$MERGE_MODE" != push ] \
   || team_merge_check_write "$TD/runs/$RUN/merge-check.json" "$RUN" "$pr" "$TEAM_GH_REPO" \
        "$BRANCH" "$LINE" "$SRC" "$TGT" "$tested" "$digest0" "$verdict"
 echo "VERDICT: $verdict"

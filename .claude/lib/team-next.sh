@@ -73,18 +73,13 @@ pr=""
 [ ${#recs[@]} -eq 0 ] || pr="$(jq -r '.pr_id // empty' "${recs[@]}" 2>/dev/null | tail -n 1)" || true
 keep_old=""
 if [ -n "$pr" ]; then
-  # One normalised document per provider: ADO's PR JSON, or team-pr.sh's state (source_sha).
-  case "$TEAM_PR_PROVIDER" in
-    github)
-      pr_doc="$(cd "$dir" && bash "$root/.claude/lib/team-pr.sh" state "$pr")" \
-        || pr_doc='{"status":"unknown"}' ;;
-    *)
-      pr_doc="$(cd "$dir" && team_ado_coords && team_pr_json "$pr")" || pr_doc='{"status":"unknown"}' ;;
-  esac
+  # One common state document for every provider (team-pr.sh state: status, source_sha).
+  pr_doc="$(cd "$dir" && TEAM_PR_PROFILE_ROOT="$root" bash "$root/.claude/lib/team-pr.sh" state "$pr")" \
+    || pr_doc='{"status":"unknown"}'
   status="$(jq -r '.status // "unknown"' <<<"$pr_doc")" || status="unknown"
   case "$status" in
     completed)
-      src="$(jq -r '.lastMergeSourceCommit.commitId // .source_sha // ""' <<<"$pr_doc")"
+      src="$(jq -r '.source_sha // ""' <<<"$pr_doc")"
       tip="$(git -C "$dir" rev-parse --verify --quiet "refs/heads/$old_branch")" || tip="none"
       [ "$tip" = "$src" ] || TEAM_PROBLEMS+=("$old_branch tip $tip is not PR #$pr's merged source\
  ${src:-none} — commits after the PR would be lost") ;;

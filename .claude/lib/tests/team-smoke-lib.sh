@@ -614,6 +614,51 @@ STUB
   chmod +x "$WORK/bin/gh"
 }
 
+# The `az` stub for the ADO PR suites; overwrites smoke_init's generic one where called. Each PR is
+# $ADO_DIR/pr-<id>.json. ADO_LOSE_ANSWER: the create succeeds and then fails (a lost answer);
+# ADO_CREATE_FAIL: the create fails before creating anything. `repos pr show` answers from
+# $ADO_DIR/pr-<id>.seq when it exists: one response file name (in $ADO_DIR) per line, the first line
+# popped per call and the last one repeated for every later read.
+smoke_az_pr_stub() {
+  : "${ADO_DIR:?smoke_az_pr_stub needs ADO_DIR}"
+  mkdir -p "$ADO_DIR"
+  cat > "$WORK/bin/az" <<'STUB'
+#!/usr/bin/env bash
+echo "az $*" >> "$STUB_LOG"
+arg() { local k="$1"; shift; while [ $# -gt 0 ]; do [ "$1" = "$k" ] && { printf '%s' "$2"; return; }; shift; done; }
+case "$1 $2 $3" in
+  "repos pr list")
+    s="refs/heads/$(arg --source-branch "$@")"
+    cat "$ADO_DIR"/pr-*.json 2>/dev/null | jq -s --arg s "$s" '[.[] | select(.sourceRefName == $s and .status == "active")]' ;;
+  "repos pr create")
+    [ -z "${ADO_CREATE_FAIL:-}" ] || { echo "TF400898: an internal error" >&2; exit 1; }
+    n=$(( $(cat "$ADO_DIR/seq" 2>/dev/null || echo 100) + 1 )); echo "$n" > "$ADO_DIR/seq"
+    jq -n --argjson n "$n" --arg s "refs/heads/$(arg --source-branch "$@")" \
+      --arg t "refs/heads/$(arg --target-branch "$@")" --arg d "$(arg --draft "$@")" \
+      --arg sha "${ADO_SOURCE_SHA:-}" --arg desc "$(arg --description "$@")" \
+      '{pullRequestId: $n, status: "active", isDraft: ($d == "true"), mergeStatus: "succeeded",
+        repository: {name: "fixture"}, sourceRefName: $s, targetRefName: $t, description: $desc,
+        lastMergeSourceCommit: {commitId: $sha}}' > "$ADO_DIR/pr-$n.json"
+    [ -z "${ADO_LOSE_ANSWER:-}" ] || { echo "the operation timed out" >&2; exit 1; }
+    cat "$ADO_DIR/pr-$n.json" ;;
+  "repos pr update")
+    f="$ADO_DIR/pr-$(arg --id "$@").json"; [ -f "$f" ] || exit 1
+    [ "$(arg --draft "$@")" != false ] || { jq '.isDraft = false' "$f" > "$f.t" && mv "$f.t" "$f"; }
+    cat "$f" ;;
+  "repos pr show")
+    id="$(arg --id "$@")"; f="$ADO_DIR/pr-$id.json"; q="$ADO_DIR/pr-$id.seq"
+    if [ -f "$q" ]; then
+      f="$ADO_DIR/$(head -n 1 "$q")"
+      [ "$(wc -l < "$q" | tr -d ' ')" -le 1 ] || { tail -n +2 "$q" > "$q.t" && mv "$q.t" "$q"; }
+    fi
+    [ -f "$f" ] && cat "$f" || exit 1 ;;
+  "account show"*) echo '{}' ;;
+  *) exit 1 ;;
+esac
+STUB
+  chmod +x "$WORK/bin/az"
+}
+
 # Fixture-only ref surgery in the bare origin, through a throwaway clone (a bare repo takes
 # `refs/pull/*` without hooks, and no working tree is needed by the harness).
 smoke_gh_wc() {  # smoke_gh_wc <tag> → a fresh clone of the bare origin in $SGW
