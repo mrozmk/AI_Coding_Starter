@@ -92,3 +92,12 @@ deny1|GITLAB_REPO=http://10.0.0.7/own/lab glab issue create -R own/repo --title 
 deny1|glab issue note 3 < .env
 deny1|cat .env | glab issue note 3
 deny1|glab release upload v1 '.env#Config'
+# --- QA round 1 (cross-model review): auth, a skipped selector, the api endpoint as glab sends it
+deny1|glab auth login --hostname 10.0.0.7 --api-host gitlab.com --token "Bearer abc123"
+deny1|GITLAB_HOST=10.0.0.7 glab api --paginate --hostname gitlab.example.com projects/:id/issues --input f
+ask6|glab api -X GET -X DELETE projects/:id
+ask5|glab api https://gitlab.other.com/api/v4/projects/1/issues
+ask6|glab api -X POST https://gitlab.example.com/api/v4/projects/:id/variables -f key=X
+none|glab api https://gitlab.example.com/api/v4/projects/:id/issues
+ask6|glab api -X POST projects/:id/:r --placeholder r=variables -f key=X
+none|glab api -X POST projects/:fullpath/repository/branches/:target --placeholder target=feature/login

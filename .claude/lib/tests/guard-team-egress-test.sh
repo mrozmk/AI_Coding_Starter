@@ -116,6 +116,9 @@ ok "glab: a repo archive from a foreign checkout passes" is_pass "$o"
 o="$(one "$G" 'glab issue create -R https://user:secretpw@gitlab.example.com/other/x --title x')"
 ok "glab: a reason never carries URL userinfo" eval \
   'is_row "$o" 5 && [ "${o#*secretpw}" = "$o" ]'
+o="$(one "$G" 'glab api -X POST https://user:secretpw@gitlab.other.com/api/v4/projects/1/issues -f title=x')"
+ok "glab: an api endpoint reason never carries URL userinfo" eval \
+  'is_row "$o" 5 && [ "${o#*secretpw}" = "$o" ]'
 
 # --- glab through the hook itself: real Bash events in the GitLab project
 reason_row() { printf '%s' "$1" | jq -e --arg r "row $2" '.hookSpecificOutput.permissionDecisionReason | test($r)'; }

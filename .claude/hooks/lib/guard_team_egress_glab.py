@@ -10,7 +10,7 @@ import re
 import sys
 # Local imports below: never write __pycache__ into the project (callers run python3 -I, not -B).
 sys.dont_write_bytecode = True
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # python3 -I drops the script dir from sys.path
@@ -44,20 +44,24 @@ ISSUE_URL = re.compile(r"^https?://[^/]+/(.+?)/-/(?:issues|merge_requests)/\d+")
 HEAVY = "a heavy account operation"
 
 
+def pair(host, path):
+    """The (hostname, path) pair in its one canonical form: path without `/` at its ends, lower case."""
+    return host, path.strip("/").lower()
+
+
 def pair_of(url):
-    """(hostname, path) of a GitLab address — path without its leading `/`, lower case — or None
-    for no address, an unreadable one or a github.com one."""
+    """(hostname, path) of a GitLab address, or None for no address, an unreadable one or a
+    github.com one."""
     a = git_address(url)
     if a is None or a is UNREADABLE or a[0] == "github":
         return None
-    return a[1], a[3].strip("/").lower()
+    return pair(a[1], a[3])
 
 
 @functools.lru_cache(maxsize=16)
 def own_gitlab(project):
     """The project's own GitLab projects: (hostname, path) of every non-github.com own address."""
-    return frozenset((host, path.strip("/").lower()) for fam, host, _port, path in own_addresses(project)
-                     if fam != "github")
+    return frozenset(pair(host, path) for fam, host, _port, path in own_addresses(project) if fam != "github")
 
 
 def checkout_pairs(c, project, remotes=None):
@@ -114,7 +118,7 @@ def glab_effect(c, project, exported, remotes=None):
         for w in positional(args, GLAB_TEXT_VALUE)[2:]:
             m = ISSUE_URL.match(w)
             if m and not dynamic(w):
-                url_pairs.append((host_of(w), m.group(1).strip("/").lower()))
+                url_pairs.append(pair(host_of(w), m.group(1)))
     for h, _ in url_pairs:
         if h not in hosts:
             return "glab toward another GitLab host (%s)" % h[:60]
@@ -130,12 +134,12 @@ def glab_effect(c, project, exported, remotes=None):
     host = named_host or (co_host if checkout else "gitlab.com")
     # 4. glab api: a write is judged by its projects/<sel> path.
     if group == "api":
-        return api_effect(args, own, checkout, co_host, named_host, host)
+        return api_effect(args, own, checkout, co_host, named_host)
     # 5. Reads of any project pass.
     if action in GLAB_READS:
         return ""
     # 6. The project the write acts on: named ones, else the checkout's.
-    named = list(url_pairs) + [(host, r.strip("/").lower()) for r in repos if not url_selector(r)]
+    named = list(url_pairs) + [pair(host, r) for r in repos if not url_selector(r)]
     if not named and checkout:
         named = list(checkout) if not named_host else [(named_host, p) for _, p in checkout]
     for h, p in named:
@@ -144,17 +148,31 @@ def glab_effect(c, project, exported, remotes=None):
     return ""
 
 
-def api_effect(args, own, checkout, co_host, named_host, host):
-    """Step 4 of glab_effect: a writing `glab api` call outside the project's own projects (row 5),
-    or a heavy endpoint (row 6); a read, graphql and a dynamic path pass."""
-    method = "".join(option_values(args, ("-X", "--method"))[:1]).upper() or (
+def api_effect(args, own, checkout, co_host, named_host):
+    """Step 4 of glab_effect: a `glab api` call toward another host by an absolute endpoint (row 5,
+    reads too), a writing one outside the project's own projects (row 5), or a heavy endpoint (row
+    6); a read, graphql and a dynamic path pass."""
+    # -X is a string flag: its last value wins.
+    method = "".join(option_values(args, ("-X", "--method"))[-1:]).upper() or (
         "POST" if any(re.match(r"^(?:-[fF]|--field|--raw-field|--form|--input)", a) for a in args) else "GET")
-    path = "".join(positional(args, GLAB_API_VALUE)[1:2]).lstrip("/")
-    if method in ("GET", "HEAD") or dynamic(path):
+    path = "".join(positional(args, GLAB_API_VALUE)[1:2])
+    # glab expands a custom :<name> of --placeholder <name>=<value> into one path segment.
+    for name, _, value in (s.partition("=") for s in option_values(args, ("--placeholder",))):
+        if dynamic(value):
+            return ""
+        if name:
+            path = re.sub(r":%s(?=[/?#]|$)" % re.escape(name), lambda _m, v=value: quote(v, safe=""), path)
+    if dynamic(path):
         return ""
-    path = re.split(r"[?#]", path)[0]
-    if path == "graphql":
+    if "://" in path:  # glab sends an absolute endpoint to its own host, whatever --hostname says
+        h = host_of(path)
+        if h not in {o for o, _ in own}:
+            return "glab toward another GitLab host (%s)" % (h or "an unreadable address")[:60]
+        named_host, path = h, re.sub(r"^[^/]*//[^/]*/(?:api/v4/)?", "", path)
+    path = re.split(r"[?#]", path.lstrip("/"))[0]
+    if method in ("GET", "HEAD") or path == "graphql":
         return ""
+    host = named_host or (co_host if checkout else "gitlab.com")
     outside = "a writing glab api call outside the project's own projects (%s)" % path[:60]
     m = re.match(r"projects/([^/]+)(/.*)?$", path)
     if not m:
@@ -169,7 +187,7 @@ def api_effect(args, own, checkout, co_host, named_host, host):
         return "" if not switched and checkout and all(p in own for p in checkout) else outside
     if sel in (":fullpath", ":repo"):
         return "" if checkout and host and all((host, p) in own for _, p in checkout) else outside
-    return "" if host and (host, unquote(sel).strip("/").lower()) in own else outside
+    return "" if host and pair(host, unquote(sel)) in own else outside
 
 
 def glab_secret(c, tainted, proxies, exported):
@@ -198,6 +216,12 @@ def glab_secret(c, tainted, proxies, exported):
         why = "glab sends a token in the request"
     if not why:
         return ""
+    if group == "auth":  # auth login checks the token on its own --api-host: never exempt
+        return why
+    # A host selector glab may give to the option before it: the destination is unknown.
+    host_opts = ("--hostname",) + (("-R", "--repo") if group in GLAB_REPO_SCOPED else ())
+    if len(selector_values(args, host_opts)) < len(option_values(args, host_opts)):
+        return why
     # Established: the request's own host selectors. Added: what may only add a destination.
     established = {host_of(v) for n in GLAB_HOST_VARS for v in env_of(c.prefix, n)}
     established |= {host_of(v) for v in selector_values(args, ("--hostname",))}
