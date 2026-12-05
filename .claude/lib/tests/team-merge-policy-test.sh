@@ -870,8 +870,8 @@ SM0="$(smain)"
 land
 chk '[ "$RC" = 3 ] && outhas "blocked — merge conflict (starter)" && [ "$(smain)" = "$SM0" ] && [ "$(git -C "$ST" rev-parse main)" = "$SM0" ]'
 # Nothing was merged, so the refusal itself names the way: merge by hand, then the --starter-merge gate.
-chk 'outhas "resolve by hand: git -C $ST merge --no-ff" && outhas "--gate land --run $RUN --starter-merge <the merge commit>"'
-chk 'grep -q -- "--starter-merge <the merge commit>.*team_settings_diff.py.*stop for the Operator.*push origin <the merge commit>:refs/heads/main" <<<"$OUT"'
+chk 'outhas "resolve by hand: git -C $ST merge --no-ff" && outhas "--resolved <the merge commit>"'
+chk '! grep -qF "push origin" <<<"$OUT"'
 git -C "$ST" merge -q --no-ff -m land feat/x >/dev/null 2>&1
 printf 'resolved\n' > "$ST/s.txt"; printf 'exit 2\n' >> "$ST/.claude/hooks/guard-push.sh"
 git -C "$ST" add -A && git -C "$ST" commit -q --no-edit || die "e12 resolve"
@@ -881,11 +881,45 @@ chk '[ "$RC" = 1 ] && outhas "guards" && outhas "(card merge-1, unanswered)"'
 approve s1; chk '[ "$RC" = 0 ]'
 gate land --starter-merge "$MM"
 chk '[ "$RC" = 0 ] && case "$OUT" in "merge policy: approved by the Operator (merge-1,"*) true ;; *) false ;; esac'
+# The lander's --resolved mode refuses this merge: guard-push.sh is outside the conflicted s.txt.
+land --resolved "$MM"
+chk '[ "$RC" = 3 ] && outhas "only conflicted paths" && [ "$(smain)" != "$MM" ]'
 # Without --starter-base the merge's first parent must still be the starter's origin/main.
 spush so12
 gate land --starter-merge "$MM"
 chk '[ "$RC" = 1 ] && outhas "moved — starter"'
 fin "enforce: recovery gate evaluates a hand-resolved merge"
+
+# 12b — --resolved lands a hand-resolved conflict in the guards file once the Operator approved it
+# lrec [land args…] → land; a review due is recorded once (the printed command) and the land rerun.
+lrec() {
+  local cmd rout
+  land "$@"
+  outhas "review due" || return 0
+  cmd="$(sed -n 's/^  bash \.claude\/lib\/team-overlap\.sh record //p' <<<"$OUT" | sed 's/ --by <who>.*$//')"
+  rout="$(cd "$M" && eval "HOME=\"\$T/home\" TMPDIR=\"\$T/tmp\" bash \"\$SRC/.claude/lib/team-overlap.sh\" record $cmd --by op --note \"read both\"" 2>&1)" \
+    || { G=0; echo "  check failed: record: $rout"; }
+  land "$@"
+}
+efx e12b; starter; set_policy '{"mode":"enforce"}'; case_branch docs e_docs
+jput "$M/.claude/project-profile.json" '.teams.pr_provider = "github" | .teams.github = {repo: "acme/widgets"}'
+git -C "$M" add -A && git -C "$M" commit -qm github && git -C "$M" push -q origin main || die "e12b github"
+whook
+printf 'exit 3\n' >> "$ST/.claude/hooks/guard-push.sh"; git -C "$ST" commit -qam three && git -C "$ST" push -q origin main \
+  || die "e12b main"
+SM0="$(smain)"
+lrec
+chk '[ "$RC" = 3 ] && outhas "merge conflict (starter)" && [ "$(smain)" = "$SM0" ]'
+git -C "$ST" merge -q --no-ff -m land feat/x >/dev/null 2>&1
+printf '#!/bin/bash\nexit 0\nexit 1\nexit 3\n' > "$ST/.claude/hooks/guard-push.sh"
+git -C "$ST" add -A && git -C "$ST" commit -q --no-edit || die "e12b resolve"
+MM="$(git -C "$ST" rev-parse HEAD)"
+lrec --resolved "$MM"
+chk '[ "$RC" = 3 ] && outhas "merge policy: refused" && outhas "(card merge-1, unanswered)" && [ "$(smain)" = "$SM0" ] && [ ! -e "$(RCPT)" ]'
+approve s1; chk '[ "$RC" = 0 ]'
+land --resolved "$MM"
+chk '[ "$RC" = 0 ] && outhas "landed:" && [ "$(smain)" = "$MM" ]'
+fin "enforce: --resolved lands a hand-resolved merge after the Operator's approve"
 
 # 13 — the gate's policy read: an unverifiable trunk refuses; the legacy layout reads the default branch
 efx e13; set_policy '{"mode":"enforce"}'; case_branch guards e_guards

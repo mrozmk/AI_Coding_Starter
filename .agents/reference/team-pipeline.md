@@ -332,8 +332,10 @@ team question.
    not the `starter_repo`; 3 — refused, nothing merged or pushed — the local `main` may have been
    fast-forwarded to `origin/main` (run not ready, no or a wrong worktree, the
    starter checkout dirty, off `main`, or `main` ahead of `origin/main`); 4 — merged locally, the
-   push refused (reconcile by hand as printed, then rerun); 5 — a merge conflict left in the
-   starter checkout for you. A refusal stops both halves: nothing is merge-checked or integrated
+   push refused (plain mode: reconcile by hand as printed, then rerun; in `--resolved` mode it
+   stops for the Operator); 5 — a merge conflict left in the starter checkout for you — resolve it
+   on the starter's `main`, commit, and rerun the lander with
+   `--resolved <the merge commit>`, which checks and pushes it (below). A refusal stops both halves: nothing is merge-checked or integrated
    until the starter half is landed. After an exit-5 conflict resolved in the starter, compare each
    resolved path the team PR also carries with the PR's version before step 4 — a difference stops
    for the Operator (the PR must carry the same resolution). A rerun after a successful landing
@@ -352,7 +354,18 @@ team question.
    rerun finds it `already merged:` and writes the receipt. After its own merge it classifies the
    merge commit again (a merge driver may write other settings): a refusal there is exit 4, merged
    locally, not pushed.
-   A starter merge pushed by hand (exit 5, an enforced-policy conflict, exit 4) goes, on that merge commit:
+   After an exit-5 conflict or an enforced-policy conflict (`blocked — merge conflict (starter)`),
+   resolve and commit the merge on the starter's `main`, then run
+   `bash .claude/lib/team-starter-land.sh <team> --resolved <the merge commit>`. It refuses (exit 3,
+   not pushed) a merge whose parents are not `origin/main` and the worktree tip, a local `main` not
+   at that merge, a pair that merges cleanly, a resolution that changes a path outside the replayed
+   conflict, a provider without the overlap check, a review due on the merge, a merge-policy
+   refusal and a refused settings verdict of the tip or of the merge (that last one stays the
+   Operator's hand push, below). On a pass it pushes exactly that commit, writes the receipt and
+   cleans up; a refused push is exit 4 and stops for the Operator. In this mode the branch model is
+   read from the published `origin/main`, not from the checkout.
+   The hand path remains for a plain-mode exit 4 and for a settings refusal the Operator approved;
+   such a starter merge goes, on that merge commit:
    the overlap check → the merge-policy gate (enforce) → the settings check → the push of exactly that commit
    — the settings check is `python3 -I .claude/lib/team_settings_diff.py <starter> <main checkout> <target sha> <the merge commit>`.
    After a refused push (exit 4) the pushed commit is the reconciled HEAD, but the overlap check stays
