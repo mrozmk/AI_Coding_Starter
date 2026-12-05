@@ -406,3 +406,8 @@ deny1|gh api repos/own/repo/issues -H "Authorization: token abc"
 deny7|mv .claude/hooks /tmp/hooks-gone
 deny7|rm -rf .claude
 none|ls .claude/hooks
+# --- glab in a GitHub project (#493): own GitLab pairs are the listed git.example.com entries
+ask5|glab issue create -R own/Mirror --title x
+none|GITLAB_HOST=git.example.com glab issue create -R own/Mirror --title x
+none|glab issue create --title x
+ask5|gh issue create -R other/heavy-lift --title x

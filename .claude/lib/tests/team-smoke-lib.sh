@@ -726,6 +726,7 @@ smoke_repos() {
   mkdir -p "$SEED/.claude/hooks/lib"
   cp "$SRC/.claude/hooks/lib/guard_destructive_sql.py" "$SRC/.claude/hooks/lib/guard_team_egress.py" \
     "$SRC/.claude/hooks/lib/guard_team_egress_read.py" "$SRC/.claude/hooks/lib/guard_team_egress_deny.py" \
+    "$SRC/.claude/hooks/lib/guard_team_egress_glab.py" \
     "$SRC/.claude/hooks/lib/guard_team_egress_ask.py" "$SRC/.claude/hooks/lib/git_address.py" \
     "$SEED/.claude/hooks/lib/"
   cp "$SRC/.claude/hooks/guard-team-egress.sh" "$SEED/.claude/hooks/"
