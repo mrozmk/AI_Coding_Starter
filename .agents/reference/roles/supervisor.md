@@ -21,7 +21,8 @@ Operator's consent.
   stops; in `enforce` the lander, the integrator and the ADO completion refuse until the outcome is
   `proceed` or the Operator approved this revision — [Merge-policy card](#merge-policy-card)),
   then the starter half (`team-starter-land.sh`, only in the project that develops the
-  starter), then merge-check and integrate, which deletes the team's remote branch
+  starter), then merge-check and integrate, which deletes the team's remote branch, then the
+  tracker step (`team-tracker-merged.sh plan --team <team> --run <run>`, step 6)
   ([team-pipeline.md → Merge](../team-pipeline.md)); on GitHub the merge check runs inside the auto-merge gate
   (`team-automerge-check.sh`) before integrate, and integrate itself refuses a settings change the gate refuses.
 - Releases ordered by the Operator: `supervisor-sessions.sh freeze on <release>` before, and the
@@ -768,6 +769,23 @@ yourself — the pinned `overlap-reader` agent does (#395), and a script records
 `new/` without acting again, so a doorbell after `/clear`, a restart or a second reconcile never
 repeats a merge, a restart or a reply.
 
+An `accepted` event leaves `new/` only after the tracker step reported a `Tracker:` line other
+than `Tracker: refused — …`. For a merge that exists without that report, first bind the event:
+its ticket and run must equal the anchor's `ticket` and `run`. A mismatch means the clone moved on:
+report the stale event and run no recovery command — no integration, no finalize, no cleanup. Then:
+
+- **GitHub:** dispatch by the run's integration intent, as in team-pipeline.md §6 step 6 (`done` →
+  the tracker step, then the integrator's done-state cleanup; any other state → the integrator's
+  own recovery first).
+- **Azure DevOps:** run `/pr-merge <id> --auto <team>` on the completed PR. `<id>` is the PR the
+  run's gate result records; without one (a standalone merge check, or an Operator-approved merge
+  after a refusal), it is the `pr_id` of the run's accepted final QA or cli record, the same source
+  `team-automerge-check.sh` uses. Its completed row goes to Step 6a, and its `--auto` report
+  carries the `Tracker:` line. A plain `/pr-merge <id>` would stop at the enforced-policy team rule
+  before Step 4.
+
+Then move the event.
+
 ## Environments
 
 The machine-wide environment pool ([local-env-pool.md](../local-env-pool.md)) hands one slot per
@@ -782,7 +800,13 @@ stop failed; fix and run sweep.`); once `status` shows it free, move the message
 Reconcile from files, never from memory:
 1. the release freeze state (`supervisor-sessions.sh freeze status`);
 2. the inbox `new/` (above);
-3. open records: runs waiting for a merge or for a clone to be freed;
+3. open records: runs waiting for a merge or for a clone to be freed; an accepted event whose
+   merge exists without a tracker report → the tracker step by its provider (Inbox), then mark the
+   event done; a leadless cli run (no `accepted` event, started by `ready:`) whose clone's anchor
+   still names a run with an accepted cli record and a `done` GitHub integration intent → the
+   tracker step for it (team form, `--run` = that run). The guard makes a replay harmless
+   (`already <target>`), and once the clone is reused (`team-next`) the anchor names another run
+   and nothing replays;
 4. environments: `bash .claude/lib/env-pool/env-pool.sh sweep`, then `status` — a busy or blocked
    slot is an open item (`Environments 1/1 — alfa holds slot 1 since 14:20.`, `Environment slot 1
    blocked — its stop failed; fix and run sweep.`); `SKIPPED` (no contract) is nothing to report;

@@ -44,7 +44,8 @@ echo README > "$TPL/README"; git -C "$TPL" add README; git -C "$TPL" commit --qu
 # The core files a synced project already has (team-setup.sh refuses without them, see (20)).
 mkdir -p "$TPL/.claude/lib/costs" "$TPL/.claude/hooks/lib"
 cp "$ST/.claude/lib/team-profile.sh" "$ST/.claude/lib/team-tracker.sh" "$ST/.claude/lib/subagent-policy.sh" \
-  "$ST/.claude/lib/qa-ledger.sh" "$TPL/.claude/lib/"
+  "$ST/.claude/lib/qa-ledger.sh" "$ST/.claude/lib/team-tracker-merged.sh" "$TPL/.claude/lib/"
+mkdir -p "$TPL/.agents/reference" && cp "$ST/.agents/reference/tracker-merged.md" "$TPL/.agents/reference/"
 cp "$ST/.claude/lib/costs/runtime-mark.sh" "$TPL/.claude/lib/costs/"
 cp "$ST/.claude/hooks/lib/guard_destructive_sql.py" "$TPL/.claude/hooks/lib/"
 mkdir -p "$TPL/.claude/lib/lockq" && cp "$ST/.claude/lib/lockq/lockq.py" "$TPL/.claude/lib/lockq/"
@@ -506,6 +507,21 @@ for c in missing stale; do
   has "sync-from-starter" || fail "20: the refusal does not say how to fix it"
   [ "$(treehash "$T")" = "$before" ] || fail "20: a refused install ($c) wrote to the target"
 done
+# … the tracker move after a merge: /pr-merge, team-pipeline.md and roles/supervisor.md call it
+T=$(mktarget core-tracker-merged-sh)
+rm -f "$T/.claude/lib/team-tracker-merged.sh"
+before=$(treehash "$T")
+setup "$T"
+[ "$RC" = 2 ] && has "core file .claude/lib/team-tracker-merged.sh is missing" && has "sync-from-starter" \
+  || fail "20: a missing team-tracker-merged.sh is not refused: $RC"
+[ "$(treehash "$T")" = "$before" ] || fail "20: a refused install (team-tracker-merged.sh) wrote to the target"
+T=$(mktarget core-tracker-merged-md)
+rm -f "$T/.agents/reference/tracker-merged.md"
+before=$(treehash "$T")
+setup "$T"
+[ "$RC" = 2 ] && has "core file .agents/reference/tracker-merged.md is missing" && has "sync-from-starter" \
+  || fail "20: a missing tracker-merged.md is not refused: $RC"
+[ "$(treehash "$T")" = "$before" ] || fail "20: a refused install (tracker-merged.md) wrote to the target"
 # … the destructive-SQL classifier is core too (sqlcmd-write.sh and the team guards import it)
 T=$(mktarget core-classifier)
 rm -f "$T/.claude/hooks/lib/guard_destructive_sql.py"
