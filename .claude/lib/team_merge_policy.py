@@ -343,6 +343,7 @@ INCLUDE_KEY = re.compile(r"\s*" + KEY.format("include"))
 SPEC_KEY = re.compile(r"\s*" + KEY.format("spec"))
 TRIGGER_KEY = re.compile(r"\s+" + KEY.format("trigger"))
 KEYTOK = re.compile(r"""([A-Za-z_][\w-]*|"[^"]*"|'[^']*')\s*:(?=\s|$)(.*)$""")
+QKEY = re.compile(r"""("[^"]*"|'[^']*')\s*:(.*)$""")  # in a flow, a quoted key may touch its value
 FIRSTKEY = re.compile(r"""(?:-\s+)?(?:"[^"]*"|'[^']*'|[^\s"'#][^:#]*?)\s*:(?:\s+(.*))?$""")
 BLOCK_SCALAR = re.compile(r"""(?:-\s+)?(?:(?:"[^"]*"|'[^']*'|[^\s"'#][^#]*?)\s*:\s+)?[|>][1-9]?[-+]?[1-9]?$""")
 FLOW_JOB = re.compile(r"""\s*(?:trigger|include|"(?:trigger|include)"|'(?:trigger|include)')\s*:""")
@@ -490,11 +491,11 @@ def flow_map(s):
         return [], True
     targets, bad = [], False
     for part in flow_split(s[1:end]):
-        m = KEYTOK.match(part)
+        m = KEYTOK.match(part) or QKEY.match(part)
         if m:
             bad |= key_target(unq(m.group(1)), m.group(2).strip(), targets, flow=True)
-        elif part.startswith("<<"):
-            bad = True
+        else:
+            bad = True  # a merge key `<<`, or an entry this reader cannot split into key and value
     return targets, bad
 
 
@@ -613,9 +614,12 @@ def child_keys(lines, i):
             break
         kc = d if kc is None else kc
         if d == kc:
-            m = KEYTOK.match(strip_comment(lines[j].strip()))
+            t = strip_comment(lines[j].strip())
+            m = KEYTOK.match(t)
             if m:
                 out.append((j, unq(m.group(1))))
+            elif t.startswith("<<"):
+                out.append((j, "<<"))  # a merge key may supply an `include` this reader cannot see
     return out
 
 
@@ -628,6 +632,8 @@ def trigger_value(lines, i, rem):
                 t, b = include_value(lines, j)
                 targets += t
                 bad |= b
+            elif k == "<<":
+                bad = True
         return targets, bad
     if rem.startswith("{"):
         e = flow_end(rem)
@@ -635,8 +641,10 @@ def trigger_value(lines, i, rem):
             return [], True
         targets, bad = [], False
         for part in flow_split(rem[1:e]):
-            m = KEYTOK.match(part)
-            if m and unq(m.group(1)) == "include":
+            m = KEYTOK.match(part) or QKEY.match(part)
+            if not m:
+                bad = True
+            elif unq(m.group(1)) == "include":
                 v = m.group(2).strip()
                 t, b = flow_value(v) if v else ([], True)
                 targets += t
@@ -700,6 +708,8 @@ def local_includes(text):
                     if k == "include":
                         tj, bj = include_value(lines, j)
                         t, b = t + tj, b or bj
+                    elif k == "<<":
+                        b = True
             elif trig:
                 t, b = trigger_value(lines, i, strip_comment(trig.group(1)).strip())
             else:
@@ -710,8 +720,9 @@ def local_includes(text):
 
 
 def wild_match(path, pat):
-    """`*` (crossing `/`) is the only wildcard; case-folded, linear, no backtracking."""
-    p, parts = path.lower(), pat.lower().split("*")
+    """`*` (crossing `/`) is the only wildcard; case-folded, linear, no backtracking. GitLab's `**/` also
+    matches no directory at all, so it is read as a plain `*`: a wider match, never a narrower one."""
+    p, parts = path.lower(), pat.lower().replace("**/", "*").split("*")
     if len(parts) == 1:
         return p == parts[0]
     head, tail = parts[0], parts[-1]
@@ -731,7 +742,7 @@ def gitlab_includes(half):
     `.gitlab-ci.yml` pulls in, nested, read at the half's base and at its tree."""
     lits, pats, why = set(), set(), []
     for role, rev in (("base", half.base), ("tree", half.tree)):
-        queue, seen, opened, files = [GITLAB_CI], set(), 0, None
+        queue, seen, opened, files, expanded = [GITLAB_CI], set(), 0, None, set()
         while queue:
             path = queue.pop(0)
             if path in seen:
@@ -761,6 +772,9 @@ def gitlab_includes(half):
             for t in targets:
                 if "*" in t:
                     pats.add(t)
+                    if t in expanded:
+                        continue
+                    expanded.add(t)
                     if files is None:
                         files = [f for f in half.g("ls-tree", "-r", "--name-only", "-z", rev)[1].split("\0") if f]
                     queue.extend(f for f in files if wild_match(f, t))

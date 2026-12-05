@@ -569,7 +569,7 @@ fin "project rules: sensitive-paths, size, run-mode and a path rule ask"
 # the ones it must not protect) and the Bitbucket files. `$[[` is written only inside single quotes.
 t_gl() {
   local q="'" f
-  mkdir -p ci/jobs .bitbucket || return 1
+  mkdir -p ci/jobs ci/z .bitbucket || return 1
   printf '%s\n' 'spec:' '  include:' '    - local: ci/inputs.yml' '---' 'stages: [build]' 'include:' \
     '  - "local": ci/qlocal.yml' \
     "  - local: $q"'ci/env-$[[ inputs.env ]].yml'"$q" \
@@ -578,6 +578,7 @@ t_gl() {
     "  - ${q}/ci/a #1.yml${q}" \
     "  - ${q}https://example.invalid/ci/remote.yml${q}" \
     '  - local: ci/jobs/*.yml' '  - local: ci/old.yml' \
+    '  - {"local":"ci/compact.yml"}' "  - local: ${q}ci/z/**/*.yml${q}" \
     "  - project: ${q}grp/other${q}" '    file:' "      - ${q}/ci/proj.yml${q}" \
     '    inputs:' "      local: ${q}ci/input.yml${q}" \
     'job:' '  script: |' '    trigger:' '      include: ci/script-fake.yml' \
@@ -587,7 +588,7 @@ t_gl() {
   printf '%s\n' 'include:' '  rules:' '    - if: $Y' '  local: ci/wild-child.yml' > ci/jobs/x.yml || return 1
   for f in ci/deep.yml ci/wild-child.yml ci/child.yml ci/inputs.yml ci/qlocal.yml ci/env-prod.yml \
     'ci/a #1.yml' ci/old.yml ci/proj.yml ci/input.yml ci/remote.yml ci/other.yml ci/build1.yml \
-    ci/script-fake.yml gen.yml .bitbucket/shared-pipelines.yml; do
+    ci/script-fake.yml gen.yml .bitbucket/shared-pipelines.yml ci/compact.yml ci/z/top.yml; do
     printf 'k: %s\n' "$f" > "$f" || return 1
   done
   printf '%s\n' 'pipelines: {default: []}' > bitbucket-pipelines.yml
@@ -611,6 +612,8 @@ gl_ask gldeep ci/deep.yml; fin "ci: a nested single-string include asks"
 chk '[ "$(rj ".hits[0].detail")" = "gitlab-ci include" ]'
 fin "ci: an include path carries the gitlab-ci include detail"
 gl_ask glbbimp .bitbucket/shared-pipelines.yml; fin "ci: a Bitbucket import file asks"
+gl_ask glcompact ci/compact.yml; fin "ci: a compact flow-map local include asks"
+gl_ask glzero ci/z/top.yml; fin "ci: a **/ wildcard include covers a file directly under its directory"
 g_switch() {
   awk '{ if ($0 == "  - local: ci/old.yml") print "  - local: ci/new.yml"; else print }' .gitlab-ci.yml > gl.tmp \
     && mv gl.tmp .gitlab-ci.yml && printf 'x: 1\n' >> ci/old.yml && printf 'k: new\n' > ci/new.yml
@@ -699,6 +702,12 @@ t_glj() {
 }
 gl_incomplete glj t_glj "unsupported include form in .gitlab-ci.yml" \
   "ci: a flow-style (JSON) .gitlab-ci.yml asks on .gitlab-ci.yml"
+t_glm() {
+  printf '%s\n' '.t: &t' '  include: ci/c.yml' 'child:' '  trigger:' '    <<: *t' > .gitlab-ci.yml \
+    && mkdir -p ci && printf 'k: c\n' > ci/c.yml
+}
+gl_incomplete glm t_glm "unsupported include form in .gitlab-ci.yml" \
+  "ci: a merge key under trigger asks on .gitlab-ci.yml"
 G=$EINC
 fin "enforce: incomplete includes are refused at the gate"
 
