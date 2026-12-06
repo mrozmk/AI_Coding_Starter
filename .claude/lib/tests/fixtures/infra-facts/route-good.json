@@ -1,0 +1,30 @@
+[
+  {
+    "path": ".gitlab-ci.yml",
+    "kind": "ci"
+  },
+  {
+    "path": "Procfile",
+    "kind": "platform"
+  },
+  {
+    "path": "fly.toml",
+    "kind": "platform"
+  },
+  {
+    "path": "compose.yml",
+    "kind": "compose"
+  },
+  {
+    "path": "nginx.conf",
+    "kind": "webserver"
+  },
+  {
+    "path": ".env.example",
+    "kind": "env-template"
+  },
+  {
+    "path": "scripts/deploy.sh",
+    "kind": "script"
+  }
+]

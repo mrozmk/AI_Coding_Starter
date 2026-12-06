@@ -1,0 +1,13 @@
+{
+  "readerStatus": "ok",
+  "facts": [
+    { "item": "hosting", "status": "found", "fact": "Fly.io app shop in region waw", "evidence": "fly.toml:1-2", "resolveBy": "" },
+    { "item": "edge", "status": "found", "fact": "HTTPS forced by the platform", "evidence": "fly.toml:6", "resolveBy": "" },
+    { "item": "packaging", "status": "found", "fact": "web service built from the repository", "evidence": "compose.yml:2-3", "resolveBy": "" },
+    { "item": "local setup", "status": "found", "fact": "compose runs web and postgres:16", "evidence": "compose.yml:1-7", "resolveBy": "" },
+    { "item": "delivery pipeline", "status": "found", "fact": "deploy job on main runs flyctl deploy", "evidence": ".gitlab-ci.yml:10-15", "resolveBy": "" },
+    { "item": "delivery pipeline", "status": "unknown", "fact": "rollback procedure", "evidence": "", "resolveBy": "the hosting account owner" },
+    { "item": "delivery pipeline", "status": "unknown", "fact": "migration on deploy", "evidence": "", "resolveBy": "the development team" },
+    { "item": "config and secrets", "status": "found", "fact": "env keys DATABASE_URL, SENTRY_DSN", "evidence": ".env.example:1-2", "resolveBy": "" }
+  ]
+}

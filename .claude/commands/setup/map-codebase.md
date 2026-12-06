@@ -28,16 +28,16 @@ Build the work-list cheaply with shell tools. *(These steps are deliberately NOT
 1. **Enumerate (NUL-safe)** — `git ls-files -z -co --exclude-standard` (NUL-terminated; the `-z` matters — without it paths with emoji/CJK/accents get C-escaped and silently dropped). Respects `.gitignore`. If not a git repo, fall back to a recursive walk that hard-skips `node_modules/ .git/ .svn/ .hg/ __pycache__/` before any other filtering.
 2. **Ignore config (auto-generate + review).** Ensure `.claude/map-codebase-ignore` exists. If absent, generate a **starter** from `.gitignore` (minus built-in defaults) plus detected excludable dirs (`tests/ __tests__/ fixtures/ docs/ examples/ scripts/ migrations/`), with all lines **commented out** and a header explaining `!`-negation, grouped under four commented section headers: **secrets** (active, never a candidate — no analyzer should even attempt the read), **generated artifacts** (codegen output, no design intent to extract), **platform projects & binary assets** (with `!` re-includes for the few config files worth a look, e.g. build flavors), **review at Checkpoint 1** (candidates such as `tools/`, docs generators, test dirs). The user reviews/uncomments it at Checkpoint 1. Apply built-in defaults + this file (negation supported) to filter the enumeration.
 3. **Detect stack(s), workspaces & deployable units** — read root manifests (`package.json`, `pyproject.toml`, `go.mod`, `pom.xml`/`build.gradle*`, `Cargo.toml`, `*.csproj`, `pubspec.yaml`, …). **Monorepo:** detect workspaces (`pnpm-workspace.yaml`, `turbo.json`, Nx, Cargo/Gradle multi-module) and partition by package FIRST. Note **deployable-unit signals** (`Dockerfile`, `docker-compose*.yml`, per-service manifests/entrypoints, `k8s/`) — feeds `serviceInterface.isService` + topology.
-4. **Categorize every kept file** (priority-ordered, specific→general; UA taxonomy): `code | config | docs | infra | data | script | markup`. Rules: `LICENSE`→code · Dockerfile/`docker-compose.*`/`.github/workflows/`/`.circleci/`/`k8s|kubernetes/`→**infra** · `*.sql`/`.prisma`/`.graphql`/`.proto`/schema·model defs→**data** · `README*`/`docs/`/`*.md`/ADRs→**docs** · `.tf`/`.tfvars`→infra · shell→script · the rest of source→**code**.
+4. **Categorize every kept file** (priority-ordered, specific→general; UA taxonomy): `code | config | docs | infra | data | script | markup`. Rules: `LICENSE`→code · infrastructure files → **infra** (`node .claude/lib/infra-facts.mjs route` decides, step 6) · `*.sql`/`.prisma`/`.graphql`/`.proto`/schema·model defs→**data** · `README*`/`docs/`/`*.md`/ADRs→**docs** · shell→script · the rest of source→**code**.
 5. **Drop the noise** (SKIP): tests (`*test*`,`*spec*`,`__tests__/`,`e2e/`), **migration history** (incremental `migrations/` files) + seeds, generated/vendored (`*.min.*`, lockfiles, `*_pb2.py`, `*.generated.*`, codegen), framework boilerplate, assets/binaries. Note: keep **consolidated** schema (`schema.prisma`, `db/schema.rb`) — that's `data`, not migration history.
-6. **Route categories:** `code`+`data`(schema/model) → **modules**; `docs` → `docFiles`; `infra` → `infraFiles`. `docFiles` also gains `CLAUDE.md`, `AGENTS.md` and the `.agents/memory/patterns.md` / `decisions.md` whose `status:` is not `empty` — prose rules to compare with the code, read for comparison only.
+6. **Route categories:** `code`+`data`(schema/model) → **modules**; `docs` → `docFiles`; infra, `config` and `script` → write the kept list to a scratch file NUL-delimited (as `git ls-files -z` gave it; the same for the final approved list and the `--keep` list) and run `node .claude/lib/infra-facts.mjs route --files-from <list> --repo <root>`; its `infraFiles` (each `{path, kind}`, capped at 60 by kind priority) is the **preview** for Checkpoint 1, its `skipped` counts (secret / config / script) and `truncated` join the skip report, `droppedNotFile` is reported. `.env` files are never routed; env templates are, for key names only. `docFiles` also gains `CLAUDE.md`, `AGENTS.md` and the `.agents/memory/patterns.md` / `decisions.md` whose `status:` is not `empty` — prose rules to compare with the code, read for comparison only.
 7. **Coarse import graph + in-degree** (the light neighborMap). Grep import/require/use/include statements across `code` files and map each resolved target to its owning module → build `module → {imports:[modules], importedBy:[modules]}`. Compute **in-degree** (how many modules import it); flag the top modules (high in-degree) as `isCore=true`. Within each module, **prioritize** files by incoming-import count when capping.
 8. **Partition into modules** — group by directory/package; record each module's directories as `roots` (a merged module has several). **Cap files per module** (≤ ~25 high-signal); on overflow keep the top by in-degree and note the truncation (loud).
 9. **Grounding capture** (UA practice): `readmeHead` = first ~3000 chars of `README*`; primary manifest content; `entryPoint` = first match of common patterns (`src/index.*`,`src/main.*`,`main.py`,`manage.py`,`app.py`,`main.go`,`cmd/*/main.go`,`src/main.rs`,`Program.cs`,`index.php`, …).
 10. **Skip report** — counts + reasons (e.g. "4,180 skipped: 3,100 tests, 900 generated, 180 vendored").
 11. **Seed preflight** — `.agents/reference/coding-standards.md.example` exists with four `## ` sections, else stop before any fan-out: "seed missing — sync `.agents/reference/coding-standards.md.example` from the starter, then rerun".
 
-Produce: `modules = [{ name, files, imports, importedBy, isCore, roots }]`, `docFiles`, `infraFiles`, `readmeHead`, `entryPoint`, and the skip report.
+Produce: `modules = [{ name, files, imports, importedBy, isCore, roots }]`, `docFiles`, `infraFiles` (preview, with kinds), `readmeHead`, `entryPoint`, and the skip report.
 
 ---
 
@@ -46,11 +46,14 @@ Produce: `modules = [{ name, files, imports, importedBy, isCore, roots }]`, `doc
 Present, via `AskUserQuestion`:
 - the modules to be analyzed (count + names; flag `isCore` hubs),
 - the **skip-list with reasons** (loud — never let a silent cap read as "analyzed everything"),
+- the infrastructure files by kind (preview), with the route's skip counts and any truncation;
 - if `.claude/map-codebase-ignore` was just auto-generated, point the user at it to **review/uncomment** exclusions before the scan is final,
 - options to **include** skipped categories/modules or **exclude** some,
 - **recommended default = the computed partition**.
 
 Wait for approval. Only then spend tokens on the fan-out.
+
+After the scope edits, rerun `infra-facts.mjs route` over the final approved list (the list the config scan below uses), with `--keep <list>` naming the infrastructure files the Operator explicitly included at this checkpoint (the cap never cuts them; a refusal over the cap → show it and ask which to drop); that output is the final `infraFiles` manifest — pass it to the Workflow and to the renderer, never the preview. Report its `truncated` list again.
 
 ---
 
@@ -76,7 +79,7 @@ Workflow({
   args: {
     modules:     <approved partition — each { name, files, imports, importedBy, isCore, roots }>,
     docFiles:    <discovered docs/ADRs>,
-    infraFiles:  <discovered IaC/CI files>,
+    infraFiles:  <the final route manifest — each { path, kind }>,
     readmeHead:  '<first ~3000 chars of README, for analyzer grounding>',
     entryPoint:  '<detected entry point, or empty>',
     today:       '<inject today's date, YYYY-MM-DD>',   // the script cannot call new Date()
@@ -96,7 +99,9 @@ Workflow({
 > when `typeof args === "string"`, and a malformed blob throws) because that shape was observed in
 > practice — the tolerance is a safety net, not permission to pass a string.
 
-The script fans out one `module-analyzer` per module (parallel, capped concurrency, schema-validated summaries), then synthesizes — **from the summaries only, never re-reading source** — an architecture body and a reconstructed-PRD body, and one standards synthesizer drafts the coding standards, which the script checks against the analyzers' observations. It returns `{ architectureBody, prdBody, unanalyzed, analyzed, total, standardsDraft, rejected, writtenNotFollowed, toolsNamedNotPresent, standardsSkipped }` (plus `standardsInputChars`). Track progress in `/workflows`.
+The script fans out one `module-analyzer` per module (parallel, capped concurrency, schema-validated summaries), then synthesizes — **from the summaries only, never re-reading source** — an architecture body and a reconstructed-PRD body, and one standards synthesizer drafts the coding standards, which the script checks against the analyzers' observations. It returns `{ architectureBody, prdBody, unanalyzed, analyzed, total, standardsDraft, rejected, writtenNotFollowed, toolsNamedNotPresent, standardsSkipped }` (plus `standardsInputChars`) and `infraAnalysis` — always `{ readerStatus, facts }` (`ok`, `failed` or `skipped`). Track progress in `/workflows`.
+
+When the Workflow returns `error` with `modules = []` (every module was excluded) — whatever `infraAnalysis.readerStatus` is (`skipped` renders the ten defaults under "no infrastructure files routed") — run item 3a, then only the infrastructure part of Checkpoint 2, then stop — never 3b (no pointer, no index row), no architecture, PRD or standards write, no cascade. Report it as an infrastructure-only run.
 
 ---
 
@@ -130,11 +135,14 @@ On return:
    ---
    ```
    Then add a brief **`## Data Model`** section to `architecture.md` that points to it: "Persistence schema: see [domain/data-model.md](domain/data-model.md)." If `hasDataModel` is false, skip both (the project has no detected persistence layer) and say so in the report.
+3a. **`.agents/memory/domain/infrastructure.md`** — every run: write `infraAnalysis` and the final manifest to scratch files, run `node .claude/lib/infra-facts.mjs render --analysis <f> --infra-files <f> --repo <analyzed checkout> --out-root <destination root> --date <today>`; keep its summary (`path`, `sha256`, `reconstructed`, counts, `dropped`, `uncited`, `unknownItems` with ids). `reconstructed: true` → the draft is `docs/infrastructure.reconstructed.md`: say so loudly; the existing file stays the record until a person reconciles it. Exit 2 → report the message; nothing was written.
+   Branch on the render result: exit 0 → its summary feeds Checkpoint 2 and its `--update` pass; exit 2 (refused — a collision, an unsafe output) → no current-run file exists: Checkpoint 2 shows the refusal instead of unknowns and runs no `--update`; item 3b still follows its own rule below.
+3b. **`## Infrastructure` pointer** — whenever this run wrote `architecture.md` (item 1) and `.agents/memory/domain/infrastructure.md` exists after item 3a, whatever the render's exit (written now, or kept from before — a draft or a collision leaves the canonical file in place, and item 1 has just replaced the old pointer): add a brief **`## Infrastructure`** section to it: `Existing infrastructure — every fact with its source and status: see [domain/infrastructure.md](domain/infrastructure.md).` and one `When to Read` row to the project's `.agents/memory/index.md`: `| Infrastructure, hosting, CI/CD, environments, deploy | domain/infrastructure.md |` (skip the row when already present).
 4. **Seed knowledge layers from `docsAnalysis`** (only the non-empty parts):
    - **`.agents/memory/decisions.md`** — for each `documentedDecisions` entry, **append** (newest at end) an entry in the file's format (`## [<date>] <title>` + **Chosen/Why/Consequences**), tagged `(imported from ADR: <source>)`. These are real, sourced decisions — appropriate to seed at brownfield bootstrap; they are reviewable at Checkpoint 2.
    - **`.agents/memory/patterns.md`** — for each `documentedPatterns` entry whose `kind` is `trap` or `note`, **append** in the patterns format, tagged with its `source`. A `kind: rule` entry feeds the standards synthesis only, never `patterns.md`.
    - Never append an entry whose `source` is under `.agents/memory/` — it was read from memory for comparison (the same rule holds for `decisions.md`).
-   - Infrastructure needs no separate write — it is already folded into `architecture.md` (`## Infrastructure` + the Service & Integration Map) by the synthesizer.
+   - Infrastructure facts go only to `domain/infrastructure.md` (item 3a); the architecture synthesizer uses the checked facts for Topology and the Map only.
    - If `docsAnalysis` is null (no docs/ADRs found), skip and note it in the report.
 5. **Coding standards** — when `standardsDraft` is non-null or `toolScan` has a tool with `enforced: true`: write the draft and the scan to scratch files and run `node .claude/lib/coding-standards-render.mjs render --draft <f> --scan <f> --repo <analyzed checkout> --out-root <destination root> --date <today> --by /setup:map-codebase` (`--out-root` = the main repo root under the worktree redirect, else the same root; without a draft: `--tools-only` in place of `--draft <f>`). With a draft, also pass `--files-from <the approved file list of the config scan> --modules <the approved modules JSON>`: the renderer searches the whole list for the consumers of the draft's `helperCandidates` — helpers whose call sites lie outside the module samples — and writes a helper row for each used from at least two other modules, every consumer `path:line` checked on disk (`helperSearch` in its summary: the consumers found and the result per candidate). It re-checks every cited `path:line` on disk, drops what fails, and writes `docs/coding-standards.md` with the four sections `## Rules`, `## Shared helpers`, `## One shape per problem`, `## Open — pick one` — or `docs/coding-standards.reconstructed.md` when `docs/coding-standards.md` exists; say which. When nothing survives it writes no file (`path: null`, `notWritten: "nothing survived"`) — report "not written — nothing survived". Exit 2 → report its message and write nothing else for the standards file.
    **Report assembly** (every run, file or not): the scan diagnostics straight from `toolScan` — unwired (tools with `enforced: false`, with their configs), `unattributed`, `notLoaded`, `scopeUnknown`, each config's `notEnforced`, `unparsed`; the workflow's `rejected`, `writtenNotFollowed`, `toolsNamedNotPresent`, `standardsSkipped` (+ `standardsInputChars`); and — only when the renderer ran — its summary (path, counts, `dropped`, `overSoftLimit`). Then reconcile: a documented id of the draft that is in no `renderedDocumentedIds` and only in `dropped` entries joins "written but not followed" with its source and the reason `evidence failed: <drop reason>`.
@@ -147,6 +155,8 @@ On return:
 Present a short summary of `architecture.md` + the path to the written PRD. Ask the user to **review and edit the PRD on disk** (it is inferred from code — code shows *what*, not *why*; `project-brief.md` and `CLAUDE.md` will inherit its content). Confirm to proceed.
 
 Also show the standards file's path (or "not written — <why>"), the rule counts by `Enforced by` (tool / review), the helper rows, the shape rows, the `## Open — pick one` list, and the diagnostics: dropped and rejected items, unwired tools ("configured, no run found — not written as enforced"), unattributed nested configs, config rules a run does not select (`notEnforced`), tools named in docs but absent, `standardsSkipped`, `overSoftLimit`. Ask the user to review the standards file on disk like the PRD.
+
+Also show the infrastructure file's path (or the reconstructed draft), its counts (found / stated / unknown), the dropped facts with reasons, the routed files no fact cites, and **every `unknown` row** with its id (`u<n>` — item, aspect, who could resolve it). Ask the Operator to answer any they know as `<id>: <fact> — <person or runbook>, <YYYY-MM-DD>`; a person's word is recorded as `stated`, never as verified. Write the answers as a JSON array `[{item, answers: "<id>", fact, who, date}]` (the item of that id) and run `render` again with `--stated <f> --update <the path the first render wrote> --expect-sha <its sha256>`; exit 2 (a missing name or date, or the file changed since) → show the message and ask again or leave those rows `unknown`. Unanswered rows stay `unknown`.
 
 - **Decline / not now** → stop here. `architecture.md` and the PRD are already persisted; the user can resume by running the cascade commands manually.
 
@@ -169,8 +179,9 @@ If a cascade step fails, **stop and report** — the artifacts from earlier phas
 ## /setup:map-codebase — complete
 
 **Phase-1 AI layer produced:**
-- .agents/memory/architecture.md         (status: populated — incl. Topology, Service & Integration Map, Infrastructure)
+- .agents/memory/architecture.md         (status: populated — incl. Topology, Service & Integration Map, Infrastructure pointer)
 - .agents/memory/domain/data-model.md    (if persistence detected; else skipped — noted below)
+- .agents/memory/domain/infrastructure.md   (<found> found / <stated> stated / <unknown> unknown; dropped <n>; or "draft: docs/infrastructure.reconstructed.md")
 - .agents/memory/decisions.md            (+N entries imported from ADRs, if any)
 - .agents/memory/patterns.md             (+N entries from docs, if any)
 - docs/PRD.md                            (reconstructed — validated at Checkpoint 2)
@@ -180,6 +191,7 @@ If a cascade step fails, **stop and report** — the artifacts from earlier phas
 
 **Written but not followed:** <rule — source — reason, or none>.
 **Tools named in docs, not found:** <tool — source, or none>.
+**Infrastructure unknowns:** <item — who could resolve it, or none>.
 **Coverage:** analyzed <analyzed>/<total> modules.
 **Skipped:** <loud skip stats with reasons>.
 **Unanalyzed (if any):** <module names> — rerun or inspect manually.
@@ -195,6 +207,8 @@ If a cascade step fails, **stop and report** — the artifacts from earlier phas
 - **Both checkpoints are command-level** — they cannot live inside the `Workflow` (it is non-interactive).
 - **Never overwrite an existing `docs/PRD.md`** — write `docs/PRD.reconstructed.md` instead.
 - **Never overwrite an existing `docs/coding-standards.md`** — write `docs/coding-standards.reconstructed.md` instead.
+- **Never overwrite an existing `.agents/memory/domain/infrastructure.md`** — the renderer writes `docs/infrastructure.reconstructed.md` and refuses when that draft exists too.
+- **No infrastructure fact without a source** — `found` needs a checked `path:line`, `stated` a person or runbook and a date; everything else is `unknown`, never "absent".
 - **Every standards entry rests on evidence a script checked;** an `Enforced by: tool` rule only for a tool shown to run.
 - **Checkpoint 2 is mandatory before the cascade** — downstream inherits the PRD's inferences.
 - **No silent caps** — always report what was skipped/truncated, with counts.

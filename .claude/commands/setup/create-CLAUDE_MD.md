@@ -19,7 +19,7 @@ Create project-specific global rules that give Claude context about:
 
 ---
 
-> **Large / brownfield codebase?** On a very large existing repo, analyzing inline here floods context. Run [`/setup:map-codebase`](map-codebase.md) first — it fans out the analysis and produces `.agents/memory/architecture.md`, then invokes this command as its final cascade step. When `architecture.md` is already `status: populated` from that run, **consume it** instead of re-walking the whole tree.
+> **Large / brownfield codebase?** On a very large existing repo, analyzing inline here floods context. Run [`/setup:map-codebase`](map-codebase.md) first — it fans out the analysis and produces `.agents/memory/architecture.md`, then invokes this command as its final cascade step. When `architecture.md` is already `status: populated` from that run, **consume it** instead of re-walking the whole tree. Even then, step 3.2 writes `architecture.md` only through the keep step, so the sections `/setup:map-codebase` owns survive.
 
 ## Phase 1: DISCOVER
 
@@ -299,7 +299,7 @@ Do **not** add a pointer-table section (wiki links, reference-doc index) to `CLA
 
 **Output path**: `.agents/memory/architecture.md`
 
-This file is **regeneratable** — re-running `/setup:create-CLAUDE_MD` overwrites it wholesale. Permanent knowledge belongs in `decisions.md` / `patterns.md` / `domain/{module}.md`, not here.
+This file is **regeneratable** — re-running `/setup:create-CLAUDE_MD` regenerates it, except four sections `/setup:map-codebase` owns and this command cannot rebuild: `## Topology`, `## Service & Integration Map`, `## Infrastructure` (the pointer to `domain/infrastructure.md`) and `## Data Model` (the pointer to `domain/data-model.md`). Permanent knowledge belongs in `decisions.md` / `patterns.md` / `domain/{module}.md`, not here; this command never writes a `domain/` file.
 
 **Frontmatter:**
 ```yaml
@@ -316,6 +316,8 @@ description: Cross-cutting map of the repository — directory structure, file r
 2. **Module roles** — table: `Path | Responsibility`. One row per significant directory.
 3. **Naming rules** — file naming, symbol naming, test file naming.
 4. **Critical conventions** — non-obvious rules that affect *where* new code goes (e.g. "all Stripe webhook handlers live under `src/jobs/billing/`", "shared types in `src/types/`, never inline").
+
+**Write:** write the frontmatter + body to a scratch file, then write the file only with `node .claude/lib/architecture-keep.mjs --root . --new <scratch file> --write .agents/memory/architecture.md` — it reads the existing file, keeps the four owned sections byte-identical (an owned section of the old file replaces a same-named one in the new body), and writes the result; it refuses a symlinked or outside target (exit 2 — report it, write nothing). Never write `architecture.md` directly; under the map-codebase worktree redirect, `--root` and `--write` take the destination root. Report its `kept` list.
 
 Aim for completeness over brevity — this file replaces what would otherwise bloat `CLAUDE.md`.
 

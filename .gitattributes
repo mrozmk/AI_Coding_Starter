@@ -31,7 +31,8 @@
 #   - index.md, reflection-protocol.md      edited in place
 #   - architecture.md, project-brief.md,
 #     domain/business-model.md              regenerated wholesale (.agents/memory/index.md)
-#   - user-profile.md                       gitignored; listed so the intent survives
+#   - domain/infrastructure.md              edited in place (stated facts, reconciliation)
+#   - user-profile.md                      gitignored; listed so the intent survives
 #
 # `!merge` (Unspecified) is required here. `-merge` (Unset) is NOT the same thing —
 # it makes git treat the path as binary and refuse to merge content at all.
@@ -41,6 +42,7 @@
 .agents/memory/architecture.md          !merge
 .agents/memory/project-brief.md         !merge
 .agents/memory/domain/business-model.md !merge
+.agents/memory/domain/infrastructure.md !merge
 .agents/memory/user-profile.md          !merge
 
 # Adding a new REGENERATED file under domain/? Add it to the block above, or the

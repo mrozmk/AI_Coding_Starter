@@ -15,7 +15,7 @@ export const meta = {
 //                  // approved partition; files pre-capped; imports/importedBy/isCore = coarse import-graph signal;
 //                  // optional roots: string[] = the directories the module owns (read by the renderer, not here)
 //     docFiles:    string[],   // README/docs/ADRs for the docs-analyzer (the "why")
-//     infraFiles:  string[],   // IaC/CI files for the infra-analyzer
+//     infraFiles:  Array<string | { path, kind }>,  // the `infra-facts.mjs route` manifest, for the infra reader
 //     readmeHead:  string,     // first ~3000 chars of README — grounding for every analyzer
 //     entryPoint:  string,     // detected entry point, or ''
 //     today:       'YYYY-MM-DD',  // injected (Date.now()/new Date() are unavailable here)
@@ -28,8 +28,9 @@ export const meta = {
 //            infraAnalysis, unanalyzed, analyzed, total, standardsDraft, rejected,
 //            writtenNotFollowed, toolsNamedNotPresent, standardsSkipped, standardsInputChars }
 //   *Body fields are markdown BODIES — the command persists them (the script has no FS access).
-//   docsAnalysis/infraAnalysis are the raw structured objects (or null) — the command routes
-//   them to decisions.md / patterns.md / architecture.md.
+//   docsAnalysis is the raw structured object (or null) — the command routes it to decisions.md /
+//   patterns.md. infraAnalysis is always { readerStatus: 'ok' | 'failed' | 'skipped', facts } — also
+//   with no modules; the command renders it with `infra-facts.mjs render` into domain/infrastructure.md.
 //   standardsDraft is the checked draft (every kept item carries support [{ module, ref }]) the
 //   command hands to coding-standards-render.mjs, or null; rejected lists what the check removed.
 //   standardsDraft.helperCandidates [{ module, need, symbol, at }]: defined helpers with no kept row —
@@ -185,28 +186,25 @@ const DOCS_ANALYSIS = {
   },
 }
 
-// Infrastructure-as-code / CI — one agent over the discovered infra files.
-const INFRA_ANALYSIS = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['hosting', 'environments', 'deployables', 'externalServices', 'infraNotes'],
-  properties: {
-    hosting: { type: 'string', description: 'where/how it runs: cloud provider, k8s, serverless, VMs' },
-    environments: { type: 'array', items: { type: 'string' }, description: 'envs defined (dev/staging/prod...)' },
-    deployables: { type: 'array', items: { type: 'string' }, description: 'deployable units from IaC (services, functions, containers)' },
-    externalServices: {
-      type: 'array',
-      description: 'managed/external services from IaC: DBs, queues, caches, buckets, third parties',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['system', 'purpose'],
-        properties: { system: { type: 'string' }, purpose: { type: 'string' } },
-      },
-    },
-    infraNotes: { type: 'array', items: { type: 'string' }, description: 'CI/CD, networking, scaling, secrets management — non-obvious infra facts' },
+// The infrastructure checklist — the same ten names as ITEMS in .claude/lib/infra-facts.mjs (no imports
+// here; infra-facts.test.mjs keeps them equal).
+const ITEMS = ['hosting', 'edge', 'packaging', 'local setup', 'delivery pipeline', 'config and secrets', 'operations', 'infrastructure as code', 'ownership and access', 'environments']
+
+// Infrastructure facts — one agent over the routed infra files; infra-facts.mjs render checks and writes them.
+const INFRA_ANALYSIS = obj({
+  facts: {
+    type: 'array',
+    minItems: 1,
+    description: 'one row per fact; every checklist item gets at least one row',
+    items: obj({
+      item: { type: 'string', enum: ITEMS },
+      status: { type: 'string', enum: ['found', 'unknown'] },
+      fact: str,
+      evidence: { type: 'string', description: 'found: exactly one repo-relative path:line or path:from-to from a file you read; unknown: ""' },
+      resolveBy: { type: 'string', description: 'unknown: who could resolve it (a role, e.g. "the hosting account owner"); found: ""' },
+    }),
   },
-}
+})
 
 // `args` has been observed arriving as a JSON *string* (verified on a 150-byte payload, so not a
 // size limit). Parse ONLY in that case; a genuine syntax error still throws instead of degrading
@@ -229,19 +227,38 @@ const citeNote = root
   ? `Files are relative to \`${root}\`: read \`${root}/<path>\`, cite \`<path>:<line>\` (relative, never absolute).`
   : 'Cite repo-relative `path:line` (never absolute).'
 
+// The infra reader runs even with no modules: infrastructure facts do not depend on module analysis.
+const infraPaths = infraFiles.map((f) => (typeof f === 'string' ? f : f && f.path)).filter(Boolean)
+// Facts on env templates never reach the synthesizer — a value must not leak into architecture.md.
+const envTemplatePaths = infraFiles.filter((f) => f && f.kind === 'env-template').map((f) => f.path)
+const infraPromptText =
+  `You are an infra-analyzer. Read ONLY these infrastructure files (each with its kind) and return facts about the existing infrastructure against this checklist: ${ITEMS.join('; ')}. Hosting includes region, managed data stores and file storage; packaging includes deployable units and background workers; delivery pipeline includes triggers, branch → environment mapping, migrations and rollback; config and secrets covers how values are injected (env templates: key NAMES only, never values). For each of these aspects return at least one row — found, or unknown when the files do not show it: region, managed data stores, file storage, deployable units, background workers, deploy trigger, branch → environment mapping, migrations on deploy, rollback. Every fact is status found with its evidence path:line from a file below, or status unknown for an aspect these files do not show, with resolveBy naming who could resolve it — "not visible here" is never "absent" or "none". Never read .env or any file not listed; no network. ${citeNote}
+
+Files:
+${infraFiles.map((f) => (typeof f === 'string' ? `- ${f}` : `- ${f && f.path} (${(f && f.kind) || 'unknown'})`)).join('\n')}`
+// Never rejects: an empty answer for a non-empty manifest is a failed read, not silence.
+const readInfra = async () => {
+  if (!infraPaths.length) return { readerStatus: 'skipped', facts: [] }
+  let r = null
+  try { r = await agent(infraPromptText, { label: 'analyze:infra', phase: 'Analyze', schema: INFRA_ANALYSIS }) } catch { r = null }
+  return r && Array.isArray(r.facts) && r.facts.length > 0 ? { readerStatus: 'ok', facts: r.facts } : { readerStatus: 'failed', facts: [] }
+}
+
 if (modules.length === 0) {
+  phase('Analyze')
+  const infraAnalysis = await readInfra()
   return {
     architectureBody: '',
     prdBody: '',
     dataModelBody: '',
     hasDataModel: false,
     docsAnalysis: null,
-    infraAnalysis: null,
+    infraAnalysis,
     unanalyzed: [],
     analyzed: 0,
     total: 0,
     standardsDraft: null, rejected: [], writtenNotFollowed: [], toolsNamedNotPresent: [], standardsSkipped: '', standardsInputChars: 0,
-    error: 'No modules passed in args.modules — run the /setup:map-codebase Phase-0 scan + Checkpoint 1 first.',
+    error: `No modules passed in args.modules — run the /setup:map-codebase Phase-0 scan + Checkpoint 1 first.${infraPaths.length ? ' The infrastructure reader ran; render its facts.' : ''}`,
   }
 }
 
@@ -302,18 +319,14 @@ Use ONLY these files; do not read source. ${citeNote}
 Files:
 ${docFiles.map((f) => `- ${f}`).join('\n')}`
 
-const infraPromptText =
-  `You are an infra-analyzer. Read ONLY these infrastructure-as-code / CI files and extract: hosting (where/how it runs), environments, deployables, externalServices (managed DBs/queues/caches/buckets/third parties), and infraNotes (CI/CD, networking, scaling, secrets). Use ONLY these files; do not read source. ${citeNote}
-
-Files:
-${infraFiles.map((f) => `- ${f}`).join('\n')}`
-
-const [docsAnalysis, infraAnalysis] = await parallel([
+const [docsAnalysis, infraRes] = await parallel([
   () => (docFiles.length ? agent(docsPromptText, { label: 'analyze:docs', phase: 'Analyze', schema: DOCS_ANALYSIS }) : Promise.resolve(null)),
-  () => (infraFiles.length ? agent(infraPromptText, { label: 'analyze:infra', phase: 'Analyze', schema: INFRA_ANALYSIS }) : Promise.resolve(null)),
+  () => readInfra(),
 ])
+// The harness maps a rejected thunk to null.
+const infraAnalysis = infraRes || { readerStatus: 'failed', facts: [] }
 if (docsAnalysis) log(`docs: ${docsAnalysis.documentedDecisions.length} decisions, ${docsAnalysis.documentedPatterns.length} patterns`)
-if (infraAnalysis) log(`infra: ${infraAnalysis.deployables.length} deployables, ${infraAnalysis.externalServices.length} external services`)
+log(`infra: ${infraAnalysis.readerStatus}, ${infraAnalysis.facts.length} facts`)
 
 // ---- Phase 2: synthesis — works ONLY from the summaries, never re-reads source ----
 phase('Synthesize')
@@ -470,7 +483,23 @@ function checkDraft(draft, obsMap, mods) {
   }
   return { kept, rejected }
 }
-const infraJson = infraAnalysis ? JSON.stringify(infraAnalysis, null, 2) : 'none detected'
+// parseRef's rules of coding-standards-render.mjs, re-stated (no imports here).
+const refOk = (s) => {
+  const i = s.lastIndexOf(':')
+  if (i <= 0) return false
+  const p = s.slice(0, i)
+  const n = /^(\d+)(?:-(\d+))?$/.exec(s.slice(i + 1))
+  if (!n || p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p) || p.split(/[\\/]/).includes('..')) return false
+  const from = Number(n[1])
+  return from >= 1 && (n[2] ? Number(n[2]) : from) >= from
+}
+// Only found facts whose cited path is a routed, non-template file reach the synthesizer.
+const synthFacts = infraAnalysis.facts.filter((f) => {
+  const ev = String((f && f.evidence) || '')
+  const file = ev.slice(0, ev.lastIndexOf(':'))
+  return f && f.status === 'found' && refOk(ev) && !envTemplatePaths.includes(file) && infraPaths.includes(file)
+})
+const infraJson = synthFacts.length ? JSON.stringify(synthFacts, null, 2) : 'none detected'
 const whyContext = docsAnalysis && docsAnalysis.whyContext ? docsAnalysis.whyContext : ''
 
 const architecturePrompt =
@@ -492,7 +521,7 @@ Output EXACTLY these sections, matching the project's convention:
 <Classify the deployment shape — Monolith / Modular monolith / Microservices / Hybrid — based on how many modules have serviceInterface.isService=true and on separate manifests/entrypoints. State the reasoning and list the deployable units. Mark as inferred.>
 
 ## Service & Integration Map
-<A Mermaid \`flowchart LR\` showing internal services (serviceInterface) as nodes with their communication edges (from \`communicates\`, labelled with the protocol), and external systems (from externalIntegrations) as distinct nodes with directed edges labelled by purpose. For a monolith, show the app as one node plus its external integrations. Mark the diagram "inferred from code — verify".>
+<A Mermaid \`flowchart LR\` showing internal services (serviceInterface) as nodes with their communication edges (from \`communicates\`, labelled with the protocol), and external systems (from externalIntegrations) as distinct nodes with directed edges labelled by purpose. For a monolith, show the app as one node plus its external integrations. Fold managed services the infrastructure facts confirm into the map. Mark the diagram "inferred from code — verify".>
 
 \`\`\`mermaid
 flowchart LR
@@ -504,9 +533,6 @@ flowchart LR
 |--------|---------|-----------|----------|
 <one row per distinct external system, deduplicated across modules; from externalIntegrations>
 
-## Infrastructure
-<From the infrastructure analysis below (if present): hosting/platform, environments, deployable units, managed/external services (DBs, queues, caches, buckets), and notable CI/CD or networking facts. Fold IaC-confirmed external services into the Service & Integration Map above. If no infrastructure analysis is present, write "No infrastructure-as-code detected in the repository.">
-
 ## Naming rules
 - <file / symbol / test naming conventions inferred across modules>
 
@@ -515,7 +541,7 @@ flowchart LR
 
 Detect architectural layers (API / service / data / UI / util) from the dependency relationships and reflect them in Module roles. If there are no external integrations and no internal services (plain monolith, no third parties), keep the Map section but say so explicitly rather than inventing edges. Be concrete; never fabricate a service or integration not present in the summaries. Output ONLY the markdown body — no frontmatter (the command adds it). Start your response IMMEDIATELY with the \`## Source layout\` heading — no preamble, no "I'll synthesize…" or "Let me…" sentence before it.
 
-Infrastructure analysis (for Topology / Map / Infrastructure sections):
+Infrastructure facts (found, with sources — for Topology / Map only; do NOT write an Infrastructure section, the command adds a pointer):
 ${infraJson}
 
 Module summaries:
@@ -617,7 +643,7 @@ return {
   dataModelBody: dataModelBody || '',
   hasDataModel,
   docsAnalysis: docsAnalysis || null,
-  infraAnalysis: infraAnalysis || null,
+  infraAnalysis,
   unanalyzed,
   analyzed: ok.length,
   total: modules.length,
