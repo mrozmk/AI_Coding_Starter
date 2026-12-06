@@ -446,35 +446,16 @@ top-level `github.repo` when `teams.github` is absent — and `origin` matching 
   `by-branch`, `state`, `identity`, `facts`, `url`, `preflight` (wrapping the `team-lib.sh`
   helpers; create: the same before/after lookup, draft rules, a body ≤ 4000 characters) and refuses
   the rest with exit 2. Callers ask the facts and the state document, never the provider name.
-- The GitLab adapter (`team-pr-gitlab.sh`, #490) answers every verb over REST through
-  `glab api --hostname <web.host>` against the URL-encoded project path, every request through
-  one wrapper. Its coordinates are the profile root's GitLab block as the profile loader parsed and
-  validated it (`TEAM_GL_*`, below); before any MR request each call runs the profile layer's own
-  checks — `team_gl_endpoint_problem` (glab's endpoint for that host: port, `https`, no subfolder,
-  TLS verification on) and `team_gl_origin_require` (origin's fetch and every push URL), the start
-  preflight's verdict — and then what only the adapter checks: the project read (`id` =
-  `project_id`, its clone URL = origin's, the SSH port included). `facts.merge_mode` is the block's `push` or `host-ff`; `host-ff` is
-  refused by every merge path (the merge check's unknown mode) until #489. `readiness` has no host
-  merge ref to read: a mergeable MR whose `sha` is the live source head prints `merge: "local"`
-  with both live tips and an empty `merge_sha` (#487 builds the local merge on it); a conflict is
-  exit 3, a host still computing or a moved source exit 4. A body line starting `/<word>` is a
-  GitLab quick action: `create` and `body-set` refuse it before any write. `by-branch` fails
-  (exit 4) when an open request of the branch targets another project. Limit: that check reads
-  the instance-wide list, which GitLab filters by the token's read access — an open request into a
-  project the token cannot read is invisible, so `by-branch` then prints this project's iids or
-  `none` instead of failing; a caller that deletes the source branch on this answer (#487) owns
-  that risk.
+- The GitLab adapter (`team-pr-gitlab.sh`, #490): its per-call binding checks, REST verbs and
+  limits are in [pr-host-api.md](pr-host-api.md) → Merge requests (team adapter).
+  `facts.merge_mode` is the block's `push` or `host-ff`; every merge path refuses `host-ff` until #489.
 - Prompt blocks per provider: `.claude/team/pr/<provider>-<block>.md`.
-- `pr_provider: gitlab` reads the block `teams.gitlab // gitlab` (web, project, project_id, merge_mode
-  `push`|`host-ff`); `team_profile_require_supported` binds origin's fetch URL and every push URL to
-  its host and path before any clone; `team_profile_preflight` (team-new/next and `/start-team`'s
-  new-start block) names a missing or logged-out `glab`, a glab endpoint that is not the web address
-  and an untrusted certificate.
+- `pr_provider: gitlab` reads the block `teams.gitlab // gitlab` (web, project, project_id, merge_mode);
+  `team_profile_require_supported` binds origin's fetch and push URLs to it before any clone;
+  `team_profile_preflight` names a missing or logged-out `glab`, a wrong glab endpoint and an untrusted certificate.
 - Merge (merge mode push — every adapter whose `facts.merge_mode` is `push`): the supervisor runs the auto-merge gate `team-automerge-check.sh <TEAM>` (it runs
-  `team-merge-check.sh <TEAM>`, which holds the team runner lock and writes
-  `<team clone>/.agents/team/runs/<run>/merge-check.json`: target/merge/source SHAs, `records_digest`),
-  then `team-integrate.sh <TEAM> [--base <line>]`. Merge (merge mode host): `/pr-merge <id>`
-  as before.
+  `team-merge-check.sh <TEAM>`, which holds the team runner lock and writes `<team clone>/.agents/team/runs/<run>/merge-check.json`:
+  target/merge/source SHAs, `records_digest`), then `team-integrate.sh <TEAM> [--base <line>]`. Merge (merge mode host): `/pr-merge <id>` as before.
 - **Push-mode contract** (#487): every PR read of the merge check and the integrator runs the main checkout's dispatcher (`TEAM_PR_PROFILE_ROOT`, cwd the clone).
   A push-mode adapter creates requests with host-side source-branch deletion off (GitLab `remove_source_branch=false`, Bitbucket `close_source_branch=false`), so the integrator's `deleted`/`kept` line is the only writer of that branch;
   its `by-branch` lists this project's open requests on the branch and **exits non-zero** when an open request in another target project uses this project's branch (a GitLab MR's iid would be ambiguous here) or when it cannot tell — the integrator then keeps the branch (`kept: … open-PR lookup failed`).
@@ -495,10 +476,8 @@ top-level `github.repo` when `teams.github` is absent — and `origin` matching 
   open PR's head; one line, never changes the exit).
   Exit: 0 integrated · 2 usage/ADO · 3 refused, no effect · 4 partial/unknown effect (inspect the
   intent, then rerun: recovery is state-dependent).
-- Integration contract: after a successful push the base equals the tested M. This is weaker than a
-  CAS T -> M (the window between the last `ls-remote` and the push), and consciously accepted.
-- Branch protection that rejects the push -> rc 4, stop. There is no `gh pr merge` fallback and no
-  admin override; the Operator decides.
+- Integration contract: after a successful push the base equals the tested M. This is weaker than a CAS T -> M (the window between the last `ls-remote` and the push), and consciously accepted.
+- Branch protection that rejects the push -> rc 4, stop. There is no `gh pr merge` fallback and no admin override; the Operator decides.
 - The ticket's merged status (tracker jira) is set by the tracker step after the `integrated:` line — [tracker-merged.md](tracker-merged.md), team-pipeline.md §6 step 6.
 
 ## 9. Never in team mode
