@@ -295,8 +295,15 @@ not complete by itself); and that the source branch is deleted only by a re-run
 
 ## GitHub path
 
-Coordinates: `<owner>/<repo>` from `origin` (`git@github.com:<o>/<r>.git` or
-`https://github.com/<o>/<r>.git`). Every `gh pr` call passes `--repo <owner>/<repo>` (the
+Coordinates: `<owner>/<repo>` is the `path` of `python3 -I .claude/lib/git_origin.py resolve`, run
+once before Step G1. This is the `/pr-create` Step 3 parser, so scp-style
+(`git@github.com:<o>/<r>.git`), HTTPS and `ssh://git@github.com[:<port>]/<o>/<r>.git` origins give
+the same `<owner>/<repo>` (`.git` stripped). STOP when resolve fails, when its `public_kind` is
+not `github`, or when its `path` is not exactly two non-empty segments. The first two cases mean
+the origin itself is not on github.com, whatever the profile's `git_host` says. The STOP message
+is: "origin `<display>` is not a github.com repository — /pr-merge's GitHub path merges only
+there; fix `origin` or the profile's `git_host`".
+Every `gh pr` call passes `--repo <owner>/<repo>` (the
 account-scoped `gh api user` takes none). No step asks a question; every STOP names its fix.
 
 ### Step G1 — Guards and auth
