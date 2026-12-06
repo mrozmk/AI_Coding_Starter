@@ -19,6 +19,8 @@ Depth follows the product: a single-context CLI tool gets a two-row subdomain ta
 decisions; a multi-tenant platform gets the full set. A section that does not apply says so in one
 line rather than disappearing.
 
+**Qualities contract.** [.claude/skills/discover/prd-contract.md](../discover/prd-contract.md) §7 states where an `NFR-n` is defined: new ones under `## Qualities` in this file, before `## Decisions`; one definition per id; one id sequence across this file and PRD §6; `## NFR → decision map` cites and never defines. The skeleton below gains `## Qualities` with the `/architect` change (#511); until then it maps the PRD §6 rows as before.
+
 The skeleton — copy from the first `---` to the end into `docs/architecture.md`:
 
 ---
