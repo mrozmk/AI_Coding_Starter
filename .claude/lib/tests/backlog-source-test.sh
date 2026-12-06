@@ -34,7 +34,8 @@ extract() {
 }
 fx() {  # fx <name> [<profile text>] → a fixture git repo root, holding the profile when given
   local d="$W/$1"
-  mkdir -p "$d/.claude"
+  mkdir -p "$d/.claude/lib"
+  cp "$ROOT/.claude/lib/team-profile.sh" "$d/.claude/lib/"  # the profile write sources it (core)
   git -C "$d" init -q
   [ $# -lt 2 ] || printf '%s\n' "$2" > "$d/.claude/project-profile.json"
   printf '%s' "$d"

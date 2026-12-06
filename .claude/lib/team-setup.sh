@@ -175,7 +175,8 @@ for p in .claude/lib/team-profile.sh .claude/lib/team-tracker.sh .claude/lib/cos
          .claude/hooks/lib/guard_destructive_sql.py .claude/hooks/lib/git_address.py \
          .claude/lib/lockq/lockq.py .claude/lib/subagent-policy.sh \
          .claude/lib/trunk-trust/trunk_trust.py \
-         .claude/lib/qa-ledger.sh .claude/lib/team-tracker-merged.sh .agents/reference/tracker-merged.md; do
+         .claude/lib/qa-ledger.sh .claude/lib/team-tracker-merged.sh .agents/reference/tracker-merged.md \
+         .claude/lib/git_origin.py; do
   [ -f "$TARGET/$p" ] || die 2 "core file $p is missing — run /maintain:sync-from-starter first"
   cmp -s "$STARTER/$p" "$TARGET/$p" \
     || die 2 "core file $p differs from the starter's — run /maintain:sync-from-starter first"
@@ -408,6 +409,10 @@ NEW="$(printf '%s' "$NEW" | jq --arg tm "$TEAM_MERGE" '
    "Bash(gh pr status*)", "Bash(gh project list*)", "Bash(gh project view*)",
    "Bash(gh project item-list*)", "Bash(gh project field-list*)", "Bash(gh run list*)",
    "Bash(gh run view*)", "Bash(gh label list*)", "Bash(gh auth status*)",
+   # Read-only glab verbs (docs.gitlab.com/cli). Never auth status (--show-token prints the token), api (a field makes it a POST), ci view (interactive, runs jobs), ci get (--with-variables shows pipeline variables) or a write verb.
+   "Bash(glab mr view*)", "Bash(glab mr list*)", "Bash(glab mr diff*)", "Bash(glab ci list*)",
+   "Bash(glab issue view*)", "Bash(glab issue list*)", "Bash(glab label list*)",
+   "Bash(glab repo view*)",
    "Bash(bash .claude/lib/codex-bg.sh*)",
    "Bash(PROMPT=* bash .claude/lib/codex-bg.sh*)",
    # The role-session support verbs; its Operator actions are on the ask list below.

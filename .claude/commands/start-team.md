@@ -103,6 +103,20 @@ checkout**, from any Claude window. Runbook: `.agents/reference/team-pipeline.md
    plugin edit): the Operator makes the fix and starts again. Exit 0 prints
    `ask provenance: clean` (`.agents/reference/team-lead.md` §7 → Provenance guard).
 
+1b. **Host preflight — a NEW start only** (a RESUME never runs it: step 0a stays offline so a
+   resume keeps its local status and relaunch paths). Before step 3b's claim, run this block from
+   the repo root (save it to a temp file, `bash <file>`):
+
+```bash
+# start-team:profile-preflight
+source .claude/lib/team-profile.sh || exit 2; team_profile_load; team_profile_require_supported; out="$(team_profile_preflight "$PWD")" || exit 2; if [ -n "$out" ]; then printf '%s\n' "$out"; exit 3; fi; echo "trunk: $TEAM_TRUNK"; echo "tracker: $TEAM_TRACKER"
+```
+
+   Exit 3 → print its lines verbatim and stop — no claim, no clone, no tmux: a missing or
+   logged-out `glab`, a glab endpoint that is not the profile's web address, or an untrusted
+   certificate is named here, before step 3b's first `git ls-remote`. Exit 2 → print the `error:`
+   line verbatim and stop. github and azure-devops profiles print only the two lines of step 0a.
+
 2. **RESUME** (no `KEY`, and for `none` no `--brief*` either). `CLONE` must exist. Never call
    `team-tracker.sh read` here: a resume allocates nothing, and the ticket it continues is already in
    `<CLONE>/.agents/team/ticket.json` (`github`/`none`) or in Jira. With `ROLES` → step 4a first, then run

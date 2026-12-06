@@ -36,11 +36,61 @@ Run `team-setup.sh` without `--check`; print its output verbatim. A `removed ret
 
 ## Step 5 — Profile interview (exit 3, or `--rerun`)
 
-Ask via `AskUserQuestion`: `tracker` (jira|github|none), `pr_provider`; `github.repo` when **tracker or pr_provider** is github; only for tracker=github `project_owner`, `project_number`, then `project_id` via `gh project view <n> --owner <o> --format json --jq .id` (required separately) and the status field/option IDs via `gh project field-list <n> --owner <o> --format json` (show them; the user picks `started` / `delivered`); then `trunk`, `branch_types`, `clone_parent` (optional), `clone_name` (optional; must end with `{team}`/`{Team}`), `build_check`, `test_gate`, `gates` (auto|manual-mql5), `seed_files` (warn: no tracked files, `team-new` preflight rejects them), `required_tools`, `env_file_required`.
+Ask via `AskUserQuestion`: `tracker` (jira|github|none), `pr_provider` (offer `none` plus every marked adapter — each `.claude/lib/team-pr-<p>.sh` whose line 2 is `# team-pr-adapter: <p>`, what `team_pr_adapter` accepts); `github.repo` when **tracker or pr_provider** is github; only for tracker=github `project_owner`, `project_number`, then `project_id` via `gh project view <n> --owner <o> --format json --jq .id` (required separately) and the status field/option IDs via `gh project field-list <n> --owner <o> --format json` (show them; the user picks `started` / `delivered`); then `trunk`, `branch_types`, `clone_parent` (optional), `clone_name` (optional; must end with `{team}`/`{Team}`), `build_check`, `test_gate`, `gates` (auto|manual-mql5), `seed_files` (warn: no tracked files, `team-new` preflight rejects them), `required_tools`, `env_file_required`.
 
 **A top-level `github` block already exists** (written by `/setup:start` for `tracker=github` without teams) → do not ask `github.*` again and never copy it into `teams.github`: the team layer reads `teams.github // github`, so one block serves both paths. Offer to reuse it; when `teams.tracker=github` and the block has no Project fields (its "No Project" answer), ask the Project questions above and add the six fields **to that top-level block** — teams require a Project, the single-session path does not.
 
-Shapes and examples: `.claude/project-profile.json.example` (installed with the layer). Easy to get wrong: `build_check` is one shell command (a string); `test_gate` is a script path or `none`; `env_file_required` is `true|false`; `branch_types` and `required_tools` are non-empty arrays. `pr_provider: none` turns the PR layer off: setup, the channel, the operator kit and the supervision roles work, but team runs, PRs and merges refuse with a message naming the setting; only `github` needs a `github.com` `origin`.
+**GitLab (`pr_provider: gitlab`).** The block `teams.gitlab // gitlab` (`web` `{scheme, host, port}`, `project`, `project_id`, `merge_mode`) — the team layer reads the whole effective block. **A top-level `gitlab` block already exists** (written by `/setup:start` for a GitLab platform) → reuse it, never copy it into `teams.gitlab`, ask only its missing fields into that top-level block; none → ask into `teams.gitlab`. The questions always edit the **effective** block (`teams.gitlab` when it exists, else the top-level one), so a changed merge mode is the one the loader exports. Ask `web` (default from `git_web`, else `https://<origin host>`; `https` only), `project` (default the origin path, `python3 -I .claude/lib/git_origin.py resolve` → `path`) and `merge_mode` with the `/setup:start` question and copy (*Jak zespoły AI mergują w GitLabie? / How do the AI teams merge on GitLab?* — *Push (Recommended)* · *Fast-forward na hoście / Host fast-forward*, each with its prerequisite line). Then read `project_id` with the block below — it checks first that the proposed `web` and `project` bind to origin (fetch and every push URL, `team_gl_origin_require`) and that glab's endpoint for the host is that `web` (`team_gl_endpoint_problem`), and only then makes one GET:
+
+```bash
+# setup-teams:gitlab-project-id
+# Run from the repo root: GL_SCHEME=<scheme> GL_HOST=<host> GL_PORT=<port or empty> GL_PROJECT=<project> [GL_SKIP_READ=1] bash <file>
+# → the project id on stdout. Exit: 0 ok · 2 bad input or a failed binding (origin, glab endpoint, advertised URL) · 4 the read gave no usable identity.
+set -u
+source .claude/lib/team-profile.sh || exit 2
+[ "${GL_SCHEME:-}" = https ] || { echo "the team layer needs an https web address, not ${GL_SCHEME:-<missing>}" >&2; exit 2; }
+[[ "${GL_HOST:-}" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || { echo "GL_HOST is not a host name" >&2; exit 2; }
+[[ "${GL_PROJECT:-}" =~ ^[A-Za-z0-9_.][A-Za-z0-9_.-]*(/[A-Za-z0-9_.][A-Za-z0-9_.-]*)+$ ]] && [[ "$GL_PROJECT" != *.git ]] || { echo "GL_PROJECT is not a full project path" >&2; exit 2; }
+[ -z "${GL_PORT:-}" ] || { [[ "$GL_PORT" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$GL_PORT" -le 65535 ]; } || { echo "GL_PORT must be empty or 1-65535" >&2; exit 2; }
+TEAM_GL_SCHEME=https; TEAM_GL_HOST="$(printf '%s' "$GL_HOST" | tr '[:upper:]' '[:lower:]')"; TEAM_GL_PROJECT="$GL_PROJECT"
+TEAM_GL_PORT="${GL_PORT:-}"; [ "$TEAM_GL_PORT" != 443 ] || TEAM_GL_PORT=""
+TEAM_GL_WEB="https://$TEAM_GL_HOST${TEAM_GL_PORT:+:$TEAM_GL_PORT}"
+team_gl_origin_require "$PWD"
+ep="$(team_gl_endpoint_problem)" || { printf '%s\n' "$ep" >&2; exit 2; }
+[ "${GL_SKIP_READ:-}" != 1 ] || exit 0
+T="$(mktemp -d)" || exit 4
+trap 'rm -rf "$T"' EXIT
+enc="$(jq -rn --arg p "$TEAM_GL_PROJECT" '$p | @uri')"
+glab api --hostname "$TEAM_GL_HOST" "projects/$enc" > "$T/project.json" 2>/dev/null || { echo "glab could not read projects/$enc on $TEAM_GL_WEB" >&2; exit 4; }
+id="$(jq -r '.id | if type == "number" and . == floor and . > 0 then tostring else "" end' "$T/project.json" 2>/dev/null)"
+[ -n "$id" ] || { echo "the project read for $TEAM_GL_PROJECT returned no positive id" >&2; exit 4; }
+# Every origin URL must be the project the instance advertises for its transport — SSH port included.
+key() { python3 -I .claude/lib/git_origin.py parse "$1" 2>/dev/null | jq -r '"\(.family) \(.host | ascii_downcase) \(.port) \(.path | sub("^/"; "") | sub("^~/"; ""))"' 2>/dev/null; }
+{ git remote get-url origin && git remote get-url --push --all origin; } > "$T/urls" 2>/dev/null || { echo "origin has no readable fetch and push URL" >&2; exit 2; }
+while IFS= read -r u; do
+  [ -n "$u" ] || continue
+  k="$(key "$u")"
+  case "$k" in ssh\ *) a="$(jq -r '.ssh_url_to_repo // ""' "$T/project.json")" ;; https\ *) a="$(jq -r '.http_url_to_repo // ""' "$T/project.json")" ;; *) a="" ;; esac
+  if [ -z "$k" ] || [ -z "$a" ] || [ "$(key "$a")" != "$k" ]; then
+    echo "origin $(python3 -I .claude/lib/git_origin.py redact "$u") is not the URL the instance advertises for $TEAM_GL_PROJECT ($(python3 -I .claude/lib/git_origin.py redact "${a:-none}")) — two instances on one host?" >&2
+    exit 2
+  fi
+done < "$T/urls"
+echo "$id"
+```
+
+Show the id for confirmation. Exit 2 → say which binding failed and stop: no typed id (it would bind an unverified or contradicting instance). Exit 4 → say why; offer to type the id (rerun the block with `GL_SKIP_READ=1`: it runs the two binding checks only and exits 0, then the write) or stop; never write half a block. Write the four fields with this program, applied to Step 5's **proposed** profile (the object Step 5 is about to write; `{"schema":1}` for a new file — never read from a file that may not exist) as `jq --argjson g '<{web, project, project_id, merge_mode}>' -f <the program saved to a temp file in .claude/>` — the effective block when one exists, else `teams.gitlab`:
+
+```jq
+# setup-teams:gitlab-write
+if (.teams.gitlab | type) == "object" then .teams.gitlab = $g
+elif (.gitlab | type) == "object" then .gitlab = (.gitlab + $g)
+else .teams.gitlab = $g end
+```
+
+The result goes into Step 5's single write after the id is confirmed — and only after the candidate loads: write it to `<tmp>/.claude/project-profile.json` and run `team_profile_load <tmp>` (a typed id included); a refusal → show it, nothing written.
+
+Shapes and examples: `.claude/project-profile.json.example` (installed with the layer). Easy to get wrong: `build_check` is one shell command (a string); `test_gate` is a script path or `none`; `env_file_required` is `true|false`; `branch_types` and `required_tools` are non-empty arrays. `pr_provider: none` turns the PR layer off: setup, the channel, the operator kit and the supervision roles work, but team runs, PRs and merges refuse with a message naming the setting; only `github` needs a `github.com` `origin`; `gitlab` needs an origin (fetch and push URL) on the block's host and project.
 
 Write only with `jq --arg/--argjson` into `.claude/project-profile.json`: merge into the existing object, keep `schema`; a new file is `{"schema":1,"teams":{...}}`.
 

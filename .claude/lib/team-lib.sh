@@ -367,6 +367,10 @@ team_ticket_checks() {
     pf="$(cd "$root" && TEAM_PR_PROFILE_ROOT="$root" bash "$lib/team-pr.sh" preflight)" || exit $?
     while IFS= read -r l; do [ -z "$l" ] || TEAM_PROBLEMS+=("$l"); done <<<"$pf"
   fi
+  # The profile's own start problems (gitlab: glab, its endpoint and login, the certificate).
+  local ppf pl
+  ppf="$(team_profile_preflight "$root")"
+  while IFS= read -r pl; do [ -z "$pl" ] || TEAM_PROBLEMS+=("$pl"); done <<<"$ppf"
   [[ "$key" =~ $TEAM_KEY_REGEX ]] || TEAM_PROBLEMS+=("ticket key '$key' must match $TEAM_KEY_REGEX")
   [[ "$branch" =~ $branch_re ]] \
     || TEAM_PROBLEMS+=("branch '$branch' must be <type>/$key-<slug> (types: ${TEAM_BRANCH_TYPES[*]})")
@@ -402,7 +406,7 @@ team_ticket_checks() {
   # A SEPARATE check, not another `elif`: the PR layer is orthogonal to the tracker, and the live
   # github rig runs tracker=none (which never reaches the branch above).
   if git -C "$root" cat-file -e "$base:.claude/lib/team-record.sh" 2>/dev/null \
-    && [ "$TEAM_PR_PROVIDER" = github ]; then
+    && { [ "$TEAM_PR_PROVIDER" = github ] || [ "$TEAM_PR_PROVIDER" = gitlab ]; }; then
     team_base_pr_check "$root" "$base"
   fi
 }
@@ -429,20 +433,40 @@ team_base_tracker_check() {
 }
 
 # Same reasoning as the tracker check, for the PR layer: the clone runs the harness of its BASE, so
-# the base must carry the adapter, the github prompt blocks and the same `pr_provider`/repo in its
-# COMMITTED profile. `team-pr-render.sh` is deliberately NOT required — the runner loads it from
-# `$root` (the main checkout), like team-tracker-render.sh.
+# the base must carry the adapter, the provider's prompt blocks and the same `pr_provider` and
+# provider block in its COMMITTED profile. github: `team-pr.sh`, `github-create.md` and the repo.
+# gitlab: the marked adapter, all six prompt blocks, the whole effective gitlab block and a git_web
+# that agrees with it — so the clone cannot run another project, id or merge mode, or fail its first
+# load. `team-pr-render.sh` is deliberately NOT required — the runner loads it from `$root` (the main
+# checkout), like team-tracker-render.sh.
 team_base_pr_check() {
   local root="$1" base="$2" bad="" p prof
-  for p in ".claude/lib/team-pr.sh" ".claude/team/pr/github-create.md"; do
-    git -C "$root" cat-file -e "$base:$p" 2>/dev/null || bad=1
-  done
   prof="$(git -C "$root" show "$base:.claude/project-profile.json" 2>/dev/null || true)"
-  [ "$(printf '%s' "$prof" | jq -r '.teams.pr_provider // empty' 2>/dev/null || true)" = github ] \
-    || bad=1
-  [ "$(printf '%s' "$prof" | jq -r "$TEAM_GH_BLOCK.repo // empty" 2>/dev/null || true)" \
-    = "$TEAM_GH_REPO" ] || bad=1
-  [ -z "$bad" ] || TEAM_PROBLEMS+=("base $base cannot run pr_provider=github \
+  case "$TEAM_PR_PROVIDER" in
+    github)
+      for p in ".claude/lib/team-pr.sh" ".claude/team/pr/github-create.md"; do
+        git -C "$root" cat-file -e "$base:$p" 2>/dev/null || bad=1
+      done
+      [ "$(printf '%s' "$prof" | jq -r '.teams.pr_provider // empty' 2>/dev/null || true)" = github ] \
+        || bad=1
+      [ "$(printf '%s' "$prof" | jq -r "$TEAM_GH_BLOCK.repo // empty" 2>/dev/null || true)" \
+        = "$TEAM_GH_REPO" ] || bad=1 ;;
+    gitlab)
+      for p in .claude/lib/team-pr.sh .claude/lib/team-pr-gitlab.sh \
+        .claude/team/pr/gitlab-{create,create-ready,body-get,body-set,publish,tool}.md; do
+        git -C "$root" cat-file -e "$base:$p" 2>/dev/null || bad=1
+      done
+      # The resolver's rule (team_pr_adapter): line 2 marks the adapter.
+      [ "$(git -C "$root" show "$base:.claude/lib/team-pr-gitlab.sh" 2>/dev/null | sed -n 2p)" \
+        = "# team-pr-adapter: gitlab" ] || bad=1
+      [ "$(printf '%s' "$prof" | jq -r '.teams.pr_provider // empty' 2>/dev/null || true)" = gitlab ] \
+        || bad=1
+      [ "$(printf '%s' "$prof" | jq -S -c "$TEAM_GL_BLOCK" 2>/dev/null || true)" \
+        = "$(jq -S -c "$TEAM_GL_BLOCK" "$root/.claude/project-profile.json")" ] || bad=1
+      printf '%s' "$prof" | jq -e "$TEAM_GL_WEB_CHECK" >/dev/null 2>&1 || bad=1 ;;
+    *) bad=1 ;;
+  esac
+  [ -z "$bad" ] || TEAM_PROBLEMS+=("base $base cannot run pr_provider=$TEAM_PR_PROVIDER \
 — PR layer/profile missing or different on the base")
 }
 

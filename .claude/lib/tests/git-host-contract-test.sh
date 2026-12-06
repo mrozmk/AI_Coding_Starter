@@ -57,7 +57,8 @@ if [ "$ok" -ne 0 ]; then check 1 "the profile-write block and the owned list are
 
 fx() {  # fx <case> <profile json> [origin] → a fixture repo root holding the profile
   local d="$W/$1"
-  mkdir -p "$d/.claude"
+  mkdir -p "$d/.claude/lib"
+  cp "$ROOT/.claude/lib/team-profile.sh" "$d/.claude/lib/"  # the profile write sources it (core)
   git -C "$d" init -q
   [ -z "${3:-}" ] || git -C "$d" remote add origin "$3"
   printf '%s\n' "$2" > "$d/.claude/project-profile.json"

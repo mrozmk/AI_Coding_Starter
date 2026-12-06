@@ -284,4 +284,273 @@ expect 0 "monitor-ok: $ZC" "the preflight accepts a clone_name template"
 run "$MAIN" $NEXT zeta AB-796 chore/AB-796-x origin/develop brainstorm
 expect 0 "clone:    $ZC" "team-next switches the {Team} clone it resolved"
 
+# ---- (15) pr_provider=gitlab: the block (teams.gitlab // gitlab) -------------------------------
+GL_BLOCK='{web: {scheme: "https", host: "gitlab.example.com", port: 8443}, project: "group/sub/widgets", project_id: 42, merge_mode: "push"}'
+GL=".teams.tracker = \"jira\" | .teams.pr_provider = \"gitlab\" | .gitlab = $GL_BLOCK"
+gl_adapter() {  # a marked stub adapter, only while the real one (#490) is absent
+  [ -f "$MAIN/.claude/lib/team-pr-gitlab.sh" ] || printf '%s\n' '#!/usr/bin/env bash' \
+    '# team-pr-adapter: gitlab' 'exit 0' > "$MAIN/.claude/lib/team-pr-gitlab.sh"
+}
+gl_adapter
+L="gitlab: a valid top-level block loads and exports TEAM_GL_*"
+peek "$GL" 'printf "%s\n" "$TEAM_GL_SCHEME|$TEAM_GL_HOST|$TEAM_GL_PORT|$TEAM_GL_WEB|$TEAM_GL_PROJECT|$TEAM_GL_PROJECT_ID|$TEAM_GL_MERGE_MODE"'
+expect 0 'https|gitlab.example.com|8443|https://gitlab.example.com:8443|group/sub/widgets|42|push' "$L"
+peek "$GL | .gitlab.web.port = 443" 'printf "web=%s\n" "$TEAM_GL_WEB"'
+expect 0 "web=https://gitlab.example.com" "$L"
+! has ":443" "$WORK/out" || fail "$L: port 443 kept in TEAM_GL_WEB"
+L="gitlab: teams.gitlab wins whole over the top-level block"
+peek "$GL | .teams.gitlab = ($GL_BLOCK | .project = \"other/repo\")" 'printf "%s\n" "$TEAM_GL_PROJECT"'
+expect 0 "other/repo" "$L"
+peek "$GL | .teams.gitlab = ($GL_BLOCK | del(.project_id))" 'echo reached'
+expect 2 "teams.gitlab.project_id is required for pr_provider=gitlab" "$L"
+! has reached "$WORK/out" || fail "$L"
+L="gitlab: a missing block is refused"
+peek "$GL | del(.gitlab)" 'echo reached'
+expect 2 "teams.gitlab.web.scheme is required for pr_provider=gitlab" "$L"
+! has reached "$WORK/out" || fail "$L"
+L="gitlab: each malformed block field is refused, naming it"
+gl_bad() {  # gl_bad <jq edit> <expected refusal>
+  peek "$GL | $1" 'echo reached'
+  expect 2 "$2" "$L ($1)"
+  ! has reached "$WORK/out" || fail "$L ($1)"
+}
+gl_bad '.gitlab.web.scheme = "http"' 'teams.gitlab.web.scheme is required'
+gl_bad '.gitlab.web.host = "h/x"' 'teams.gitlab.web.host is required'
+gl_bad '.gitlab.web.host = "u@h"' 'teams.gitlab.web.host is required'
+for v in 0 70000 '"8443"'; do
+  gl_bad ".gitlab.web.port = $v" 'teams.gitlab.web.port must be null or 1-65535'
+done
+for v in '"widgets"' '"group/widgets.git"' '"/group/w"'; do
+  gl_bad ".gitlab.project = $v" 'teams.gitlab.project is required'
+done
+for v in 0 '"abc"' null; do
+  gl_bad ".gitlab.project_id = $v" 'teams.gitlab.project_id is required'
+done
+L="gitlab: a block web that differs from git_web is refused"
+peek "$GL | .git_host = \"gitlab\" | .git_web = {scheme: \"https\", host: \"gitlab.example.com\", port: 9443}" 'echo reached'
+expect 2 "teams.gitlab.web differs from git_web" "$L"
+! has reached "$WORK/out" || fail "$L"
+peek "$GL | .git_host = \"gitlab\" | .git_web = {scheme: \"https\", host: \"GitLab.Example.com\", port: 8443}" 'echo reached'
+expect 0 "reached" "$L (an equal address in another case loads)"
+L="gitlab: git_web defaults fold per scheme only"
+peek "$GL | .gitlab.web.port = null | .git_host = \"gitlab\" | .git_web = {scheme: \"https\", host: \"gitlab.example.com\", port: 443}" 'echo reached'
+expect 0 "reached" "$L (443 is https's default)"
+peek "$GL | .gitlab.web.port = null | .git_host = \"gitlab\" | .git_web = {scheme: \"https\", host: \"gitlab.example.com\", port: 80}" 'echo reached'
+expect 2 "teams.gitlab.web differs from git_web" "$L (80 is not https's default)"
+! has reached "$WORK/out" || fail "$L"
+peek "$GL | .git_host = \"gitlab\" | .git_web = \"https://gitlab.example.com\"" 'echo reached'
+expect 2 "teams.gitlab.web differs from git_web" "$L (a string git_web)"
+! has reached "$WORK/out" || fail "$L"
+L="gitlab: merge_mode push and host-ff load"
+for m in push host-ff; do
+  peek "$GL | .gitlab.merge_mode = \"$m\"" 'printf "mode=%s\n" "$TEAM_GL_MERGE_MODE"'
+  expect 0 "mode=$m" "$L"
+done
+L="gitlab: a missing or other merge_mode is refused"
+peek "$GL | del(.gitlab.merge_mode)" 'echo reached'
+expect 2 "teams.gitlab.merge_mode=<missing> must be push|host-ff" "$L"
+! has reached "$WORK/out" || fail "$L"
+peek "$GL | .gitlab.merge_mode = \"ff\"" 'echo reached'
+expect 2 "teams.gitlab.merge_mode=ff must be push|host-ff" "$L"
+! has reached "$WORK/out" || fail "$L"
+
+# ---- (16) gitlab: origin's fetch and every push URL bind to the block ---------------------------
+export SMOKE_ORIGIN=gitlab
+REQ='team_profile_require_supported; printf "%s|reached\n" "$TEAM_GL_ORIGIN"'
+peek "$GL" "$REQ"
+expect 0 "gitlab.example.com/group/sub/widgets|reached" "gitlab: an SSH origin on its own port binds to the block"
+L="gitlab: a mismatched origin host, path, https port or push URL is refused"
+gl_origin() {  # gl_origin <rc> <text> <VAR=value>… — one origin case; the variables are unset after
+  local kv rc="$1" text="$2"
+  shift 2
+  for kv in "$@"; do export "$kv"; done
+  peek "$GL" "$REQ"
+  expect "$rc" "$text" "$L ($*)"
+  [ "$rc" = 0 ] || ! has reached "$WORK/out" || fail "$L ($*)"
+  for kv in "$@"; do unset "${kv%%=*}"; done
+}
+NOT="is not teams.gitlab gitlab.example.com/group/sub/widgets"
+gl_origin 2 "$NOT" SMOKE_GL_URL=ssh://git@other.example.com:2222/group/sub/widgets.git
+gl_origin 2 "$NOT" SMOKE_GL_URL=ssh://git@gitlab.example.com:2222/group/widgets.git
+gl_origin 2 "$NOT" SMOKE_GL_URL=https://gitlab.example.com:9443/group/sub/widgets.git
+gl_origin 0 "reached" SMOKE_GL_URL=https://gitlab.example.com:8443/group/sub/widgets.git
+gl_origin 0 "reached" SMOKE_GL_URL=git+ssh://git@gitlab.example.com:2222/group/sub/widgets.git
+gl_origin 2 "origin push URL ssh://gitlab.example.com:2222/group/evil.git is not teams.gitlab" \
+  "SMOKE_GL_PUSH=$GL_URL|ssh://git@gitlab.example.com:2222/group/evil.git"
+gl_origin 2 "origin has no readable push URL" SMOKE_GL_PUSH_FAIL=1
+gl_origin 2 "$NOT" SMOKE_GL_URL=git://gitlab.example.com/group/sub/widgets.git
+gl_origin 2 "$NOT" SMOKE_GL_URL=http://gitlab.example.com:8443/group/sub/widgets.git
+gl_origin 2 "$NOT" SMOKE_GL_URL=https://user:tok3n@gitlab.example.com:9443/group/sub/widgets.git
+! has tok3n "$WORK/out" || fail "gitlab: a refusal prints no URL user info"
+unset SMOKE_ORIGIN
+
+# ---- (17) gitlab: team-new refuses a mismatched origin before any side effect -------------------
+export SMOKE_ORIGIN=gitlab SMOKE_GL_URL=ssh://git@other.example.com:2222/group/sub/widgets.git
+setprofile "$GL"
+: > "$STUB_LOG"
+run "$MAIN" $NEW delta AB-797 feature/AB-797-x origin/develop brainstorm
+expect 2 "is not teams.gitlab" "gitlab: team-new refuses a mismatched origin before the clone"
+[ ! -e "$WORK/main-delta" ] || fail "gitlab: team-new refuses a mismatched origin before the clone (clone left)"
+! grep -q tmux "$STUB_LOG" || fail "gitlab: team-new refuses a mismatched origin before the clone (tmux reached)"
+unset SMOKE_GL_URL SMOKE_ORIGIN
+
+# glab and curl stubs for (18) and (19): replies from GLAB_*/CURL_RC, every call logged.
+mkdir -p "$WORK/glbin"
+cat > "$WORK/glbin/glab" <<'STUB'
+#!/usr/bin/env bash
+echo "glab $*" >> "$GLAB_LOG"
+case "${1:-} ${2:-} ${3:-}" in
+  "config get api_host") echo "${GLAB_API_HOST-gitlab.example.com:8443}" ;;
+  "config get api_protocol") echo "${GLAB_PROTO-https}" ;;
+  "config get subfolder") echo "${GLAB_SUBFOLDER_CFG-}" ;;
+  "config get skip_tls_verify") echo "${GLAB_SKIP_CFG-}" ;;
+  "auth status --hostname") echo "${GLAB_AUTH_OUT-✓ Logged in}"; exit "${GLAB_AUTH_RC-0}" ;;
+  *) exit 1 ;;
+esac
+STUB
+printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$CURL_LOG"' 'exit "${CURL_RC-0}"' \
+  > "$WORK/glbin/curl"
+chmod +x "$WORK/glbin/glab" "$WORK/glbin/curl"
+export WORK GLAB_LOG="$WORK/glab.log" CURL_LOG="$WORK/curl.log"
+: > "$GLAB_LOG"; : > "$CURL_LOG"
+
+# ---- (18) gitlab: the base must carry the gitlab PR layer and the same block --------------------
+GL_PROMPTS="create create-ready body-get body-set publish tool"
+glbase() {  # glbase <ref> <profile jq filter> [omitted path] — a commit on HEAD, work tree untouched
+  local idx="$WORK/gl.idx" sha p tree c
+  rm -f "$idx"
+  GIT_INDEX_FILE="$idx" git -C "$MAIN" read-tree HEAD
+  sha="$(smoke_profile "$2" | git -C "$MAIN" hash-object -w --stdin)"
+  GIT_INDEX_FILE="$idx" git -C "$MAIN" update-index --add --cacheinfo "100644,$sha,.claude/project-profile.json"
+  sha="$(printf '%s\n' '#!/usr/bin/env bash' "${GL_MARK:-# team-pr-adapter: gitlab}" 'exit 0' \
+    | git -C "$MAIN" hash-object -w --stdin)"
+  GIT_INDEX_FILE="$idx" git -C "$MAIN" update-index --add --cacheinfo "100644,$sha,.claude/lib/team-pr-gitlab.sh"
+  for p in $GL_PROMPTS; do
+    sha="$(printf 'gitlab %s block\n' "$p" | git -C "$MAIN" hash-object -w --stdin)"
+    GIT_INDEX_FILE="$idx" git -C "$MAIN" update-index --add --cacheinfo "100644,$sha,.claude/team/pr/gitlab-$p.md"
+  done
+  [ -z "${3:-}" ] || GIT_INDEX_FILE="$idx" git -C "$MAIN" update-index --force-remove "$3"
+  tree="$(GIT_INDEX_FILE="$idx" git -C "$MAIN" write-tree)"
+  c="$(git -C "$MAIN" commit-tree -p HEAD -m gl-base "$tree")"
+  [ -z "${3:-}" ] || ! git -C "$MAIN" cat-file -e "$c:$3" 2>/dev/null \
+    || fail "gitlab base: fixture still holds $3"
+  git -C "$MAIN" update-ref "refs/heads/$1" "$c"
+}
+glcheck() {  # glcheck <ref> — team_base_pr_check against the main profile
+  run "$MAIN" bash -c '. .claude/lib/team-lib.sh; team_profile_load; TEAM_PROBLEMS=()
+    team_base_pr_check "$PWD" "$1"; printf "%s\n" "${TEAM_PROBLEMS[@]:-none}"' _ "$1"
+}
+setprofile "$GL"
+glbase gl-ok "$GL"
+glcheck gl-ok
+expect 0 "none" "gitlab base: a matching base passes"
+L="gitlab base: a base missing a prompt block, with another block or a conflicting git_web is refused"
+i=0
+for p in .claude/lib/team-pr-gitlab.sh $(for q in $GL_PROMPTS; do printf '.claude/team/pr/gitlab-%s.md ' "$q"; done); do
+  i=$((i + 1)); glbase "gl-miss-$i" "$GL" "$p"; glcheck "gl-miss-$i"
+  expect 0 "base gl-miss-$i cannot run pr_provider=gitlab" "$L (no $p)"
+done
+GL_MARK='# team-pr-adapter: gitlabx' glbase gl-mark "$GL"; glcheck gl-mark
+expect 0 "base gl-mark cannot run pr_provider=gitlab" "$L (an unmarked adapter)"
+glbase gl-hostff "$GL | .gitlab.merge_mode = \"host-ff\""; glcheck gl-hostff
+expect 0 "base gl-hostff cannot run pr_provider=gitlab" "$L (another merge mode)"
+glbase gl-gh "$GL | .teams.pr_provider = \"github\""; glcheck gl-gh
+expect 0 "base gl-gh cannot run pr_provider=gitlab" "$L (another pr_provider)"
+glbase gl-web "$GL | .git_host = \"gitlab\" | .git_web = {scheme: \"https\", host: \"gitlab.example.com\", port: 9443}"
+glcheck gl-web
+expect 0 "base gl-web cannot run pr_provider=gitlab" "$L (a conflicting git_web)"
+# Through the caller: team-new refuses an incompatible base before the clone (problems exit 1).
+git -C "$MAIN" push --quiet origin gl-hostff:refs/heads/gl-bad-start
+export SMOKE_ORIGIN=gitlab
+run "$MAIN" bash -c 'PATH="$WORK/glbin:$PATH" bash .claude/lib/team-new.sh epsilon AB-799 feature/AB-799-x origin/gl-bad-start brainstorm'
+expect 1 "base origin/gl-bad-start cannot run pr_provider=gitlab" "gitlab base: team-new refuses an incompatible base before the clone"
+[ ! -e "$WORK/main-epsilon" ] || fail "gitlab base: team-new refuses an incompatible base before the clone (clone left)"
+unset SMOKE_ORIGIN
+
+# ---- (19) gitlab: the profile preflight (glab, its endpoint and login, the certificate) ---------
+PF='PATH="$WORK/glbin:$PATH"; . .claude/lib/team-profile.sh; team_profile_load; team_profile_preflight "$PWD"'
+pfc() {  # pfc <profile jq filter> <VAR=value>… — the preflight under those variables, unset after
+  local kv f="$1"
+  shift
+  for kv in "$@"; do export "$kv"; done
+  : > "$GLAB_LOG"; : > "$CURL_LOG"
+  setprofile "$f"
+  run "$MAIN" bash -c "${PF_SNIPPET:-$PF}"
+  for kv in "$@"; do unset "${kv%%=*}"; done
+}
+noauth() { ! grep -q 'auth status' "$GLAB_LOG" || fail "$1: glab auth status was called"; }
+export SMOKE_ORIGIN=gitlab
+L="gitlab preflight: a healthy setup adds no line"
+pfc "$GL"
+expect 0 "" "$L"
+[ ! -s "$WORK/out" ] || fail "$L"
+[ "$(head -n 1 "$CURL_LOG" | cut -d' ' -f1)" = "-q" ] || fail "$L: curl does not start with -q"
+grep -qF 'https://gitlab.example.com:8443/api/v4/version' "$CURL_LOG" || fail "$L: curl URL"
+L="gitlab preflight: glab missing is named"
+mkdir -p "$WORK/noglbin"
+for t in jq python3 perl; do ln -sf "$(command -v "$t")" "$WORK/noglbin/$t"; done
+ln -sf "$WORK/glbin/curl" "$WORK/noglbin/curl"
+for t in "$WORK"/bin/*; do [ "$(basename "$t")" = glab ] || ln -sf "$t" "$WORK/noglbin/$(basename "$t")"; done
+( PATH="$WORK/noglbin:/usr/bin:/bin"; ! command -v glab >/dev/null 2>&1 ) || fail "$L: glab still on the no-glab PATH"
+PF_SNIPPET='PATH="$WORK/noglbin:/usr/bin:/bin"; . .claude/lib/team-profile.sh; team_profile_load; team_profile_preflight "$PWD"' pfc "$GL"
+expect 0 "glab not on PATH — required for pr_provider=gitlab" "$L"
+L="gitlab preflight: a glab endpoint on another port is refused without an auth call"
+pfc "$GL" GLAB_API_HOST=gitlab.example.com:443
+expect 0 "glab is configured for gitlab.example.com:443 over https, not https://gitlab.example.com:8443" "$L"
+noauth "$L"
+pfc "$GL" GLAB_PROTO=http
+expect 0 "over http, not https://gitlab.example.com:8443" "$L (protocol)"; noauth "$L"
+pfc "$GL" GLAB_SUBFOLDER_CFG=gl
+expect 0 "glab has a subfolder for gitlab.example.com" "$L (subfolder)"; noauth "$L"
+pfc "$GL" GLAB_API_HOST=user:s3cret@gitlab.example.com:8443
+expect 0 "glab's api_host for gitlab.example.com is not a host[:port]" "$L (user info)"; noauth "$L"
+! has s3cret "$WORK/out" || fail "gitlab preflight: a malformed api_host is echoed"
+pfc "$GL" GLAB_API_HOST=gitlab.example.com:8443/x
+expect 0 "glab's api_host for gitlab.example.com is not a host[:port]" "$L (a path)"; noauth "$L"
+pfc "$GL" GLAB_API_HOST=gitlab.example.com
+expect 0 "glab is configured for gitlab.example.com over https" "$L (port 443 by default)"; noauth "$L"
+pfc "$GL" GLAB_SKIP_CFG=true
+expect 0 "glab skips TLS verification for gitlab.example.com" "$L (skip_tls_verify)"; noauth "$L"
+pfc "$GL" GLAB_SKIP_TLS_VERIFY=1
+expect 0 "glab skips TLS verification for gitlab.example.com" "$L (GLAB_SKIP_TLS_VERIFY)"; noauth "$L"
+L="gitlab preflight: glab not logged in names the login line"
+pfc "$GL" GLAB_AUTH_RC=1 "GLAB_AUTH_OUT=no token"
+expect 0 "glab is not logged in to gitlab.example.com (or cannot reach it) — run: glab auth login --hostname gitlab.example.com --api-host gitlab.example.com:8443 --api-protocol https" "$L"
+L="gitlab preflight: an untrusted certificate is named in one line"
+pfc "$GL" GLAB_AUTH_RC=1 "GLAB_AUTH_OUT=x509: certificate signed by unknown authority" CURL_RC=60 \
+  SMOKE_GL_URL=https://gitlab.example.com:8443/group/sub/widgets.git STUB_GIT_LSREMOTE_CERT=1
+expect 0 "the certificate of gitlab.example.com is not trusted by git, glab, curl" "$L"
+[ "$(wc -l < "$WORK/out" | tr -d ' ')" = 1 ] || fail "$L: more than one line"
+! has "not logged in" "$WORK/out" || fail "$L: a login line beside the certificate line"
+pfc "$GL" CURL_RC=60
+expect 0 "is not trusted by curl —" "gitlab preflight: curl alone distrusting the certificate is named"
+[ "$(wc -l < "$WORK/out" | tr -d ' ')" = 1 ] || fail "gitlab preflight: curl alone distrusting the certificate is named"
+pfc "$GL" CURL_RC=7
+expect 0 "" "gitlab preflight: curl unreachable alone adds no line"
+[ ! -s "$WORK/out" ] || fail "gitlab preflight: curl unreachable alone adds no line"
+L="preflight: github and azure-devops get no profile-preflight line"
+pfc "$DTS | .teams.pr_provider = \"azure-devops\""
+expect 0 "" "$L"; [ ! -s "$WORK/out" ] || fail "$L (azure-devops)"
+export SMOKE_ORIGIN=github
+pfc '.teams.pr_provider = "github" | .teams.github = {repo: "acme/widgets"}'
+expect 0 "" "$L"; [ ! -s "$WORK/out" ] || fail "$L (github)"
+export SMOKE_ORIGIN=gitlab
+L="gitlab preflight: team_ticket_checks carries the profile-preflight line"
+PF_SNIPPET='PATH="$WORK/glbin:$PATH"; . .claude/lib/team-lib.sh; TEAM_PROBLEMS=(); team_ticket_checks "$PWD" AB-798 feature/AB-798-x origin/develop; printf "%s\n" "${TEAM_PROBLEMS[@]}"' \
+  pfc "$GL" GLAB_AUTH_RC=1
+expect 0 "glab is not logged in to gitlab.example.com" "$L"
+L="gitlab preflight: the /start-team block stops a new start on a problem line"
+awk '$0 == "# start-team:profile-preflight" { f = 1 } f && $0 == "```" { exit } f { print }' \
+  "$SRC/.claude/commands/start-team.md" > "$WORK/start-preflight.sh"
+[ "$(wc -l < "$WORK/start-preflight.sh")" -gt 1 ] || fail "$L: no marked block in start-team.md"
+STB='PATH="$WORK/glbin:$PATH" bash "$WORK/start-preflight.sh"'
+PF_SNIPPET="$STB" pfc "$GL"
+expect 0 "trunk: " "$L (healthy)"; has "tracker: " "$WORK/out" || fail "$L (healthy: tracker)"
+PF_SNIPPET="$STB" pfc "$GL" GLAB_AUTH_RC=1
+expect 3 "glab is not logged in to gitlab.example.com" "$L (problem line)"
+! has "trunk: " "$WORK/out" || fail "$L: the start went on after a problem line"
+PF_SNIPPET="$STB" pfc "$GL | del(.gitlab)"
+expect 2 "teams.gitlab.web.scheme is required" "$L (profile refusal)"
+unset SMOKE_ORIGIN
+
 echo "team-profile-smoke: OK"

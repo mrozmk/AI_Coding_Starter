@@ -65,9 +65,10 @@ DQ() { printf '{"workflow":{"preset":"feature-branch","team_merge":"%s"},"comman
 inst() { printf '%s\n' "$INSTALLED" | jq -c "$1"; }
 fx() {  # fx <case> <profile json> → a fixture repo root holding the profile and a teams.md copy
   local d="$W/$1"
-  mkdir -p "$d/.claude/commands/setup"
+  mkdir -p "$d/.claude/commands/setup" "$d/.claude/lib"
   printf '%s\n' "$2" > "$d/.claude/project-profile.json"
   cp "$ROOT/$TEAMS" "$d/$TEAMS"
+  cp "$ROOT/.claude/lib/team-profile.sh" "$d/.claude/lib/"  # the profile write sources it (core)
   printf '%s' "$d"
 }
 prof() { cat "$1/.claude/project-profile.json"; }
@@ -263,5 +264,205 @@ s="$(section "$TEAMS" '^## Step 5 ' '^### Step 5b')" && printf '%s\n' "$s" | gre
   && printf '%s\n' "$s" | grep -qF -- '--arg mode' && printf '%s\n' "$s" | grep -qF 'No — mode only' || ok=1
 s="$(section "$START" '^\*\*9\. Team merge rules\.\*\*' '^## Phase C')" && printf '%s\n' "$s" | grep -qF 'every approved run' || ok=1
 check "$ok" "screens and reports name the mode and the switch to enforce"
+
+# ---- GitLab: the team merge mode and the gitlab block (#486) ----
+GW='{"scheme":"https","host":"gitlab.example.com","port":8443}'
+GLPROF="{\"schema\":1,\"git_host\":\"gitlab\",\"git_web\":$GW,\"workflow\":{\"preset\":\"feature-branch\"}}"
+gld() {  # gld <gitlab block json | ""> [git_host] [git_web] → the derived keys of a GitLab interview
+  local g="${1:+,\"gitlab\":$1}"
+  printf '{"workflow":{"preset":"feature-branch"},"commands":{"pr":true},"git_host":"%s","git_web":%s%s}' \
+    "${2:-gitlab}" "${3:-$GW}" "$g"
+}
+GLB="{\"web\":$GW,\"project\":\"group/sub/widgets\",\"merge_mode\":\"push\"}"
+
+# ---- case 18 ----
+ok=0
+s="$(section "$START" '^   \*\*Asked as one call after Q4' '^\*\*Screen 3')" || ok=1
+for t in 'Jak zespoły AI mergują w GitLabie?' 'How do the AI teams merge on GitLab?' 'Push (Recommended)' \
+  'Host fast-forward' 'may push to the protected target branch' 'Fast-forward merge'; do
+  printf '%s\n' "$s" | grep -qF -- "$t" || ok=1
+done
+check "$ok" "start: the GitLab merge-mode question names both answers and their prerequisites"
+
+# ---- case 19 ----
+ok=0
+d="$(fx c19 "$GLPROF")"; start "$d" "$(gld "$GLB")"
+[ "$SRC" -eq 0 ] && eqj "$(prof "$d" | jq -c .gitlab)" "$GLB" && ! left "$d" || ok=1
+check "$ok" "start: a GitLab platform writes gitlab web, project and merge_mode"
+
+# ---- case 20 ----
+ok=0
+REC42="$(printf '%s\n' "$GLPROF" | jq -c --argjson b "$GLB" '.gitlab = ($b + {project_id: 42})')"
+d="$(fx c20a "$REC42")"; start "$d" "$(gld "$GLB")"
+[ "$SRC" -eq 0 ] && prof "$d" | jq -e '.gitlab.project_id == 42 and .gitlab.merge_mode == "push"' > /dev/null || ok=1
+d="$(fx c20b "$REC42")"; start "$d" "$(gld "$(printf '%s\n' "$GLB" | jq -c '.project = "group/other"')")"
+[ "$SRC" -eq 0 ] && prof "$d" | jq -e '(.gitlab | has("project_id") | not) and .gitlab.project == "group/other"' > /dev/null || ok=1
+check "$ok" "start: project_id is kept while web and project are unchanged, dropped when the project changes"
+
+# ---- case 21 ----
+ok=0
+d="$(fx c21 "$REC42")"; start "$d" "$(gld "" github '{"scheme":"https","host":"github.com","port":null}')"
+[ "$SRC" -eq 0 ] && prof "$d" | jq -e 'has("gitlab") | not' > /dev/null || ok=1
+check "$ok" "start: a platform change removes the top-level gitlab block"
+
+# ---- case 22 ----
+ok=0
+KEPT="$(printf '%s\n' "$REC42" | jq -c '.teams = {"tracker":"jira","trunk":"main","pr_provider":"gitlab"}')"
+d="$(fx c22 "$KEPT")"; start "$d" "$(gld "" github '{"scheme":"https","host":"github.com","port":null}')"
+[ "$SRC" -eq 0 ] && eqj "$(prof "$d" | jq -c .gitlab)" "$(printf '%s\n' "$KEPT" | jq -c .gitlab)" || ok=1
+check "$ok" "start: a kept teams.pr_provider=gitlab keeps the top-level block on a platform change"
+
+# ---- case 23 ----
+ok=0
+TGL="{\"web\":$GW,\"project\":\"group/sub/widgets\",\"project_id\":42,\"merge_mode\":\"host-ff\"}"
+FULL="$(printf '%s\n' "$REC42" | jq -c --argjson t "$TGL" '.teams = {"tracker":"jira","trunk":"main","pr_provider":"gitlab",
+  "gates":"auto","build_check":"true","test_gate":"none","env_file_required":false,"branch_types":["feat"],
+  "required_tools":["git"],"policy":{"sensitive_paths":["src/pay/**"]},"gitlab":$t}')"
+d="$(fx c23 "$FULL")"
+printf '%s\n' '#!/usr/bin/env bash' '# team-pr-adapter: gitlab' 'exit 0' > "$d/.claude/lib/team-pr-gitlab.sh"
+NOMODE="$(printf '%s\n' "$GLB" | jq -c 'del(.merge_mode)')"
+start "$d" "$(gld "$NOMODE")"
+[ "$SRC" -eq 0 ] && prof "$d" | jq -e '.gitlab.merge_mode == "push" and .teams.gitlab.merge_mode == "host-ff"' > /dev/null || ok=1
+m="$(cd "$d" && bash -c '. .claude/lib/team-profile.sh; team_profile_load "$PWD"; printf %s "$TEAM_GL_MERGE_MODE"' 2>&1)"
+[ "$m" = host-ff ] || ok=1
+check "$ok" "start: with teams.gitlab the candidate keeps the effective merge mode"
+
+# ---- case 24 ----
+ok=0
+s="$(section "$START" '^\*\*Screen 3' '^### A\.3')" && printf '%s\n' "$s" | grep -qF 'change the team merge mode with' || ok=1
+s="$(section "$START" '^With a kept `teams` block' '^---')" \
+  && printf '%s\n' "$s" | grep -qF 'change `teams.pr_provider` with `/setup:teams`' || ok=1
+check "$ok" "start: Screen 3 names the /setup:teams step for a kept GitLab team"
+
+# ---- case 25 ----
+ok=0
+d="$(fx c25 "$FULL")"; cp "$d/.claude/project-profile.json" "$W/c25.before"
+GW9='{"scheme":"https","host":"gitlab.example.com","port":9443}'
+B9="$(printf '%s\n' "$NOMODE" | jq -c --argjson w "$GW9" '.web = $w')"
+prepare "$d" "$(gld "$B9" gitlab "$GW9")"
+[ "$PRC" -eq 3 ] \
+  && printf '%s' "$POUT" | grep -qF 'git_web https://gitlab.example.com:9443 differs from teams.gitlab.web https://gitlab.example.com:8443' \
+  && cmp -s "$d/.claude/project-profile.json" "$W/c25.before" && ! left "$d" || ok=1
+check "$ok" "start: a git_web change that conflicts with a kept teams.gitlab is refused before the write"
+
+# ---- case 26 ----
+ok=0
+s="$(section "$TEAMS" '^## Step 5 ' '^### Step 5b')" || ok=1
+for t in 'teams.gitlab' 'effective' '# setup-teams:gitlab-project-id' '# setup-teams:gitlab-write' \
+  'never write half a block' "needs an origin (fetch and push URL) on the block's host and project"; do
+  printf '%s\n' "$s" | grep -qF -- "$t" || ok=1
+done
+check "$ok" "teams: Step 5 names the GitLab blocks and the origin requirement"
+
+# ---- case 27: the project-id block, on fixture repos with a recording glab ----
+ok=0
+extract "$TEAMS" '# setup-teams:gitlab-project-id' "$W/pid.sh" || ok=1
+mkdir -p "$W/glbin"
+cat > "$W/glbin/glab" <<'STUB'
+#!/usr/bin/env bash
+echo "glab $*" >> "$GLAB_LOG"
+case "${1:-} ${2:-} ${3:-}" in
+  "config get api_host") echo "${GLAB_API_HOST-gitlab.example.com:8443}"; exit 0 ;;
+  "config get api_protocol") echo https; exit 0 ;;
+  "config get subfolder") echo ""; exit 0 ;;
+  "config get skip_tls_verify") echo ""; exit 0 ;;
+esac
+[ "${1:-}" = api ] || exit 1
+printf '%s\n' "${GLAB_PROJECT_JSON-}"
+exit "${GLAB_API_RC-0}"
+STUB
+chmod +x "$W/glbin/glab"
+export GLAB_LOG="$W/glab.log"
+GL_SSH=ssh://git@gitlab.example.com:2222/group/sub/widgets.git
+GL_HTTPS=https://gitlab.example.com:8443/group/sub/widgets.git
+PJ="{\"id\":42,\"ssh_url_to_repo\":\"$GL_SSH\",\"http_url_to_repo\":\"$GL_HTTPS\"}"
+glrepo() {  # glrepo <name> <fetch url> [extra push url…] → a fixture repo with the core files
+  local r="$W/$1" u
+  mkdir -p "$r/.claude/lib" "$r/.claude/hooks/lib"
+  git -C "$r" init -q
+  git -C "$r" remote add origin "$2"
+  shift 2
+  if [ $# -gt 0 ]; then
+    git -C "$r" remote set-url --add --push origin "$(git -C "$r" remote get-url origin)"
+    for u in "$@"; do git -C "$r" remote set-url --add --push origin "$u"; done
+  fi
+  cp "$ROOT/.claude/lib/git_origin.py" "$ROOT/.claude/lib/team-profile.sh" "$r/.claude/lib/"
+  cp "$ROOT/.claude/hooks/lib/git_address.py" "$r/.claude/hooks/lib/"
+  printf '%s\n' '#!/usr/bin/env bash' '# team-pr-adapter: gitlab' 'exit 0' > "$r/.claude/lib/team-pr-gitlab.sh"
+  printf '%s' "$r"
+}
+pid() {  # pid <repo> [VAR=value…] → PRC, POUT (stdout only); the glab log is reset first
+  local r="$1"; shift
+  : > "$GLAB_LOG"
+  POUT="$(cd "$r" && env PATH="$W/glbin:$PATH" GL_SCHEME=https GL_HOST=gitlab.example.com GL_PORT=8443 \
+    GL_PROJECT=group/sub/widgets GLAB_PROJECT_JSON="$PJ" "$@" bash "$W/pid.sh" 2> "$W/pid.err")"
+  PRC=$?
+}
+apis() { grep -c '^glab api' "$GLAB_LOG"; }
+r="$(glrepo pid-ok "$GL_SSH")"
+pid "$r" GL_SCHEME=http
+[ "$PRC" -eq 2 ] && [ ! -s "$GLAB_LOG" ] || ok=1
+ro="$(glrepo pid-other ssh://git@other.example.com:2222/group/sub/widgets.git)"
+pid "$ro"
+[ "$PRC" -eq 2 ] && [ "$(apis)" = 0 ] || ok=1
+pid "$r" GLAB_API_HOST=gitlab.example.com:9443
+[ "$PRC" -eq 2 ] && [ "$(apis)" = 0 ] || ok=1
+pid "$r"
+[ "$PRC" -eq 0 ] && [ "$POUT" = 42 ] && [ "$(apis)" = 1 ] \
+  && grep '^glab api' "$GLAB_LOG" | grep -qF 'projects/group%2Fsub%2Fwidgets' \
+  && grep '^glab api' "$GLAB_LOG" | grep -qF -- '--hostname gitlab.example.com' \
+  && ! grep '^glab api' "$GLAB_LOG" | grep -qE -- ' -f | -F |--method' || ok=1
+pid "$r" "GLAB_PROJECT_JSON=$(printf '%s\n' "$PJ" | jq -c '.ssh_url_to_repo = "ssh://git@gitlab.example.com:2223/group/sub/widgets.git"')"
+[ "$PRC" -eq 2 ] && [ -z "$POUT" ] || ok=1
+rh="$(glrepo pid-https "$GL_HTTPS")"
+pid "$rh" "GLAB_PROJECT_JSON=$(printf '%s\n' "$PJ" | jq -c '.http_url_to_repo = "https://other.example.com:8443/group/sub/widgets.git"')"
+[ "$PRC" -eq 2 ] && [ -z "$POUT" ] || ok=1
+rp="$(glrepo pid-push "$GL_SSH" ssh://git@gitlab.example.com:2223/group/sub/widgets.git)"
+pid "$rp"
+[ "$PRC" -eq 2 ] && [ -z "$POUT" ] || ok=1
+for j in '{"ssh_url_to_repo":"x"}' '{"id":0}'; do
+  pid "$r" "GLAB_PROJECT_JSON=$j"
+  [ "$PRC" -eq 4 ] && [ -z "$POUT" ] || ok=1
+done
+pid "$r" GLAB_API_RC=1
+[ "$PRC" -eq 4 ] && [ -z "$POUT" ] || ok=1
+pid "$ro" GL_SKIP_READ=1
+[ "$PRC" -eq 2 ] || ok=1
+check "$ok" "teams: the project-id block reads one GET only after both bindings and checks the advertised URL"
+
+# ---- case 28: the write block edits the effective GitLab block only ----
+ok=0
+extract "$TEAMS" '# setup-teams:gitlab-write' "$W/glw.jq" || ok=1
+G="{\"web\":$GW,\"project\":\"group/sub/widgets\",\"project_id\":42,\"merge_mode\":\"push\"}"
+glw() { printf '%s\n' "$1" | jq -c --argjson g "$G" -f "$W/glw.jq"; }
+in='{"schema":1,"teams":{"tracker":"jira","gitlab":{"project":"a/b"}},"gitlab":{"x":1},"ba":{"y":2}}'
+eqj "$(glw "$in")" "$(printf '%s\n' "$in" | jq -c --argjson g "$G" '.teams.gitlab = $g')" || ok=1
+in='{"schema":1,"teams":{"tracker":"jira"},"gitlab":{"project":"a/b","x":1},"ba":{"y":2}}'
+eqj "$(glw "$in")" "$(printf '%s\n' "$in" | jq -c --argjson g "$G" '.gitlab = (.gitlab + $g)')" || ok=1
+for in in '{"schema":1,"teams":{"tracker":"jira"},"ba":{"y":2}}' '{"schema":1}'; do
+  out="$(glw "$in")" || ok=1
+  eqj "$out" "$(printf '%s\n' "$in" | jq -c --argjson g "$G" '.teams.gitlab = $g')" \
+    && printf '%s\n' "$out" | jq -e 'has("gitlab") | not' > /dev/null || ok=1
+done
+check "$ok" "teams: the write block edits the effective GitLab block only"
+
+# ---- case 29 ----
+ok=0
+RECR="$(printf '%s\n' "$GLPROF" | jq -c '.git_web = {"scheme":"https","host":"gitlab.example.com","port":null}
+  | .gitlab = {"web":{"scheme":"https","host":"GitLab.Example.com","port":443},"project":"group/sub/widgets","project_id":42,"merge_mode":"push"}')"
+W0='{"scheme":"https","host":"gitlab.example.com","port":null}'
+B0="$(printf '%s\n' "$GLB" | jq -c --argjson w "$W0" '.web = $w')"
+d="$(fx c29a "$RECR")"; start "$d" "$(gld "$B0" gitlab "$W0")"
+[ "$SRC" -eq 0 ] && prof "$d" | jq -e '.gitlab.project_id == 42' > /dev/null || ok=1
+d="$(fx c29b "$RECR")"; start "$d" "$(gld "$GLB")"
+[ "$SRC" -eq 0 ] && prof "$d" | jq -e '.gitlab | has("project_id") | not' > /dev/null || ok=1
+check "$ok" "start: project_id survives a representation-only web change"
+
+# ---- case 30 ----
+ok=0
+s="$(section "$START" '^\*\*Screen 3' '^### A\.3')" \
+  && printf '%s\n' "$s" | grep -qF 'A Q2 change re-asks the web-address follow-up' \
+  && printf '%s\n' "$s" | grep -qF 'Q10 before the next prepare' || ok=1
+check "$ok" "start: a Q2 change on Screen 3 re-asks the web address and the merge mode"
 
 finish
