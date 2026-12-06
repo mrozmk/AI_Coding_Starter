@@ -87,7 +87,7 @@ export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
 # every ls-remote and push below then runs in the main checkout's git against that URL, so a clone
 # pushurl or insteadOf changed later (an Operator wait, the host poll) redirects no write. The local
 # merge's read-only fetch into the clone keeps the clone's origin (objects are addressed by hash).
-redact_url() { python3 -I "$root/.claude/lib/git_origin.py" redact "$1"; }
+redact_url() { printf '%s' "$1" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/[:space:]]*@#\1#'; }
 MO="$(git -C "$root" remote get-url origin)" || die 3 "cannot read the origin of $root"
 fu="$(git -C "$CLONE" remote get-url --all origin)" || die 3 "cannot read the origin of $CLONE"
 pu="$(git -C "$CLONE" remote get-url --push --all origin)" || die 3 "cannot read the origin of $CLONE"
