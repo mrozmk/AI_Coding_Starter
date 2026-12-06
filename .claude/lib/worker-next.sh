@@ -394,7 +394,7 @@ cmd_release() {
 
 # Exact tip, not ancestry: a squash merge is never an ancestor of the worker branch.
 release_settle() {
-  local pr="" here after n
+  local pr="" here after n repo
   if [ -z "$PR" ]; then
     if [ "$TIP" != "$BSHA" ]; then
       n="$(git -C "$DIR" rev-list --count "$BSHA..$TIP")"
@@ -406,17 +406,8 @@ release_settle() {
     fi
     return 0
   fi
-  if [ "$TEAM_PR_PROVIDER" = github ]; then
-    pr="$(cd "$DIR" && bash "$ROOT/.claude/lib/team-pr.sh" state "$PR")" || pr=""
-    [ -n "$pr" ] || { W_PROBLEMS+=("PR #$PR state unknown"); return 0; }
-    if ! jq -e --arg repo "$TEAM_GH_REPO" --arg src "refs/heads/$BRANCH" \
-      --arg tgt "refs/heads/$LINE" \
-      '.repo == $repo and .source_ref == $src and .target_ref == $tgt' <<<"$pr" >/dev/null; then
-      W_PROBLEMS+=("PR #$PR is not $BRANCH → $LINE in $TEAM_GH_REPO"); return 0
-    fi
-    SRC="$(jq -r '.source_sha // ""' <<<"$pr")"
-    PRSTATUS="$(jq -r '.status // ""' <<<"$pr")"
-  else
+  case "$TEAM_PR_PROVIDER" in
+    azure-devops)
     # team_ado_coords reads the cwd's origin and sets ADO_REPO, so no subshell here.
     here="$PWD"; cd "$DIR"
     if team_ado_coords && pr="$(team_pr_json "$PR")"; then :; else pr=""; fi
@@ -429,7 +420,22 @@ release_settle() {
     fi
     SRC="$(jq -r '.lastMergeSourceCommit.commitId // ""' <<<"$pr")"
     PRSTATUS="$(jq -r '.status // ""' <<<"$pr")"
-  fi
+    ;;
+    *)
+    # Every other adapter answers through the dispatcher: the main checkout's profile picks the
+    # provider and its coordinates, the worker clone's origin is the cwd's.
+    pr="$(cd "$DIR" && TEAM_PR_PROFILE_ROOT="$ROOT" bash "$ROOT/.claude/lib/team-pr.sh" state "$PR")" || pr=""
+    repo="$(cd "$DIR" && TEAM_PR_PROFILE_ROOT="$ROOT" bash "$ROOT/.claude/lib/team-pr.sh" coords)" || repo=""
+    { [ -n "$pr" ] && [ -n "$repo" ]; } || { W_PROBLEMS+=("PR #$PR state unknown"); return 0; }
+    if ! jq -e --arg repo "$repo" --arg src "refs/heads/$BRANCH" \
+      --arg tgt "refs/heads/$LINE" \
+      '.repo == $repo and .source_ref == $src and .target_ref == $tgt' <<<"$pr" >/dev/null; then
+      W_PROBLEMS+=("PR #$PR is not $BRANCH → $LINE in $repo"); return 0
+    fi
+    SRC="$(jq -r '.source_sha // ""' <<<"$pr")"
+    PRSTATUS="$(jq -r '.status // ""' <<<"$pr")"
+    ;;
+  esac
   after="commits after PR #$PR (tip $TIP, PR source ${SRC:-none}, remote $LIVE)"
   case "$PRSTATUS" in
     completed)

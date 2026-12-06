@@ -438,12 +438,25 @@ top-level `github.repo` when `teams.github` is absent — and `origin` matching 
 - `team-pr.sh` ops: `coords`, `state [--identity <source> <target>]` (the common state document;
   with `--identity` the fork, active and refs checks on that one response), `identity`, `readiness`,
   `create --draft|--ready`, `publish`, `body-get`, `body-set`, `facts` (`provider`, `merge_mode`
-  `push`|`host`, the TeamLead `deny` rules, the prompt `label`), `url`, `preflight`. Exit: 0 ok · 2
+  `push`|`host`|`host-ff`, the TeamLead `deny` rules, the prompt `label`), `url`, `preflight`. Exit: 0 ok · 2
   usage/profile/provider · 3 refusal · 4 recoverable (network, merge ref not ready). No adapter
   merges or forces. The ADO adapter (`team-pr-azure-devops.sh`) implements `create`, `publish`,
   `by-branch`, `state`, `identity`, `facts`, `url`, `preflight` (wrapping the `team-lib.sh`
   helpers; create: the same before/after lookup, draft rules, a body ≤ 4000 characters) and refuses
   the rest with exit 2. Callers ask the facts and the state document, never the provider name.
+- The GitLab adapter (`team-pr-gitlab.sh`, #490) answers every verb over REST through
+  `glab api --hostname <web.host>` against the URL-encoded project path, every outside call through
+  one wrapper. Its coordinates are the profile root's GitLab block (`teams.gitlab`, else the
+  top-level `gitlab`: `web`, `project`, `project_id`, `merge_mode`); before any MR request each call
+  binds glab's endpoint for that host (port, `https`, no subfolder, TLS verification on), origin's
+  fetch and every push URL, and the project read (`id` = `project_id`, its clone URL = origin's,
+  the SSH port included). `facts.merge_mode` is the block's `push` or `host-ff`; `host-ff` is
+  refused by every merge path (the merge check's unknown mode) until #489. `readiness` has no host
+  merge ref to read: a mergeable MR whose `sha` is the live source head prints `merge: "local"`
+  with both live tips and an empty `merge_sha` (#487 builds the local merge on it); a conflict is
+  exit 3, a host still computing or a moved source exit 4. A body line starting `/<word>` is a
+  GitLab quick action: `create` and `body-set` refuse it before any write. `by-branch` fails
+  (exit 4) when an open request of the branch targets another project.
 - Prompt blocks per provider: `.claude/team/pr/<provider>-<block>.md`.
 - Merge (github, merge mode push): the supervisor runs the auto-merge gate `team-automerge-check.sh <TEAM>` (it runs
   `team-merge-check.sh <TEAM>`, which holds the team runner lock and writes

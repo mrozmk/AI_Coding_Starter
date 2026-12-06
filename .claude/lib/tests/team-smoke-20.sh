@@ -321,6 +321,17 @@ jq -e '(.permissions.deny | index("Bash(gh pr merge*)")) and (.permissions.deny 
 [ "$(hostn)" = "$h0" ] || fail "(pd3) github materialises both PR deny rules: a host call"
 echo "team-smoke-20: (pd3) github OK"
 
+setpf '.teams.pr_provider = "gitlab" | .teams.gitlab = {web: {scheme: "https", host: "gitlab.example.com",
+  port: 8443}, project: "group/sub/widgets", project_id: 42, merge_mode: "push"}'
+run "$MAIN" bash .claude/lib/team-lead.sh materialize alfa
+expect 0 "profile TeamLead:" "(g2) a GitLab profile materialises the glab deny rules"
+jq -e '(.permissions.deny | index("Bash(glab mr merge*)")) and (.permissions.deny | index("Bash(glab mr update*)"))
+  and (.permissions.deny | index("Bash(git push*)")) and (.permissions.deny | index("Bash(gh pr merge*)") | not)' \
+  "$TD/teamlead.settings.json" >/dev/null || fail "(g2) a GitLab profile materialises the glab deny rules: the deny list"
+[ "$(hostn)" = "$h0" ] || fail "(g2) a GitLab profile materialises the glab deny rules: a host call"
+cp "$WORK/prof.keep" "$PF"
+echo "team-smoke-20: (g2) gitlab OK"
+
 [ ! -L "$MAIN/.claude/lib" ] || fail "(pd2) the fixture lib dir is a symlink — refusing to write into it"
 cp "$TD/teamlead.settings.json" "$WORK/lead-settings.keep"
 FB="$MAIN/.claude/lib/team-pr-fixturebad.sh"

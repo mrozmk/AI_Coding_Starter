@@ -127,6 +127,7 @@ own .claude/lib/team-pr-state.sh
 own .claude/lib/team-pr.sh
 own .claude/lib/team-pr-github.sh
 own .claude/lib/team-pr-azure-devops.sh
+own .claude/lib/team-pr-gitlab.sh
 own .claude/lib/team-pr-ado.sh
 own .claude/lib/team-record.sh
 own .claude/lib/team-roles.sh
@@ -165,6 +166,12 @@ own .claude/team/pr/github-create-ready.md
 own .claude/team/pr/github-create.md
 own .claude/team/pr/github-publish.md
 own .claude/team/pr/github-tool.md
+own .claude/team/pr/gitlab-body-get.md
+own .claude/team/pr/gitlab-body-set.md
+own .claude/team/pr/gitlab-create-ready.md
+own .claude/team/pr/gitlab-create.md
+own .claude/team/pr/gitlab-publish.md
+own .claude/team/pr/gitlab-tool.md
 own .claude/team/prompts/cli.md
 own .claude/team/prompts/coder.md
 own .claude/team/prompts/planner-quick.md

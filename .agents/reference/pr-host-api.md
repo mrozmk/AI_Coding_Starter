@@ -232,7 +232,8 @@ quickest way to confirm a replacement token really carries the scopes you clicke
 above). The solo commands call this core helper, not the team adapter. Why: `team-pr*.sh` ship
 only with the team harness (`.claude/team/manifest.txt`) and are being split by #482; the helper is
 core (no `team-` name, no manifest entry), so a solo GitLab project has it with the starter itself.
-The team GitLab adapter (#490) may reuse its one outside-call wrapper `glc`.
+The team GitLab adapter (#490, below) restates its binding rules in its own `glc` wrapper and never
+calls this helper: the helper resolves code and profile from the working checkout, a team clone.
 
 **glab binding.** Before any request, `coords` resolves `kind gitlab`, the recorded `git_web` (null
 → "run /setup:start --rerun") and `auth_ok` (https on the origin's host), then reads glab's
@@ -281,6 +282,37 @@ overrides the MR's `force_remove_source_branch` (the helper clears the MR flag f
 `squash_on_merge` against a falsy merge-time `squash` (cleared first); the exit code and stream of
 `glab api` on a 4xx (any non-zero exit is a failure, its stderr shown redacted).
 
+### Merge requests (team adapter — team-pr-gitlab.sh)
+
+The team PR layer's GitLab adapter (#490), reached through `.claude/lib/team-pr.sh` with
+`teams.pr_provider: gitlab`. Every request is `glab api --hostname <web.host>` through one wrapper
+`glc`; the coordinates are the profile root's GitLab block (`teams.gitlab` — `web`, `project`,
+`project_id`, `merge_mode`), never `git_web` or glab's guess from the remote. Not yet validated
+live — ⏳ (§5, #481).
+
+**Binding, per call, before any MR request:** glab's `api_host` / `api_protocol` / `subfolder` /
+`skip_tls_verify` for the block's host must name that host, the web port (443 when none), `https`,
+no subfolder (none in `GITLAB_SUBFOLDER` either) and TLS verification on; origin's fetch URL and
+every push URL must name the block's host and project (an `https` URL also its port); one read of
+`projects/<path>` must answer `id == project_id` and a clone URL of origin's family equal to every
+origin URL — family, host, port (the SSH port included) and path. Any mismatch is exit 2 with no
+MR request sent; a failed read exit 4.
+
+| Verb | Request | Notes |
+| --- | --- | --- |
+| `state` / `identity` / `readiness` / `body-get` | `GET /projects/<path>/merge_requests/<iid>` | the answer must be one MR object of that `iid` targeting the project, else exit 4 / 3; fork = `source_project_id ≠ project_id` |
+| `create` | the open-MR lookup, `POST …/merge_requests` `source_branch, target_branch, title, description=@<copy>, remove_source_branch=false`, the lookup again | draft by the `Draft: ` title prefix; a body line `/<word>` (quick action) → exit 3 before any write |
+| `publish` | MR read, `PUT …/merge_requests/<iid>` `title` without the draft prefix (+ `lock_version` when read; without it a re-read right before the PUT), re-read | `pr=<iid>` only when the re-read shows `draft: false` |
+| `body-set` | MR read, `PUT …/merge_requests/<iid>` `description=@<copy>` | the scanned copy is the one sent |
+| `by-branch` | `GET …/merge_requests?source_branch&state=all`, then `GET /merge_requests?scope=all&state=opened&source_branch` | an open request of the branch to another project → exit 4 |
+| `prs <KEY>` | `GET …/merge_requests?search=<KEY>&in=title,description&state=all` + the full listing `state=all` | the GitHub rows; a number → exit 2 (the GitLab tracker is Jira) |
+| `files` | MR read, `GET …/merge_requests/<iid>/diffs`, MR read | `truncated: false` only when one `sha` brackets the pages and `changes_count` (a string, capped `"1000+"`) equals the paths read |
+| `merged` | `GET …/merge_requests?state=merged&target_branch&merged_after=<UTC>` | filtered and sorted on `merged_at`; `merge_commit` = `merge_commit_sha // squash_commit_sha // ""` |
+
+Every list is paginated by the adapter (`per_page=100&page=<n>`, at most 50 pages) — never
+`--paginate`, which follows the response's `Link` header and may name another host. An unusable
+page or row is a failed read (exit 4), never filtered away.
+
 ---
 
 ## 5. Live-validation status
@@ -300,6 +332,7 @@ once a path is exercised, and paste the response shape if it diverges.
 | Diff fallback (`/changes`) | n/a | n/a | ⏳ only on GitLab < 15.7 |
 | glab per-host keys `api_host` / `api_protocol` (gitlab-mr.sh) | n/a | n/a | ⏳ #481 probes them |
 | MR create / publish / merge (gitlab-mr.sh) | n/a | n/a | ⏳ #481 probes them |
+| team adapter (team-pr-gitlab.sh) | n/a | n/a | ⏳ offline against the `glab` stub only |
 
 ---
 
@@ -338,11 +371,11 @@ once a path is exercised, and paste the response shape if it diverges.
 
 | Fact | GitHub | Bitbucket Cloud | GitLab | Azure DevOps |
 |---|---|---|---|---|
-| PRs of a ticket (merged and follow-up included) | `team-pr.sh prs <key>` | `GET /pullrequests?q=…&state=MERGED` — **no helper — unavailable** | `GET /merge_requests?search=…&state=all` — **no helper — unavailable** | `GET …/pullrequests?searchCriteria.status=all` — **no helper — unavailable** |
-| Changed files | `team-pr.sh files <pr>` | `GET /pullrequests/{id}/diffstat` — **no helper — unavailable** | `GET /merge_requests/{iid}/diffs` — **no helper — unavailable** | `GET …/pullrequests/{id}/iterations/{id}/changes` — **no helper — unavailable** |
-| Description | `team-pr.sh body-get <pr>` | `GET /pullrequests/{id}` → `description` — **no helper — unavailable** | `description` — **no helper — unavailable** | `description` — **no helper — unavailable** |
-| Merge commit | `prs` → `merge_commit` | `merge_commit.hash` — **no helper — unavailable** | `merge_commit_sha` — **no helper — unavailable** | `lastMergeCommit.commitId` — **no helper — unavailable** |
-| Merged PRs of a line (batch) | `team-pr.sh merged --base <L> --since <ISO>` | — **no helper — unavailable** | — **no helper — unavailable** | — **no helper — unavailable** |
+| PRs of a ticket (merged and follow-up included) | `team-pr.sh prs <key>` | `GET /pullrequests?q=…&state=MERGED` — **no helper — unavailable** | `team-pr.sh prs <KEY>` (team profile with `pr_provider: gitlab`); solo — **unavailable** | `GET …/pullrequests?searchCriteria.status=all` — **no helper — unavailable** |
+| Changed files | `team-pr.sh files <pr>` | `GET /pullrequests/{id}/diffstat` — **no helper — unavailable** | `team-pr.sh files <iid>` (team profile); solo — **unavailable** | `GET …/pullrequests/{id}/iterations/{id}/changes` — **no helper — unavailable** |
+| Description | `team-pr.sh body-get <pr>` | `GET /pullrequests/{id}` → `description` — **no helper — unavailable** | `team-pr.sh body-get <iid>` (team profile); solo — **unavailable** | `description` — **no helper — unavailable** |
+| Merge commit | `prs` → `merge_commit` | `merge_commit.hash` — **no helper — unavailable** | `prs` → `merge_commit` (team profile); solo — **unavailable** | `lastMergeCommit.commitId` — **no helper — unavailable** |
+| Merged PRs of a line (batch) | `team-pr.sh merged --base <L> --since <ISO>` | — **no helper — unavailable** | `team-pr.sh merged --base <L> --since <ISO>` (team profile); solo — **unavailable** | — **no helper — unavailable** |
 
 `/qa-verify batch` maps its git units to tickets by `merge_commit`; any exit ≠ 0 leaves the batch
 without ticket keys (grouping by files and spec only).

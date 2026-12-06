@@ -152,8 +152,9 @@ smoke_init() {
   REAL_GIT=$(command -v git)
   ADO_URL=https://dev.azure.com/fixture/_git/fixture
   GH_URL=https://github.com/acme/widgets
+  GL_URL=ssh://git@gitlab.example.com:2222/group/sub/widgets.git
   GH_BARE="$WORK/origin.git"
-  export STUB_LOG="$WORK/log" STUB_PR="$WORK/pr.json" REAL_GIT ADO_URL GH_URL GH_BARE
+  export STUB_LOG="$WORK/log" STUB_PR="$WORK/pr.json" REAL_GIT ADO_URL GH_URL GL_URL GH_BARE
   export GIT_CONFIG_GLOBAL="$WORK/gitconfig" GIT_CONFIG_NOSYSTEM=1
   # The runner resolves .claude/codex-profile against HOME; keep it hermetic.
   export HOME="$WORK/home"
@@ -206,6 +207,7 @@ smoke_gitconfig() {
 [url "$WORK/origin.git"]
   insteadOf = $ADO_URL
   insteadOf = $GH_URL
+  insteadOf = $GL_URL
 EOF
 
 }
@@ -419,6 +421,10 @@ STUB
 smoke_git_stub() {
   # `git remote get-url` must show the hosted URL while transport uses the local bare repo.
   # `SMOKE_ORIGIN=github` swaps it for the GitHub one; unset keeps smoke 1-4 on ADO, untouched.
+  # `SMOKE_ORIGIN=gitlab` shows `${SMOKE_GL_URL:-$GL_URL}`; `remote get-url --push --all origin`
+  # prints `SMOKE_GL_PUSH` split on `|` (default: the fetch URL), or fails empty with
+  # `SMOKE_GL_PUSH_FAIL=1`. For github/ado that call still reaches the real git (the starter lander
+  # reads every push URL and its test depends on the real value).
   #
   # The integration switches below only fire on a push to an explicit `…:refs/heads/…` refspec —
   # the shape the integrator uses — so the fixtures' own `git push origin <branch>` calls stay
@@ -441,8 +447,18 @@ if [ -n "${STUB_GIT_FAIL_DIR:-}" ] && [ "${1:-}" = -C ] && [ "${3:-}" = "${STUB_
   echo "stub: forced $3 failure" >&2; exit 128
 fi
 [ "${1:-}" != -C ] || shift 2
+if [ "${1:-} ${2:-} ${3:-} ${4:-} ${5:-}" = "remote get-url --push --all origin" ] \
+  && [ "${SMOKE_ORIGIN:-ado}" = gitlab ]; then
+  [ "${SMOKE_GL_PUSH_FAIL:-0}" != 1 ] || exit 2
+  printf '%s\n' "${SMOKE_GL_PUSH:-${SMOKE_GL_URL:-$GL_URL}}" | tr '|' '\n'
+  exit 0
+fi
 if [ "${1:-} ${2:-} ${3:-}" = "remote get-url origin" ]; then
-  if [ "${SMOKE_ORIGIN:-ado}" = github ]; then echo "$GH_URL"; else echo "$ADO_URL"; fi
+  case "${SMOKE_ORIGIN:-ado}" in
+    github) echo "$GH_URL" ;;
+    gitlab) echo "${SMOKE_GL_URL:-$GL_URL}" ;;
+    *) echo "$ADO_URL" ;;
+  esac
   exit 0
 fi
 if [ "${1:-}" = ls-remote ] && [ "${STUB_GIT_LSREMOTE_FAIL:-0}" = 1 ]; then
@@ -659,6 +675,161 @@ STUB
   chmod +x "$WORK/bin/az"
 }
 
+# The `glab` stub for the GitLab PR adapter: `config get` answers and `glab api` against documented
+# response shapes. Each MR is $GL_DIR/mr-<iid>.json; `global-<n>.json` are MRs of OTHER target
+# projects, listed only by the instance-wide `merge_requests` path. Every call is logged to $GL_LOG.
+# Destination check first: any host but gitlab.example.com, or a path outside the fixture project
+# (the instance-wide list excepted), fails — so every green case also proves where requests went.
+#   GL_CFG_API_HOST / GL_CFG_PROTOCOL / GL_CFG_SUBFOLDER / GL_CFG_SKIP_TLS   config answers
+#   GL_PROJECT_ID, GL_SSH_REPO   the project read (or $GL_DIR/project.json)
+#   GL_API_FAIL_MSG=<text>       every api call prints <text> on stderr and fails
+#   GL_LIST_FAIL=1 · GL_LIST_OUT=empty|null|object|badrow|mixed   the project MR list fails /
+#                                answers unusably (badrow `[{}]`, mixed a bad row beside a valid one)
+#   GL_GLOBAL_FAIL=1             the instance-wide list fails
+#   GL_LOSE_ANSWER=1             a create writes the MR, then fails
+#   GL_PUT_NOOP=1                an update answers the unchanged document (a lost update)
+#   GL_PRE_PUT_TITLE=<t>         a concurrent title edit lands first: on the PUT when the MR has a
+#                                lock_version (then judged → 409), else on the second GET of that iid
+#   GL_BODY_SWAP=<path>          on a POST/PUT, <path> is overwritten with `/merge` before the
+#                                request's own description file is read
+#   GL_DIFF_PUSH=1               after diffs page 1 is served, the MR's sha moves
+# `GET …/merge_requests/<iid>` answers from mr-<iid>.seq when it exists (the az stub's rotation).
+smoke_glab_stub() {
+  : "${GL_DIR:?smoke_glab_stub needs GL_DIR}"
+  : "${GL_LOG:?smoke_glab_stub needs GL_LOG}"
+  mkdir -p "$GL_DIR"
+  cat > "$WORK/bin/glab" <<'STUB'
+#!/usr/bin/env bash
+echo "glab $*" >> "$GL_LOG"
+case "${1:-}" in
+  config)
+    [ "${2:-}" = get ] || exit 1
+    case "${3:-}" in
+      api_host) printf '%s\n' "${GL_CFG_API_HOST-gitlab.example.com:8443}" ;;
+      api_protocol) printf '%s\n' "${GL_CFG_PROTOCOL-https}" ;;
+      subfolder) printf '%s\n' "${GL_CFG_SUBFOLDER-}" ;;
+      skip_tls_verify) printf '%s\n' "${GL_CFG_SKIP_TLS-false}" ;;
+      *) exit 1 ;;
+    esac
+    exit 0 ;;
+  api) shift ;;
+  *) echo "stub: glab $*" >&2; exit 1 ;;
+esac
+host=""; method=""; path=""; F=(); FK=(); FP=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --hostname) host="$2"; shift 2 ;;
+    -X) method="$2"; shift 2 ;;
+    -f) F+=("$2"); shift 2 ;;
+    -F) case "${2#*=}" in
+          @*) FK+=("${2%%=*}"); FP+=("${2#*=@}") ;;
+          *) F+=("$2") ;;
+        esac
+        shift 2 ;;
+    --paginate) echo "glab: --paginate refused by the fixture" >&2; exit 1 ;;
+    -*) echo "stub: glab api option $1" >&2; exit 1 ;;
+    *) path="$1"; shift ;;
+  esac
+done
+P="projects/group%2Fsub%2Fwidgets"
+if [ "$host" != gitlab.example.com ] || { case "$path" in "$P"|"$P"/*|merge_requests) false ;; *) true ;; esac; }; then
+  echo "glab: wrong destination" >&2; exit 1
+fi
+[ -z "${GL_API_FAIL_MSG:-}" ] || { echo "$GL_API_FAIL_MSG" >&2; exit 1; }
+[ -n "$method" ] || { if [ ${#F[@]} -gt 0 ] || [ ${#FK[@]} -gt 0 ]; then method=POST; else method=GET; fi; }
+fv() { local e r=""; for e in ${F[@]+"${F[@]}"}; do [ "${e%%=*}" != "$1" ] || r="${e#*=}"; done; printf '%s' "$r"; }
+fhas() { local e; for e in ${F[@]+"${F[@]}"}; do [ "${e%%=*}" != "$1" ] || return 0; done; return 1; }
+ffile() { local i; for i in ${FK[@]+"${!FK[@]}"}; do [ "${FK[$i]}" != "$1" ] || { printf '%s' "${FP[$i]}"; return 0; }; done; return 1; }
+slice() {  # the page the request asked for (GitLab's per_page/page; defaults 20 and 1)
+  jq --argjson pp "$(fv per_page | grep . || echo 20)" --argjson p "$(fv page | grep . || echo 1)" \
+    '.[(($p - 1) * $pp):($p * $pp)]'
+}
+mrs() { local f; for f in "$@"; do [ -s "$f" ] && cat "$f"; echo; done | jq -cs '[.[] | select(type == "object" and has("iid"))]'; }
+DRAFT='(.title // "" | test("^(Draft:|\\[Draft\\]|\\(Draft\\))"; "i"))'
+rest="${path#"$P"}"
+case "$method $rest" in
+  "GET ")
+    if [ -f "$GL_DIR/project.json" ]; then cat "$GL_DIR/project.json"; else
+      jq -n --argjson id "${GL_PROJECT_ID:-42}" \
+        --arg ssh "${GL_SSH_REPO:-ssh://git@gitlab.example.com:2222/group/sub/widgets.git}" \
+        '{id: $id, path_with_namespace: "group/sub/widgets", ssh_url_to_repo: $ssh,
+          http_url_to_repo: "https://gitlab.example.com:8443/group/sub/widgets.git"}'
+    fi ;;
+  "GET /merge_requests")
+    [ -z "${GL_LIST_FAIL:-}" ] || { echo "500 Internal Server Error" >&2; exit 1; }
+    case "${GL_LIST_OUT:-}" in
+      empty) exit 0 ;; null) echo null; exit 0 ;; object) echo '{"x":1}'; exit 0 ;;
+      badrow) echo '[{}]'; exit 0 ;;
+      mixed) echo '[{}, {"iid": 1, "state": "opened", "source_project_id": 42, "target_project_id": 42,
+        "source_branch": "feature/x", "target_branch": "develop", "draft": true}]'; exit 0 ;;
+    esac
+    mrs "$GL_DIR"/mr-*.json \
+      | jq --arg s "$(fv source_branch)" --arg t "$(fv target_branch)" --arg st "$(fv state)" \
+          --arg q "$(fv search)" --arg ma "$(fv merged_after)" \
+        '[.[] | select(($s == "" or .source_branch == $s) and ($t == "" or .target_branch == $t)
+           and ($st == "" or $st == "all" or .state == $st)
+           and ($q == "" or ((.title // "") | contains($q)) or ((.description // "") | contains($q)))
+           and ($ma == "" or ((.merged_at // "") >= $ma)))] | sort_by(.iid)' | slice ;;
+  "GET merge_requests")
+    [ -z "${GL_GLOBAL_FAIL:-}" ] || { echo "500 Internal Server Error" >&2; exit 1; }
+    if [ "$(fv scope)" != all ]; then echo '[]'; exit 0; fi
+    mrs "$GL_DIR"/global-*.json "$GL_DIR"/mr-*.json \
+      | jq --arg s "$(fv source_branch)" --arg st "$(fv state)" \
+        '[.[] | select(($s == "" or .source_branch == $s) and ($st == "" or $st == "all" or .state == $st))]
+         | sort_by(.iid)' | slice ;;
+  "GET /merge_requests/"*/diffs)
+    n="${rest#/merge_requests/}"; n="${n%/diffs}"
+    { [ -f "$GL_DIR/diffs-$n.json" ] && cat "$GL_DIR/diffs-$n.json" || echo '[]'; } | slice
+    if [ -n "${GL_DIFF_PUSH:-}" ] && [ "$(fv page)" = 1 ]; then
+      jq '.sha = "pushed-between-pages"' "$GL_DIR/mr-$n.json" > "$GL_DIR/t" && mv "$GL_DIR/t" "$GL_DIR/mr-$n.json"
+    fi ;;
+  "GET /merge_requests/"*)
+    n="${rest#/merge_requests/}"; f="$GL_DIR/mr-$n.json"; q="$GL_DIR/mr-$n.seq"
+    if [ -n "${GL_PRE_PUT_TITLE:-}" ] && [ -f "$f" ] && ! jq -e 'has("lock_version")' "$f" >/dev/null 2>&1; then
+      g=$(( $(cat "$GL_DIR/mr-$n.gets" 2>/dev/null || echo 0) + 1 )); echo "$g" > "$GL_DIR/mr-$n.gets"
+      [ "$g" != 2 ] || { jq --arg t "$GL_PRE_PUT_TITLE" ".title = \$t | .draft = $DRAFT" "$f" > "$GL_DIR/t" && mv "$GL_DIR/t" "$f"; }
+    fi
+    if [ -f "$q" ]; then
+      f="$GL_DIR/$(head -n 1 "$q")"
+      [ "$(wc -l < "$q" | tr -d ' ')" -le 1 ] || { tail -n +2 "$q" > "$q.t" && mv "$q.t" "$q"; }
+    fi
+    [ -f "$f" ] || { echo '{"message":"404 Not found"}' >&2; exit 1; }
+    cat "$f" ;;
+  "POST /merge_requests")
+    [ -z "${GL_BODY_SWAP:-}" ] || printf '/merge\n' > "$GL_BODY_SWAP"
+    d="$(ffile description || true)"; [ -n "$d" ] || { d="$GL_DIR/empty"; : > "$d"; }
+    n=$(( $(cat "$GL_DIR/seq" 2>/dev/null || echo 100) + 1 )); echo "$n" > "$GL_DIR/seq"
+    jq -n --argjson n "$n" --arg s "$(fv source_branch)" --arg t "$(fv target_branch)" \
+      --arg ti "$(fv title)" --rawfile de "$d" --arg sha "${GL_SOURCE_SHA:-}" \
+      --arg rsb "$(fv remove_source_branch)" \
+      "{iid: \$n, state: \"opened\", title: \$ti, description: \$de, source_branch: \$s,
+        target_branch: \$t, source_project_id: 42, target_project_id: 42, sha: \$sha,
+        web_url: (\"https://gitlab.example.com:8443/group/sub/widgets/-/merge_requests/\" + (\$n|tostring)),
+        lock_version: 1, remove_source_branch: (\$rsb == \"true\")} | .draft = $DRAFT" > "$GL_DIR/mr-$n.json"
+    [ -z "${GL_LOSE_ANSWER:-}" ] || { echo "context deadline exceeded" >&2; exit 1; }
+    cat "$GL_DIR/mr-$n.json" ;;
+  "PUT /merge_requests/"*)
+    n="${rest#/merge_requests/}"; f="$GL_DIR/mr-$n.json"
+    [ -f "$f" ] || { echo '{"message":"404 Not found"}' >&2; exit 1; }
+    [ -z "${GL_BODY_SWAP:-}" ] || printf '/merge\n' > "$GL_BODY_SWAP"
+    if [ -n "${GL_PRE_PUT_TITLE:-}" ] && [ ! -f "$GL_DIR/mr-$n.pre" ] && jq -e 'has("lock_version")' "$f" >/dev/null; then
+      touch "$GL_DIR/mr-$n.pre"
+      jq --arg t "$GL_PRE_PUT_TITLE" ".title = \$t | .draft = $DRAFT | .lock_version += 1" "$f" > "$GL_DIR/t" && mv "$GL_DIR/t" "$f"
+    fi
+    if fhas lock_version && [ "$(fv lock_version)" != "$(jq -r '.lock_version // ""' "$f")" ]; then
+      echo '{"message":"409 Conflict"}' >&2; exit 1
+    fi
+    [ -z "${GL_PUT_NOOP:-}" ] || { cat "$f"; exit 0; }
+    if fhas title; then jq --arg t "$(fv title)" ".title = \$t | .draft = $DRAFT" "$f" > "$GL_DIR/t" && mv "$GL_DIR/t" "$f"; fi
+    if d="$(ffile description)"; then jq --rawfile d "$d" '.description = $d' "$f" > "$GL_DIR/t" && mv "$GL_DIR/t" "$f"; fi
+    jq 'if has("lock_version") then .lock_version += 1 else . end' "$f" > "$GL_DIR/t" && mv "$GL_DIR/t" "$f"
+    cat "$f" ;;
+  *) echo "stub: glab api $method $path" >&2; exit 1 ;;
+esac
+STUB
+  chmod +x "$WORK/bin/glab"
+}
+
 # Fixture-only ref surgery in the bare origin, through a throwaway clone (a bare repo takes
 # `refs/pull/*` without hooks, and no working tree is needed by the harness).
 smoke_gh_wc() {  # smoke_gh_wc <tag> → a fresh clone of the bare origin in $SGW
@@ -775,6 +946,7 @@ smoke_repos() {
     "$SRC/.claude/hooks/lib/guard_team_egress_ask.py" "$SRC/.claude/hooks/lib/git_address.py" \
     "$SEED/.claude/hooks/lib/"
   cp "$SRC/.claude/hooks/guard-team-egress.sh" "$SEED/.claude/hooks/"
+  cp "$SRC/.claude/lib/git_origin.py" "$SEED/.claude/lib/"  # the gitlab origin binding parses with it
   cp "$SRC/.claude/lib/notify.sh" "$SEED/.claude/lib/"  # lead_notify's sender (fixture HOME outbox)
   cp "$SRC/.claude/lib/qa-ledger.sh" "$SEED/.claude/lib/"  # the QA validator checks a Record: line with it
   cp "$SRC/.claude/lib/worker-next.sh" "$SEED/.claude/lib/"
@@ -832,6 +1004,7 @@ smoke_repos() {
   # so the merge policy gate's online trunk read stays on the bare fixture.
   git -C "$MAIN" config --add "url.$WORK/origin.git.insteadOf" "$ADO_URL"
   git -C "$MAIN" config --add "url.$WORK/origin.git.insteadOf" "$GH_URL"
+  git -C "$MAIN" config --add "url.$WORK/origin.git.insteadOf" "$GL_URL"
   env -u GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM=1 git -C "$MAIN" ls-remote origin HEAD >/dev/null 2>&1 \
     || fail "fixture: the main checkout does not reach the bare origin on its own config"
   echo "SECRET=x" > "$MAIN/.env"
