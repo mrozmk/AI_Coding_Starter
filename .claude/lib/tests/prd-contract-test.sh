@@ -41,12 +41,21 @@ slice_to_next() {
 }
 in_slice() { printf '%s' "$1" | grep -qF -- "$2"; }
 in_slice_i() { printf '%s' "$1" | grep -qiF -- "$2"; }
-# scratch_copy <src> — a fresh mktemp copy of an example; prints its path, non-zero on any failure.
+# One scratch root for every negative copy, removed on exit.
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/prd-contract.XXXXXX")" && [ -n "$WORK" ] && [ -d "$WORK" ] || exit 2
+trap 'rm -rf "$WORK"' EXIT
+# scratch_copy <src> <name> — a copy of an example under $WORK/<name>; prints its path, non-zero on
+# any failure.
 scratch_copy() {
-  local s
-  s="$(mktemp -d "${TMPDIR:-/tmp}/prd-contract.XXXXXX")" && [ -n "$s" ] && [ -d "$s" ] && cp -R "$1/." "$s/" || return 1
-  printf '%s' "$s"
+  mkdir "$WORK/$2" && cp -R "$1/." "$WORK/$2/" || return 1
+  printf '%s' "$WORK/$2"
 }
+# traces(line) — the contract §5 `Traces:` field of a line: the text after `Traces: ` up to the next
+# ` · ` or the end of the line; empty when the line has none. Prepended to every awk program below.
+AWK_TRACES='function traces(line,   i, t, j) {
+  i = index(line, "Traces: "); if (!i) return ""
+  t = substr(line, i + 8); j = index(t, " · "); return j ? substr(t, 1, j - 1) : t
+}'
 # replace_in <file> <sed expression> — an edit through a temp file (no sed -i).
 replace_in() { sed "$2" "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
 
@@ -136,7 +145,7 @@ check $? 'new PRD has no goal, stakeholder map or NFR row'
 
 # --- 11. R-n traces resolve, all three kinds -----------------------------------------------------
 ND="$ROOT/$N/docs/discovery.md"
-[ -f "$ND" ] && [ -f "$NP" ] && awk '
+[ -f "$ND" ] && [ -f "$NP" ] && awk "$AWK_TRACES"'
   FNR == NR {
     if (match($0, /^### FL-[0-9]+ /)) {
       flow = substr($0, 5, RLENGTH - 5); def[flow] = 1
@@ -151,8 +160,7 @@ ND="$ROOT/$N/docs/discovery.md"
   }
   /^- \*\*R-[0-9]+\*\*/ {
     lines++
-    i = index($0, "Traces: "); if (!i) { bad = 1; next }
-    t = substr($0, i + 8); j = index(t, " · "); if (j) t = substr(t, 1, j - 1)
+    t = traces($0); if (t == "") { bad = 1; next }
     n = split(t, ids, ", "); hasfl = 0; hasbr = 0
     for (k = 1; k <= n; k++) {
       x = ids[k]
@@ -166,11 +174,10 @@ ND="$ROOT/$N/docs/discovery.md"
 check $? 'new R-n traces resolve to discovery flows and rules, all three kinds'
 
 # --- 12. every FL-1 activity is traced by an R-n --------------------------------------------------
-[ -f "$ND" ] && [ -f "$NP" ] && awk '
+[ -f "$ND" ] && [ -f "$NP" ] && awk "$AWK_TRACES"'
   FNR == NR { if (match($0, /^- \*\*FL-1\.A[0-9]+\*\*/)) { a = substr($0, 5, RLENGTH - 6); acts[a] = 1; na++ } next }
   /^- \*\*R-[0-9]+\*\*/ {
-    i = index($0, "Traces: "); if (!i) next
-    t = substr($0, i + 8); j = index(t, " · "); if (j) t = substr(t, 1, j - 1)
+    t = traces($0); if (t == "") next
     n = split(t, ids, ", "); for (k = 1; k <= n; k++) seen[ids[k]] = 1
   }
   END { if (!na) exit 1; for (a in acts) if (!seen[a]) exit 1; exit 0 }' "$ND" "$NP"
@@ -179,11 +186,11 @@ check $? 'every FL-1 activity is traced by an R-n'
 # --- 12a/12b. the same-story pair -----------------------------------------------------------------
 pairs_ok() {  # pairs_ok <example dir>
   [ -f "$1/docs/PRD.md" ] && [ -f "$1/docs/discovery.md" ] && [ -f "$1/.agents/backlog.md" ] || return 1
-  awk -F'|' '
+  awk -F'|' "$AWK_TRACES"'
     FILENAME ~ /PRD\.md$/ {
       if (match($0, /^- \*\*R-[0-9]+\*\*/)) {
-        r = substr($0, 5, RLENGTH - 6); i = index($0, "Traces: ")
-        if (i) { t = substr($0, i + 8); j = index(t, " · "); if (j) t = substr(t, 1, j - 1); tr[r] = ", " t ", " }
+        r = substr($0, 5, RLENGTH - 6); t = traces($0)
+        if (t != "") tr[r] = ", " t ", "
       }
       next
     }
@@ -205,7 +212,7 @@ pairs_ok "$ROOT/$N"
 check $? 'each story pairs a critical activity with the R-n that traces it'
 
 rc=1
-if S="$(scratch_copy "$ROOT/$N")"; then
+if S="$(scratch_copy "$ROOT/$N" swap)"; then
   replace_in "$S/.agents/backlog.md" 's/| R-2, FL-1\.A2 |/| R-3, FL-1.A2 |/' \
     && replace_in "$S/.agents/backlog.md" 's/| R-3, FL-1\.A3 |/| R-2, FL-1.A3 |/' \
     && grep -qF '| R-3, FL-1.A2 |' "$S/.agents/backlog.md" && grep -qF '| R-2, FL-1.A3 |' "$S/.agents/backlog.md" \
@@ -271,7 +278,7 @@ check $rc 'legacy PRD keeps goals, Traces: G-1 and nine §6 rows'
 
 # --- 15–16. negatives -----------------------------------------------------------------------------
 rc=1
-if S="$(scratch_copy "$ROOT/$N")"; then
+if S="$(scratch_copy "$ROOT/$N" untraced)"; then
   replace_in "$S/.agents/backlog.md" 's/| R-4, FL-1\.A4 |/| R-4 |/' && grep -qF '| R-4 |' "$S/.agents/backlog.md" \
     && { OUT="$(node "$ROOT/$BC" --root "$S" 2>&1)"; [ $? -eq 1 ]; } \
     && in_slice "$OUT" 'FL-1.A4 (critical flow FL-1): no CORE or MUST Task traces it' && rc=0
@@ -279,7 +286,7 @@ fi
 check $rc 'removing a critical activity trace fails the checker'
 
 rc=1
-if S="$(scratch_copy "$ROOT/$N")"; then
+if S="$(scratch_copy "$ROOT/$N" draft)"; then
   replace_in "$S/docs/architecture.md" 's/^\*\*Status:\*\* reviewed.*$/**Status:** draft/' \
     && grep -qx '\*\*Status:\*\* draft' "$S/docs/architecture.md" \
     && { OUT="$(node "$ROOT/$BC" --root "$S" 2>&1)"; [ $? -eq 1 ]; } \
