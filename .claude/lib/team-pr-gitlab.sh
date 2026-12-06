@@ -22,7 +22,10 @@
 #   merged --base <branch> --since <ISO date> → [{number,merge_commit,head_ref,base_ref,closes,merged_at,title}]
 #   by-branch <b>                            → `none` or this project's MR iids of source <b>, any
 #                                              state (exit 4 when an open request of <b> targets
-#                                              another project, or on a failed lookup)
+#                                              another project, or on a failed lookup); GitLab
+#                                              filters the instance-wide open list by the
+#                                              token's read access, so an open request into a
+#                                              project the token cannot read is invisible here
 #   <pr> is the MR's per-project iid.
 #
 # Three roots: the GitLab block (`teams.gitlab`, else the top-level `gitlab`) comes from the profile
@@ -485,7 +488,11 @@ op_body_set() {  # op_body_set <iid> <file>
 
 # by-branch: this project's MRs of a source branch, any state. An OPEN request of that branch to
 # another project fails the call: its iid is not ours to name, and `none` would let the caller
-# delete a branch somebody still merges from.
+# delete a branch somebody still merges from. Limit: the cross-project check reads the
+# instance-wide list, which GitLab filters by the token's read access — an open request of the
+# branch into a project the token cannot read is invisible, so the call then prints this project's
+# iids or `none` instead of failing. A caller that deletes the source branch on this answer (#487)
+# owns that risk.
 op_by_branch() {  # op_by_branch <branch>
   local b="$1" ids foreign
   list_get "$TMP/bb.json" "$MR_ROW" merge_requests -f "source_branch=$b" -f state=all

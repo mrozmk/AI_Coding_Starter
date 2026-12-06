@@ -2289,6 +2289,20 @@ jq -e '[.[].number] == [940, 941, 942]
   and .[0].merge_commit == "mc940" and .[1].merge_commit == null
   and .[2].head_ref == "feature/ABC-17-y" and (.[0].url | endswith("/940"))' "$WORK/stdout" >/dev/null \
   || fail "$L: rows $(cat "$WORK/stdout")"
+cp "$WORK/stdout" "$WORK/prs-one-page.json"
+# Over 100 MRs behind both doors: a title "ABC-17<digits>" passes the search door (a substring)
+# and the full listing, and the key match drops it — the rows stay the one-page rows.
+i=2000; while [ "$i" -le 2100 ]; do glmr "$i" "feature/fill-$i" "$TRUNK" false; glset "$i" ".title = \"ABC-17$i\""; i=$((i + 1)); done
+glmark
+glrun prs ABC-17
+[ "$RC" = 0 ] && jq -e --slurpfile one "$WORK/prs-one-page.json" '. == $one[0]' "$WORK/stdout" >/dev/null \
+  || fail "$L: two pages exit $RC, rows $(cat "$WORK/stdout")"
+for d in 'merge_requests -f search=ABC-17 .*' 'merge_requests -f state=all '; do
+  for p in 1 2; do
+    glsince | grep -q "projects/group%2Fsub%2Fwidgets/${d}-f per_page=100 -f page=$p\$" \
+      || fail "$L: no page $p behind the door '$d'"
+  done
+done
 glrun prs 12
 [ "$RC" = 2 ] && has "the GitLab tracker is Jira" "$WORK/out" || fail "$L: an issue number exit $RC"
 GL_LIST_FAIL=1 glrun prs ABC-17

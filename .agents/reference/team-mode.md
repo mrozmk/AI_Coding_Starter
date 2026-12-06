@@ -456,7 +456,11 @@ top-level `github.repo` when `teams.github` is absent — and `origin` matching 
   with both live tips and an empty `merge_sha` (#487 builds the local merge on it); a conflict is
   exit 3, a host still computing or a moved source exit 4. A body line starting `/<word>` is a
   GitLab quick action: `create` and `body-set` refuse it before any write. `by-branch` fails
-  (exit 4) when an open request of the branch targets another project.
+  (exit 4) when an open request of the branch targets another project. Limit: that check reads
+  the instance-wide list, which GitLab filters by the token's read access — an open request into a
+  project the token cannot read is invisible, so `by-branch` then prints this project's iids or
+  `none` instead of failing; a caller that deletes the source branch on this answer (#487) owns
+  that risk.
 - Prompt blocks per provider: `.claude/team/pr/<provider>-<block>.md`.
 - Merge (github, merge mode push): the supervisor runs the auto-merge gate `team-automerge-check.sh <TEAM>` (it runs
   `team-merge-check.sh <TEAM>`, which holds the team runner lock and writes
