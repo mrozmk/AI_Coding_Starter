@@ -14,8 +14,8 @@
 # rebase, no force. A server that refuses the push (branch protection) is a STOP, not a fallback.
 #
 # Order: the merge mode (push only) and teams.merged_wait_secs · the clone's origin fetch and push
-# URLs (each equal to the main checkout's origin) and the repo identity · lock the base · read-only
-# recovery of an earlier intent · merge-check.json · the base is still the validated target · the
+# URLs (fetch: the main checkout's origin; push: one of its push URLs) and the repo identity · lock
+# the base · read-only recovery of an earlier intent · merge-check.json · the base is still the validated target · the
 # settings classifier (team_settings_diff.py) on the tested merge (T..M) · re-run the eligibility
 # check under the lock · the merge policy gate (team-merge-policy.sh --gate integrate, from the
 # main checkout; silent unless enforce) · the parents of M (read with clone-local overrides off) ·
@@ -29,7 +29,7 @@
 #     teams.merged_wait_secs / --settings-approved without a terminal
 #   3 refused with NO effect (lock held, missing or stale merge-check, moved sha, non-ff push, a
 #     settings change the classifier refuses or that is not confirmed, a merge policy refusal, a
-#     clone origin with another push URL, an intent of another repository, a merge commit whose
+#     clone origin with another fetch or push URL, an intent of another repository, a merge commit whose
 #     parents are not T S)
 #   4 partial or unknown effect (code published but the PR is not MERGED, server refused, network)
 # Bash 3.2 compatible (macOS /bin/bash).
@@ -83,13 +83,16 @@ export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
 . "$root/.claude/lib/team-integrate-lock.sh"
 
 # ---- 1b. the push destination and the repo identity --------------------------------------------
-# Every fetch and push URL of the clone's origin must be the main checkout's origin, byte for byte;
-# every ls-remote and push this script runs itself then goes through the main checkout's git against
-# that URL, so a clone pushurl or insteadOf changed later (an Operator wait, the host poll) redirects
-# no write. The clone-side reads (the local merge's fetch, the adapter's readiness) keep the clone's
-# origin; their answers are checked against the validated T, S and M before anything is written.
+# Every fetch URL of the clone's origin must be the main checkout's origin, and every push URL one of
+# the main checkout's push URLs, byte for byte (git expands a pushInsteadOf of the global config into
+# the push URLs of both, never into the fetch URL); every ls-remote and push this script runs itself
+# then goes through the main checkout's git against that URL, so a clone pushurl or insteadOf changed
+# later (an Operator wait, the host poll) redirects no write. The clone-side reads (the local merge's
+# fetch, the adapter's readiness) keep the clone's origin; their answers are checked against the
+# validated T, S and M before anything is written.
 redact_url() { printf '%s' "$1" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/[:space:]]*@#\1#'; }
 MO="$(git -C "$root" remote get-url origin)" || die 3 "cannot read the origin of $root"
+MP="$(git -C "$root" remote get-url --push --all origin)" || die 3 "cannot read the origin of $root"
 fu="$(git -C "$CLONE" remote get-url --all origin)" || die 3 "cannot read the origin of $CLONE"
 pu="$(git -C "$CLONE" remote get-url --push --all origin)" || die 3 "cannot read the origin of $CLONE"
 while IFS= read -r u; do
@@ -98,6 +101,12 @@ while IFS= read -r u; do
     || die 3 "origin of $CLONE points at $(redact_url "$u"), not $(redact_url "$MO") — nothing was pushed"
 done <<EOF
 $fu
+EOF
+while IFS= read -r u; do
+  [ -n "$u" ] || continue
+  printf '%s\n' "$MP" | grep -qxF -- "$u" \
+    || die 3 "origin of $CLONE points at $(redact_url "$u"), not $(redact_url "$MO") — nothing was pushed"
+done <<EOF
 $pu
 EOF
 CLONE_OBJ="$(git -C "$CLONE" rev-parse --path-format=absolute --git-path objects)" \

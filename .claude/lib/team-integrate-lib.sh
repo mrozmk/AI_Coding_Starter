@@ -327,15 +327,12 @@ team_integration_eligible() {  # <team> <clone> <run> <mode> <pr>
   # testing only for empty output would read a broken or unreadable repository as a clean one.
   # Stdout only: with GIT_GRAFT_FILE exported by the callers git prints a deprecation hint on stderr,
   # which a 2>&1 capture would read as a dirty clone; stderr is shown only on a failed status.
-  local st_out st_err st_rc=0
-  st_err="$(mktemp "${TMPDIR:-/tmp}/team-ie-st.XXXXXX")" \
-    || { team_ie_no "cannot create a scratch file for the status of $clone"; return 3; }
-  st_out="$(git -C "$clone" status --porcelain 2>"$st_err")" || st_rc=$?
-  if [ "$st_rc" != 0 ]; then
-    st_out="$(cat "$st_err")"; rm -f "$st_err"
-    team_ie_no "cannot read the status of $clone (git exit $st_rc): $st_out"; return 3
-  fi
-  rm -f "$st_err"
+  local st_out st_rc=0
+  st_out="$(git -C "$clone" status --porcelain 2>/dev/null)" || st_rc=$?
+  [ "$st_rc" = 0 ] || {
+    team_ie_no "cannot read the status of $clone (git exit $st_rc): $(git -C "$clone" status --porcelain 2>&1 >/dev/null)"
+    return 3
+  }
   [ -z "$st_out" ] || { team_ie_no "clone $clone is dirty"; return 3; }
 
   # (4) the PR is ours, active, published, and on exactly the refs team.json names.

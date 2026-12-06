@@ -516,15 +516,21 @@ LOCK="$MAIN/.claude/lib/team-integrate-lock.sh"
 GIT_LOG="$WORK/git.log"; : > "$GIT_LOG"; export GIT_LOG
 # One state read per integration, no sleeping: the stub answers from the refs immediately.
 export TEAM_INTEGRATE_POLL_SECS=0 TEAM_INTEGRATE_MERGED_SECS=0
+export STUB_GIT_MAIN="$MAIN"
 mv "$WORK/bin/git" "$WORK/bin/git-smoke"
 cat > "$WORK/bin/git" <<'WRAP'
 #!/usr/bin/env bash
 # Part C: the integrator compares every push URL of a clone's origin with the main checkout's;
 # fetches are logged so a case can assert that no host merge ref was fetched.
-a=("$@"); [ "${1:-}" != -C ] || shift 2
+# STUB_GIT_PUSH_URLS answers for every repository but the main checkout (STUB_GIT_MAIN);
+# STUB_GIT_PUSH_URLS_ALL for every repository (a pushInsteadOf of the global config).
+a=("$@"); d=; [ "${1:-}" != -C ] || { d="$2"; shift 2; }
 [ "${1:-}" != fetch ] || [ -z "${FETCH_LOG:-}" ] || echo "git $*" >> "$FETCH_LOG"
 if [ "${1:-} ${2:-} ${3:-} ${4:-} ${5:-}" = "remote get-url --push --all origin" ]; then
-  if [ -n "${STUB_GIT_PUSH_URLS:-}" ]; then printf '%s\n' "$STUB_GIT_PUSH_URLS"
+  main=0
+  [ -z "$d" ] || [ "$(cd "$d" 2>/dev/null && pwd -P)" != "$(cd "$STUB_GIT_MAIN" && pwd -P)" ] || main=1
+  if [ -n "${STUB_GIT_PUSH_URLS_ALL:-}" ]; then printf '%s\n' "$STUB_GIT_PUSH_URLS_ALL"
+  elif [ -n "${STUB_GIT_PUSH_URLS:-}" ] && [ "$main" = 0 ]; then printf '%s\n' "$STUB_GIT_PUSH_URLS"
   else exec "$(dirname "$0")/git-smoke" remote get-url origin; fi
   exit 0
 fi
@@ -1729,8 +1735,12 @@ git -C "$MAIN" fetch -q origin "$TRUNK" 2>/dev/null
 git -C "$MAIN" config push.followTags true
 git -C "$MAIN" tag -a pf-ann-main -m ann "$T_P" 2>/dev/null
 : > "$GIT_LOG"
-run "$MAIN" env STUB_GIT_PRE_PUSH="git -C '$CL' config remote.origin.pushurl '$WORK/other.git'; git -C '$CL' config 'url.$WORK/other.git.pushInsteadOf' '$GH_URL'" $IT pfa
+# A pushInsteadOf of the global config rewrites the push URL of the main checkout and the clone
+# alike (never the fetch URL): the clone's push URL is then one of the main checkout's, not refused.
+L4="push mode: a push rewrite shared by the main checkout and the clone is not refused"
+run "$MAIN" env STUB_GIT_PUSH_URLS_ALL=git@fixture.example:acme/widgets.git STUB_GIT_PRE_PUSH="git -C '$CL' config remote.origin.pushurl '$WORK/other.git'; git -C '$CL' config 'url.$WORK/other.git.pushInsteadOf' '$GH_URL'" $IT pfa
 expect 0 "integrated: PR #93 into $TRUNK" "$L3"
+! has "points at" "$WORK/out" || fail "$L4: the shared push URL was refused"
 git -C "$CL" config --unset remote.origin.pushurl
 git -C "$CL" config --remove-section "url.$WORK/other.git"
 git -C "$MAIN" config --unset push.followTags
@@ -1753,6 +1763,7 @@ grep -q "refs/heads/$BRC" "$FETCH_LOG" || fail "$L3: the fetch logger saw nothin
 run "$MAIN" bash .claude/lib/team-pr.sh state 93
 expect 0 '"status":"completed"' "$L3: the request is completed"
 echo "PASS [$L3]"
+echo "PASS [$L4]"
 echo "PASS [$L]"
 
 L="push mode: recovery refuses an intent of another repository"
