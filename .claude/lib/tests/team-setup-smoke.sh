@@ -44,7 +44,8 @@ echo README > "$TPL/README"; git -C "$TPL" add README; git -C "$TPL" commit --qu
 # The core files a synced project already has (team-setup.sh refuses without them, see (20)).
 mkdir -p "$TPL/.claude/lib/costs" "$TPL/.claude/hooks/lib"
 cp "$ST/.claude/lib/team-profile.sh" "$ST/.claude/lib/team-tracker.sh" "$ST/.claude/lib/subagent-policy.sh" \
-  "$ST/.claude/lib/qa-ledger.sh" "$ST/.claude/lib/team-tracker-merged.sh" "$TPL/.claude/lib/"
+  "$ST/.claude/lib/qa-ledger.sh" "$ST/.claude/lib/team-tracker-merged.sh" "$ST/.claude/lib/git_origin.py" \
+  "$TPL/.claude/lib/"
 mkdir -p "$TPL/.agents/reference" && cp "$ST/.agents/reference/tracker-merged.md" "$TPL/.agents/reference/"
 cp "$ST/.claude/lib/costs/runtime-mark.sh" "$TPL/.claude/lib/costs/"
 cp "$ST/.claude/hooks/lib/guard_destructive_sql.py" "$ST/.claude/hooks/lib/git_address.py" "$TPL/.claude/hooks/lib/"
@@ -55,6 +56,8 @@ mktarget() {  # mktarget <name> → $WORK/<name>, a copy of one fresh one-commit
   cp -R "$TPL" "$WORK/$1"
   printf '%s' "$WORK/$1"
 }
+# The role allow rules team-setup.sh writes (gh and glab reads, the support verbs).
+ROLE_RULES=42
 # Entries the manifest distributes — counted from the file, never hardcoded.
 ENTRIES=$(grep -c '^own \|^shared ' "$MANIFEST")
 [ "$ENTRIES" -gt 50 ] || fail "manifest has only $ENTRIES entries — wrong file?"
@@ -102,7 +105,7 @@ jq -e '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[]
 jq -e '[.hooks.Notification[] | select(.matcher | split("|") | index("permission_prompt"))
   | .hooks[] | select((.command | test("team-attention")) and .async == true)] | length == 1' \
   "$S" >/dev/null || fail "2: no async Notification hook A"
-[ "$(jq '.permissions.allow | length' "$S")" = 34 ] || fail "2: allow is not the 34 role rules"
+[ "$(jq '.permissions.allow | length' "$S")" = "$ROLE_RULES" ] || fail "2: allow is not the $ROLE_RULES role rules"
 jq -e '.permissions.ask | index("Bash(bash .claude/lib/team-mail-setup.sh*)")' "$S" >/dev/null \
   || fail "2: the channel setup is not behind ask"
 jq -e '.permissions.ask | index("Bash(bash .claude/team/sessions/operator-kit/install.sh*)")' "$S" >/dev/null \
@@ -141,6 +144,18 @@ for a in "$SSA check*)" "$SSA preflight*)" "$SSA materialize*)" "$SSA reviewer*)
   [ "$(jq --arg a "$a" '[.permissions.allow[] | select(. == $a)] | length' "$S")" = 1 ] \
     || fail "2: allow $a not present once"
 done
+# Read-only glab verbs for a GitLab project; never auth status (it can print the token), api (a
+# field makes it a POST), an interactive or variable-printing ci verb, or a write verb.
+for a in "Bash(glab mr view*)" "Bash(glab mr list*)" "Bash(glab mr diff*)" "Bash(glab ci list*)" \
+  "Bash(glab issue view*)" "Bash(glab issue list*)" "Bash(glab label list*)" "Bash(glab repo view*)"; do
+  [ "$(jq --arg a "$a" '[.permissions.allow[] | select(. == $a)] | length' "$S")" = 1 ] \
+    || fail "2: allow $a not present once"
+done
+jq -e '[.permissions.allow[] | select(startswith("Bash(glab auth") or startswith("Bash(glab api")
+  or startswith("Bash(glab mr merge") or startswith("Bash(glab mr update")
+  or startswith("Bash(glab mr approve") or startswith("Bash(glab mr note")
+  or startswith("Bash(glab ci view") or startswith("Bash(glab ci get"))] | length == 0' "$S" >/dev/null \
+  || fail "2: a glab token, api or write rule is allowed"
 for a in "$SSA freeze off*)" "$SSA rollback*)"; do
   [ "$(jq --arg a "$a" '[.permissions.ask[] | select(. == $a)] | length' "$S")" = 1 ] \
     || fail "2: ask $a not present once"
@@ -300,7 +315,7 @@ S="$T/.claude/settings.json"
   || fail "10: the project's allow rules lost their order"
 [ "$(jq -r '.permissions.deny | join(",")' "$S")" = "Bash(curl:*)" ] || fail "10: deny was changed"
 [ "$(jq -r '.ask.keep' "$S")" = true ] || fail "10: an unrelated key was dropped"
-[ "$(jq '.permissions.allow | length' "$S")" = 36 ] || fail "10: allow is not 2 project + 34 role rules"
+[ "$(jq '.permissions.allow | length' "$S")" = "$((ROLE_RULES + 2))" ] || fail "10: allow is not 2 project + $ROLE_RULES role rules"
 cmp -s "$WORK/local.before" "$T/.claude/settings.local.json" || fail "10: settings.local.json changed"
 
 # ---- (11) manifest completeness: nothing in the harness trees is left behind ---------------------
@@ -379,7 +394,7 @@ ln -s settings.local.json "$T/.claude/settings.json.team-setup.tmp"
 setup "$T"
 cmp -s "$WORK/local14" "$T/.claude/settings.local.json" \
   || fail "14: the merge wrote through a planted temp-name symlink"
-jq -e '.permissions.allow | length == 34' "$T/.claude/settings.json" >/dev/null \
+jq -e --argjson n "$ROLE_RULES" '.permissions.allow | length == $n' "$T/.claude/settings.json" >/dev/null \
   || fail "14: settings.json was not written"
 [ -L "$T/.claude/settings.json.team-setup.tmp" ] || fail "14: the planted symlink was consumed"
 [ -z "$(ls "$T/.claude"/.team-setup.* 2>/dev/null)" ] || fail "14: a temp file was left behind"
@@ -460,7 +475,7 @@ mkdir -p "$T/.claude"
 printf '{}\n' > "$T/.claude/settings.json"
 setup "$T"
 [ "$RC" = 3 ] || fail "17: a valid empty object exited $RC, expected 3"
-jq -e '.permissions.allow | length == 34' "$T/.claude/settings.json" >/dev/null \
+jq -e --argjson n "$ROLE_RULES" '.permissions.allow | length == $n' "$T/.claude/settings.json" >/dev/null \
   || fail "17: the merge did not run on a valid {}"
 
 # ---- (18) the egress guard joins the project's exact Bash entry; a non-blocking one is a conflict
@@ -522,6 +537,14 @@ setup "$T"
 [ "$RC" = 2 ] && has "core file .agents/reference/tracker-merged.md is missing" && has "sync-from-starter" \
   || fail "20: a missing tracker-merged.md is not refused: $RC"
 [ "$(treehash "$T")" = "$before" ] || fail "20: a refused install (tracker-merged.md) wrote to the target"
+# … the origin parser the gitlab origin binding runs at every team start
+T=$(mktarget core-git-origin)
+rm -f "$T/.claude/lib/git_origin.py"
+before=$(treehash "$T")
+setup "$T"
+[ "$RC" = 2 ] && has "core file .claude/lib/git_origin.py is missing" && has "sync-from-starter" \
+  || fail "20: a missing git_origin.py is not refused: $RC"
+[ "$(treehash "$T")" = "$before" ] || fail "20: a refused install (git_origin.py) wrote to the target"
 # … the destructive-SQL classifier is core too (sqlcmd-write.sh and the team guards import it)
 T=$(mktarget core-classifier)
 rm -f "$T/.claude/hooks/lib/guard_destructive_sql.py"

@@ -152,8 +152,9 @@ smoke_init() {
   REAL_GIT=$(command -v git)
   ADO_URL=https://dev.azure.com/fixture/_git/fixture
   GH_URL=https://github.com/acme/widgets
+  GL_URL=ssh://git@gitlab.example.com:2222/group/sub/widgets.git
   GH_BARE="$WORK/origin.git"
-  export STUB_LOG="$WORK/log" STUB_PR="$WORK/pr.json" REAL_GIT ADO_URL GH_URL GH_BARE
+  export STUB_LOG="$WORK/log" STUB_PR="$WORK/pr.json" REAL_GIT ADO_URL GH_URL GL_URL GH_BARE
   export GIT_CONFIG_GLOBAL="$WORK/gitconfig" GIT_CONFIG_NOSYSTEM=1
   # The runner resolves .claude/codex-profile against HOME; keep it hermetic.
   export HOME="$WORK/home"
@@ -206,6 +207,7 @@ smoke_gitconfig() {
 [url "$WORK/origin.git"]
   insteadOf = $ADO_URL
   insteadOf = $GH_URL
+  insteadOf = $GL_URL
 EOF
 
 }
@@ -419,6 +421,9 @@ STUB
 smoke_git_stub() {
   # `git remote get-url` must show the hosted URL while transport uses the local bare repo.
   # `SMOKE_ORIGIN=github` swaps it for the GitHub one; unset keeps smoke 1-4 on ADO, untouched.
+  # `SMOKE_ORIGIN=gitlab` shows `${SMOKE_GL_URL:-$GL_URL}`; `remote get-url --push --all origin`
+  # prints `SMOKE_GL_PUSH` split on `|` (default: the fetch URL), or fails empty with
+  # `SMOKE_GL_PUSH_FAIL=1`; for any other origin it reaches the real git (the egress guard reads it).
   #
   # The integration switches below only fire on a push to an explicit `…:refs/heads/…` refspec —
   # the shape the integrator uses — so the fixtures' own `git push origin <branch>` calls stay
@@ -429,6 +434,7 @@ smoke_git_stub() {
   #   STUB_GIT_PUSH_KILL=1         the push really lands, then the caller is SIGKILLed
   #   STUB_GIT_POST_PUSH="<cmd>"   run right after the real push (a writer landing on top of us)
   #   STUB_GIT_LSREMOTE_FAIL=1     every `ls-remote` fails (the network, mid-recovery)
+  #   STUB_GIT_LSREMOTE_CERT=1     every `ls-remote` fails on an untrusted server certificate
   #   STUB_GIT_STATUS_FAIL=1       `git status` fails with EMPTY stdout (an unreadable repository)
   # `switch`/`checkout` are logged to `$GIT_LOG` as well, so a test can assert that a refused run
   # moved nothing in the clone.
@@ -441,9 +447,23 @@ if [ -n "${STUB_GIT_FAIL_DIR:-}" ] && [ "${1:-}" = -C ] && [ "${3:-}" = "${STUB_
   echo "stub: forced $3 failure" >&2; exit 128
 fi
 [ "${1:-}" != -C ] || shift 2
-if [ "${1:-} ${2:-} ${3:-}" = "remote get-url origin" ]; then
-  if [ "${SMOKE_ORIGIN:-ado}" = github ]; then echo "$GH_URL"; else echo "$ADO_URL"; fi
+if [ "${SMOKE_ORIGIN:-}" = gitlab ] \
+  && [ "${1:-} ${2:-} ${3:-} ${4:-} ${5:-}" = "remote get-url --push --all origin" ]; then
+  [ "${SMOKE_GL_PUSH_FAIL:-0}" != 1 ] || exit 2
+  printf '%s\n' "${SMOKE_GL_PUSH:-${SMOKE_GL_URL:-$GL_URL}}" | tr '|' '\n'
   exit 0
+fi
+if [ "${1:-} ${2:-} ${3:-}" = "remote get-url origin" ]; then
+  case "${SMOKE_ORIGIN:-ado}" in
+    github) echo "$GH_URL" ;;
+    gitlab) echo "${SMOKE_GL_URL:-$GL_URL}" ;;
+    *) echo "$ADO_URL" ;;
+  esac
+  exit 0
+fi
+if [ "${1:-}" = ls-remote ] && [ "${STUB_GIT_LSREMOTE_CERT:-0}" = 1 ]; then
+  echo "fatal: unable to access 'https://gitlab.example.com:8443/group/sub/widgets.git/': SSL certificate problem: unable to get local issuer certificate" >&2
+  exit 128
 fi
 if [ "${1:-}" = ls-remote ] && [ "${STUB_GIT_LSREMOTE_FAIL:-0}" = 1 ]; then
   echo "fatal: unable to access origin: Operation timed out" >&2
@@ -775,6 +795,7 @@ smoke_repos() {
     "$SRC/.claude/hooks/lib/guard_team_egress_ask.py" "$SRC/.claude/hooks/lib/git_address.py" \
     "$SEED/.claude/hooks/lib/"
   cp "$SRC/.claude/hooks/guard-team-egress.sh" "$SEED/.claude/hooks/"
+  cp "$SRC/.claude/lib/git_origin.py" "$SEED/.claude/lib/"  # the gitlab origin binding parses with it
   cp "$SRC/.claude/lib/notify.sh" "$SEED/.claude/lib/"  # lead_notify's sender (fixture HOME outbox)
   cp "$SRC/.claude/lib/qa-ledger.sh" "$SEED/.claude/lib/"  # the QA validator checks a Record: line with it
   cp "$SRC/.claude/lib/worker-next.sh" "$SEED/.claude/lib/"
@@ -832,6 +853,7 @@ smoke_repos() {
   # so the merge policy gate's online trunk read stays on the bare fixture.
   git -C "$MAIN" config --add "url.$WORK/origin.git.insteadOf" "$ADO_URL"
   git -C "$MAIN" config --add "url.$WORK/origin.git.insteadOf" "$GH_URL"
+  git -C "$MAIN" config --add "url.$WORK/origin.git.insteadOf" "$GL_URL"
   env -u GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM=1 git -C "$MAIN" ls-remote origin HEAD >/dev/null 2>&1 \
     || fail "fixture: the main checkout does not reach the bare origin on its own config"
   echo "SECRET=x" > "$MAIN/.env"

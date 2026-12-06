@@ -3,11 +3,13 @@
 # Sourced, never executed; the caller sets `set -euo pipefail`.
 # Bash 3.2 compatible (macOS /bin/bash): no mapfile, no associative arrays.
 #
-# The profile carries VALUES only (tracker, trunk, tools, gates, clone parent). Provider BEHAVIOUR
-# lives elsewhere: tracker behaviour is `team-tracker.sh` (github/none; jira stays on the session's
-# MCP), PR behaviour is the adapter `team-pr-<provider>.sh` behind the dispatcher `team-pr.sh`, and
-# `team_profile_require_supported` refuses what has no merge path at all — it must be called before
-# the first side effect (clone, tmux, team.json).
+# The profile carries VALUES (tracker, trunk, tools, gates, clone parent, provider blocks) and the
+# refusals that must come before any side effect: `team_profile_require_supported` refuses what has
+# no merge path at all and binds origin to the provider block (github, gitlab), and
+# `team_profile_preflight` names gitlab's host-tool problems (glab, its endpoint and login, the
+# certificate) — both before the first clone, tmux or team.json. Provider BEHAVIOUR lives
+# elsewhere: tracker behaviour is `team-tracker.sh` (github/none; jira stays on the session's MCP),
+# PR behaviour is the adapter `team-pr-<provider>.sh` behind the dispatcher `team-pr.sh`.
 #
 # Values are read with `jq -r` only: the profile is never `eval`ed or sourced.
 
@@ -16,6 +18,15 @@ team_profile_die() { echo "error: $*" >&2; exit 2; }
 # The effective github block, as one jq expression for every reader (profile, base checks, prompts):
 # `teams.github` when present, else the top-level `github` that the single-session path also uses.
 TEAM_GH_BLOCK='(.teams.github // .github // {})'
+
+# The effective gitlab block, the same rule: `teams.gitlab` when present, else the top-level `gitlab`
+# that /setup:start writes — the whole block wins, never a per-field merge.
+TEAM_GL_BLOCK='(.teams.gitlab // .gitlab // {})'
+# The one address normalisation (loader, base check, /setup:start's profile write): host lower-cased,
+# a port equal to its scheme's default folded to null; a non-object never equals an address.
+TEAM_GL_WEB_NORM='def gl_web_norm: if type == "object" then {scheme: .scheme, host: (.host | if type == "string" then ascii_downcase else . end), port: (if .port == null or (.scheme == "https" and .port == 443) or (.scheme == "http" and .port == 80) then null else .port end)} else {not_an_address: .} end;'
+# True unless a GitLab platform's recorded git_web names another address than the block's web.
+TEAM_GL_WEB_CHECK="$TEAM_GL_WEB_NORM"' if .git_host == "gitlab" and .git_web != null then ((.git_web | gl_web_norm) == ('"$TEAM_GL_BLOCK"'.web | gl_web_norm)) else true end'
 
 # Usage: team_profile_gh_req <file> <jq path> <field> [regex] [why] [block] → value in
 # $TEAM_PROFILE_GH_V. `block` is the name the refusal shows (default `teams.github`).
@@ -88,6 +99,46 @@ team_pr_adapter() {
     case "$m" in "# team-pr-adapter: "*) list="$list|${m#\# team-pr-adapter: }" ;; esac
   done
   team_profile_die "teams.pr_provider=${p:-<missing>} must be $list"
+}
+
+# Usage: team_profile_gl_coords <file> — the block's address and project (web, project) into
+# TEAM_GL_SCHEME/HOST/PORT/WEB/PROJECT; the field rules of the loader, also run by /setup:teams'
+# project-id block on its proposed values. A missing or malformed field dies 2, naming it.
+team_profile_gl_coords() {
+  local f="$1" v why='pr_provider=gitlab' blk=teams.gitlab
+  team_profile_gh_req "$f" "$TEAM_GL_BLOCK.web.scheme" web.scheme '^https$' "$why (https)" "$blk"
+  TEAM_GL_SCHEME="$TEAM_PROFILE_GH_V"
+  team_profile_gh_req "$f" "$TEAM_GL_BLOCK.web.host" web.host \
+    '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$' "$why" "$blk"
+  TEAM_GL_HOST="$(printf '%s' "$TEAM_PROFILE_GH_V" | tr '[:upper:]' '[:lower:]')"
+  v="$(jq -r "$TEAM_GL_BLOCK.web.port | if . == null then \"null\"
+    elif type == \"number\" and . == floor and . >= 1 and . <= 65535 then tostring else \"!\" end" \
+    "$f" 2>/dev/null || echo '!')"
+  [ "$v" != '!' ] || team_profile_die "$blk.web.port must be null or 1-65535"
+  TEAM_GL_PORT=""; [ "$v" = null ] || TEAM_GL_PORT="$v"
+  team_profile_gh_req "$f" "$TEAM_GL_BLOCK.project" project \
+    '^[A-Za-z0-9_.][A-Za-z0-9_.-]*(/[A-Za-z0-9_.][A-Za-z0-9_.-]*)+$' "$why" "$blk"
+  case "$TEAM_PROFILE_GH_V" in *.git) team_profile_die "$blk.project is required for $why" ;; esac
+  TEAM_GL_PROJECT="$TEAM_PROFILE_GH_V"
+  TEAM_GL_WEB="https://$TEAM_GL_HOST"
+  [ -z "$TEAM_GL_PORT" ] || [ "$TEAM_GL_PORT" = 443 ] || TEAM_GL_WEB="$TEAM_GL_WEB:$TEAM_GL_PORT"
+}
+
+# Usage: team_profile_gl_load <file> — the effective gitlab block into TEAM_GL_* (pr_provider=gitlab).
+# A missing block, an empty field and a bad format are the same refusal, as for github.
+team_profile_gl_load() {
+  local f="$1" v why='pr_provider=gitlab' blk=teams.gitlab
+  team_profile_gl_coords "$f"
+  team_profile_gh_req "$f" "$TEAM_GL_BLOCK.project_id" project_id '^[1-9][0-9]*$' "$why" "$blk"
+  TEAM_GL_PROJECT_ID="$TEAM_PROFILE_GH_V"
+  v="$(jq -r "$TEAM_GL_BLOCK.merge_mode | if . == null then \"\" else tostring end" "$f" \
+    2>/dev/null || true)"
+  case "$v" in
+    push|host-ff) TEAM_GL_MERGE_MODE="$v" ;;
+    *) team_profile_die "$blk.merge_mode=${v:-<missing>} must be push|host-ff" ;;
+  esac
+  jq -e "$TEAM_GL_WEB_CHECK" "$f" >/dev/null 2>&1 \
+    || team_profile_die "$blk.web differs from git_web — the solo commands and the team layer would use two addresses"
 }
 
 # Usage: team_profile_load [root] — parse + validate the `teams` block once per process.
@@ -238,6 +289,11 @@ team_profile_load() {
   fi
   [ "$TEAM_TRACKER" != github ] || team_profile_gh_project "$f" "$TEAM_GH_BLOCK" teams.github tracker=github
 
+  # The gitlab block is read only for pr_provider=gitlab; always initialized for `set -u` callers.
+  TEAM_GL_SCHEME=""; TEAM_GL_HOST=""; TEAM_GL_PORT=""; TEAM_GL_WEB=""; TEAM_GL_PROJECT=""
+  TEAM_GL_PROJECT_ID=""; TEAM_GL_MERGE_MODE=""; TEAM_GL_ORIGIN=""
+  [ "$TEAM_PR_PROVIDER" != gitlab ] || team_profile_gl_load "$f"
+
   TEAM_PROFILE_LOADED=1
 }
 
@@ -339,6 +395,139 @@ team_gh_origin_require() {
   TEAM_GH_ORIGIN="$o"
 }
 
+# Usage: team_gl_origin_require [root] → "<host>/<project>" in $TEAM_GL_ORIGIN. The fetch URL and
+# EVERY push URL must name the block's host and project (`--push` alone returns only the first), read
+# with the core parser (git_origin.py, the egress guard's grammar). An SSH port is the SSH daemon's
+# and is not compared here; an https URL must use the web's port. URLs are printed only redacted.
+team_gl_origin_require() {
+  local root="${1:-}" d url urls u rc=0
+  local -a g=(git)
+  [ -z "$root" ] || g=(git -C "$root")
+  d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  url="$("${g[@]}" remote get-url origin 2>/dev/null || true)"
+  [ -n "$url" ] || team_profile_die "origin is not a readable git address"
+  urls="$("${g[@]}" remote get-url --push --all origin 2>/dev/null)" || rc=$?
+  [ "$rc" = 0 ] && [ -n "$urls" ] || team_profile_die "origin has no readable push URL"
+  team_gl_origin_one origin "$url" "$d"
+  while IFS= read -r u; do
+    [ -z "$u" ] || team_gl_origin_one "origin push URL" "$u" "$d"
+  done <<<"$urls"
+  TEAM_GL_ORIGIN="$TEAM_GL_HOST/$TEAM_GL_PROJECT"
+}
+
+# Usage: team_gl_origin_one <label> <url> <lib dir> — one URL against the block (dies 2 on a mismatch).
+team_gl_origin_one() {
+  local j fam host port path disp
+  j="$(python3 -I "$3/git_origin.py" parse "$2" 2>/dev/null)" \
+    || team_profile_die "origin is not a readable git address"
+  fam="$(jq -r '.family // ""' <<<"$j")"
+  host="$(jq -r '.host // ""' <<<"$j" | tr '[:upper:]' '[:lower:]')"
+  port="$(jq -r '.port // "" | tostring' <<<"$j")"
+  path="$(jq -r '.path // ""' <<<"$j")"
+  disp="$(jq -r '.display // ""' <<<"$j")"
+  path="${path#/}"; path="${path#\~/}"
+  case "$fam" in ssh|https) ;; *) fam="" ;; esac
+  if [ -z "$fam" ] || [ "$host" != "$TEAM_GL_HOST" ] || [ "$path" != "$TEAM_GL_PROJECT" ] \
+    || { [ "$fam" = https ] && [ "$port" != "${TEAM_GL_PORT:-443}" ]; }; then
+    team_profile_die "$1 $disp is not teams.gitlab $TEAM_GL_HOST/$TEAM_GL_PROJECT"
+  fi
+}
+
+# A copy of team-lib.sh's pr_timebox: this core file may not source the team-only team-lib.sh.
+team_profile_timebox() {  # <secs> <cmd...> → exit 124 on timeout, 128+n when killed by signal n
+  perl -e '$t = shift; $p = fork // exit 1;
+    if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127 }
+    $SIG{ALRM} = sub { kill "KILL", -$p; waitpid $p, 0; exit 124 };
+    alarm $t; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"
+}
+
+# Usage: team_gl_endpoint_problem → nothing and rc 0 when glab's effective endpoint for the block's
+# host is the block's web address over verified https; else one problem line and rc 1. Local reads
+# only: a stale config for the same host name could send the token to another instance or port.
+# Stricter than gitlab-mr.sh: api_host must be host[:port] as a whole and is never echoed.
+team_gl_endpoint_problem() {
+  local fix ah ap sf sk h p
+  command -v glab >/dev/null 2>&1 || { echo "glab not on PATH — required for pr_provider=gitlab"; return 1; }
+  fix="glab auth login --hostname $TEAM_GL_HOST --api-host $TEAM_GL_HOST:${TEAM_GL_PORT:-443} --api-protocol https"
+  if ! ah="$(glab config get api_host --host "$TEAM_GL_HOST" 2>/dev/null)" \
+    || ! ap="$(glab config get api_protocol --host "$TEAM_GL_HOST" 2>/dev/null)" \
+    || ! sf="$(glab config get subfolder --host "$TEAM_GL_HOST" 2>/dev/null)"; then
+    echo "cannot read glab's configuration for $TEAM_GL_HOST — run: $fix"; return 1
+  fi
+  sk="$(glab config get skip_tls_verify --host "$TEAM_GL_HOST" 2>/dev/null || true)"
+  if [ -n "${GITLAB_SUBFOLDER:-}" ] || [ -n "$sf" ]; then
+    echo "glab has a subfolder for $TEAM_GL_HOST (or GITLAB_SUBFOLDER is set) — $TEAM_GL_WEB is a root origin; run: $fix"
+    return 1
+  fi
+  # Every spelling Go's strconv.ParseBool reads as true (1, t, true in any case), not `true` alone.
+  case "$(printf '%s' "$sk" | tr '[:upper:]' '[:lower:]')" in 1|t|true) sk=on ;; *) sk="" ;; esac
+  if [ -n "$sk" ] || [ -n "${GLAB_SKIP_TLS_VERIFY:-}" ] || [ -n "${SKIP_TLS_VERIFY:-}" ]; then
+    echo "glab skips TLS verification for $TEAM_GL_HOST — set a CA instead: glab config set ca_cert <pem> --host $TEAM_GL_HOST"
+    return 1
+  fi
+  ah="$(printf '%s' "$ah" | tr '[:upper:]' '[:lower:]')"
+  ap="$(printf '%s' "$ap" | tr '[:upper:]' '[:lower:]')"
+  if [ -z "$ah" ]; then
+    h="$TEAM_GL_HOST"; p=443
+  elif [[ "$ah" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$ ]]; then
+    h="${ah%%:*}"
+    case "$ah" in *:*) p="${ah##*:}" ;; *) p=443 ;; esac
+  else
+    echo "glab's api_host for $TEAM_GL_HOST is not a host[:port] — run: $fix"; return 1
+  fi
+  if [ "$h" != "$TEAM_GL_HOST" ] || [ "$p" != "${TEAM_GL_PORT:-443}" ] \
+    || { [ -n "$ap" ] && [ "$ap" != https ]; }; then
+    echo "glab is configured for ${ah:-$TEAM_GL_HOST} over ${ap:-https}, not $TEAM_GL_WEB — run: $fix"
+    return 1
+  fi
+}
+
+# Usage: team_profile_preflight [root] — the profile's own start problems, one per line on stdout,
+# always rc 0 (github and azure-devops: nothing — their tool checks are their adapters' preflight).
+# gitlab: glab on PATH, its endpoint bound to the web address, its login, and a certificate that
+# git, glab and curl trust — named before the first git ls-remote of a start.
+team_profile_preflight() {
+  local root="${1:-}" d out rc url fam list="" glab_cert=""
+  if [ -z "${TEAM_PROFILE_LOADED:-}" ]; then team_profile_load ${root:+"$root"}; fi
+  case "$TEAM_PR_PROVIDER" in gitlab) ;; *) return 0 ;; esac
+  root="${root:-$(git rev-parse --show-toplevel)}"
+  d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if ! command -v glab >/dev/null 2>&1; then
+    echo "glab not on PATH — required for pr_provider=gitlab"
+  elif ! out="$(team_gl_endpoint_problem)"; then
+    printf '%s\n' "$out"
+  else
+    rc=0; out="$(team_profile_timebox 15 glab auth status --hostname "$TEAM_GL_HOST" 2>&1)" || rc=$?
+    if [ "$rc" != 0 ]; then
+      if printf '%s' "$out" | grep -qiE 'x509|certificate'; then
+        glab_cert=1
+      else
+        echo "glab is not logged in to $TEAM_GL_HOST (or cannot reach it) — run: glab auth login --hostname $TEAM_GL_HOST --api-host $TEAM_GL_HOST:${TEAM_GL_PORT:-443} --api-protocol https"
+      fi
+    fi
+  fi
+  url="$(git -C "$root" remote get-url origin 2>/dev/null || true)"
+  fam=""
+  [ -z "$url" ] || fam="$(python3 -I "$d/git_origin.py" parse "$url" 2>/dev/null \
+    | jq -r '.family // ""' 2>/dev/null || true)"
+  if [ "$fam" = https ]; then
+    rc=0
+    out="$(team_profile_timebox 15 env GIT_TERMINAL_PROMPT=0 git -C "$root" ls-remote origin HEAD 2>&1 >/dev/null)" || rc=$?
+    if [ "$rc" != 0 ] && printf '%s' "$out" \
+      | grep -qE 'SSL certificate problem|server certificate verification failed|certificate verify failed'; then
+      list="git"
+    fi
+  fi
+  [ -z "$glab_cert" ] || list="${list:+$list, }glab"
+  # -q first: no .curlrc, so no configured header and no disabled verification. No token is sent.
+  rc=0
+  team_profile_timebox 15 curl -q -sS -o /dev/null --max-time 10 "$TEAM_GL_WEB/api/v4/version" \
+    >/dev/null 2>&1 || rc=$?
+  case "$rc" in 60|77) list="${list:+$list, }curl" ;; esac
+  [ -z "$list" ] || echo "the certificate of $TEAM_GL_HOST is not trusted by $list — an internal CA? add it to the system trust store (glab: glab config set ca_cert <pem> --host $TEAM_GL_HOST; git: http.sslCAInfo)"
+  return 0
+}
+
 # Refuses a profile with no merge path at all — before any side effect.
 team_profile_require_supported() {
   [ -n "${TEAM_PROFILE_LOADED:-}" ] || team_profile_load
@@ -351,7 +540,8 @@ team_profile_require_supported() {
     # Checked HERE, before the clone: a profile pointing at another repo would open the team's PRs
     # somewhere else, and finding that out after the clone/tmux/team.json is already a mess.
     github) team_gh_origin_require ;;
-    none) team_profile_die "teams.pr_provider=none: the PR layer is off — team runs, PRs and merges need github or azure-devops" ;;
+    gitlab) team_gl_origin_require ;;
+    none) team_profile_die "teams.pr_provider=none: the PR layer is off — team runs, PRs and merges need github, gitlab or azure-devops" ;;
   esac
 }
 
