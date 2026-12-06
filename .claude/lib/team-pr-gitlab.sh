@@ -364,15 +364,10 @@ op_readiness() {  # op_readiness <iid>
   if [ "$dms" = conflict ] || [ "$hc" = true ]; then
     emit_readiness conflict "$tgt" "" "$sha" false conflict; exit 3
   fi
-  if [ -n "$dms" ]; then
-    case "$dms" in checking|unchecked|preparing|approvals_syncing)
-      emit_readiness pending "$tgt" "" "$sha" false recomputing; exit 4 ;;
-    esac
-  else
-    case "$ms" in checking|unchecked|cannot_be_merged_recheck)
-      emit_readiness pending "$tgt" "" "$sha" false recomputing; exit 4 ;;
-    esac
-  fi
+  # detailed_merge_status when the host sends it, else the older merge_status.
+  case "${dms:-$ms}" in checking|unchecked|preparing|approvals_syncing|cannot_be_merged_recheck)
+    emit_readiness pending "$tgt" "" "$sha" false recomputing; exit 4 ;;
+  esac
   [ -n "$tgt" ] || { emit_readiness pending "" "" "$sha" false no-target; exit 4; }
   # Two empty values never compare equal.
   if [ -z "$src" ] || [ -z "$sha" ]; then emit_readiness pending "$tgt" "" "$sha" false no-source; exit 4; fi
@@ -421,7 +416,7 @@ find_open() {  # find_open <source> <target>
 title_of() { jq -r '.title // "" | tostring' "$1"; }
 
 op_publish() {  # op_publish <iid> — idempotent: an already-published MR is not written
-  local n="$1" title new lv
+  local n="$1" title new lv lock=() why
   state_json "$n"
   refuse_fork_or_inactive "$n"
   [ "$(jq -r '.draft | tostring' "$TMP/mr.json")" != false ] || return 0
@@ -430,17 +425,17 @@ op_publish() {  # op_publish <iid> — idempotent: an already-published MR is no
   lv="$(jq -r '.lock_version // "" | tostring' "$TMP/mr.json")"
   if [ -n "$lv" ]; then
     # A title changed since our read fails the update (409) instead of being overwritten.
-    api -X PUT "projects/$GL_PE/merge_requests/$n" -f "title=$new" -F "lock_version=$lv" \
-      > "$TMP/upd.json" 2>"$TMP/err" \
-      || host_fail "publishing !$n failed (409: it changed meanwhile) — recoverable, re-run"
+    lock=(-F "lock_version=$lv")
+    why="publishing !$n failed (409: it changed meanwhile) — recoverable, re-run"
   else
     # No lock_version (GitLab before 19.7): re-read right before the PUT. The window between that
     # read and the PUT stays open — the solo path's accepted race.
     mr_get "$n" "$TMP/mr-pre.json"
     [ "$(title_of "$TMP/mr-pre.json")" = "$title" ] || die 4 "!$n changed while publishing — recoverable, re-run"
-    api -X PUT "projects/$GL_PE/merge_requests/$n" -f "title=$new" > "$TMP/upd.json" 2>"$TMP/err" \
-      || host_fail "publishing !$n failed — recoverable"
+    why="publishing !$n failed — recoverable"
   fi
+  api -X PUT "projects/$GL_PE/merge_requests/$n" -f "title=$new" ${lock[@]+"${lock[@]}"} \
+    > "$TMP/upd.json" 2>"$TMP/err" || host_fail "$why"
   mr_get "$n" "$TMP/mr-post.json"
   [ "$(jq -r '.draft | tostring' "$TMP/mr-post.json")" = false ] \
     && [ "$(title_of "$TMP/mr-post.json")" = "$new" ] \
