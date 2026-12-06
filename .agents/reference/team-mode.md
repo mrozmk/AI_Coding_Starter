@@ -445,12 +445,13 @@ top-level `github.repo` when `teams.github` is absent — and `origin` matching 
   helpers; create: the same before/after lookup, draft rules, a body ≤ 4000 characters) and refuses
   the rest with exit 2. Callers ask the facts and the state document, never the provider name.
 - The GitLab adapter (`team-pr-gitlab.sh`, #490) answers every verb over REST through
-  `glab api --hostname <web.host>` against the URL-encoded project path, every outside call through
-  one wrapper. Its coordinates are the profile root's GitLab block (`teams.gitlab`, else the
-  top-level `gitlab`: `web`, `project`, `project_id`, `merge_mode`); before any MR request each call
-  binds glab's endpoint for that host (port, `https`, no subfolder, TLS verification on), origin's
-  fetch and every push URL, and the project read (`id` = `project_id`, its clone URL = origin's,
-  the SSH port included). `facts.merge_mode` is the block's `push` or `host-ff`; `host-ff` is
+  `glab api --hostname <web.host>` against the URL-encoded project path, every request through
+  one wrapper. Its coordinates are the profile root's GitLab block as the profile loader parsed and
+  validated it (`TEAM_GL_*`, below); before any MR request each call runs the profile layer's own
+  checks — `team_gl_endpoint_problem` (glab's endpoint for that host: port, `https`, no subfolder,
+  TLS verification on) and `team_gl_origin_require` (origin's fetch and every push URL), the start
+  preflight's verdict — and then what only the adapter checks: the project read (`id` =
+  `project_id`, its clone URL = origin's, the SSH port included). `facts.merge_mode` is the block's `push` or `host-ff`; `host-ff` is
   refused by every merge path (the merge check's unknown mode) until #489. `readiness` has no host
   merge ref to read: a mergeable MR whose `sha` is the live source head prints `merge: "local"`
   with both live tips and an empty `merge_sha` (#487 builds the local merge on it); a conflict is

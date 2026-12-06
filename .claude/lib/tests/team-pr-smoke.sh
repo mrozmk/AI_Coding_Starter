@@ -2012,6 +2012,7 @@ printf 'a fine body\n' > "$WORK/ok.md"
 glfresh bind
 glmr 901 feature/GL-a "$TRUNK" true
 
+# The block is the profile loader's (team_profile_load → team_profile_gl_load): its refusal texts.
 L="gitlab: a missing block field is refused before any host call"
 n0="$(hostcalls)"
 setprofile "$GL_PROFILE | del(.teams.gitlab.project_id)"
@@ -2019,7 +2020,7 @@ run "$MAIN" $PR state 901
 expect 2 "teams.gitlab.project_id is required for pr_provider=gitlab" "$L"
 setprofile "$GL_PROFILE | .teams.gitlab.web.port = 70000"
 run "$MAIN" $PR state 901
-expect 2 "teams.gitlab.web.port is required" "$L: a port out of range"
+expect 2 "teams.gitlab.web.port must be null or 1-65535" "$L: a port out of range"
 setprofile "$GL_PROFILE | .teams.gitlab.project = \"group/sub/widgets.git\""
 run "$MAIN" $PR state 901
 expect 2 "teams.gitlab.project is required" "$L: a project path ending .git"
@@ -2029,6 +2030,8 @@ expect 2 "teams.gitlab.web.scheme is required" "$L: http"
 [ "$(hostcalls)" = "$n0" ] || fail "$L: a refused block reached the host"
 setprofile "$GL_PROFILE"
 
+# The endpoint and origin checks are the profile layer's (team_gl_endpoint_problem,
+# team_gl_origin_require) — the same verdict as the start preflight.
 L="gitlab: glab configured for another port is refused before any request"
 glmark
 GL_CFG_API_HOST=gitlab.example.com:443 run "$MAIN" $PR state 901
@@ -2040,7 +2043,7 @@ expect 2 "over http, not" "$L: another protocol"
 GL_CFG_SUBFOLDER=gl run "$MAIN" $PR state 901
 expect 2 "glab has a subfolder for gitlab.example.com" "$L: a subfolder"
 GITLAB_SUBFOLDER=gl run "$MAIN" $PR state 901
-expect 2 "GITLAB_SUBFOLDER is set" "$L: GITLAB_SUBFOLDER"
+expect 2 "glab has a subfolder for gitlab.example.com (or GITLAB_SUBFOLDER is set)" "$L: GITLAB_SUBFOLDER"
 GL_CFG_SKIP_TLS=true run "$MAIN" $PR state 901
 expect 2 "skips TLS verification" "$L: skip_tls_verify"
 GLAB_SKIP_TLS_VERIFY=1 run "$MAIN" $PR state 901
@@ -2057,11 +2060,11 @@ has "https://gitlab.example.com/x" "$WORK/out" || fail "$L: glab's message was n
 L="gitlab: an origin push URL elsewhere is refused before any request"
 glmark
 SMOKE_GL_PUSH="$GL_URL|ssh://git@other.example.com/group/sub/widgets.git" run "$MAIN" $PR state 901
-expect 2 "origin ssh://other.example.com/group/sub/widgets.git is not teams.gitlab gitlab.example.com/group/sub/widgets" "$L"
+expect 2 "origin push URL ssh://other.example.com/group/sub/widgets.git is not teams.gitlab gitlab.example.com/group/sub/widgets" "$L"
 SMOKE_GL_PUSH="$GL_URL|ssh://git@gitlab.example.com:2222/group/other.git" run "$MAIN" $PR state 901
 expect 2 "is not teams.gitlab" "$L: another project"
 SMOKE_GL_PUSH_FAIL=1 run "$MAIN" $PR state 901
-expect 2 "cannot read origin's push URLs" "$L: unreadable push URLs"
+expect 2 "origin has no readable push URL" "$L: unreadable push URLs"
 SMOKE_GL_URL=https://gitlab.example.com:9443/group/sub/widgets.git run "$MAIN" $PR state 901
 expect 2 "is not teams.gitlab" "$L: a fetch URL on another web port"
 ! glsince | grep -q '^glab api' || fail "$L: a request was sent"

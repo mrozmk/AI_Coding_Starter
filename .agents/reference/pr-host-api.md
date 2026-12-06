@@ -232,7 +232,7 @@ quickest way to confirm a replacement token really carries the scopes you clicke
 above). The solo commands call this core helper, not the team adapter. Why: `team-pr*.sh` ship
 only with the team harness (`.claude/team/manifest.txt`) and are being split by #482; the helper is
 core (no `team-` name, no manifest entry), so a solo GitLab project has it with the starter itself.
-The team GitLab adapter (#490, below) restates its binding rules in its own `glc` wrapper and never
+The team GitLab adapter (#490, below) binds through the team profile layer's checks and never
 calls this helper: the helper resolves code and profile from the working checkout, a team clone.
 
 **glab binding.** Before any request, `coords` resolves `kind gitlab`, the recorded `git_web` (null
@@ -287,13 +287,17 @@ overrides the MR's `force_remove_source_branch` (the helper clears the MR flag f
 The team PR layer's GitLab adapter (#490), reached through `.claude/lib/team-pr.sh` with
 `teams.pr_provider: gitlab`. Every request is `glab api --hostname <web.host>` through one wrapper
 `glc`; the coordinates are the profile root's GitLab block (`teams.gitlab` — `web`, `project`,
-`project_id`, `merge_mode`), never `git_web` or glab's guess from the remote. Not yet validated
-live — ⏳ (§5, #481).
+`project_id`, `merge_mode`), never `git_web` or glab's guess from the remote. The block is parsed
+and validated by the team profile loader (`team_profile_load` → `TEAM_GL_*`, #486), which refuses a
+bad one before the adapter runs; the adapter only reads the result. Not yet validated live — ⏳
+(§5, #481).
 
-**Binding, per call, before any MR request:** glab's `api_host` / `api_protocol` / `subfolder` /
-`skip_tls_verify` for the block's host must name that host, the web port (443 when none), `https`,
-no subfolder (none in `GITLAB_SUBFOLDER` either) and TLS verification on; origin's fetch URL and
-every push URL must name the block's host and project (an `https` URL also its port); one read of
+**Binding, per call, before any MR request:** the profile layer's own checks, so the start
+preflight and the adapter give one verdict — `team_gl_endpoint_problem` (glab's `api_host` /
+`api_protocol` / `subfolder` / `skip_tls_verify` for the block's host must name that host, the web
+port (443 when none), `https`, no subfolder (none in `GITLAB_SUBFOLDER` either) and TLS
+verification on) and `team_gl_origin_require` (origin's fetch URL and every push URL must name the
+block's host and project, an `https` URL also its port). Then the adapter's own check: one read of
 `projects/<path>` must answer `id == project_id` and a clone URL of origin's family equal to every
 origin URL — family, host, port (the SSH port included) and path. Any mismatch is exit 2 with no
 MR request sent; a failed read exit 4.

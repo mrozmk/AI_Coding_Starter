@@ -30,9 +30,11 @@
 #
 # Three roots: the GitLab block (`teams.gitlab`, else the top-level `gitlab`) comes from the profile
 # root ($TEAM_PR_PROFILE_ROOT, else the working repository); the only helper executed is
-# git_origin.py beside this file; origin and refs are the working directory's. Before any MR request
-# `bind` checks glab's endpoint for the block's host, origin's fetch and push URLs, and the project
-# read's id and clone URL against the block.
+# git_origin.py beside this file; origin and refs are the working directory's. The block is parsed
+# and validated by team_profile_load (team-profile.sh) into TEAM_GL_*, which this file only reads.
+# Before any MR request `bind` runs the profile layer's own checks — team_gl_endpoint_problem (glab's
+# endpoint for the block's host) and team_gl_origin_require (origin's fetch and push URLs) — and
+# then what only the adapter checks: the project read's id and clone URL, the SSH port included.
 #
 # This file never merges and never forces: no `glab mr` verb, no request to a merge endpoint, no
 # auto-merge field, no forcing flag, no pushing. The smoke suite greps for those.
@@ -54,7 +56,8 @@ team_profile_load "$root"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-# Every outside call goes through here, so the stub-vs-real surface is one line.
+# Every request goes through here, so the stub-vs-real surface is one line (glab's configuration
+# is read by team_gl_endpoint_problem, the profile layer's check).
 glc() { glab "$@"; }
 
 # glab's stderr can carry a URL with credentials: indent it and strip URL user info.
@@ -76,32 +79,11 @@ case "$op" in facts|url|preflight) [ $# -eq 0 ] || die 2 "$op takes no arguments
 
 # ---- the GitLab block of the profile root -------------------------------------------------------
 
-pf="$root/.claude/project-profile.json"
-bf() { jq -r "(.teams.gitlab // .gitlab // {}) | $1" "$pf" 2>/dev/null || true; }
-need() { die 2 "teams.gitlab.$1 is required for pr_provider=gitlab — run /setup:teams"; }
-
-[ "$(bf '.web.scheme // ""')" = https ] || need web.scheme
-GL_HOST="$(bf '.web.host | if type == "string" then . else "" end')"
-[[ "$GL_HOST" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || need web.host
-GL_HOST="$(printf '%s' "$GL_HOST" | tr '[:upper:]' '[:lower:]')"
-v="$(bf '.web.port | if . == null then "" elif type == "number" then tostring else "x" end')"
-if [ -z "$v" ]; then GL_PORT=443
-elif [[ "$v" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$v" -le 65535 ]; then GL_PORT="$v"
-else need web.port
-fi
-if [ "$GL_PORT" = 443 ]; then GL_WEB="https://$GL_HOST"; else GL_WEB="https://$GL_HOST:$GL_PORT"; fi
-GL_PROJ="$(bf '.project | if type == "string" then . else "" end')"
-[[ "$GL_PROJ" =~ ^[A-Za-z0-9_.][A-Za-z0-9_.-]*(/[A-Za-z0-9_.][A-Za-z0-9_.-]*)+$ ]] \
-  && [[ "$GL_PROJ" != *.git ]] || need project
-GL_PID="$(bf '.project_id | if type == "number" or type == "string" then tostring else "" end')"
-[[ "$GL_PID" =~ ^[1-9][0-9]*$ ]] || need project_id
-GL_MM="$(bf '.merge_mode | if . == null then "" else tostring end')"
-case "$GL_MM" in
-  push|host-ff) ;;
-  *) die 2 "teams.gitlab.merge_mode=${GL_MM:-<missing>} must be push|host-ff" ;;
-esac
+# team_profile_load parsed and validated the block (field rules, merge mode, web = git_web) into
+# TEAM_GL_* and refused a bad one; the adapter only reads the result.
+GL_HOST="$TEAM_GL_HOST"; GL_WEB="$TEAM_GL_WEB"; GL_PROJ="$TEAM_GL_PROJECT"
+GL_PID="$TEAM_GL_PROJECT_ID"; GL_MM="$TEAM_GL_MERGE_MODE"
 GL_PE="$(jq -rn --arg p "$GL_PROJ" '$p | @uri')"
-LOGIN_FIX="glab auth login --hostname $GL_HOST --api-host $GL_HOST:$GL_PORT --api-protocol https"
 
 case "$op" in
   facts)
@@ -171,8 +153,6 @@ esac
 
 # ---- bind: glab's endpoint, origin, the project — before any MR request --------------------------
 
-is_true() { case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in true|1|yes|on) return 0 ;; *) return 1 ;; esac; }
-
 # addr_key <url> → "family host port path" (path without a leading `/`, `~/` or `.git`), empty when
 # unreadable. Only git_origin.py beside this file runs — never the working repository's copy.
 addr_key() {
@@ -186,57 +166,15 @@ addr_display() {
 }
 
 bind() {
-  local ah ap sf tls ahost aport u k fam h port p urls purl
-  ah="$(glc config get api_host --host "$GL_HOST" 2>/dev/null)" \
-    || die 2 "cannot read glab's configuration for $GL_HOST — run: $LOGIN_FIX"
-  ap="$(glc config get api_protocol --host "$GL_HOST" 2>/dev/null)" \
-    || die 2 "cannot read glab's configuration for $GL_HOST — run: $LOGIN_FIX"
-  sf="$(glc config get subfolder --host "$GL_HOST" 2>/dev/null)" \
-    || die 2 "cannot read glab's configuration for $GL_HOST — run: $LOGIN_FIX"
-  tls="$(glc config get skip_tls_verify --host "$GL_HOST" 2>/dev/null)" \
-    || die 2 "cannot read glab's configuration for $GL_HOST — run: $LOGIN_FIX"
-  [ -z "${GITLAB_SUBFOLDER:-}" ] || die 2 "GITLAB_SUBFOLDER is set — $GL_WEB is a root address; unset it"
-  [ -z "$sf" ] || die 2 "glab has a subfolder for $GL_HOST — $GL_WEB is a root address; run: $LOGIN_FIX"
-  if is_true "$tls" || is_true "${GLAB_SKIP_TLS_VERIFY:-}" || is_true "${SKIP_TLS_VERIFY:-}"; then
-    die 2 "glab skips TLS verification for $GL_HOST — the token would go to an unverified server; turn it off (glab config set skip_tls_verify false --host $GL_HOST)"
-  fi
-  ah="$(printf '%s' "$ah" | tr '[:upper:]' '[:lower:]')"
-  ap="$(printf '%s' "$ap" | tr '[:upper:]' '[:lower:]')"
-  [[ "$ap" =~ ^[a-z]*$ ]] || ap="another protocol"
-  if [ -z "$ah" ]; then
-    ahost="$GL_HOST"; aport=443
-  else
-    # Never echoed when malformed: such a value can carry user info.
-    [[ "$ah" =~ ^[a-z0-9.-]+(:[0-9]+)?$ ]] \
-      || die 2 "glab's api_host for $GL_HOST is not a host[:port] — run: $LOGIN_FIX"
-    ahost="${ah%%:*}"
-    case "$ah" in *:*) aport="${ah##*:}" ;; *) aport=443 ;; esac
-  fi
-  if [ "$ahost" != "$GL_HOST" ] || [ "$aport" != "$GL_PORT" ] || { [ -n "$ap" ] && [ "$ap" != https ]; }; then
-    die 2 "glab is configured for ${ah:-$GL_HOST} over ${ap:-https}, not $GL_WEB — run: $LOGIN_FIX"
-  fi
-
-  # origin: the fetch URL and every push URL name the block's host and project. The SSH port is
-  # not the web port, so it is bound below against the project's own clone URL.
-  u="$(git remote get-url origin 2>/dev/null)" || die 2 "origin has no URL — not teams.gitlab $GL_HOST/$GL_PROJ"
-  p="$(git remote get-url --push --all origin 2>/dev/null)" \
-    || die 2 "cannot read origin's push URLs — not provably teams.gitlab $GL_HOST/$GL_PROJ"
-  [ -n "$p" ] || die 2 "origin has no push URL — not provably teams.gitlab $GL_HOST/$GL_PROJ"
-  urls="$u"$'\n'"$p"
-  while IFS= read -r u; do
-    [ -n "$u" ] || continue
-    k="$(addr_key "$u")"
-    read -r fam h port p <<<"$k" || true
-    case "$fam" in
-      ssh) ;;
-      https) [ "$port" = "$GL_PORT" ] || fam="" ;;
-      *) fam="" ;;
-    esac
-    [ -n "$fam" ] && [ "$h" = "$GL_HOST" ] && [ "$p" = "$GL_PROJ" ] \
-      || die 2 "origin $(addr_display "$u") is not teams.gitlab $GL_HOST/$GL_PROJ"
-  done <<<"$urls"
+  local prob u k p urls purl
+  # glab's endpoint for the block's host (port, https, no subfolder, TLS verification on) and
+  # origin's fetch and push URLs: the start preflight's own checks, so both give one verdict.
+  prob="$(team_gl_endpoint_problem)" || die 2 "$prob"
+  team_gl_origin_require
 
   # The project: the recorded id, and a clone URL — the SSH port included — that is origin's.
+  # team_gl_origin_require compares no SSH port (it is the SSH daemon's, not the web's).
+  urls="$(git remote get-url origin 2>/dev/null)"$'\n'"$(git remote get-url --push --all origin 2>/dev/null)"
   glc api --hostname "$GL_HOST" "projects/$GL_PE" > "$TMP/project.json" 2>"$TMP/err" \
     || host_fail "the project read of $GL_PROJ on $GL_WEB failed — recoverable"
   p="$(jq -r 'if type == "object" and (.id | type) == "number" then (.id | tostring) else "" end' \
