@@ -111,6 +111,12 @@ adoprof() {
     "$D/main/.claude/project-profile.json" > "$D/p.json" && mv "$D/p.json" "$D/main/.claude/project-profile.json" \
     || die "azure-devops profile"
 }
+glprof() {
+  jq '.teams.pr_provider = "gitlab" | .teams.gitlab = {web: {scheme: "https", host: "gitlab.example.com",
+      port: 8443}, project: "group/sub/widgets", project_id: 42, merge_mode: "push"}' \
+    "$D/main/.claude/project-profile.json" > "$D/p.json" && mv "$D/p.json" "$D/main/.claude/project-profile.json" \
+    || die "gitlab profile"
+}
 # peer_beta → a second team: a project clone at main (no project delta), an anchor, and a starter
 # worktree AI_Coding_Starter-beta-255 that also adds s.txt.
 peer_beta() {
@@ -316,6 +322,7 @@ ov_refusal_case() {
 }
 ov_refusal_case "overlap refusal before merge" ovref ghprof
 ov_refusal_case "overlap refusal before merge (azure-devops)" ovado adoprof
+ov_refusal_case "overlap: a gitlab provider runs the overlap check" ovgl glprof
 
 # ---- --worktree with the check: the printed record clears it, the rerun lands -------------------
 L="--worktree with the check"
@@ -620,6 +627,22 @@ if c5 "$L"; then
       [ "$(jq -r .M "$(RCPT)" 2>/dev/null)" = "$R" ] && [ "$(jq -r .tip "$(RCPT)")" = "$TIPX" ] \
         || bad "$L" "receipt: $(cat "$(RCPT)" 2>&1)"
       [ ! -d "$W" ] && ! has_branch feat/x || bad "$L" "worktree or branch still there"
+    fi
+  fi
+  [ "$nbad" != "$n0" ] || pass "$L"
+fi
+
+L="resolved: a gitlab provider is not refused for the overlap check"
+fx rsgl; proj; glprof; cedits
+if c5 "$L"; then
+  n0="$nbad"; rcommit
+  land --resolved "$R"
+  if ok "$L" 3 "review due" "rerun: bash .claude/lib/team-starter-land.sh alfa --resolved $R"; then
+    lacks "the overlap check cannot run" || bad "$L" "refused as provider gitlab; out: $OUT"
+    [ "$(omain)" = "$OM0" ] || bad "$L" "a red overlap check pushed"
+    rec_rerun "$L" --resolved "$R"
+    if ok "$L" 0 "landed: feat/x into main M=$R" "overlap: reviewed"; then
+      [ "$(jq -r .M "$(RCPT)" 2>/dev/null)" = "$R" ] || bad "$L" "receipt: $(cat "$(RCPT)" 2>&1)"
     fi
   fi
   [ "$nbad" != "$n0" ] || pass "$L"

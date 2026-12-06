@@ -453,6 +453,43 @@ expect 0 "state: idle" "status from inside the clone"
 
 [ -d "$WD/staging-AB-999-x" ] || fail "the staging leftover was deleted"
 
+# ---- (12) a GitLab worker releases through the dispatcher ---------------------------------------
+# The main checkout's profile is GitLab; the worker clone's committed one stays ADO — the release
+# must read the provider and the block from the main checkout (TEAM_PR_PROFILE_ROOT).
+L="(12) a GitLab worker releases through the dispatcher"
+start AB-907 chore/AB-907-gl $DEV --thread t7
+expect 0 "artifacts:" "$L: start"
+ID11=$(field id)
+sol_commit gl.txt
+git -C "$SOL" push --quiet origin chore/AB-907-gl
+T11=$(git -C "$SOL" rev-parse HEAD)
+jq -e '.teams.pr_provider == "azure-devops" and (.teams.gitlab == null)' "$SOL/.claude/project-profile.json" \
+  >/dev/null || fail "$L: fixture — the worker clone's profile is not the ADO one"
+cp "$MAIN/.claude/project-profile.json" "$WORK/main-prof.keep"
+smoke_profile '.teams.pr_provider = "gitlab" | .teams.gitlab = {web: {scheme: "https",
+  host: "gitlab.example.com", port: 8443}, project: "group/sub/widgets", project_id: 42,
+  merge_mode: "push"}' > "$MAIN/.claude/project-profile.json"
+GL_DIR="$WORK/gl"; GL_LOG="$WORK/gl.log"; export GL_DIR GL_LOG; : > "$GL_LOG"
+smoke_glab_stub
+export SMOKE_ORIGIN=gitlab
+glmr() {  # glmr <source project id> — MR !8371 of the assignment, merged at the tip
+  jq -n --arg b chore/AB-907-gl --arg t "$T11" --argjson sp "$1" '{iid: 8371, state: "merged",
+    draft: false, title: "T", source_branch: $b, target_branch: "develop", sha: $t,
+    source_project_id: $sp, target_project_id: 42}' > "$GL_DIR/mr-8371.json"
+}
+release "$ID11" --pr 8371
+expect 1 "PR #8371 state unknown" "$L: no such MR"
+glmr 77
+release "$ID11" --pr 8371
+expect 1 "PR #8371 is not chore/AB-907-gl → develop in group/sub/widgets" "$L: a fork's MR"
+glmr 42
+release "$ID11" --pr 8371
+expect 0 "outcome:     merged" "$L"
+grep -q '^glab api --hostname gitlab.example.com projects/group%2Fsub%2Fwidgets/merge_requests/8371$' "$GL_LOG" \
+  || fail "$L: the MR was not read from the main checkout's project"
+unset SMOKE_ORIGIN
+cp "$WORK/main-prof.keep" "$MAIN/.claude/project-profile.json"
+
 # ---- (16) a source repo with a split commit-graph still clones --------------------------------
 # Regression: `git clone --reference-if-able <src> --dissociate` reads <src>'s commit-graph while
 # the alternate is attached. An incremental chain (Apple git 2.54.0) made it die with

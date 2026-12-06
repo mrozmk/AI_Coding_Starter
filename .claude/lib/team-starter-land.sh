@@ -14,8 +14,8 @@
 #
 # Order: opt-in · the run is accepted and idle · the starter checkout is the starter_repo (fetch and
 # push URL) · the worktree and its branch from git's worktree registry · the starter is clean, on
-# main, not mid-merge · fetch, fast-forward, main = origin/main · overlap check (github, azure-devops;
-# team-overlap.sh) · the merge policy gate (team-merge-policy.sh --gate land; silent unless enforce)
+# main, not mid-merge · fetch, fast-forward, main = origin/main · overlap check (every PR provider but
+# none; team-overlap.sh) · the merge policy gate (team-merge-policy.sh --gate land; silent unless enforce)
 # · the settings check of the starter half (team_settings_diff.py, #475) · merge --no-ff of the
 # worktree tip · the merge tree is the tree the gate evaluated · the settings check of the merge
 # commit · push that merge commit · verify origin main · the landing receipt
@@ -283,9 +283,9 @@ else
   echo "$WB @ $TIP"
   git -C "$ST" log --oneline "main..$TIP" | sed 's/^/  /'
   OM="$(git -C "$ST" rev-parse origin/main)"
-  # 7a. The cross-run overlap check (github and azure-devops, #394/#410): both repos, before the merge. It is pinned to OM,
+  # 7a. The cross-run overlap check (every PR adapter, #394/#410/#490): both repos, before the merge. It is pinned to OM,
   # and the test below refuses a main that moved since, so the merge parent is the checked target.
-  if [ "${TEAM_PR_PROVIDER:-}" = github ] || [ "${TEAM_PR_PROVIDER:-}" = azure-devops ]; then
+  if [ "${TEAM_PR_PROVIDER:-none}" != none ]; then
     project_pins "nothing merged"
     OPINS=(--starter "$ST" --worktree "$W" --starter-source "$TIP" --starter-target "$OM" --source "$PS" --target "$PT")
     run_overlap "nothing merged" "$RERUN"
@@ -443,7 +443,7 @@ PY
     *) die 3 "the conflict binding comparison failed (exit $crc) — not pushed" ;;
   esac
   # The overlap check is required here: the merge is a new tree nobody has reviewed.
-  case "${TEAM_PR_PROVIDER:-}" in github|azure-devops) ;; *)
+  case "${TEAM_PR_PROVIDER:-none}" in none)
     die 3 "the overlap check cannot run (provider ${TEAM_PR_PROVIDER:-none}) — --resolved needs it; not pushed, bring it to the Operator" ;;
   esac
   echo "$WB @ $TIP, resolved merge $R"

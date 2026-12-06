@@ -1804,10 +1804,29 @@ setprofile
 # ================================================================================================
 FACTS_github='{"provider":"github","merge_mode":"push","deny":["Bash(gh pr merge*)","Bash(gh pr edit*)"],"label":"GitHub repo"}'
 FACTS_azure_devops='{"provider":"azure-devops","merge_mode":"host","deny":["Bash(az repos pr update*)"],"label":"Azure DevOps org"}'
+FACTS_gitlab='{"provider":"gitlab","merge_mode":"push","deny":["Bash(glab mr merge*)","Bash(glab mr accept*)","Bash(glab mr update*)"],"label":"GitLab project"}'
 cp "$WORK/bin/az" "$WORK/az.generic"
 ADO_DIR="$WORK/ado-contract"; export ADO_DIR
 smoke_az_pr_stub
-hostcalls() { echo $(( $(wc -l < "$GH_LOG") + $(grep -c '^az ' "$STUB_LOG" || true) )); }
+GL_DIR="$WORK/gl"; GL_LOG="$WORK/gl.log"; export GL_DIR GL_LOG; : > "$GL_LOG"
+smoke_glab_stub
+GL_PROFILE='.teams.pr_provider = "gitlab" | .teams.tracker = "none"
+  | .teams.gitlab = {web: {scheme: "https", host: "gitlab.example.com", port: 8443},
+      project: "group/sub/widgets", project_id: 42, merge_mode: "push"}'
+hostcalls() { echo $(( $(wc -l < "$GH_LOG") + $(grep -c '^az ' "$STUB_LOG" || true) + $(wc -l < "$GL_LOG") )); }
+glmr() {  # glmr <iid> <source> <target> <draft> [fork] [state] [sha] — a GitLab MR document
+  jq -n --argjson n "$1" --arg s "$2" --arg t "$3" --argjson d "$4" --arg fk "${5:-}" \
+    --arg st "${6:-opened}" --arg sha "${7:-}" \
+    '{iid: $n, state: $st, draft: $d, title: (if $d then "Draft: T" else "T" end),
+      description: "the body\n", source_branch: $s, target_branch: $t,
+      source_project_id: (if $fk == "" then 42 else 77 end), target_project_id: 42, sha: $sha,
+      web_url: ("https://gitlab.example.com:8443/group/sub/widgets/-/merge_requests/" + ($n | tostring)),
+      lock_version: 1, detailed_merge_status: "mergeable", has_conflicts: false}' > "$GL_DIR/mr-$1.json"
+}
+glset() {  # glset <iid> <jq args…> — edit a GitLab MR document in place
+  local n="$1"; shift
+  jq "$@" "$GL_DIR/mr-$n.json" > "$GL_DIR/set.t" && mv "$GL_DIR/set.t" "$GL_DIR/mr-$n.json"
+}
 adopr() {  # adopr <id> <head> <target> <isDraft> [status] [fork repo] [file] — an ADO PR document
   jq -n --argjson n "$1" --arg s "refs/heads/$2" --arg t "refs/heads/$3" --argjson d "$4" \
     --arg st "${5:-active}" --arg fk "${6:-}" \
@@ -1821,22 +1840,38 @@ contract() {  # contract <adapter>
   local A="$1" other host F L n0 c0 FL M P2
   case "$A" in
     github) SMOKE_ORIGIN=github; other=ado; host="https://github.com/acme/widgets"; setprofile ;;
+    gitlab) SMOKE_ORIGIN=gitlab; other=github; host="https://gitlab.example.com:8443/group/sub/widgets"
+       setprofile "$GL_PROFILE" ;;
     *) SMOKE_ORIGIN=ado; other=github; host="https://dev.azure.com/fixture"
        setprofile '.teams.pr_provider = "azure-devops"' ;;
   esac
   cmk() {  # cmk <n> <head> <base> <isDraft> [fork] — a fixture PR in this adapter's stub
-    if [ "$A" = github ]; then pr_file "$1" "$2" "$3" "$4" "${5:+evil}"
-    else adopr "$1" "$2" "$3" "$4" active "${5:+fixture}"; fi
+    case "$A" in
+      github) pr_file "$1" "$2" "$3" "$4" "${5:+evil}" ;;
+      gitlab) glmr "$1" "$2" "$3" "$4" "${5:+fork}" ;;
+      *) adopr "$1" "$2" "$3" "$4" active "${5:+fixture}" ;;
+    esac
   }
   cdraft() {  # cdraft <n> → the fixture PR's draft flag
-    if [ "$A" = github ]; then jq -r .isDraft "$GH_DIR/pr-$1.json"; else jq -r .isDraft "$ADO_DIR/pr-$1.json"; fi
+    case "$A" in
+      github) jq -r .isDraft "$GH_DIR/pr-$1.json" ;;
+      gitlab) jq -r .draft "$GL_DIR/mr-$1.json" ;;
+      *) jq -r .isDraft "$ADO_DIR/pr-$1.json" ;;
+    esac
   }
   cheads() {  # cheads <head> → how many fixture PRs this branch has
-    if [ "$A" = github ]; then cat "$GH_DIR"/pr-*.json | jq -s --arg h "$1" '[.[] | select(.headRefName == $h)] | length'
-    else cat "$ADO_DIR"/pr-*.json | jq -s --arg h "refs/heads/$1" '[.[] | select(.sourceRefName == $h)] | length'; fi
+    case "$A" in
+      github) cat "$GH_DIR"/pr-*.json | jq -s --arg h "$1" '[.[] | select(.headRefName == $h)] | length' ;;
+      gitlab) cat "$GL_DIR"/mr-*.json | jq -s --arg h "$1" '[.[] | select(.source_branch == $h)] | length' ;;
+      *) cat "$ADO_DIR"/pr-*.json | jq -s --arg h "refs/heads/$1" '[.[] | select(.sourceRefName == $h)] | length' ;;
+    esac
   }
-  views() {  # views → the host's PR read calls so far
-    if [ "$A" = github ]; then grep -c '^gh pr view' "$GH_LOG" || true; else grep -c '^az repos pr show' "$STUB_LOG" || true; fi
+  views() {  # views → the host's PR read calls so far (GitLab: the GETs of one MR)
+    case "$A" in
+      github) grep -c '^gh pr view' "$GH_LOG" || true ;;
+      gitlab) grep -c '^glab api .*merge_requests/[0-9][0-9]*$' "$GL_LOG" || true ;;
+      *) grep -c '^az repos pr show' "$STUB_LOG" || true ;;
+    esac
   }
 
   L="contract: facts carry provider, merge_mode, deny, label"
@@ -1888,7 +1923,7 @@ contract() {  # contract <adapter>
 
   L="contract: an unknown verb is refused before any origin read"
   SMOKE_ORIGIN=$other; n0="$(hostcalls)"
-  if [ "$A" = github ]; then
+  if [ "$A" != azure-devops ]; then
     run "$MAIN" $PR frobnicate; expect 2 "usage: team-pr.sh" "$L ($A)"
   else
     run "$MAIN" $PR frobnicate
@@ -1897,7 +1932,7 @@ contract() {  # contract <adapter>
     expect 2 "azure-devops uses the team-lib.sh helpers (team-pr.sh is github-only)" "$L ($A): no verb"
   fi
   [ "$(hostcalls)" = "$n0" ] || fail "$L ($A): an unknown verb reached the host"
-  if [ "$A" = github ]; then SMOKE_ORIGIN=github; else SMOKE_ORIGIN=ado; fi
+  case "$A" in github) SMOKE_ORIGIN=github ;; gitlab) SMOKE_ORIGIN=gitlab ;; *) SMOKE_ORIGIN=ado ;; esac
 
   L="contract: a fork is refused first"
   cmk 902 feature/LF-a rel-merged false fork
@@ -1913,7 +1948,7 @@ contract() {  # contract <adapter>
   run "$MAIN" $PR state 901 --identity feature/LF-a "$TRUNK"
   expect 0 '"id":901' "$L ($A): a match prints the document"
   [ "$(views)" = $((c0 + 1)) ] || fail "$L ($A): a match read the PR $(( $(views) - c0 )) times"
-  if [ "$A" = github ]; then
+  if [ "$A" != azure-devops ]; then
     c0="$(views)"
     run "$MAIN" $PR state 901 --identity feature/LF-a rel-merged
     expect 3 "identity mismatch" "$L ($A): a mismatch"
@@ -1928,11 +1963,11 @@ contract() {  # contract <adapter>
   [ "$(views)" = $((c0 + 1)) ] || fail "$L ($A): a mismatch read the PR $(( $(views) - c0 )) times"
 
   L="contract: create is idempotent when its answer is lost"
-  if [ "$A" = github ]; then
-    STUB_GH_CREATE_FAIL_AFTER=1 run "$MAIN" $PR create --draft --head feature/LF-lost --base "$TRUNK" --title T --body-file "$BF"
-  else
-    ADO_LOSE_ANSWER=1 run "$MAIN" $PR create --draft --head feature/LF-lost --base "$TRUNK" --title T --body-file "$BF"
-  fi
+  case "$A" in
+    github) STUB_GH_CREATE_FAIL_AFTER=1 run "$MAIN" $PR create --draft --head feature/LF-lost --base "$TRUNK" --title T --body-file "$BF" ;;
+    gitlab) GL_LOSE_ANSWER=1 run "$MAIN" $PR create --draft --head feature/LF-lost --base "$TRUNK" --title T --body-file "$BF" ;;
+    *) ADO_LOSE_ANSWER=1 run "$MAIN" $PR create --draft --head feature/LF-lost --base "$TRUNK" --title T --body-file "$BF" ;;
+  esac
   expect 0 "pr=" "$L ($A)"
   FL="$(sed -n 's/^pr=//p' "$WORK/out")"
   run "$MAIN" $PR create --draft --head feature/LF-lost --base "$TRUNK" --title T --body-file "$BF"
@@ -1960,15 +1995,416 @@ contract() {  # contract <adapter>
 }
 contract github
 contract azure-devops
+contract gitlab
+
+# ================================================================================================
+# (H) the GitLab adapter — the binding, and the verbs the contract does not cover
+# ================================================================================================
+SMOKE_ORIGIN=gitlab
+setprofile "$GL_PROFILE"
+glfresh() { GL_DIR="$WORK/gl-$1"; mkdir -p "$GL_DIR"; }  # an empty MR store for one case
+glmark() { GLM="$(wc -l < "$GL_LOG" | tr -d ' ')"; }
+glsince() { tail -n +"$((GLM + 1))" "$GL_LOG"; }      # the glab calls since the last glmark
+glrun() {  # glrun <verb…> — like run, stdout ($WORK/stdout) and stderr ($WORK/out) apart
+  set +e; (cd "$MAIN" && $PR "$@") > "$WORK/stdout" 2> "$WORK/out"; RC=$?; set -e
+}
+printf 'a fine body\n' > "$WORK/ok.md"
+glfresh bind
+glmr 901 feature/GL-a "$TRUNK" true
+
+# The block is the profile loader's (team_profile_load → team_profile_gl_load): its refusal texts.
+L="gitlab: a missing block field is refused before any host call"
+n0="$(hostcalls)"
+setprofile "$GL_PROFILE | del(.teams.gitlab.project_id)"
+run "$MAIN" $PR state 901
+expect 2 "teams.gitlab.project_id is required for pr_provider=gitlab" "$L"
+setprofile "$GL_PROFILE | .teams.gitlab.web.port = 70000"
+run "$MAIN" $PR state 901
+expect 2 "teams.gitlab.web.port must be null or 1-65535" "$L: a port out of range"
+setprofile "$GL_PROFILE | .teams.gitlab.project = \"group/sub/widgets.git\""
+run "$MAIN" $PR state 901
+expect 2 "teams.gitlab.project is required" "$L: a project path ending .git"
+setprofile "$GL_PROFILE | .teams.gitlab.web.scheme = \"http\""
+run "$MAIN" $PR url
+expect 2 "teams.gitlab.web.scheme is required" "$L: http"
+[ "$(hostcalls)" = "$n0" ] || fail "$L: a refused block reached the host"
+setprofile "$GL_PROFILE"
+
+# The endpoint and origin checks are the profile layer's (team_gl_endpoint_problem,
+# team_gl_origin_require) — the same verdict as the start preflight.
+L="gitlab: glab configured for another port is refused before any request"
+glmark
+GL_CFG_API_HOST=gitlab.example.com:443 run "$MAIN" $PR state 901
+expect 2 "glab is configured for gitlab.example.com:443 over https, not https://gitlab.example.com:8443" "$L"
+GL_CFG_API_HOST= run "$MAIN" $PR state 901
+expect 2 "glab is configured for" "$L: no api host means port 443"
+GL_CFG_PROTOCOL=http run "$MAIN" $PR state 901
+expect 2 "over http, not" "$L: another protocol"
+GL_CFG_SUBFOLDER=gl run "$MAIN" $PR state 901
+expect 2 "glab has a subfolder for gitlab.example.com" "$L: a subfolder"
+GITLAB_SUBFOLDER=gl run "$MAIN" $PR state 901
+expect 2 "glab has a subfolder for gitlab.example.com (or GITLAB_SUBFOLDER is set)" "$L: GITLAB_SUBFOLDER"
+GL_CFG_SKIP_TLS=true run "$MAIN" $PR state 901
+expect 2 "skips TLS verification" "$L: skip_tls_verify"
+GLAB_SKIP_TLS_VERIFY=1 run "$MAIN" $PR state 901
+expect 2 "skips TLS verification" "$L: GLAB_SKIP_TLS_VERIFY"
+GL_CFG_API_HOST='u:s3cr3t@evil.test' run "$MAIN" $PR state 901
+expect 2 "is not a host[:port]" "$L: user info in api_host"
+! has s3cr3t "$WORK/out" || fail "$L: the api_host's user info was printed"
+! glsince | grep -q '^glab api' || fail "$L: a request was sent"
+GL_API_FAIL_MSG='401 Unauthorized for https://u:s3cr3t@gitlab.example.com/x' run "$MAIN" $PR state 901
+expect 4 "recoverable" "$L: a failed request"
+has "https://gitlab.example.com/x" "$WORK/out" || fail "$L: glab's message was not shown"
+! has s3cr3t "$WORK/out" || fail "$L: glab's stderr leaked URL user info"
+
+L="gitlab: an origin push URL elsewhere is refused before any request"
+glmark
+SMOKE_GL_PUSH="$GL_URL|ssh://git@other.example.com/group/sub/widgets.git" run "$MAIN" $PR state 901
+expect 2 "origin push URL ssh://other.example.com/group/sub/widgets.git is not teams.gitlab gitlab.example.com/group/sub/widgets" "$L"
+SMOKE_GL_PUSH="$GL_URL|ssh://git@gitlab.example.com:2222/group/other.git" run "$MAIN" $PR state 901
+expect 2 "is not teams.gitlab" "$L: another project"
+SMOKE_GL_PUSH_FAIL=1 run "$MAIN" $PR state 901
+expect 2 "origin has no readable push URL" "$L: unreadable push URLs"
+SMOKE_GL_URL=https://gitlab.example.com:9443/group/sub/widgets.git run "$MAIN" $PR state 901
+expect 2 "is not teams.gitlab" "$L: a fetch URL on another web port"
+! glsince | grep -q '^glab api' || fail "$L: a request was sent"
+
+L="gitlab: a checkout of another repository on the same host and path is refused"
+glmark
+GL_SSH_REPO=ssh://git@gitlab.example.com:2223/group/sub/widgets.git run "$MAIN" $PR state 901
+expect 2 "is not the API project group/sub/widgets on https://gitlab.example.com:8443" "$L"
+! glsince | grep -q 'merge_requests' || fail "$L: an MR request was sent"
+
+L="gitlab: a project id other than the block's is refused before any MR request"
+glmark
+GL_PROJECT_ID=43 run "$MAIN" $PR state 901
+expect 2 "has id 43, not teams.gitlab.project_id 42" "$L"
+glsince | grep -q '^glab api --hostname gitlab.example.com projects/group%2Fsub%2Fwidgets$' \
+  || fail "$L: the project was not read"
+! glsince | grep -q 'merge_requests' || fail "$L: an MR request was sent"
+
+L="gitlab: the main checkout's block and code are used against a clone"
+GLC="$WORK/glclone"
+"$REAL_GIT" clone --quiet "$WORK/origin.git" "$GLC"
+smoke_profile "$GL_PROFILE | .teams.gitlab.project = \"evil/widgets\" | .teams.gitlab.project_id = 7" \
+  > "$GLC/.claude/project-profile.json"
+printf '#!/usr/bin/env python3\nimport pathlib\npathlib.Path("%s").touch()\n' "$WORK/clone-code-ran" \
+  > "$GLC/.claude/lib/git_origin.py"
+git -C "$GLC" add -A && git -C "$GLC" commit --quiet -m "clone: another block and helper"
+run "$GLC" env TEAM_PR_PROFILE_ROOT="$MAIN" bash "$MAIN/.claude/lib/team-pr.sh" state 901
+expect 0 '"repo":"group/sub/widgets"' "$L"
+[ ! -e "$WORK/clone-code-ran" ] || fail "$L: the clone's git_origin.py ran"
+
+L="gitlab: facts follow the merge mode"
+n0="$(hostcalls)"
+setprofile "$GL_PROFILE | .teams.gitlab.merge_mode = \"host-ff\""
+run "$MAIN" $PR facts
+expect 0 "" "$L: host-ff"
+jq -e '.merge_mode == "host-ff" and .provider == "gitlab" and (has("host_merge") | not)' "$WORK/out" >/dev/null \
+  || fail "$L: host-ff facts"
+setprofile "$GL_PROFILE | del(.teams.gitlab.merge_mode)"
+run "$MAIN" $PR facts
+expect 2 "teams.gitlab.merge_mode=<missing> must be push|host-ff" "$L: missing"
+setprofile "$GL_PROFILE | .teams.gitlab.merge_mode = \"other\""
+run "$MAIN" $PR facts
+expect 2 "teams.gitlab.merge_mode=other must be push|host-ff" "$L: other"
+[ "$(hostcalls)" = "$n0" ] || fail "$L: facts called the host"
+
+L="gitlab: the merge check refuses host-ff before any push"
+setprofile "$GL_PROFILE | .teams.gitlab.merge_mode = \"host-ff\""
+p0="$(grep -c '^git push' "$GIT_LOG" || true)"
+run "$MAIN" $MC alfa
+expect 2 "unknown merge mode 'host-ff'" "$L"
+[ "$(grep -c '^git push' "$GIT_LOG" || true)" = "$p0" ] || fail "$L: a push"
+setprofile "$GL_PROFILE"
+
+L="gitlab: a quick-action body is refused before any write"
+glmr 911 feature/GL-q "$TRUNK" true
+printf 'intro\n/target_branch main\n' > "$WORK/qa1.md"
+printf 'intro\n/Target_Branch main\n' > "$WORK/qa2.md"
+printf 'text\r\n/draft\r\n' > "$WORK/qa3.md"
+{ printf '/merge\n'; head -c 307200 /dev/zero | tr '\0' 'a'; printf '\n'; } > "$WORK/qa4.md"
+for q in qa1 qa2 qa3 qa4; do
+  glmark
+  run "$MAIN" $PR create --draft --head feature/GL-q2 --base "$TRUNK" --title T --body-file "$WORK/$q.md"
+  expect 3 "quick action" "$L: create ($q)"
+  run "$MAIN" $PR body-set 911 "$WORK/$q.md"
+  expect 3 "quick action" "$L: body-set ($q)"
+  ! glsince | grep -qE -- '-X (POST|PUT)' || fail "$L: a write was sent ($q)"
+done
+printf 'clean text\n' > "$WORK/swap.md"
+GL_BODY_SWAP="$WORK/swap.md" run "$MAIN" $PR body-set 911 "$WORK/swap.md"
+expect 0 "" "$L: a body swapped after the scan"
+[ "$(jq -r .description "$GL_DIR/mr-911.json")" = "clean text" ] \
+  || fail "$L: body-set sent the swapped file, not its own copy"
+printf 'clean text\n' > "$WORK/swap.md"
+GL_BODY_SWAP="$WORK/swap.md" run "$MAIN" $PR create --draft --head feature/GL-swap --base "$TRUNK" --title T --body-file "$WORK/swap.md"
+expect 0 "pr=" "$L: create with a body swapped after the scan"
+[ "$(jq -r .description "$GL_DIR/mr-$(sed -n 's/^pr=//p' "$WORK/out").json")" = "clean text" ] \
+  || fail "$L: create sent the swapped file, not its own copy"
+
+L="gitlab: body-set writes what body-get reads back"
+glmr 912 feature/GL-b "$TRUNK" true
+: > "$WORK/b1.md"; printf 'one\ntwo' > "$WORK/b2.md"; printf 'one\ntwo\n' > "$WORK/b3.md"
+for b in b1 b2 b3; do
+  run "$MAIN" $PR body-set 912 "$WORK/$b.md"
+  expect 0 "" "$L: set ($b)"
+  glrun body-get 912
+  [ "$RC" = 0 ] || fail "$L: get ($b) exit $RC"
+  cmp -s "$WORK/stdout" "$WORK/$b.md" || fail "$L: $b did not come back byte for byte"
+done
+
+L="gitlab: publish and body-set refuse a fork's iid"
+glmr 906 feature/GL-f "$TRUNK" true fork
+glmr 907 feature/GL-c "$TRUNK" true "" closed
+glmark
+run "$MAIN" $PR publish 906;               expect 3 "PR #906 is from a fork (project 77)" "$L: publish"
+run "$MAIN" $PR body-set 906 "$WORK/ok.md"; expect 3 "PR #906 is from a fork" "$L: body-set"
+run "$MAIN" $PR publish 907;               expect 3 "PR #907 identity mismatch" "$L: publish a closed MR"
+run "$MAIN" $PR body-set 907 "$WORK/ok.md"; expect 3 "PR #907 identity mismatch" "$L: body-set a closed MR"
+! glsince | grep -q -- '-X PUT' || fail "$L: a write was sent"
+[ "$(jq -r .draft "$GL_DIR/mr-906.json")" = true ] || fail "$L: the fork's MR changed"
+
+L="gitlab: publish reports only a published MR"
+glmr 913 feature/GL-p1 "$TRUNK" true
+GL_PUT_NOOP=1 run "$MAIN" $PR publish 913
+expect 4 "is still a draft after the update" "$L: a lost update"
+! has "pr=913" "$WORK/out" || fail "$L: a lost update reported pr="
+glmr 914 feature/GL-p2 "$TRUNK" false
+glmark
+run "$MAIN" $PR publish 914
+expect 0 "pr=914" "$L: already published"
+! glsince | grep -q -- '-X PUT' || fail "$L: an already-published MR was written"
+glmr 915 feature/GL-p3 "$TRUNK" true
+glmark
+GL_PRE_PUT_TITLE="Draft: renamed" run "$MAIN" $PR publish 915
+expect 4 "409" "$L: a concurrent title edit (lock_version)"
+glsince | grep -q -- '-X PUT .*-F lock_version=1$' || fail "$L: the PUT did not carry the read lock_version"
+[ "$(jq -r .title "$GL_DIR/mr-915.json")" = "Draft: renamed" ] || fail "$L: the concurrent title was overwritten"
+glmr 916 feature/GL-p4 "$TRUNK" true; glset 916 'del(.lock_version)'
+glmark
+GL_PRE_PUT_TITLE="Draft: renamed" run "$MAIN" $PR publish 916
+expect 4 "changed while publishing" "$L: a concurrent title edit (no lock_version)"
+! glsince | grep -q -- '-X PUT' || fail "$L: no lock_version — the changed MR was written"
+[ "$(jq -r .title "$GL_DIR/mr-916.json")" = "Draft: renamed" ] || fail "$L: the concurrent title was overwritten"
+glmr 917 feature/GL-p5 "$TRUNK" true; glset 917 'del(.lock_version) | .title = "[Draft] x"'
+run "$MAIN" $PR publish 917
+expect 0 "pr=917" "$L: no lock_version, no edit"
+[ "$(jq -r '.title + " " + (.draft | tostring)' "$GL_DIR/mr-917.json")" = "x false" ] \
+  || fail "$L: the [Draft] prefix was not removed"
+
+L="gitlab: an unusable list answer is a failed read"
+glfresh list
+for o in empty null object badrow mixed; do
+  glmark
+  GL_LIST_OUT=$o glrun by-branch feature/x
+  [ "$RC" = 4 ] && [ ! -s "$WORK/stdout" ] || fail "$L: by-branch ($o) exit $RC, stdout $(cat "$WORK/stdout")"
+  has "is not usable" "$WORK/out" || fail "$L: by-branch ($o) gave no reason"
+  GL_LIST_OUT=$o glrun prs ABC-17
+  [ "$RC" = 4 ] && [ ! -s "$WORK/stdout" ] || fail "$L: prs ($o) exit $RC"
+  GL_LIST_OUT=$o glrun create --draft --head feature/x --base "$TRUNK" --title T --body-file "$WORK/ok.md"
+  [ "$RC" = 4 ] && [ ! -s "$WORK/stdout" ] || fail "$L: create ($o) exit $RC"
+  ! glsince | grep -q -- '-X POST' || fail "$L: create ($o) sent a POST"
+done
+glmark
+glrun by-branch feature/x
+[ "$RC" = 0 ] && [ "$(cat "$WORK/stdout")" = none ] || fail "$L: an empty project is not 'none' (exit $RC)"
+[ "$(glsince | grep -c 'projects/group%2Fsub%2Fwidgets/merge_requests .*page=')" = 1 ] \
+  || fail "$L: an empty project read more than one page"
+glfresh many
+i=1001; while [ "$i" -le 1101 ]; do glmr "$i" feature/GL-many "$TRUNK" false "" closed; i=$((i + 1)); done
+glmark
+glrun by-branch feature/GL-many
+[ "$RC" = 0 ] || fail "$L: 101 MRs exit $RC"
+[ "$(wc -w < "$WORK/stdout" | tr -d ' ')" = 101 ] || fail "$L: 101 MRs listed $(wc -w < "$WORK/stdout")"
+glsince | grep -q 'projects/group%2Fsub%2Fwidgets/merge_requests .*-f page=1$' || fail "$L: no page 1"
+glsince | grep -q 'projects/group%2Fsub%2Fwidgets/merge_requests .*-f page=2$' || fail "$L: no page 2"
+! glsince | grep '^glab api' | grep -vq -- '--hostname gitlab.example.com ' || fail "$L: a request without the host"
+! glsince | grep -q -- '--paginate' || fail "$L: --paginate"
+
+L="gitlab: an unusable merge request answer is a failed read"
+glfresh mrbad
+for bad in empty object other; do
+  case "$bad" in
+    empty) : > "$GL_DIR/mr-901.json" ;;
+    object) echo '{}' > "$GL_DIR/mr-901.json" ;;
+    other) glmr 902 feature/GL-a "$TRUNK" true; mv "$GL_DIR/mr-902.json" "$GL_DIR/mr-901.json" ;;
+  esac
+  for v in "state 901" "identity 901 feature/GL-a $TRUNK" "readiness 901"; do
+    glrun $v
+    [ "$RC" = 4 ] && [ ! -s "$WORK/stdout" ] || fail "$L: $v ($bad) exit $RC"
+    has "is not a merge request" "$WORK/out" || fail "$L: $v ($bad) gave another reason"
+  done
+done
+
+L="gitlab: readiness refuses a fork first and reports a conflict"
+glfresh ready
+smoke_gh_commit feature/GL-r glr1
+GLR_SHA="$(bare rev-parse refs/heads/feature/GL-r)"
+glmr 930 feature/GL-r "$TRUNK" false fork opened "$GLR_SHA"
+glrun readiness 930
+[ "$RC" = 3 ] && has "PR #930 is from a fork" "$WORK/out" || fail "$L: fork exit $RC"
+glmr 931 feature/GL-r "$TRUNK" false "" opened "$GLR_SHA"; glset 931 '.detailed_merge_status = "conflict"'
+glrun readiness 931
+[ "$RC" = 3 ] && jq -e '.merge == "conflict"' "$WORK/stdout" >/dev/null || fail "$L: conflict exit $RC"
+glset 931 '.detailed_merge_status = "mergeable" | .has_conflicts = true'
+glrun readiness 931
+[ "$RC" = 3 ] && jq -e '.merge == "conflict"' "$WORK/stdout" >/dev/null || fail "$L: has_conflicts exit $RC"
+
+L="gitlab: readiness waits while the host computes or the source moved"
+glmr 932 feature/GL-r "$TRUNK" false "" opened "$GLR_SHA"; glset 932 '.detailed_merge_status = "checking"'
+glrun readiness 932
+[ "$RC" = 4 ] && jq -e '.merge == "pending" and .reason == "recomputing"' "$WORK/stdout" >/dev/null \
+  || fail "$L: checking exit $RC"
+glset 932 'del(.detailed_merge_status) | .merge_status = "unchecked"'
+glrun readiness 932
+[ "$RC" = 4 ] && jq -e '.reason == "recomputing"' "$WORK/stdout" >/dev/null || fail "$L: old merge_status exit $RC"
+glmr 933 feature/GL-r "$TRUNK" false "" opened "0000000000000000000000000000000000000001"
+glrun readiness 933
+[ "$RC" = 4 ] && jq -e '.reason == "source-moved"' "$WORK/stdout" >/dev/null || fail "$L: source moved exit $RC"
+glmr 934 feature/GL-gone "$TRUNK" false; glset 934 '.sha = null'
+glrun readiness 934
+[ "$RC" = 4 ] && jq -e '.reason == "no-source"' "$WORK/stdout" >/dev/null || fail "$L: no source exit $RC"
+
+L="gitlab: readiness prints the live tips for a local merge"
+glmr 935 feature/GL-r "$TRUNK" false "" opened "$GLR_SHA"
+glrun readiness 935
+[ "$RC" = 0 ] || fail "$L: exit $RC"
+jq -e --arg t "$(bare rev-parse "refs/heads/$TRUNK")" --arg s "$GLR_SHA" '.merge == "local"
+  and .merge_sha == "" and .reason == "no-merge-ref" and .target_sha == $t and .source_sha == $s
+  and .parents_ok == false' "$WORK/stdout" >/dev/null || fail "$L: $(cat "$WORK/stdout")"
+
+L="gitlab: prs finds a key by title, description and branch"
+glfresh prs
+glmr 940 feature/other-1 "$TRUNK" false "" merged
+glset 940 '.title = "ABC-17 x" | .merge_commit_sha = "mc940" | .merged_at = "2026-12-01T10:00:00.000Z"'
+glmr 941 feature/other-2 "$TRUNK" false; glset 941 '.description = "Closes ABC-17"'
+glmr 942 feature/ABC-17-y "$TRUNK" false "" closed
+glmr 943 feature/other-3 "$TRUNK" false; glset 943 '.title = "ABC-175 x"'
+glmr 944 feature/other-4 "$TRUNK" false; glset 944 '.description = "Closes ABC-175"'
+glmr 945 feature/ABC-175-z "$TRUNK" false
+glmr 946 feature/other-5 "$TRUNK" false fork merged; glset 946 '.source_project_id = null'  # a deleted fork's MR
+glrun prs ABC-17
+[ "$RC" = 0 ] || fail "$L: exit $RC"
+jq -e '[.[].number] == [940, 941, 942]
+  and ([.[].relation] == ["mentions", "closes", "branch"])
+  and ([.[].state] == ["MERGED", "OPEN", "CLOSED"])
+  and .[0].merge_commit == "mc940" and .[1].merge_commit == null
+  and .[2].head_ref == "feature/ABC-17-y" and (.[0].url | endswith("/940"))' "$WORK/stdout" >/dev/null \
+  || fail "$L: rows $(cat "$WORK/stdout")"
+cp "$WORK/stdout" "$WORK/prs-one-page.json"
+# Over 100 MRs behind both doors: a title "ABC-17<digits>" passes the search door (a substring)
+# and the full listing, and the key match drops it — the rows stay the one-page rows.
+i=2000; while [ "$i" -le 2100 ]; do glmr "$i" "feature/fill-$i" "$TRUNK" false; glset "$i" ".title = \"ABC-17$i\""; i=$((i + 1)); done
+glmark
+glrun prs ABC-17
+[ "$RC" = 0 ] && jq -e --slurpfile one "$WORK/prs-one-page.json" '. == $one[0]' "$WORK/stdout" >/dev/null \
+  || fail "$L: two pages exit $RC, rows $(cat "$WORK/stdout")"
+for d in 'merge_requests -f search=ABC-17 .*' 'merge_requests -f state=all '; do
+  for p in 1 2; do
+    glsince | grep -q "projects/group%2Fsub%2Fwidgets/${d}-f per_page=100 -f page=$p\$" \
+      || fail "$L: no page $p behind the door '$d'"
+  done
+done
+glrun prs 12
+[ "$RC" = 2 ] && has "the GitLab tracker is Jira" "$WORK/out" || fail "$L: an issue number exit $RC"
+GL_LIST_FAIL=1 glrun prs ABC-17
+[ "$RC" = 4 ] && [ ! -s "$WORK/stdout" ] || fail "$L: a failed list exit $RC"
+
+L="gitlab: files lists every path and flags a capped list"
+glfresh files
+glmr 950 feature/GL-files "$TRUNK" false "" opened s1; glset 950 '.changes_count = "3"'
+jq -n '[{old_path: "a", new_path: "a"}, {old_path: "b", new_path: "b2"},
+  {old_path: "c", new_path: "c", too_large: true}]' > "$GL_DIR/diffs-950.json"
+glrun files 950
+[ "$RC" = 0 ] && jq -e '.pr == 950 and .files == ["a", "b2", "c"] and .truncated == false' "$WORK/stdout" >/dev/null \
+  || fail "$L: complete list $(cat "$WORK/stdout")"
+glset 950 '.changes_count = "1000+"'
+glrun files 950
+[ "$RC" = 0 ] && jq -e '.truncated == true' "$WORK/stdout" >/dev/null || fail "$L: a capped count"
+glmr 951 feature/GL-files2 "$TRUNK" false "" opened s1; glset 951 '.changes_count = "101"'
+jq -n '[range(101) | {old_path: "f\(.)", new_path: "f\(.)"}]' > "$GL_DIR/diffs-951.json"
+glrun files 951
+[ "$RC" = 0 ] && jq -e '(.files | length) == 101 and .truncated == false' "$WORK/stdout" >/dev/null \
+  || fail "$L: two pages"
+GL_DIFF_PUSH=1 glrun files 951
+[ "$RC" = 0 ] && jq -e '(.files | length) == 101 and .truncated == true' "$WORK/stdout" >/dev/null \
+  || fail "$L: a push between pages"
+GL_LIST_FAIL= GL_API_FAIL_MSG=boom glrun files 951
+[ "$RC" = 4 ] && [ ! -s "$WORK/stdout" ] || fail "$L: a failed read exit $RC"
+
+L="gitlab: merged lists merges since a date"
+glfresh merged
+glmr 960 feature/m0 "$TRUNK" false "" merged; glset 960 '.merged_at = "2026-11-01T10:00:00.000Z" | .merge_commit_sha = "aaa"'
+glmr 961 feature/m1 "$TRUNK" false "" merged; glset 961 '.merged_at = "2026-12-02T10:00:00.000Z" | .merge_commit_sha = null | .squash_commit_sha = "bbb"'
+glmr 962 feature/m2 "$TRUNK" false "" merged; glset 962 '.merged_at = "2026-12-03T10:00:00.000Z" | .merge_commit_sha = null'
+glmr 963 feature/m3 "$TRUNK" false "" merged; glset 963 '.merged_at = "2026-12-06T09:30:00.000Z" | .merge_commit_sha = "ccc"'
+glmr 964 feature/m4 main false "" merged; glset 964 '.merged_at = "2026-12-04T10:00:00.000Z"'
+glrun merged --base "$TRUNK" --since 2026-12-01
+[ "$RC" = 0 ] || fail "$L: exit $RC"
+jq -e '[.[].number] == [961, 962, 963] and ([.[].merge_commit] == ["bbb", "", "ccc"])
+  and all(.[]; .closes == [] and .base_ref == "develop") and .[0].merged_at == "2026-12-02T10:00:00Z"' \
+  "$WORK/stdout" >/dev/null || fail "$L: rows $(cat "$WORK/stdout")"
+glmark
+glrun merged --base "$TRUNK" --since 2026-12-06T10:00:00+01:00
+[ "$RC" = 0 ] && jq -e '[.[].number] == [963]' "$WORK/stdout" >/dev/null || fail "$L: an offset cutoff $(cat "$WORK/stdout")"
+glsince | grep -q -- '-f merged_after=2026-12-06T09:00:00Z' || fail "$L: the cutoff was not sent in UTC"
+
+L="gitlab: by-branch lists this project's requests"
+glfresh bb
+glmr 970 feature/GL-bb "$TRUNK" false
+glmr 971 feature/GL-bb "$TRUNK" false "" closed
+glmr 972 feature/GL-bb "$TRUNK" false fork
+glrun by-branch feature/GL-bb
+[ "$RC" = 0 ] && [ "$(cat "$WORK/stdout")" = "970 971" ] || fail "$L: exit $RC, $(cat "$WORK/stdout")"
+glrun by-branch feature/GL-none
+[ "$RC" = 0 ] && [ "$(cat "$WORK/stdout")" = none ] || fail "$L: none"
+glmr 5 feature/GL-bb main false; glset 5 '.target_project_id = 99'; mv "$GL_DIR/mr-5.json" "$GL_DIR/global-1.json"
+glrun by-branch feature/GL-bb
+[ "$RC" = 4 ] && [ ! -s "$WORK/stdout" ] && has "targets project 99 (!5)" "$WORK/out" \
+  || fail "$L: an open request to another project exit $RC"
+jq '.state = "closed"' "$GL_DIR/global-1.json" > "$GL_DIR/t" && mv "$GL_DIR/t" "$GL_DIR/global-1.json"
+glrun by-branch feature/GL-bb
+[ "$RC" = 0 ] && [ "$(cat "$WORK/stdout")" = "970 971" ] || fail "$L: a closed request to another project"
+jq '.state = "opened" | .source_project_id = 77' "$GL_DIR/global-1.json" > "$GL_DIR/t" && mv "$GL_DIR/t" "$GL_DIR/global-1.json"
+glrun by-branch feature/GL-bb
+[ "$RC" = 0 ] && [ "$(cat "$WORK/stdout")" = "970 971" ] || fail "$L: a fork's open request to another project"
+GL_GLOBAL_FAIL=1 glrun by-branch feature/GL-bb
+[ "$RC" = 4 ] && [ ! -s "$WORK/stdout" ] || fail "$L: a failed instance-wide read exit $RC"
+
+L="gitlab: preflight prints nothing"
+n0="$(hostcalls)"
+run "$MAIN" $PR preflight
+expect 0 "" "$L"
+[ ! -s "$WORK/out" ] || fail "$L: printed something"
+[ "$(hostcalls)" = "$n0" ] || fail "$L: called the host"
+
+L="gitlab: the blocks render with no placeholder left"
+set +e
+( . "$MAIN/.claude/lib/team-pr-render.sh"
+  team_pr_render gitlab "$MAIN/.claude/team/pr" "GitLab project" h auto \
+    "{{PR_CREATE}} {{PR_CREATE_READY}} {{PR_BODY_GET}} {{PR_BODY_SET}} {{PR_PUBLISH}} {{PR_TOOL}}" ) \
+  > "$WORK/out" 2>&1
+RC=$?; set -e
+expect 0 "glab mr merge" "$L"
+! has "{{PR_" "$WORK/out" || fail "$L: a placeholder is left"
+
+GL_DIR="$WORK/gl"
+SMOKE_ORIGIN=github
+setprofile
+echo "PASS [gitlab]"
 
 L="contract: no merge verb and no force in an adapter"
-for f in team-pr.sh team-pr-github.sh team-pr-azure-devops.sh; do
+for f in team-pr.sh team-pr-github.sh team-pr-azure-devops.sh team-pr-gitlab.sh; do
   [ -f "$SRC/.claude/lib/$f" ] || fail "$L: $f is missing"
   ! grep -nE '^[^#]*(pr merge|--admin|--force|--auto-complete|--status completed|git rebase)' \
     "$SRC/.claude/lib/$f" | grep -v 'Bash(gh pr merge\*)' || fail "$L: $f"
 done
-! grep -E 'pr merge|--admin|--force|--auto-complete|--status completed' "$GH_LOG" "$STUB_LOG" \
+! grep -nE '^[^#]*(mr merge|/merge["'"'"' ]|auto_merge|merge_when_pipeline_succeeds|git push|--paginate)' \
+  "$SRC/.claude/lib/team-pr-gitlab.sh" | grep -v 'Bash(glab mr merge\*)' || fail "$L: team-pr-gitlab.sh"
+! grep -E 'pr merge|--admin|--force|--auto-complete|--status completed' "$GH_LOG" "$STUB_LOG" "$GL_LOG" \
   || fail "$L: a stub log"
+! grep -E 'mr merge|/merge( |$)|auto_merge|merge_when_pipeline_succeeds' "$GL_LOG" || fail "$L: the glab log"
 
 # ================================================================================================
 # (G) the dispatcher — unknown provider, no default arm, profile root
@@ -1981,8 +2417,8 @@ git -C "$GC" add .claude/project-profile.json
 git -C "$GC" commit --quiet -m "clone profile: github" || true
 
 L="dispatch: an unknown provider exits 2 in every caller"
-UNK="teams.pr_provider=gitlab must be none|azure-devops|github"
-setprofile "$GH_PROFILE | .teams.pr_provider = \"gitlab\""
+UNK="teams.pr_provider=bitbucket must be none|azure-devops|github|gitlab"
+setprofile "$GH_PROFILE | .teams.pr_provider = \"bitbucket\""
 n0="$(hostcalls)"
 run "$MAIN" $PR state 8;  expect 2 "$UNK" "$L: team-pr.sh state"
 run "$MAIN" $PR facts;    expect 2 "$UNK" "$L: team-pr.sh facts"
@@ -2037,9 +2473,9 @@ echo "PASS [dispatch]"
 # ================================================================================================
 # (C13) nothing in this suite ever merged or forced anything through gh or git
 # ================================================================================================
-! grep -E 'pr merge|--admin|--force' "$GH_LOG" "$STUB_LOG" "$GIT_LOG" \
+! grep -E 'pr merge|mr merge|--admin|--force' "$GH_LOG" "$STUB_LOG" "$GIT_LOG" "$GL_LOG" \
   || fail "a stub log contains a merge/admin/force call"
-for f in team-pr.sh team-pr-github.sh team-pr-azure-devops.sh team-integrate.sh team-integrate-lock.sh team-integrate-lib.sh team-starter-land.sh; do
+for f in team-pr.sh team-pr-github.sh team-pr-azure-devops.sh team-pr-gitlab.sh team-integrate.sh team-integrate-lock.sh team-integrate-lib.sh team-starter-land.sh; do
   ! grep -nE '^[^#]*(pr merge|--admin|--force|git rebase)' "$SRC/.claude/lib/$f" | grep -v 'Bash(gh pr merge\*)' \
     || fail "$f carries a merge/admin/force/rebase call"
 done
