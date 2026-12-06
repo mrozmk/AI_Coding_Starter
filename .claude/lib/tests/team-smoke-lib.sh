@@ -423,7 +423,7 @@ smoke_git_stub() {
   # `SMOKE_ORIGIN=github` swaps it for the GitHub one; unset keeps smoke 1-4 on ADO, untouched.
   # `SMOKE_ORIGIN=gitlab` shows `${SMOKE_GL_URL:-$GL_URL}`; `remote get-url --push --all origin`
   # prints `SMOKE_GL_PUSH` split on `|` (default: the fetch URL), or fails empty with
-  # `SMOKE_GL_PUSH_FAIL=1`.
+  # `SMOKE_GL_PUSH_FAIL=1`; for any other origin it reaches the real git (the egress guard reads it).
   #
   # The integration switches below only fire on a push to an explicit `…:refs/heads/…` refspec —
   # the shape the integrator uses — so the fixtures' own `git push origin <branch>` calls stay
@@ -447,14 +447,10 @@ if [ -n "${STUB_GIT_FAIL_DIR:-}" ] && [ "${1:-}" = -C ] && [ "${3:-}" = "${STUB_
   echo "stub: forced $3 failure" >&2; exit 128
 fi
 [ "${1:-}" != -C ] || shift 2
-if [ "${1:-} ${2:-} ${3:-} ${4:-} ${5:-}" = "remote get-url --push --all origin" ]; then
-  case "${SMOKE_ORIGIN:-ado}" in
-    gitlab)
-      [ "${SMOKE_GL_PUSH_FAIL:-0}" != 1 ] || exit 2
-      printf '%s\n' "${SMOKE_GL_PUSH:-${SMOKE_GL_URL:-$GL_URL}}" | tr '|' '\n' ;;
-    github) echo "$GH_URL" ;;
-    *) echo "$ADO_URL" ;;
-  esac
+if [ "${SMOKE_ORIGIN:-}" = gitlab ] \
+  && [ "${1:-} ${2:-} ${3:-} ${4:-} ${5:-}" = "remote get-url --push --all origin" ]; then
+  [ "${SMOKE_GL_PUSH_FAIL:-0}" != 1 ] || exit 2
+  printf '%s\n' "${SMOKE_GL_PUSH:-${SMOKE_GL_URL:-$GL_URL}}" | tr '|' '\n'
   exit 0
 fi
 if [ "${1:-} ${2:-} ${3:-}" = "remote get-url origin" ]; then
