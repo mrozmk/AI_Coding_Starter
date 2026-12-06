@@ -459,8 +459,9 @@ team_gl_endpoint_problem() {
     echo "glab has a subfolder for $TEAM_GL_HOST (or GITLAB_SUBFOLDER is set) — $TEAM_GL_WEB is a root origin; run: $fix"
     return 1
   fi
-  if [ "$(printf '%s' "$sk" | tr '[:upper:]' '[:lower:]')" = true ] \
-    || [ -n "${GLAB_SKIP_TLS_VERIFY:-}" ] || [ -n "${SKIP_TLS_VERIFY:-}" ]; then
+  # Every spelling Go's strconv.ParseBool reads as true (1, t, true in any case), not `true` alone.
+  case "$(printf '%s' "$sk" | tr '[:upper:]' '[:lower:]')" in 1|t|true) sk=on ;; *) sk="" ;; esac
+  if [ -n "$sk" ] || [ -n "${GLAB_SKIP_TLS_VERIFY:-}" ] || [ -n "${SKIP_TLS_VERIFY:-}" ]; then
     echo "glab skips TLS verification for $TEAM_GL_HOST — set a CA instead: glab config set ca_cert <pem> --host $TEAM_GL_HOST"
     return 1
   fi

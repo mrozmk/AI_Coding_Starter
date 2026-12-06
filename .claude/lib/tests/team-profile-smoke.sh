@@ -516,6 +516,13 @@ pfc "$GL" GLAB_API_HOST=gitlab.example.com
 expect 0 "glab is configured for gitlab.example.com over https" "$L (port 443 by default)"; noauth "$L"
 pfc "$GL" GLAB_SKIP_CFG=true
 expect 0 "glab skips TLS verification for gitlab.example.com" "$L (skip_tls_verify)"; noauth "$L"
+for sk in 1 t TRUE; do
+  pfc "$GL" "GLAB_SKIP_CFG=$sk"
+  expect 0 "glab skips TLS verification for gitlab.example.com" "$L (skip_tls_verify=$sk)"; noauth "$L"
+done
+pfc "$GL" GLAB_SKIP_CFG=false
+expect 0 "" "$L (skip_tls_verify=false)"
+[ ! -s "$WORK/out" ] || fail "$L (skip_tls_verify=false)"
 pfc "$GL" GLAB_SKIP_TLS_VERIFY=1
 expect 0 "glab skips TLS verification for gitlab.example.com" "$L (GLAB_SKIP_TLS_VERIFY)"; noauth "$L"
 L="gitlab preflight: glab not logged in names the login line"
