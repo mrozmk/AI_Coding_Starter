@@ -15,7 +15,7 @@
 # PR dir. A present placeholder with no block file is a hard failure (return 1).
 team_pr_render() {
   local provider="${1:-}" dir="$2" kind="$3" host="$4" gates="${5:-}" text="$6" key kebab f note
-  [ -n "$provider" ] || provider=azure-devops
+  [ -n "$provider" ] || { echo "error: no PR provider" >&2; return 1; }
   # Bash 5.2 expands `&` in a ${v//p/r} replacement; the blocks must land verbatim.
   shopt -u patsub_replacement 2>/dev/null || true
   text="${text//'{{PR_HOST_KIND}}'/$kind}"

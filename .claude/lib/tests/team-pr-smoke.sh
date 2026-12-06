@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Offline smoke for team-pr.sh (the github PR provider): coords, the lifecycle/readiness split,
-# identity and forks, the merge-ref parent invariant, and state-dependent `create` idempotence.
+# Offline smoke for the PR layer: the github adapter behind team-pr.sh (coords, the lifecycle/
+# readiness split, identity and forks, the merge-ref parent invariant, state-dependent `create`
+# idempotence), the adapter contract suite run against every adapter (F), and the dispatcher (G).
 # `gh` is a stub on PATH and the origin is a local bare repo, so nothing reaches the network;
 # `refs/pull/<n>/merge` is built by the fixture exactly the way GitHub builds it.
 # Bash 3.2 compatible (macOS /bin/bash) — run it with /bin/bash, like the harness does.
@@ -270,15 +271,21 @@ expect 0 "new body line" "body-get reads back what body-set wrote"
 has "second" "$WORK/out" || fail "body-get lost a line"
 
 setprofile '.teams.pr_provider = "azure-devops"'
-for op in coords "state 8" "identity 8 a b" "readiness 8" "body-get 8"; do
+# The ADO adapter refuses what it does not implement before any origin read (origin is GitHub here)…
+for op in coords "readiness 8" "body-get 8"; do
   run "$MAIN" $PR $op
   expect 2 "azure-devops uses the team-lib.sh helpers" "team-pr.sh refuses ADO: $op"
 done
-# create/publish on ADO go to team-pr-ado.sh (part 25); here origin is GitHub, so it refuses there.
+# …and its gate verbs fail on the coordinates with team_ado_coords' own text.
+for op in "state 8" "identity 8 a b"; do
+  run "$MAIN" $PR $op
+  expect 2 "origin is not an Azure DevOps repo" "the ADO adapter needs an ADO origin: $op"
+done
+# create/publish on ADO go to team-pr-azure-devops.sh (part 25); here origin is GitHub, so it refuses there.
 run "$MAIN" $PR create --draft --head h --base b --title T --body-file "$BF"
-expect 2 "cannot resolve the Azure DevOps org/project/repo from origin" "team-pr.sh hands ADO create to team-pr-ado.sh"
+expect 2 "cannot resolve the Azure DevOps org/project/repo from origin" "team-pr.sh hands ADO create to the ADO adapter"
 run "$MAIN" $PR publish 8
-expect 2 "cannot resolve the Azure DevOps org/project/repo from origin" "team-pr.sh hands ADO publish to team-pr-ado.sh"
+expect 2 "cannot resolve the Azure DevOps org/project/repo from origin" "team-pr.sh hands ADO publish to the ADO adapter"
 setprofile
 
 
@@ -453,6 +460,15 @@ expect 4 "PR identity mismatch (#70)" "a PR on another head is refused"
 mkpr 70 true "$BR" develop
 run "$MAIN" $TR alfa check "$R"
 expect 4 "PR identity mismatch (#70)" "a PR against another base is refused"
+
+# The judged read fails after a good wait read: still the identity text, as the old identity call.
+mkpr 70 true
+rm -f "$GH_DIR/on-view"
+STUB_GH_ON_VIEW="mv '$GH_DIR/pr-70.json' '$GH_DIR/pr-70.hold'" run "$MAIN" $TR alfa check "$R"
+expect 4 "PR identity mismatch (#70)" "validate: a failed final read keeps the identity text"
+! has "team-pr.sh state 70 failed" "$WORK/out" \
+  || fail "validate: a failed final read keeps the identity text (read-failure text)"
+mv "$GH_DIR/pr-70.hold" "$GH_DIR/pr-70.json"; rm -f "$GH_DIR/on-view"
 
 # cli: the PR must be published, so a draft is a refusal.
 rm -f "$RD"/coder-1-1.json* "$RD"/planner-1-1.json*
@@ -1549,12 +1565,15 @@ echo "PASS [$L]"
   . "$SRC/.claude/lib/team-snapshot-teams.sh"
   W="$WORK/snapw"; mkdir -p "$W"
   printf '[{"team":"zeta","state":"awaiting_merge","pr_id":7,"roles":[]}]\n' > "$W/teams.json"
-  TEAM_DASH_PR_PROVIDER=github snap_attention | jq -e \
+  TEAM_DASH_MERGE_MODE=push snap_attention | jq -e \
     '.[0].commands == ["bash .claude/lib/team-merge-check.sh zeta", "bash .claude/lib/team-integrate.sh zeta"]' >/dev/null \
-    || { echo "FAIL: github attention commands"; exit 1; }
-  TEAM_DASH_PR_PROVIDER=azure-devops snap_attention | jq -e \
+    || { echo "FAIL: push attention commands"; exit 1; }
+  TEAM_DASH_MERGE_MODE=host snap_attention | jq -e \
     '.[0].commands == ["bash .claude/lib/team-merge-check.sh zeta", "/pr-merge 7"]' >/dev/null \
-    || { echo "FAIL: ado attention commands"; exit 1; }
+    || { echo "FAIL: host attention commands"; exit 1; }
+  TEAM_DASH_MERGE_MODE= snap_attention | jq -e \
+    '.[0].commands == ["bash .claude/lib/team-merge-check.sh zeta"]' >/dev/null \
+    || { echo "FAIL: unknown merge mode attention commands"; exit 1; }
 ) || fail "snap_attention provider commands"
 
 # ================================================================================================
@@ -1781,12 +1800,247 @@ expect 0 "" "prs: a solo profile without github.repo takes the repo from origin"
 setprofile
 
 # ================================================================================================
+# (F) the adapter contract — one suite per adapter
+# ================================================================================================
+FACTS_github='{"provider":"github","merge_mode":"push","deny":["Bash(gh pr merge*)","Bash(gh pr edit*)"],"label":"GitHub repo"}'
+FACTS_azure_devops='{"provider":"azure-devops","merge_mode":"host","deny":["Bash(az repos pr update*)"],"label":"Azure DevOps org"}'
+cp "$WORK/bin/az" "$WORK/az.generic"
+ADO_DIR="$WORK/ado-contract"; export ADO_DIR
+smoke_az_pr_stub
+hostcalls() { echo $(( $(wc -l < "$GH_LOG") + $(grep -c '^az ' "$STUB_LOG" || true) )); }
+adopr() {  # adopr <id> <head> <target> <isDraft> [status] [fork repo] [file] — an ADO PR document
+  jq -n --argjson n "$1" --arg s "refs/heads/$2" --arg t "refs/heads/$3" --argjson d "$4" \
+    --arg st "${5:-active}" --arg fk "${6:-}" \
+    '{pullRequestId: $n, status: $st, isDraft: $d, mergeStatus: "succeeded",
+      repository: {name: "fixture"}, sourceRefName: $s, targetRefName: $t,
+      lastMergeSourceCommit: {commitId: "abc"}, lastMergeTargetCommit: {commitId: "def"},
+      lastMergeCommit: {commitId: "123"}}
+     | if $fk == "" then . else .forkSource = {repository: {name: $fk}} end' > "$ADO_DIR/${7:-pr-$1.json}"
+}
+contract() {  # contract <adapter>
+  local A="$1" other host F L n0 c0 FL M P2
+  case "$A" in
+    github) SMOKE_ORIGIN=github; other=ado; host="https://github.com/acme/widgets"; setprofile ;;
+    *) SMOKE_ORIGIN=ado; other=github; host="https://dev.azure.com/fixture"
+       setprofile '.teams.pr_provider = "azure-devops"' ;;
+  esac
+  cmk() {  # cmk <n> <head> <base> <isDraft> [fork] — a fixture PR in this adapter's stub
+    if [ "$A" = github ]; then pr_file "$1" "$2" "$3" "$4" "${5:+evil}"
+    else adopr "$1" "$2" "$3" "$4" active "${5:+fixture}"; fi
+  }
+  cdraft() {  # cdraft <n> → the fixture PR's draft flag
+    if [ "$A" = github ]; then jq -r .isDraft "$GH_DIR/pr-$1.json"; else jq -r .isDraft "$ADO_DIR/pr-$1.json"; fi
+  }
+  cheads() {  # cheads <head> → how many fixture PRs this branch has
+    if [ "$A" = github ]; then cat "$GH_DIR"/pr-*.json | jq -s --arg h "$1" '[.[] | select(.headRefName == $h)] | length'
+    else cat "$ADO_DIR"/pr-*.json | jq -s --arg h "refs/heads/$1" '[.[] | select(.sourceRefName == $h)] | length'; fi
+  }
+  views() {  # views → the host's PR read calls so far
+    if [ "$A" = github ]; then grep -c '^gh pr view' "$GH_LOG" || true; else grep -c '^az repos pr show' "$STUB_LOG" || true; fi
+  }
+
+  L="contract: facts carry provider, merge_mode, deny, label"
+  n0="$(hostcalls)"
+  run "$MAIN" $PR facts
+  expect 0 "" "$L ($A)"
+  [ "$(wc -l < "$WORK/out" | tr -d ' ')" = 1 ] || fail "$L ($A): not one line"
+  F="FACTS_${A//-/_}"
+  [ "$(jq -cS . "$WORK/out")" = "$(jq -cS . <<<"${!F}")" ] || fail "$L ($A): not the exact facts"
+  [ "$(hostcalls)" = "$n0" ] || fail "$L ($A): facts called the host"
+  cp "$WORK/out" "$WORK/facts-$A.json"
+
+  L="contract: state document keys"
+  cmk 901 feature/LF-a "$TRUNK" true
+  run "$MAIN" $PR state 901
+  expect 0 '"id":901' "$L ($A)"
+  jq -e 'has("id") and has("status") and has("draft") and has("repo") and has("source_ref")
+    and has("target_ref") and has("source_sha") and .status == "active" and .draft == true
+    and .source_ref == "refs/heads/feature/LF-a"' "$WORK/out" >/dev/null || fail "$L ($A): keys"
+  [ "$(jq 'has("host_merge")' "$WORK/out")" = "$(jq '.merge_mode == "host"' "$WORK/facts-$A.json")" ] \
+    || fail "$L ($A): host_merge present unless the merge mode is host"
+
+  L="contract: --identity is refused outside state"
+  n0="$(hostcalls)"
+  run "$MAIN" $PR create --draft --identity a b --head h --base b --title T --body-file "$BF"
+  expect 2 "unknown option '--identity'" "$L ($A): create"
+  run "$MAIN" $PR state 8 --identity a
+  expect 2 "--identity" "$L ($A): one value"
+  for v in facts url preflight; do
+    run "$MAIN" $PR $v --identity a b
+    expect 2 "$v takes no arguments" "$L ($A): $v"
+  done
+  run "$MAIN" $PR facts extra
+  expect 2 "facts takes no arguments" "$L ($A): facts extra"
+  [ "$(hostcalls)" = "$n0" ] || fail "$L ($A): a refused call reached the host"
+
+  L="contract: state and identity check their arguments first"
+  n0="$(hostcalls)"
+  run "$MAIN" $PR state;          expect 2 "usage: state" "$L ($A): no number"
+  run "$MAIN" $PR state x;        expect 2 "must be a number" "$L ($A): not a number"
+  run "$MAIN" $PR state 8 extra;  expect 2 "usage: state" "$L ($A): an extra argument"
+  run "$MAIN" $PR identity 8 a;   expect 2 "usage: identity" "$L ($A): identity without a target"
+  [ "$(hostcalls)" = "$n0" ] || fail "$L ($A): a usage error reached the host"
+
+  L="contract: url prints the host"
+  run "$MAIN" $PR url
+  expect 0 "" "$L ($A)"
+  [ "$(cat "$WORK/out")" = "$host" ] || fail "$L ($A): $(cat "$WORK/out") is not $host"
+
+  L="contract: an unknown verb is refused before any origin read"
+  SMOKE_ORIGIN=$other; n0="$(hostcalls)"
+  if [ "$A" = github ]; then
+    run "$MAIN" $PR frobnicate; expect 2 "usage: team-pr.sh" "$L ($A)"
+  else
+    run "$MAIN" $PR frobnicate
+    expect 2 "azure-devops uses the team-lib.sh helpers (team-pr.sh is github-only)" "$L ($A)"
+    run "$MAIN" $PR
+    expect 2 "azure-devops uses the team-lib.sh helpers (team-pr.sh is github-only)" "$L ($A): no verb"
+  fi
+  [ "$(hostcalls)" = "$n0" ] || fail "$L ($A): an unknown verb reached the host"
+  if [ "$A" = github ]; then SMOKE_ORIGIN=github; else SMOKE_ORIGIN=ado; fi
+
+  L="contract: a fork is refused first"
+  cmk 902 feature/LF-a rel-merged false fork
+  run "$MAIN" $PR identity 902 feature/LF-a "$TRUNK"
+  expect 3 "is from a fork" "$L ($A): identity"
+  ! has "identity mismatch" "$WORK/out" || fail "$L ($A): identity read the fork as a mismatch"
+  run "$MAIN" $PR state 902 --identity feature/LF-a "$TRUNK"
+  expect 3 "is from a fork" "$L ($A): state --identity"
+  ! has "identity mismatch" "$WORK/out" || fail "$L ($A): state --identity read the fork as a mismatch"
+
+  L="contract: state --identity judges one response"
+  c0="$(views)"
+  run "$MAIN" $PR state 901 --identity feature/LF-a "$TRUNK"
+  expect 0 '"id":901' "$L ($A): a match prints the document"
+  [ "$(views)" = $((c0 + 1)) ] || fail "$L ($A): a match read the PR $(( $(views) - c0 )) times"
+  if [ "$A" = github ]; then
+    c0="$(views)"
+    run "$MAIN" $PR state 901 --identity feature/LF-a rel-merged
+    expect 3 "identity mismatch" "$L ($A): a mismatch"
+  else
+    adopr 903 feature/LF-a "$TRUNK" true abandoned "" r903-1.json
+    adopr 903 feature/LF-a main true active "" r903-2.json
+    printf 'r903-1.json\nr903-2.json\n' > "$ADO_DIR/pr-903.seq"
+    c0="$(views)"
+    run "$MAIN" $PR state 903 --identity feature/LF-a "$TRUNK"
+    expect 3 "" "$L ($A): an abandoned first response"
+  fi
+  [ "$(views)" = $((c0 + 1)) ] || fail "$L ($A): a mismatch read the PR $(( $(views) - c0 )) times"
+
+  L="contract: create is idempotent when its answer is lost"
+  if [ "$A" = github ]; then
+    STUB_GH_CREATE_FAIL_AFTER=1 run "$MAIN" $PR create --draft --head feature/LF-lost --base "$TRUNK" --title T --body-file "$BF"
+  else
+    ADO_LOSE_ANSWER=1 run "$MAIN" $PR create --draft --head feature/LF-lost --base "$TRUNK" --title T --body-file "$BF"
+  fi
+  expect 0 "pr=" "$L ($A)"
+  FL="$(sed -n 's/^pr=//p' "$WORK/out")"
+  run "$MAIN" $PR create --draft --head feature/LF-lost --base "$TRUNK" --title T --body-file "$BF"
+  expect 0 "pr=$FL" "$L ($A): the retry"
+  [ "$(cheads feature/LF-lost)" = 1 ] || fail "$L ($A): $(cheads feature/LF-lost) PRs for one branch"
+
+  L="contract: create never settles a fork's request of the same branch"
+  cmk 905 feature/LF-fork "$TRUNK" true fork
+  run "$MAIN" $PR create --ready --head feature/LF-fork --base "$TRUNK" --title T --body-file "$BF"
+  expect 0 "pr=" "$L ($A)"
+  M="$(sed -n 's/^pr=//p' "$WORK/out")"
+  [ "$M" != 905 ] || fail "$L ($A): create adopted the fork's PR"
+  [ "$(cdraft 905)" = true ] || fail "$L ($A): the fork's PR was published"
+
+  L="contract: --draft never reverts a published request"
+  run "$MAIN" $PR create --draft --head feature/LF-pub --base "$TRUNK" --title T --body-file "$BF"
+  expect 0 "pr=" "$L ($A): the draft"
+  P2="$(sed -n 's/^pr=//p' "$WORK/out")"
+  run "$MAIN" $PR publish "$P2"
+  expect 0 "pr=$P2" "$L ($A): publish"
+  run "$MAIN" $PR create --draft --head feature/LF-pub --base "$TRUNK" --title T --body-file "$BF"
+  expect 3 "already published — not reverting" "$L ($A)"
+  [ "$(cdraft "$P2")" = false ] || fail "$L ($A): the PR is a draft again"
+  echo "PASS [contract $A]"
+}
+contract github
+contract azure-devops
+
+L="contract: no merge verb and no force in an adapter"
+for f in team-pr.sh team-pr-github.sh team-pr-azure-devops.sh; do
+  [ -f "$SRC/.claude/lib/$f" ] || fail "$L: $f is missing"
+  ! grep -nE '^[^#]*(pr merge|--admin|--force|--auto-complete|--status completed|git rebase)' \
+    "$SRC/.claude/lib/$f" | grep -v 'Bash(gh pr merge\*)' || fail "$L: $f"
+done
+! grep -E 'pr merge|--admin|--force|--auto-complete|--status completed' "$GH_LOG" "$STUB_LOG" \
+  || fail "$L: a stub log"
+
+# ================================================================================================
+# (G) the dispatcher — unknown provider, no default arm, profile root
+# ================================================================================================
+SMOKE_ORIGIN=github
+GC="$WORK/gclone"
+"$REAL_GIT" clone --quiet "$WORK/origin.git" "$GC"
+smoke_profile "$GH_PROFILE" > "$GC/.claude/project-profile.json"
+git -C "$GC" add .claude/project-profile.json
+git -C "$GC" commit --quiet -m "clone profile: github" || true
+
+L="dispatch: an unknown provider exits 2 in every caller"
+UNK="teams.pr_provider=gitlab must be none|azure-devops|github"
+setprofile "$GH_PROFILE | .teams.pr_provider = \"gitlab\""
+n0="$(hostcalls)"
+run "$MAIN" $PR state 8;  expect 2 "$UNK" "$L: team-pr.sh state"
+run "$MAIN" $PR facts;    expect 2 "$UNK" "$L: team-pr.sh facts"
+run "$MAIN" $TR alfa check "$WORK/no-record.json"; expect 2 "$UNK" "$L: team-run.sh"
+run "$MAIN" $NEXT alfa L2 feature/L2-next origin/base-pr brainstorm --ticket-file "$WORK/tkt2/ticket.json"
+expect 2 "$UNK" "$L: team-next.sh"
+run "$MAIN" $MC alfa;     expect 2 "$UNK" "$L: merge check"
+run "$MAIN" bash .claude/lib/team-lead.sh materialize alfa; expect 2 "$UNK" "$L: team-lead.sh materialize"
+( W="$WORK/psw"; mkdir -p "$W"; : > "$W/errors"
+  err() { printf '%s\n' "$*" >> "$W/errors"; }; age() { echo 0; }
+  . "$MAIN/.claude/lib/team-lib.sh"; . "$MAIN/.claude/lib/team-pr-state.sh"
+  unset TEAM_DASH_CACHE TEAM_DASH_PR_PROVIDER TEAM_DASH_MERGE_MODE; root="$MAIN"
+  cd "$GC"; pr_state "$GC" alfa 8 ) > "$WORK/out" 2>&1
+[ "$(cat "$WORK/out")" = unknown ] || fail "$L: pr_state does not report unknown"
+set +e
+( . "$MAIN/.claude/lib/team-pr-render.sh"; team_pr_render "" "$MAIN/.claude/team/pr" k h auto x ) \
+  > "$WORK/out" 2>&1
+RC=$?; set -e
+expect 1 "no PR provider" "$L: team_pr_render"
+[ "$(hostcalls)" = "$n0" ] || fail "$L: an unknown provider reached the host"
+
+L="dispatch: no default arm in the seven places"
+! grep -nE 'TEAM_PR_PROVIDER" *!?= *"?(github|azure-devops)|case "\$TEAM_PR_PROVIDER"|TEAM_DASH_PR_PROVIDER|pr_provider // "azure-devops"|team_pr_json|team_ado_coords|team_pr_identity|provider=azure-devops' \
+  "$SRC/.claude/lib/"{team-next.sh,team-run.sh,team-run-lead.sh,team-validate.sh,team-merge-check.sh,team-pr-state.sh,team-lead.sh,team-pr-render.sh,team-snapshot.sh,team-snapshot-teams.sh} \
+  || fail "$L"
+
+L="dispatch: a non-adapter team-pr file is not a provider"
+for p in render state ado ../x GitHub; do
+  setprofile "$GH_PROFILE | .teams.pr_provider = \"$p\""
+  run "$MAIN" $PR facts
+  expect 2 "teams.pr_provider=$p must be none|" "$L: $p"
+done
+
+L="dispatch: TEAM_PR_PROFILE_ROOT selects the main checkout's provider"
+setprofile '.teams.pr_provider = "azure-devops"'
+echo '{"schema": 1}' > "$GC/.claude/project-profile.json"
+git -C "$GC" commit --quiet -am "clone profile: no teams block"
+run "$GC" env TEAM_PR_PROFILE_ROOT="$MAIN" bash "$MAIN/.claude/lib/team-pr.sh" facts
+expect 0 '"provider":"azure-devops"' "$L"
+run "$GC" bash "$MAIN/.claude/lib/team-pr.sh" facts
+expect 2 "no teams profile" "$L: without the variable the clone's profile counts"
+
+L="dispatch: none keeps its refusal"
+setprofile "$GH_PROFILE | .teams.pr_provider = \"none\""
+run "$MAIN" $PR state 8
+expect 2 "teams.pr_provider=none: the PR layer is off — team-pr.sh needs pr_provider=github" "$L"
+
+setprofile; SMOKE_ORIGIN=github
+cp "$WORK/az.generic" "$WORK/bin/az"
+echo "PASS [dispatch]"
+
+# ================================================================================================
 # (C13) nothing in this suite ever merged or forced anything through gh or git
 # ================================================================================================
 ! grep -E 'pr merge|--admin|--force' "$GH_LOG" "$STUB_LOG" "$GIT_LOG" \
   || fail "a stub log contains a merge/admin/force call"
-for f in team-pr.sh team-integrate.sh team-integrate-lock.sh team-integrate-lib.sh team-starter-land.sh; do
-  ! grep -nE '^[^#]*(pr merge|--admin|--force|git rebase)' "$SRC/.claude/lib/$f" \
+for f in team-pr.sh team-pr-github.sh team-pr-azure-devops.sh team-integrate.sh team-integrate-lock.sh team-integrate-lib.sh team-starter-land.sh; do
+  ! grep -nE '^[^#]*(pr merge|--admin|--force|git rebase)' "$SRC/.claude/lib/$f" | grep -v 'Bash(gh pr merge\*)' \
     || fail "$f carries a merge/admin/force/rebase call"
 done
 

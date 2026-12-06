@@ -35,9 +35,10 @@ team_dash_session() {
   echo "$s"
 }
 
-# The profile is not loaded in this shell and a dashboard must not die on it: read the one field.
-TEAM_DASH_PR_PROVIDER="$(jq -r '.teams.pr_provider // "azure-devops"' "$root/.claude/project-profile.json" 2>/dev/null || echo azure-devops)"
-export TEAM_DASH_PR_PROVIDER
+# The merge mode from the PR layer's facts; a dashboard must not die on it (empty when unknown).
+TEAM_DASH_MERGE_MODE="$(cd "$root" && TEAM_PR_PROFILE_ROOT="$root" bash "$root/.claude/lib/team-pr.sh" facts 2>/dev/null \
+  | jq -r '.merge_mode // empty' 2>/dev/null || true)"
+export TEAM_DASH_MERGE_MODE
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 : > "$W/errors"; : > "$W/events"

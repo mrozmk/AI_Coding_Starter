@@ -5,7 +5,7 @@
 #
 # The profile carries VALUES only (tracker, trunk, tools, gates, clone parent). Provider BEHAVIOUR
 # lives elsewhere: tracker behaviour is `team-tracker.sh` (github/none; jira stays on the session's
-# MCP), PR behaviour is `team-pr.sh` (github) and the `team-lib.sh` helpers (azure-devops), and
+# MCP), PR behaviour is the adapter `team-pr-<provider>.sh` behind the dispatcher `team-pr.sh`, and
 # `team_profile_require_supported` refuses what has no merge path at all — it must be called before
 # the first side effect (clone, tmux, team.json).
 #
@@ -72,6 +72,24 @@ team_profile_int() {
 # `~` or `~/…` prefix → $HOME; every other value is verbatim (paths may contain spaces).
 team_profile_expand() { printf '%s' "${1/#\~/$HOME}"; }
 
+# Usage: team_pr_adapter <provider> → the adapter path on stdout. A provider is the suffix of a
+# `team-pr-<provider>.sh` beside this file whose line 2 is `# team-pr-adapter: <provider>`; anything
+# else (none included) is refused with exit 2, naming none and every marked adapter.
+team_pr_adapter() {
+  local p="${1:-}" d f m list=none
+  d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if [[ "$p" =~ ^[a-z][a-z0-9-]*$ ]] && [ "$p" != none ]; then
+    f="$d/team-pr-$p.sh"
+    if [ -f "$f" ] && [ "$(sed -n 2p "$f")" = "# team-pr-adapter: $p" ]; then echo "$f"; return 0; fi
+  fi
+  for f in "$d"/team-pr-*.sh; do
+    [ -f "$f" ] || continue
+    m="$(sed -n 2p "$f")"
+    case "$m" in "# team-pr-adapter: "*) list="$list|${m#\# team-pr-adapter: }" ;; esac
+  done
+  team_profile_die "teams.pr_provider=${p:-<missing>} must be $list"
+}
+
 # Usage: team_profile_load [root] — parse + validate the `teams` block once per process.
 team_profile_load() {
   [ -z "${TEAM_PROFILE_LOADED:-}" ] || return 0
@@ -91,11 +109,8 @@ team_profile_load() {
   esac
 
   TEAM_PR_PROVIDER="$(jq -r '.teams.pr_provider // empty' "$f" 2>/dev/null || true)"
-  case "$TEAM_PR_PROVIDER" in
-    azure-devops|none|github) ;;
-    *) team_profile_die \
-      "teams.pr_provider=${TEAM_PR_PROVIDER:-<missing>} must be azure-devops|none|github" ;;
-  esac
+  # Not in $( ): the resolver's exit 2 must end the caller.
+  [ "$TEAM_PR_PROVIDER" = none ] || team_pr_adapter "$TEAM_PR_PROVIDER" >/dev/null
 
   TEAM_GATES="$(jq -r '.teams.gates // empty' "$f" 2>/dev/null || true)"
   case "$TEAM_GATES" in
@@ -327,8 +342,8 @@ team_gh_origin_require() {
 # Refuses a profile with no merge path at all — before any side effect.
 team_profile_require_supported() {
   [ -n "${TEAM_PROFILE_LOADED:-}" ] || team_profile_load
-  # Every tracker runs (jira via MCP, github/none via team-tracker.sh) and both PR providers run
-  # (azure-devops via the team-lib.sh helpers, github via team-pr.sh). `none` is a valid profile —
+  # Every tracker runs (jira via MCP, github/none via team-tracker.sh) and every PR provider that has
+  # an adapter runs (team_pr_adapter, checked by the load). `none` is a valid profile —
   # the PR layer is off (setup, channel, kit and supervision work) — but every caller of this
   # check publishes or merges a PR, so it is refused here, not halfway through a run.
   case "$TEAM_PR_PROVIDER" in

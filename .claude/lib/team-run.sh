@@ -152,7 +152,7 @@ input_rev_for() {
 
 render_prompt() {
   local role="$1" attempt="$2" out="$3" p planner c1 qa plan="" spec="" pr="" report=""
-  local kind host
+  local kind host facts mm
   planner="$(accepted_record planner)"; qa="$(accepted_record qa)"
   if [ -n "$planner" ]; then
     spec="$(artifact "$planner" .agents/specs/)"; plan="$(artifact "$planner" .agents/plans/active/)"
@@ -161,14 +161,13 @@ render_prompt() {
   c1="$(team_accepted_record "$RUN" coder)"
   if [ "$role" != planner ] && [ -n "$c1" ]; then plan="$(artifact "$c1" .agents/plans/done/)"; pr="$(rec "$c1" pr_id)"; fi
   [ -z "$qa" ] || report=".agents/team/runs/$(run_ref)/qa-report-$(rec "$qa" attempt).md"
-  # ADO keeps `team_ado_coords`; github resolves owner/repo through the PR layer (Amendment 4).
-  case "$TEAM_PR_PROVIDER" in
-    github)
-      ADO_ORG_URL=""; kind="GitHub repo"
-      host="https://github.com/$(bash "$root/.claude/lib/team-pr.sh" coords)" \
-        || die 4 "cannot resolve the github repo of $CLONE" ;;
-    *) team_ado_coords; kind="Azure DevOps org"; host="$ADO_ORG_URL" ;;
-  esac
+  # The prompt's host kind and URL come from the PR layer (facts.label, url). A failed url keeps the
+  # per-mode exit of before: push 4 with this text, host 1 after the adapter's own origin error.
+  facts="$(TEAM_PR_PROFILE_ROOT="$root" bash "$root/.claude/lib/team-pr.sh" facts)" \
+    || die 2 "cannot read the PR provider facts"
+  kind="$(jq -r '.label' <<<"$facts")"; mm="$(jq -r '.merge_mode' <<<"$facts")"
+  host="$(TEAM_PR_PROFILE_ROOT="$root" bash "$root/.claude/lib/team-pr.sh" url)" \
+    || { [ "$mm" != push ] || die 4 "cannot resolve the github repo of $CLONE"; exit 1; }
   if [ "$MODE" = quick ] && [ -z "$spec" ]; then spec="none (quick mode)"; fi
   p="$(cat "$CLONE/.claude/team/prompts/$(team_prompt_name "$MODE" "$role")")"
   # Before `put TEAM`: the tracker blocks carry {{TICKET}}/{{RUN}} of their own. An empty tracker
@@ -184,7 +183,7 @@ render_prompt() {
   local o; o="$(team_json origin_ticket)"; put ORIGIN_TICKET "${o:-$(team_json ticket)}"  # pre-#86 clone: own origin
   put BASE_SHA "$(team_json base_sha)"; put RUN "$RUN"; put ATTEMPT "$attempt"; put MODE "$MODE"
   put RUN_DIR ".agents/team/runs/$(run_ref)"; put ROUND "$(cur_round)"; put REWORK "$(round_rework)"
-  put PLAN "$plan"; put SPEC "$spec"; put PR "$pr"; put ORG_URL "$ADO_ORG_URL"; put QA_REPORT "$report"
+  put PLAN "$plan"; put SPEC "$spec"; put PR "$pr"; put ORG_URL "$host"; put QA_REPORT "$report"
   # Project gates come from the profile; TEST_GATE is a ready sentence, never a raw path.
   put BUILD_CHECK "$TEAM_BUILD_CHECK"; put TEST_GATE "$(team_gate_sentence)"
   printf '%s\n' "$p" > "$out"

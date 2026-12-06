@@ -450,10 +450,8 @@ round_rework() { if [ "$(cur_round)" = 1 ]; then echo none; else rec "$TD/runs/$
 round_pr_published() {
   local pr j
   pr="$(rec "$(team_accepted_record "$RUN" coder)" pr_id)"; [ -n "$pr" ] || return 1
-  case "$TEAM_PR_PROVIDER" in
-    github) j="$(bash "$root/.claude/lib/team-pr.sh" state "$pr")" || return 1; jq -r '.draft | not' <<<"$j" ;;
-    *) team_ado_coords || return 1; j="$(team_pr_json "$pr")" || return 1; jq -r '.isDraft | not' <<<"$j" ;;
-  esac
+  j="$(TEAM_PR_PROFILE_ROOT="$root" bash "$root/.claude/lib/team-pr.sh" state "$pr")" || return 1
+  jq -r '.draft | not' <<<"$j"
 }
 
 # A fixture crash point (smoke only): the runner dies as if killed, leaving the files as they are.

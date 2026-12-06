@@ -154,7 +154,17 @@ expect 4 "isDraft is not true" "coder PR not draft"
 pr_json true "$C1" succeeded refs/heads/other
 run "$MAIN" $TR alfa check "$R"
 expect 4 "PR identity mismatch" "coder PR other target"
+! grep -q '^error: PR #' "$WORK/out" || fail "coder PR other target: the PR layer added its own identity line"
 pr_json true "$C1"
+STUB_PR="$WORK/no-such.json" run "$MAIN" $TR alfa check "$R"
+expect 4 "az repos pr show 8371 failed" "ado validate: a failed PR read keeps its text"
+! grep -q '^error: ' "$WORK/out" || fail "ado validate: a failed PR read keeps its text (an error: line)"
+a0="$(grep -c 'az repos pr show' "$STUB_LOG" || true)"
+SMOKE_ORIGIN=github run "$MAIN" $TR alfa check "$R"
+[ "$RC" != 0 ] || fail "ado validate: a wrong clone origin fails silently (passed)"
+has "origin is not an Azure DevOps repo" "$WORK/out" || fail "ado validate: a wrong clone origin fails silently (no coords error)"
+! has "az repos pr show 8371 failed" "$WORK/out" || fail "ado validate: a wrong clone origin fails silently (a read-failure text)"
+[ "$(grep -c 'az repos pr show' "$STUB_LOG" || true)" = "$a0" ] || fail "ado validate: a wrong clone origin fails silently (az called)"
 run "$MAIN" $TR alfa check "$R"
 expect 0 "valid:" "coder valid"
 CODER_REC="$R"
@@ -288,6 +298,24 @@ case_mark "(7) team-merge-check"
 touch "$QA_REC.accepted"
 rm -f "$TD/session.json"; WR_REC="${QA_REC%/*}/wrapup-1-1.json"  # merge check: no live role, wrapup done
 jq '.role = "wrapup"' "$QA_REC" > "$WR_REC" && touch "$WR_REC.accepted"
+pr_json false "$C1"
+STUB_PR="$WORK/no-such.json" run "$MAIN" bash .claude/lib/team-merge-check.sh alfa
+expect 1 "" "ado merge-check: a failed PR read keeps the az exit status"
+! grep -q '^error: PR #\|^error: az' "$WORK/out" || fail "ado merge-check: a failed PR read keeps the az exit status (a PR-layer error line)"
+pr_json false "$C1" succeeded refs/heads/other
+a0="$(grep -c 'az repos pr show' "$STUB_LOG" || true)"
+run "$MAIN" bash .claude/lib/team-merge-check.sh alfa
+expect 3 "PR identity mismatch (#" "ado merge-check: a ref mismatch prints one identity line"
+[ "$(grep -c 'PR identity mismatch (#' "$WORK/out")" = 1 ] && ! grep -q '^error: PR #' "$WORK/out" \
+  || fail "ado merge-check: a ref mismatch prints one identity line (lines)"
+[ "$(grep -c 'az repos pr show' "$STUB_LOG")" = $((a0 + 1)) ] \
+  || fail "ado merge-check: a ref mismatch prints one identity line (az reads)"
+pr_json false "$C1"
+a0="$(grep -c 'az repos pr show' "$STUB_LOG" || true)"
+SMOKE_ORIGIN=github run "$MAIN" bash .claude/lib/team-merge-check.sh alfa
+expect 1 "origin is not an Azure DevOps repo" "ado merge-check: a wrong clone origin keeps exit 1"
+[ "$(grep -c 'az repos pr show' "$STUB_LOG" || true)" = "$a0" ] \
+  || fail "ado merge-check: a wrong clone origin keeps exit 1 (az called)"
 pr_json false "$C1" queued
 run "$MAIN" bash .claude/lib/team-merge-check.sh alfa
 expect 3 "ADO merge not recalculated yet" "merge-check queued"

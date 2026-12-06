@@ -29,7 +29,7 @@
 #   when no path the plan names maps to a routed domain (.claude/memory-domains.json); else 1.
 #   materialize writes <clone>/.agents/team/teamlead.settings.json (mode 600): the role profile
 #   .claude/team/sessions/TeamLead.settings.json unioned with the project and local deny/ask
-#   rules, the PR host's update verbs denied for teams.pr_provider, guard-teamlead-write.sh
+#   rules, the PR host's update verbs (the adapter's facts.deny) denied, guard-teamlead-write.sh
 #   registered for Edit|Write|NotebookEdit and guard-teamlead-bash.sh for Bash, and
 #   env.CLAUDE_CODE_PLUGIN_DIRS = "" — the lead loads none of the Operator's plugin directories (a
 #   mod with hooks in code would make every dialog answer unverifiable; team-lead.md §7).
@@ -335,7 +335,7 @@ owns() {
 # Same union as supervisor-sessions.sh materialize, written into the clone instead of the main
 # checkout's watch/profiles: the lead runs in the clone, the global roles do not.
 materialize() {
-  local team="$1" root clone out tpl pr='[]' L mq seal=off rd
+  local team="$1" root clone out tpl pr='[]' L mq seal=off rd f
   team_check_name "$team" || exit 2
   root="$(team_root)"
   [ ! -f "$root/.agents/team/team.json" ] \
@@ -348,10 +348,17 @@ materialize() {
     and ((.permissions.deny // []) | index("Bash(git commit*)") != null
          and index("Bash(bash .claude/lib/team-record.sh*)") != null)' "$tpl" >/dev/null 2>&1 \
     || { echo "error: $tpl is not the per-run TeamLead profile (the retired global one?) — run /maintain:sync-from-starter" >&2; exit 1; }
-  case "$TEAM_PR_PROVIDER" in
-    github) pr='["Bash(gh pr merge*)","Bash(gh pr edit*)"]' ;;
-    azure-devops) pr='["Bash(az repos pr update*)"]' ;;
-  esac
+  # The PR host's update verbs come from the adapter's facts; a malformed list stops here, before
+  # the existing settings file is touched.
+  if [ "$TEAM_PR_PROVIDER" != none ]; then
+    f="$(cd "$root" && TEAM_PR_PROFILE_ROOT="$root" bash "$root/.claude/lib/team-pr.sh" facts)" \
+      || { echo "error: cannot read the PR provider facts" >&2; exit 1; }
+    jq -e --arg p "$TEAM_PR_PROVIDER" '.provider == $p
+      and (.deny | type == "array" and length > 0 and all(type == "string" and length > 0))' \
+      <<<"$f" >/dev/null 2>&1 \
+      || { echo "error: the $TEAM_PR_PROVIDER adapter's facts carry no valid deny list" >&2; exit 1; }
+    pr="$(jq -c '.deny' <<<"$f")"
+  fi
   # The lead runs every team tool and its guards from the main checkout (the copy the runner and the
   # stage hook run): allow rules take the main path, the clone spelling is denied. The deny/ask
   # union also reads the clone's project settings, which the lead loads by launching there.

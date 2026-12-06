@@ -425,21 +425,31 @@ the reader after the merge.
 
 ## 8a. PR provider
 
-`teams.pr_provider` (`azure-devops` | `github` | `none`) selects the PR layer; `none` turns it off, and
-team runs, PRs and merges refuse with a message naming the setting. ADO keeps `az` in `team-lib.sh`;
-github goes only through `.claude/lib/team-pr.sh` (needs `gh`, `teams.github.repo` — or the top-level
-`github.repo` when `teams.github` is absent — and `origin` matching it).
+`teams.pr_provider` names an adapter `.claude/lib/team-pr-<provider>.sh` (line 2 is the marker
+`# team-pr-adapter: <provider>`), resolved by `team_pr_adapter` (`team-profile.sh`): a value with no
+marked adapter is refused (exit 2) by the profile load and the dispatcher alike; `none` turns the
+layer off, and team runs, PRs and merges refuse with a message naming the setting. Every caller goes
+through the dispatcher `.claude/lib/team-pr.sh`, which execs the adapter with the same arguments;
+the runner, validator, merge check, `team-next.sh`, TeamLead and dashboard set `TEAM_PR_PROFILE_ROOT`
+(the main checkout's profile) — the close check and the integrator still read the clone's committed
+profile —; origin is the working directory's. `gh pr` runs only in `team-pr-github.sh` (needs `gh`, `teams.github.repo` — or the
+top-level `github.repo` when `teams.github` is absent — and `origin` matching it).
 
-- `team-pr.sh` ops: `coords`, `state`, `identity`, `readiness`, `create --draft|--ready`, `publish`,
-  `body-get`, `body-set`. Exit: 0 ok · 2 usage/profile/provider · 3 refusal · 4 recoverable (network,
-  merge ref not ready). It never merges and never forces. With `azure-devops` only `create` and
-  `publish` exist (`team-pr-ado.sh`: the same before/after lookup, draft rules, a body ≤ 4000
-  characters); state and validation stay on the `team-lib.sh` helpers.
+- `team-pr.sh` ops: `coords`, `state [--identity <source> <target>]` (the common state document;
+  with `--identity` the fork, active and refs checks on that one response), `identity`, `readiness`,
+  `create --draft|--ready`, `publish`, `body-get`, `body-set`, `facts` (`provider`, `merge_mode`
+  `push`|`host`, the TeamLead `deny` rules, the prompt `label`), `url`, `preflight`. Exit: 0 ok · 2
+  usage/profile/provider · 3 refusal · 4 recoverable (network, merge ref not ready). No adapter
+  merges or forces. The ADO adapter (`team-pr-azure-devops.sh`) implements `create`, `publish`,
+  `by-branch`, `state`, `identity`, `facts`, `url`, `preflight` (wrapping the `team-lib.sh`
+  helpers; create: the same before/after lookup, draft rules, a body ≤ 4000 characters) and refuses
+  the rest with exit 2. Callers ask the facts and the state document, never the provider name.
 - Prompt blocks per provider: `.claude/team/pr/<provider>-<block>.md`.
-- Merge (github): the supervisor runs the auto-merge gate `team-automerge-check.sh <TEAM>` (it runs
+- Merge (github, merge mode push): the supervisor runs the auto-merge gate `team-automerge-check.sh <TEAM>` (it runs
   `team-merge-check.sh <TEAM>`, which holds the team runner lock and writes
   `<team clone>/.agents/team/runs/<run>/merge-check.json`: target/merge/source SHAs, `records_digest`),
-  then `team-integrate.sh <TEAM> [--base <line>]`. Merge (ADO): `/pr-merge <id>` as before.
+  then `team-integrate.sh <TEAM> [--base <line>]`. Merge (ADO, merge mode host): `/pr-merge <id>`
+  as before.
 - A merge ref GitHub has not rebuilt since the line moved (`readiness` → `stale-base`) is not
   waited out. Eligibility builds `M = merge(T, S)` in the clone (`refs/team-pr/<pr>/local-merge`,
   reused while its parents are still T and S), the gates run on it, and integrate pushes that sha.

@@ -360,18 +360,12 @@ team_ticket_checks() {
   done
   # A session host (tmux, or Herdr when chosen): the driver's resolution, not a fixed tool name.
   local host; host="$(sh_check_host --main "$root" 2>/dev/null)" || TEAM_PROBLEMS+=("${host:-no session host: install tmux or Herdr}")
-  if [ "$TEAM_PR_PROVIDER" = azure-devops ] \
-    && command -v az >/dev/null 2>&1 && ! az account show >/dev/null 2>&1; then
-    TEAM_PROBLEMS+=("az is not logged in — run: az login")
-  fi
-  # `gh` is checked regardless of required_tools: with pr_provider=github the PR layer cannot run
-  # without it, and a profile that merely forgot to list the tool would fail inside the clone.
-  if [ "$TEAM_PR_PROVIDER" = github ]; then
-    if ! command -v gh >/dev/null 2>&1; then
-      TEAM_PROBLEMS+=("gh not on PATH — required for pr_provider=github")
-    elif ! gh auth status >/dev/null 2>&1; then
-      TEAM_PROBLEMS+=("gh is not logged in — run: gh auth login")
-    fi
+  # The PR provider's own start problems (its tool, its login): the adapter's preflight, one per line.
+  if [ "$TEAM_PR_PROVIDER" != none ]; then
+    local pf l lib
+    lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"  # absolute before the cd: sourced via $0
+    pf="$(cd "$root" && TEAM_PR_PROFILE_ROOT="$root" bash "$lib/team-pr.sh" preflight)" || exit $?
+    while IFS= read -r l; do [ -z "$l" ] || TEAM_PROBLEMS+=("$l"); done <<<"$pf"
   fi
   [[ "$key" =~ $TEAM_KEY_REGEX ]] || TEAM_PROBLEMS+=("ticket key '$key' must match $TEAM_KEY_REGEX")
   [[ "$branch" =~ $branch_re ]] \

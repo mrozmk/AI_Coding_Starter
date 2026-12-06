@@ -298,6 +298,45 @@ expect 0 "TeamLead OK" "(g) profile check of the materialised file"
 run "$CLONE" bash .claude/lib/team-lead.sh materialize alfa; expect 1 "main checkout" "(g) from a clone"
 echo "team-smoke-20: (g) materialize OK"
 
+# ---- (pd) the PR deny list comes from the adapter's facts ---------------------------------------
+PF="$MAIN/.claude/project-profile.json"
+cp "$PF" "$WORK/prof.keep"
+setpf() { jq "$1" "$WORK/prof.keep" > "$PF"; }
+hostn() { grep -cE '^(az|gh) ' "$STUB_LOG" || true; }
+h0="$(hostn)"
+setpf '.teams.pr_provider = "none"'
+run "$MAIN" bash .claude/lib/team-lead.sh materialize alfa
+expect 0 "profile TeamLead:" "(pd1) pr_provider none materialises an empty PR deny list"
+jq -e '[.permissions.deny[] | select(startswith("Bash(gh pr") or startswith("Bash(az repos pr"))] | length == 0' \
+  "$TD/teamlead.settings.json" >/dev/null || fail "(pd1) pr_provider none materialises an empty PR deny list: a PR rule"
+[ "$(hostn)" = "$h0" ] || fail "(pd1) pr_provider none materialises an empty PR deny list: a host call"
+echo "team-smoke-20: (pd1) none OK"
+
+setpf '.teams.pr_provider = "github" | .teams.github = {repo: "acme/widgets"}'
+run "$MAIN" bash .claude/lib/team-lead.sh materialize alfa
+expect 0 "profile TeamLead:" "(pd3) github materialises both PR deny rules"
+jq -e '(.permissions.deny | index("Bash(gh pr merge*)")) and (.permissions.deny | index("Bash(gh pr edit*)"))
+  and (.permissions.deny | index("Bash(git push*)")) and (.permissions.deny | index("Bash(az repos pr update*)") | not)' \
+  "$TD/teamlead.settings.json" >/dev/null || fail "(pd3) github materialises both PR deny rules: the deny list"
+[ "$(hostn)" = "$h0" ] || fail "(pd3) github materialises both PR deny rules: a host call"
+echo "team-smoke-20: (pd3) github OK"
+
+[ ! -L "$MAIN/.claude/lib" ] || fail "(pd2) the fixture lib dir is a symlink — refusing to write into it"
+cp "$TD/teamlead.settings.json" "$WORK/lead-settings.keep"
+FB="$MAIN/.claude/lib/team-pr-fixturebad.sh"
+printf '%s\n' '#!/usr/bin/env bash' '# team-pr-adapter: fixturebad' \
+  'case "${1:-}" in facts) echo '"'"'{"provider":"fixturebad","merge_mode":"push","label":"x"}'"'"' ;; *) exit 2 ;; esac' \
+  > "$FB"
+setpf '.teams.pr_provider = "fixturebad"'
+run "$MAIN" bash .claude/lib/team-lead.sh materialize alfa
+[ "$RC" != 0 ] || fail "(pd2) malformed facts keep the previous TeamLead profile: materialize passed"
+has "deny" "$WORK/out" || fail "(pd2) malformed facts keep the previous TeamLead profile: no deny refusal"
+cmp -s "$TD/teamlead.settings.json" "$WORK/lead-settings.keep" \
+  || fail "(pd2) malformed facts keep the previous TeamLead profile: the settings file changed"
+rm -f "$FB"
+cp "$WORK/prof.keep" "$PF"
+echo "team-smoke-20: (pd2) malformed facts OK"
+
 # ---- (g2) materialize refuses the retired global profile ---------------------------------------
 LT="$MAIN/.claude/team/sessions/TeamLead.settings.json"
 cp "$LT" "$WORK/lead.keep"

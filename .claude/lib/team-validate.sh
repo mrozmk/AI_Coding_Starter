@@ -37,52 +37,51 @@ check_planner() {
   fi
 }
 
-# ADO computes the merge asynchronously: right after a push the PR can still show the old commit.
-check_ado() {
-  local pr="$1" rev="$2" draft="$3" j ms src waited=0
-  team_ado_coords || return 1
-  while :; do
-    team_cancelled && cancel_exit
-    j="$(team_pr_json "$pr")" || fail "az repos pr show $pr failed" || return 1
-    ms="$(jq -r '.mergeStatus // "notSet"' <<<"$j")"
-    src="$(jq -r '.lastMergeSourceCommit.commitId // ""' <<<"$j")"
-    if { [ "$ms" = queued ] || [ "$ms" = notSet ] || [ "$src" != "$rev" ]; } && [ "$waited" -lt "$ADO_WAIT" ]; then
-      sleep "$ADO_POLL"; waited=$((waited + ADO_POLL)); continue
-    fi
-    break
-  done
-  team_pr_identity "$j" "$BRANCH" "$LINE" || fail "PR identity mismatch (#$pr)" || return 1
-  [ "$(jq -r '.isDraft' <<<"$j")" = "$draft" ] || fail "PR #$pr isDraft is not $draft" || return 1
-  [ "$src" = "$rev" ] || fail "PR #$pr lastMergeSourceCommit $src is not $rev (mergeStatus $ms)"
-}
-
-# GitHub lags a push the same way: `headRefOid` can show the old commit for a few seconds.
+# The host lags a push: right after it the PR can still show the old commit, and a host that merges
+# itself (merge mode host) computes its merge asynchronously. The wait decides on plain reads, the
+# verdict on ONE final read (`state --identity`): every judgment below reads that single response.
 # Every intermediate check ends in `|| fail … || return 1`: `fail` only returns 1, and
 # validate_record runs inside an AND/OR list (team-run.sh), so errexit is OFF here — without the
 # `return 1` a later passing check would turn this refusal back into a success.
-check_gh() {
-  local pr="$1" rev="$2" draft="$3" j src waited=0
+check_pr() {
+  local pr="$1" rev="$2" draft="$3" f mm j src ms rc waited=0
+  f="$(TEAM_PR_PROFILE_ROOT="$root" bash "$root/.claude/lib/team-pr.sh" facts)" \
+    || fail "cannot read the PR provider facts" || return 1
+  mm="$(jq -r '.merge_mode' <<<"$f")"
+  case "$mm" in push|host) ;; *) fail "unknown merge mode '$mm'" || return 1 ;; esac
   while :; do
     team_cancelled && cancel_exit
-    j="$(bash "$root/.claude/lib/team-pr.sh" state "$pr")" \
-      || fail "team-pr.sh state $pr failed" || return 1
+    rc=0; j="$(TEAM_PR_PROFILE_ROOT="$root" bash "$root/.claude/lib/team-pr.sh" state "$pr")" || rc=$?
+    if [ "$rc" != 0 ]; then
+      # host: exit 2 is the coordinate failure, its error already printed by the adapter.
+      [ "$mm" != host ] || [ "$rc" != 2 ] || return 1
+      if [ "$mm" = push ]; then fail "team-pr.sh state $pr failed" || return 1
+      else fail "az repos pr show $pr failed" || return 1; fi
+    fi
     src="$(jq -r '.source_sha // ""' <<<"$j")"
-    if [ "$src" != "$rev" ] && [ "$waited" -lt "$ADO_WAIT" ]; then
+    if { [ "$src" != "$rev" ] || [ "$(jq -r '.host_merge.settled' <<<"$j")" = false ]; } \
+      && [ "$waited" -lt "$ADO_WAIT" ]; then
       sleep "$ADO_POLL"; waited=$((waited + ADO_POLL)); continue
     fi
     break
   done
-  bash "$root/.claude/lib/team-pr.sh" identity "$pr" "$BRANCH" "$LINE" \
-    || fail "PR identity mismatch (#$pr)" || return 1
+  rc=0
+  j="$(TEAM_PR_PROFILE_ROOT="$root" bash "$root/.claude/lib/team-pr.sh" state "$pr" --identity "$BRANCH" "$LINE")" \
+    || rc=$?
+  if [ "$rc" != 0 ]; then
+    # push: every failure of the judged read is the identity text, as the separate identity call was.
+    if [ "$mm" = push ] || [ "$rc" = 3 ]; then fail "PR identity mismatch (#$pr)" || return 1; fi
+    [ "$rc" != 2 ] || return 1
+    fail "az repos pr show $pr failed" || return 1
+  fi
   [ "$(jq -r '.draft' <<<"$j")" = "$draft" ] || fail "PR #$pr isDraft is not $draft" || return 1
-  [ "$src" = "$rev" ] || fail "PR #$pr head $src is not $rev"
-}
-
-check_pr() {
-  case "$TEAM_PR_PROVIDER" in
-    github) check_gh "$@" ;;
-    *)      check_ado "$@" ;;
-  esac
+  src="$(jq -r '.source_sha // ""' <<<"$j")"
+  if [ "$mm" = push ]; then
+    [ "$src" = "$rev" ] || fail "PR #$pr head $src is not $rev"
+  else
+    ms="$(jq -r '.host_merge.status' <<<"$j")"
+    [ "$src" = "$rev" ] || fail "PR #$pr lastMergeSourceCommit $src is not $rev (mergeStatus $ms)"
+  fi
 }
 
 check_pushed() {
