@@ -106,6 +106,9 @@ GL=$(grep -nF 'team-tracker-merged.sh guard' "$TMD" | head -1 | cut -d: -f1)
 TL=$(grep -nF 'mcp__atlassian__jira_get_transitions(issue_key=<KEY>)' "$TMD" | cut -d: -f1)
 [ -n "$GL" ] && [ "$GL" -lt "$TL" ] || fail "tracker-merged.md: the guard does not precede the transitions read"; ok
 
+case_mark "the playbook's Team harness bullet names team-tracker-merged.sh"
+grep -F -- '- **Team harness (manifest-driven)**' "$SRC/.claude/starter-sync-playbook.md" | grep -qF '`team-tracker-merged.sh`' || fail "the playbook's Team harness bullet does not name team-tracker-merged.sh"; ok
+
 case_mark "push-mode team merge moves the ticket once"
 prof "$JIRA_GH"
 anchor alfa ABC-12 alfa-1 fix/ABC-12-x
