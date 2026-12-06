@@ -103,7 +103,8 @@ LOGIN_FIX="glab auth login --hostname $GL_HOST --api-host $GL_HOST:$GL_PORT --ap
 case "$op" in
   facts)
     jq -nc --arg m "$GL_MM" '{provider: "gitlab", merge_mode: $m,
-      deny: ["Bash(glab mr merge*)", "Bash(glab mr update*)"], label: "GitLab project"}'
+      deny: ["Bash(glab mr merge*)", "Bash(glab mr accept*)", "Bash(glab mr update*)"],
+      label: "GitLab project"}'
     exit 0 ;;
   url) printf '%s/%s\n' "$GL_WEB" "$GL_PROJ"; exit 0 ;;
   # GitLab's start checks (glab, its endpoint, login, internal CA) are team_profile_preflight's.
@@ -256,9 +257,11 @@ bind() {
 
 api() { glc api --hostname "$GL_HOST" "$@"; }
 
-# What every MR row and document must be before anything is judged on it.
+# What every MR row and document must be before anything is judged on it. A deleted source fork
+# leaves its MRs with `source_project_id: null` — never our project, so never ours to act on.
 MR_ROW='(type == "object" and (.iid | type) == "number" and (.state | type) == "string"
-  and (.source_project_id | type) == "number" and (.target_project_id | type) == "number"
+  and ((.source_project_id | type) == "number" or .source_project_id == null)
+  and (.target_project_id | type) == "number"
   and (.source_branch | type) == "string" and (.target_branch | type) == "string")'
 DIFF_ROW='(type == "object" and (.new_path | type) == "string")'
 

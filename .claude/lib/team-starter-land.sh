@@ -14,8 +14,8 @@
 #
 # Order: opt-in · the run is accepted and idle · the starter checkout is the starter_repo (fetch and
 # push URL) · the worktree and its branch from git's worktree registry · the starter is clean, on
-# main, not mid-merge · fetch, fast-forward, main = origin/main · overlap check (github, azure-devops;
-# team-overlap.sh) · the merge policy gate (team-merge-policy.sh --gate land; silent unless enforce)
+# main, not mid-merge · fetch, fast-forward, main = origin/main · overlap check (every PR provider but
+# none; team-overlap.sh) · the merge policy gate (team-merge-policy.sh --gate land; silent unless enforce)
 # · the settings check of the starter half (team_settings_diff.py, #475) · merge --no-ff of the
 # worktree tip · the merge tree is the tree the gate evaluated · the settings check of the merge
 # commit · push that merge commit · verify origin main · the landing receipt

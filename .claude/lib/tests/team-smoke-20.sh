@@ -326,6 +326,7 @@ setpf '.teams.pr_provider = "gitlab" | .teams.gitlab = {web: {scheme: "https", h
 run "$MAIN" bash .claude/lib/team-lead.sh materialize alfa
 expect 0 "profile TeamLead:" "(g2) a GitLab profile materialises the glab deny rules"
 jq -e '(.permissions.deny | index("Bash(glab mr merge*)")) and (.permissions.deny | index("Bash(glab mr update*)"))
+  and (.permissions.deny | index("Bash(glab mr accept*)"))
   and (.permissions.deny | index("Bash(git push*)")) and (.permissions.deny | index("Bash(gh pr merge*)") | not)' \
   "$TD/teamlead.settings.json" >/dev/null || fail "(g2) a GitLab profile materialises the glab deny rules: the deny list"
 [ "$(hostn)" = "$h0" ] || fail "(g2) a GitLab profile materialises the glab deny rules: a host call"

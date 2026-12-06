@@ -1804,7 +1804,7 @@ setprofile
 # ================================================================================================
 FACTS_github='{"provider":"github","merge_mode":"push","deny":["Bash(gh pr merge*)","Bash(gh pr edit*)"],"label":"GitHub repo"}'
 FACTS_azure_devops='{"provider":"azure-devops","merge_mode":"host","deny":["Bash(az repos pr update*)"],"label":"Azure DevOps org"}'
-FACTS_gitlab='{"provider":"gitlab","merge_mode":"push","deny":["Bash(glab mr merge*)","Bash(glab mr update*)"],"label":"GitLab project"}'
+FACTS_gitlab='{"provider":"gitlab","merge_mode":"push","deny":["Bash(glab mr merge*)","Bash(glab mr accept*)","Bash(glab mr update*)"],"label":"GitLab project"}'
 cp "$WORK/bin/az" "$WORK/az.generic"
 ADO_DIR="$WORK/ado-contract"; export ADO_DIR
 smoke_az_pr_stub
@@ -2280,6 +2280,7 @@ glmr 942 feature/ABC-17-y "$TRUNK" false "" closed
 glmr 943 feature/other-3 "$TRUNK" false; glset 943 '.title = "ABC-175 x"'
 glmr 944 feature/other-4 "$TRUNK" false; glset 944 '.description = "Closes ABC-175"'
 glmr 945 feature/ABC-175-z "$TRUNK" false
+glmr 946 feature/other-5 "$TRUNK" false fork merged; glset 946 '.source_project_id = null'  # a deleted fork's MR
 glrun prs ABC-17
 [ "$RC" = 0 ] || fail "$L: exit $RC"
 jq -e '[.[].number] == [940, 941, 942]
