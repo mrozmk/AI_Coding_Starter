@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Integrates a team PR by publishing the EXACT commit the gates ran on: a plain, non-force push of
-# the tested merge commit `M = merge(T, S)` onto the PR's base. GitHub then marks the PR MERGED
-# because its head became reachable from the base.
+# the tested merge commit `M = merge(T, S)` onto the PR's base. The host then marks the request
+# merged because its head became reachable from the base.
 #
 # Usage: bash .claude/lib/team-integrate.sh <team> [--base <branch>] [--settings-approved]
 #   e.g. bash .claude/lib/team-integrate.sh alfa
@@ -13,23 +13,29 @@
 # merges through the API: no `gh pr merge` (it cannot promise the tested M), no admin override, no
 # rebase, no force. A server that refuses the push (branch protection) is a STOP, not a fallback.
 #
-# Order: lock the base · read-only recovery of an earlier intent · merge-check.json · the base is
-# still the validated target · the settings classifier (team_settings_diff.py) on the validated
-# pair · re-run the eligibility check under the lock · the merge policy gate (team-merge-policy.sh
-# --gate integrate, from the main checkout; silent unless enforce) · write the intent ·
-# push · verify the base is M and the PR is MERGED · delete the team's remote branch when it still
-# points at the validated source (one line: deleted / kept / delete failed; never changes the exit
-# code; a push between the read and the plain delete is not caught — the same accepted window as
-# /pr-merge).
+# Order: the merge mode (push only) and teams.merged_wait_secs · the clone's origin fetch and push
+# URLs (each equal to the main checkout's origin) and the repo identity · lock the base · read-only
+# recovery of an earlier intent · merge-check.json · the base is still the validated target · the
+# settings classifier (team_settings_diff.py) on the tested merge (T..M) · re-run the eligibility
+# check under the lock · the merge policy gate (team-merge-policy.sh --gate integrate, from the
+# main checkout; silent unless enforce) · the parents of M (read with clone-local overrides off) ·
+# write the intent · push `M^{commit}` from the main checkout to the validated origin URL · verify
+# the base is M and the PR is MERGED · delete the team's remote branch when it still points at the
+# validated source (one line: deleted / kept / delete failed; never changes the exit code; a push
+# between the read and the plain delete is not caught — the same accepted window as /pr-merge).
+# Every PR read goes through the main checkout's dispatcher.
 #
-# Exit: 0 integrated, PR MERGED · 2 usage / ADO profile / --settings-approved without a terminal
+# Exit: 0 integrated, PR MERGED · 2 usage / a host-mode or unknown merge mode / an invalid
+#     teams.merged_wait_secs / --settings-approved without a terminal
 #   3 refused with NO effect (lock held, missing or stale merge-check, moved sha, non-ff push, a
-#     settings change the classifier refuses or that is not confirmed, a merge policy refusal)
+#     settings change the classifier refuses or that is not confirmed, a merge policy refusal, a
+#     clone origin with another push URL, an intent of another repository, a merge commit whose
+#     parents are not T S)
 #   4 partial or unknown effect (code published but the PR is not MERGED, server refused, network)
 # Bash 3.2 compatible (macOS /bin/bash).
 set -euo pipefail
 
-usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
 
 TEAM=""; BASE_OPT=""; APPROVE=0
@@ -51,16 +57,53 @@ root="$(git rev-parse --show-toplevel)"
 . "$root/.claude/lib/team-profile.sh"
 team_profile_load "$root"
 team_profile_require_supported
-[ "$TEAM_PR_PROVIDER" = github ] \
-  || die 2 "use the ADO merge (/pr-merge) for pr_provider=azure-devops"
+# The merge mode, never the provider name: push runs here, host completes the request itself.
+facts="$(TEAM_PR_PROFILE_ROOT="$root" bash "$root/.claude/lib/team-pr.sh" facts)" || exit $?
+MM="$(jq -r '.merge_mode // ""' <<<"$facts")"
+case "$MM" in
+  push) ;;
+  host) die 2 "merge mode host (pr_provider=$TEAM_PR_PROVIDER): the host completes the request — use /pr-merge" ;;
+  *)    die 2 "unknown merge mode '$MM'" ;;
+esac
+# Typed in jq: a shell regex cannot tell 30 from "30", and `// empty` would turn false into the default.
+MWS="$(jq -r '.teams | if has("merged_wait_secs") then .merged_wait_secs
+    | if type == "number" and . == floor and . >= 0 and . <= 600 then floor | tostring else "invalid" end
+  else "30" end' "$root/.claude/project-profile.json")" || die 2 "cannot read teams.merged_wait_secs"
+[ "$MWS" != invalid ] || die 2 "teams.merged_wait_secs must be an integer 0-600"
 CLONE="$(team_clone_dir "$TEAM" "$root")"
 [ -f "$CLONE/.agents/team/team.json" ] || die 3 "no team clone at $CLONE"
 cd "$CLONE"
+# A role can create replace refs or grafts in the clone: every git read and the pushed object's view
+# ignore them (patterns.md, #501).
+export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
 # The main checkout's lib, as team-merge-check.sh: the clone's is role-writable (#455).
 . "$root/.claude/lib/team-lib.sh"
 . "$root/.claude/lib/team-modes.sh"
 . "$root/.claude/lib/team-integrate-lib.sh"
 . "$root/.claude/lib/team-integrate-lock.sh"
+
+# ---- 1b. the push destination and the repo identity --------------------------------------------
+# Every fetch and push URL of the clone's origin must be the main checkout's origin, byte for byte;
+# every remote read and write below then runs in the main checkout's git against that URL, so a
+# clone pushurl or insteadOf changed later (an Operator wait, the host poll) redirects nothing.
+redact_url() { printf '%s' "$1" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/[:space:]]*@#\1#'; }
+MO="$(git -C "$root" remote get-url origin)" || die 3 "cannot read the origin of $root"
+fu="$(git -C "$CLONE" remote get-url --all origin)" || die 3 "cannot read the origin of $CLONE"
+pu="$(git -C "$CLONE" remote get-url --push --all origin)" || die 3 "cannot read the origin of $CLONE"
+while IFS= read -r u; do
+  [ -n "$u" ] || continue
+  [ "$u" = "$MO" ] \
+    || die 3 "origin of $CLONE points at $(redact_url "$u"), not $(redact_url "$MO") — nothing was pushed"
+done <<EOF
+$fu
+$pu
+EOF
+CLONE_OBJ="$(git -C "$CLONE" rev-parse --path-format=absolute --git-path objects)" \
+  || die 3 "cannot read the object store of $CLONE — nothing was pushed"
+REPO="$(team_ie_pr "$CLONE" coords)" \
+  || die 3 "cannot read the repo coordinates (team-pr.sh coords) — nothing was pushed"
+REPO_URL="$(team_ie_pr "$CLONE" url)" \
+  || die 3 "cannot read the repo url (team-pr.sh url) — nothing was pushed"
 
 TD="$CLONE/.agents/team"
 BRANCH="$(team_json branch)"; LINE="$(team_json line)"
@@ -89,7 +132,7 @@ batch_due() {
 
 ls_rem() {  # ls_rem <ref> → the sha on origin, empty when absent; rc 1 when the call itself failed
   local o
-  o="$(git -C "$CLONE" ls-remote origin "$1" 2>&1)" || { printf '%s\n' "$o" >&2; return 1; }
+  o="$(git -C "$root" ls-remote "$MO" "$1" 2>&1)" || { printf '%s\n' "$o" >&2; return 1; }
   printf '%s' "$o" | awk 'NR == 1 { print $1 }'
 }
 
@@ -118,11 +161,11 @@ delete_source() {
   [ -n "${prot// /}" ] || keep="$keep main master trunk develop"
   case " $keep " in *" $br "*) echo "kept: $br — long-lived branch"; return 0 ;; esac
   # Shared head: deleting the branch would close another open PR on it (/pr-merge Step 6 item 0).
-  ids="$( bash .claude/lib/team-pr.sh by-branch "$br" 2>/dev/null )" \
+  ids="$( team_ie_pr "$CLONE" by-branch "$br" 2>/dev/null )" \
     || { echo "kept: $br — open-PR lookup failed"; return 0; }
   for id in $ids; do
     [ "$id" != none ] && [ "$id" != "$PR" ] || continue
-    st="$( bash .claude/lib/team-pr.sh state "$id" 2>/dev/null | jq -r '.status // ""' 2>/dev/null )" \
+    st="$( team_ie_pr "$CLONE" state "$id" 2>/dev/null | jq -r '.status // ""' 2>/dev/null )" \
       || st=""
     case "$st" in
       completed|abandoned) ;;
@@ -136,7 +179,7 @@ delete_source() {
   [ "$now" = "$S" ] || { echo "kept: $br moved to $now after validation"; return 0; }
   # Plain delete: a push landing between the read above and this call is not caught (the same
   # accepted window as /pr-merge — a compare-and-swap would need a forced push, banned here).
-  out="$(git -C "$CLONE" push --porcelain origin --delete "refs/heads/$br" 2>&1)" || drc=$?
+  out="$(git -C "$root" push --porcelain --no-follow-tags "$MO" --delete "refs/heads/$br" 2>&1)" || drc=$?
   if [ "$drc" = 0 ]; then
     echo "deleted: $br"
   else
@@ -165,11 +208,11 @@ INTENT="$root/.agents/team/integrate/$TEAM-$RUN.json"
 PR=""; T=""; S=""; M=""; DIG=""; NOTE=""; VHEAD=""; SA=""
 intent_write() {  # intent_write <state> [note]
   mkdir -p "$(dirname "$INTENT")"
-  jq -n --arg team "$TEAM" --arg run "$RUN" --arg repo "$TEAM_GH_REPO" --arg pr "$PR" \
+  jq -n --arg team "$TEAM" --arg run "$RUN" --arg repo "$REPO" --arg url "$REPO_URL" --arg pr "$PR" \
     --arg base "$B" --arg t "$T" --arg s "$S" --arg m "$M" --arg dig "$DIG" \
     --arg head "$VHEAD" --arg sa "$SA" \
     --arg st "$1" --arg note "${2:-}" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    '{team: $team, run: $run, repo: $repo, pr: $pr, base: $base, target_sha: $t, source_sha: $s,
+    '{team: $team, run: $run, repo: $repo, repo_url: $url, pr: $pr, base: $base, target_sha: $t, source_sha: $s,
       merge_sha: $m, records_digest: $dig, state: $st, at: $at, note: $note}
      + (if $head == "" then {} else {head_ref: $head} end)
      + (if $sa == "" then {} else {settings_approved: $sa} end)' \
@@ -188,8 +231,14 @@ if [ -f "$INTENT" ]; then
   DIG="$(jq -r '.records_digest // ""' "$INTENT")"; VHEAD="$(jq -r '.head_ref // ""' "$INTENT")"
   SA="$(jq -r '.settings_approved // ""' "$INTENT")"
   ibase="$(jq -r '.base // ""' "$INTENT")"
+  irepo="$(jq -r '.repo // ""' "$INTENT")"; iurl="$(jq -r '.repo_url // ""' "$INTENT")"
   [ "$ibase" = "$B" ] \
     || die 3 "the intent of run $RUN targets $ibase, not $B — integrate that base or remove it"
+  [ "$irepo" = "$REPO" ] || die 3 "the intent of run $RUN names $irepo, not $REPO — check it by hand"
+  # An intent without repo_url predates #487, whose writer was GitHub-only.
+  jq -e 'has("repo_url")' "$INTENT" >/dev/null || iurl="https://github.com/$irepo"
+  [ -n "$iurl" ] && [ "$iurl" = "$REPO_URL" ] \
+    || die 3 "the intent of run $RUN names ${iurl:-an empty repo_url}, not $REPO_URL — check it by hand"
   if [ "$ist" = done ]; then
     # Even a finished integration is re-read against the base: `done` means "we published M", and
     # reporting that as the current state while the base has moved on to something else would hide
@@ -248,7 +297,7 @@ else
 fi
 PR="$(jq -r '.pr_id // ""' "$erec")"
 [ -n "$PR" ] && [ "$PR" != null ] || die 3 "the accepted record of run $RUN names no PR"
-for pair in "run=$RUN" "pr=$PR" "repo=$TEAM_GH_REPO" "head_ref=$BRANCH" "base_ref=$LINE"; do
+for pair in "run=$RUN" "pr=$PR" "repo=$REPO" "repo_url=$REPO_URL" "head_ref=$BRANCH" "base_ref=$LINE"; do
   k="${pair%%=*}"; want="${pair#*=}"
   got="$(mcf "$k")"
   [ "$got" = "$want" ] \
@@ -268,12 +317,13 @@ base_now="$(ls_rem "refs/heads/$B")" || die 4 "cannot read origin $B — nothing
 
 # ---- 5b. the settings classifier, under the lock (#455) ---------------------------------------
 # The auto-merge gate's own check, so a skipped gate cannot let a settings change through. Before
-# step 6: every evidence check runs again after an Operator's wait.
+# step 6: every evidence check runs again after an Operator's wait. It reads T..M — what is pushed —
+# so a merge result that writes settings the source never did is judged too (#487).
 # The verdict carries PR-controlled permission strings: shown on one line, control characters visible.
 # Bytes >= 0x80 pass untouched (the classifier's em dashes are UTF-8); every other control byte → '?'.
 show_verdict() { printf '%s' "$1" | LC_ALL=C tr '\n\r\t' '   ' | LC_ALL=C tr '\001-\037\177' '?'; }
 SA=""; scrc=0  # unlike VHEAD, reset here: an approval never carries over to a retry
-sv="$(python3 -I "$root/.claude/lib/team_settings_diff.py" "$CLONE" "$root" "$T" "$S")" || scrc=$?
+sv="$(python3 -I "$root/.claude/lib/team_settings_diff.py" "$CLONE" "$root" "$T" "$M")" || scrc=$?
 svd="$(show_verdict "$sv")"
 case "$scrc:$sv" in
   0:*)
@@ -318,7 +368,7 @@ gout="$(cd "$root" && bash "$root/.claude/lib/team-merge-policy.sh" "$TEAM" --ga
 [ "$grc" = 0 ] || die 3 "${gout:-merge policy: refused} — nothing was pushed"
 if [ -n "$gout" ]; then
   echo "$gout"
-  # GitHub's (or the clone's) merge may differ from the isolated evaluation: push only that tree.
+  # The host's (or the clone's) merge may differ from the isolated evaluation: push only that tree.
   PTREE="$(sed -n 's/.* · project-tree \([0-9a-f]*\) · .*/\1/p' <<<"$gout")"
   [ -n "$PTREE" ] && [ "$(git -C "$CLONE" rev-parse "$M^{tree}")" = "$PTREE" ] \
     || die 3 "the merge commit $M has another tree than the one the merge policy evaluated — nothing was pushed; rerun merge-check"
@@ -326,6 +376,10 @@ fi
 
 # ---- 7. the last look, then the durable intent --------------------------------------------------
 
+# The object pushed is M with exactly the parents T S, read with clone-local overrides off.
+mp="$(team_ie_parents "$CLONE" "$M")" || die 3 "cannot read the parents of $M — nothing was pushed"
+[ "$mp" = "$M $T $S" ] \
+  || die 3 "the merge commit $M has parents ${mp#"$M"}, not the validated $T $S — nothing was pushed"
 main_before="$(ls_rem "refs/heads/$B")" || die 4 "cannot read origin $B — nothing was pushed"
 # Amendment 1: a plain push would also accept any ancestor of M, so this refusal — not the push —
 # is what reports a base that moved between the check and now.
@@ -335,9 +389,11 @@ intent_write pending
 
 # ---- 8. the push: the tested M, by sha, onto the base -------------------------------------------
 
-echo "pushing $M onto $B of $TEAM_GH_REPO (PR #$PR)"
+echo "pushing $M onto $B of $REPO_URL (PR #$PR)"
 set +e
-out="$(git -C "$CLONE" push --porcelain origin "$M:refs/heads/$B" 2>&1)"
+# From the main checkout (trusted: its refs cannot shadow the object expression) with the clone's
+# objects as an alternate; `^{commit}` names the object, never a ref; no tag is followed.
+out="$(GIT_ALTERNATE_OBJECT_DIRECTORIES="$CLONE_OBJ" git -C "$root" push --porcelain --no-follow-tags "$MO" "$M^{commit}:refs/heads/$B" 2>&1)"
 prc=$?
 set -e
 printf '%s\n' "$out" | sed 's/^/  | /'
@@ -398,11 +454,11 @@ after="$(ls_rem "refs/heads/$B")" || die 4 "pushed, but origin $B is unreadable 
   || die 4 "base moved past M — manual check (base $after, tested M $M); the PR was not closed"
 intent_write published "${NOTE:-}"
 
-POLL="${TEAM_INTEGRATE_POLL_SECS:-3}"; WAIT="${TEAM_INTEGRATE_MERGED_SECS:-30}"
+POLL="${TEAM_INTEGRATE_POLL_SECS:-3}"; WAIT="${TEAM_INTEGRATE_MERGED_SECS:-$MWS}"
 waited=0
 status=unknown
 while :; do
-  status="$( bash .claude/lib/team-pr.sh state "$PR" | jq -r '.status // "unknown"' )" \
+  status="$( team_ie_pr "$CLONE" state "$PR" | jq -r '.status // "unknown"' )" \
     || status=unknown
   [ "$status" != completed ] || break
   [ "$waited" -lt "$WAIT" ] && [ "$POLL" -gt 0 ] || break
@@ -423,7 +479,7 @@ if [ "$status" = completed ]; then
   batch_due
   exit 0
 fi
-# The code is published either way; what is left is a PR that GitHub did not close. The usual
+# The code is published either way; what is left is a PR that the host did not close. The usual
 # cause is a source branch that moved after the validation (Amendment 2): its head is no longer
 # reachable from the base, so the PR stays open with the tested merge already in.
 src_now="$(ls_rem "refs/heads/$BRANCH")" || src_now=""
