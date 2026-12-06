@@ -197,7 +197,7 @@ team_lm_build() {  # <clone> <pr> <line> <branch> <T> <S> — team_local_merge's
 #   pending is rc 4); `local` (reason `no-merge-ref`, a host with no merge ref) — the local merge of
 #   the answered tips. Resets, then sets IE_SRC / IE_TGT / IE_MERGE / IE_MERGE_REF.
 team_merge_commit_now() {
-  local clone="$1" pr="$2" line="$3" branch="$4" out rc=0 merge
+  local clone="$1" pr="$2" line="$3" branch="$4" out rc=0 merge how=host
   IE_SRC=""; IE_TGT=""; IE_MERGE=""; IE_MERGE_REF=""
   out="$(team_ie_pr "$clone" readiness "$pr")" || rc=$?
   # A refusal before any ref is read (fork, closed PR) prints to stderr only — no JSON to parse.
@@ -206,30 +206,29 @@ team_merge_commit_now() {
   # readiness reports `conflict` only with a non-zero exit.
   [ "$merge" != conflict ] \
     || { echo "error: PR #$pr conflicts with $line — resolve it on the PR" >&2; return 3; }
+  # Which commit: host (ok), local (no host merge ref), stale (a merge ref built on an older base).
   if [ "$merge" = local ]; then
-    IE_TGT="$(jq -r '.target_sha // ""' <<<"$out")"
-    IE_SRC="$(jq -r '.source_sha // ""' <<<"$out")"
-    [ "$rc" = 0 ] && [ -n "$IE_SRC" ] && [ -n "$IE_TGT" ] \
-      || { echo "error: readiness of PR #$pr is incomplete: $out" >&2; return 3; }
-    IE_MERGE="$(team_local_merge "$clone" "$pr" "$line" "$branch" "$IE_TGT" "$IE_SRC")" || return 3
-    IE_MERGE_REF="refs/team-pr/$pr/local-merge"
-    echo "PR #$pr: no host merge ref — testing the local merge $IE_MERGE of $line $IE_TGT and $IE_SRC" >&2
-    return 0
-  fi
-  if [ "$rc" != 0 ] && [ "$(jq -r '.reason // ""' <<<"$out" 2>/dev/null)" != stale-base ]; then
-    echo "error: PR #$pr merge ref is $merge — the host is still recomputing, rerun later" >&2
-    return 4
+    how=local
+  elif [ "$rc" != 0 ]; then
+    [ "$(jq -r '.reason // ""' <<<"$out" 2>/dev/null)" = stale-base ] \
+      || { echo "error: PR #$pr merge ref is $merge — the host is still recomputing, rerun later" >&2
+           return 4; }
+    how=stale
   fi
   IE_TGT="$(jq -r '.target_sha // ""' <<<"$out")"
   IE_SRC="$(jq -r '.source_sha // ""' <<<"$out")"
-  [ -n "$IE_SRC" ] && [ -n "$IE_TGT" ] \
+  [ -n "$IE_SRC" ] && [ -n "$IE_TGT" ] && { [ "$how" != local ] || [ "$rc" = 0 ]; } \
     || { echo "error: readiness of PR #$pr is incomplete: $out" >&2; return 3; }
-  if [ "$rc" = 0 ]; then
+  if [ "$how" = host ]; then
     IE_MERGE="$(jq -r '.merge_sha // ""' <<<"$out")"; IE_MERGE_REF="refs/team-pr/$pr/merge"
     [ -n "$IE_MERGE" ] || { echo "error: readiness of PR #$pr is incomplete: $out" >&2; return 3; }
+    return 0
+  fi
+  IE_MERGE="$(team_local_merge "$clone" "$pr" "$line" "$branch" "$IE_TGT" "$IE_SRC")" || return 3
+  IE_MERGE_REF="refs/team-pr/$pr/local-merge"
+  if [ "$how" = local ]; then
+    echo "PR #$pr: no host merge ref — testing the local merge $IE_MERGE of $line $IE_TGT and $IE_SRC" >&2
   else
-    IE_MERGE="$(team_local_merge "$clone" "$pr" "$line" "$branch" "$IE_TGT" "$IE_SRC")" || return 3
-    IE_MERGE_REF="refs/team-pr/$pr/local-merge"
     echo "PR #$pr merge ref is stale (built on $(jq -r .merge_base_sha <<<"$out"), $line is at" \
       "$IE_TGT) — testing the local merge $IE_MERGE instead" >&2
   fi

@@ -84,9 +84,10 @@ export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
 
 # ---- 1b. the push destination and the repo identity --------------------------------------------
 # Every fetch and push URL of the clone's origin must be the main checkout's origin, byte for byte;
-# every ls-remote and push below then runs in the main checkout's git against that URL, so a clone
-# pushurl or insteadOf changed later (an Operator wait, the host poll) redirects no write. The local
-# merge's read-only fetch into the clone keeps the clone's origin (objects are addressed by hash).
+# every ls-remote and push this script runs itself then goes through the main checkout's git against
+# that URL, so a clone pushurl or insteadOf changed later (an Operator wait, the host poll) redirects
+# no write. The clone-side reads (the local merge's fetch, the adapter's readiness) keep the clone's
+# origin; their answers are checked against the validated T, S and M before anything is written.
 redact_url() { printf '%s' "$1" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/[:space:]]*@#\1#'; }
 MO="$(git -C "$root" remote get-url origin)" || die 3 "cannot read the origin of $root"
 fu="$(git -C "$CLONE" remote get-url --all origin)" || die 3 "cannot read the origin of $CLONE"
