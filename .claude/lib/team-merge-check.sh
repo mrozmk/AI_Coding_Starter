@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Supervisor's merge check for a team PR: wrapup revision = PR source, memory-only after QA (plus an
-# accepted docs/coding-standards.md item), then build + test-gate on the provider's merge ref. github:
-# a merge ref not rebuilt since the line moved is replaced by the local merge commit (team_local_merge).
+# accepted docs/coding-standards.md item), then build + test-gate on the tested merge commit: push
+# mode — the host's merge ref when its readiness answers `ok`, else the local merge (`stale-base`, or
+# `local` for a host with no merge ref; team_local_merge); host mode — the host's merge (/pr-merge).
 #
 # Usage: bash .claude/lib/team-merge-check.sh <team> [--memory-reviewed]
 #   e.g. bash .claude/lib/team-merge-check.sh alfa
@@ -16,7 +17,7 @@
 #   the cause to repair.
 #
 # Run from the main checkout; works in the team clone (teams.clone_name).
-# Never merges — github: team-integrate.sh, ADO: /pr-merge.
+# Never merges — push: team-integrate.sh, host: /pr-merge.
 # Holds the machine gate lock (gate-lock.sh) from after the local refusals to the end of the test
 # gate; a lock timeout is exit 3.
 # Exit: 0 VERDICT ok · 1 VERDICT fail or dirty clone
@@ -27,7 +28,7 @@
 #     clone's objects, e.g. git fetch, then rerun)
 set -euo pipefail
 
-usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -ge 1 ] && [ $# -le 2 ] || usage
 case "${2:-}" in "") REVIEWED=0 ;; --memory-reviewed) REVIEWED=1 ;; *) usage ;; esac
 TEAM="$1"
@@ -48,12 +49,23 @@ esac
 CLONE="$(team_clone_dir "$TEAM" "$root")"
 [ -f "$CLONE/.agents/team/team.json" ] || { echo "error: no team clone at $CLONE" >&2; exit 1; }
 cd "$CLONE"
+# A role can create replace refs or grafts in the clone; the local merge, the checkout the gates run
+# on and every read must see the real objects (patterns.md, #501).
+export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
 # A role-writable library must not run in this shell.
 . "$root/.claude/lib/team-lib.sh"
 . "$root/.claude/lib/team-modes.sh"
 . "$root/.claude/lib/team-integrate-lib.sh"
 
 die() { echo "$2" >&2; exit "$1"; }
+# push only: the Azure DevOps adapter refuses `coords`. Main dispatcher, origin of the clone (cwd).
+REPO=""; REPO_URL=""
+if [ "$MERGE_MODE" = push ]; then
+  REPO="$(team_ie_pr "$CLONE" coords)" \
+    || die 3 "cannot read the repo coordinates (team-pr.sh coords)"
+  REPO_URL="$(team_ie_pr "$CLONE" url)" \
+    || die 3 "cannot read the repo url (team-pr.sh url)"
+fi
 TD="$CLONE/.agents/team"
 BRANCH="$(team_json branch)"; LINE="$(team_json line)"
 RUN="$(cat "$TD/run" 2>/dev/null || true)"
@@ -198,8 +210,9 @@ fi
 
 if [ "$MERGE_MODE" = push ]; then
   # Same check integrate runs again under the lock, so the gate verdict and the push agree on what
-  # "eligible" means. It also leaves the tested merge commit under $IE_MERGE_REF (GitHub's
-  # `refs/team-pr/<pr>/merge`, or `refs/team-pr/<pr>/local-merge` when that one is stale).
+  # "eligible" means. It also leaves the tested merge commit under $IE_MERGE_REF (the host's merge
+  # ref `refs/team-pr/<pr>/merge`, or `refs/team-pr/<pr>/local-merge` when that one is stale or the
+  # host has none).
   rc=0
   team_integration_eligible "$TEAM" "$CLONE" "$RUN" "$MODE" "$pr" || rc=$?
   case "$rc" in
@@ -351,8 +364,8 @@ if [ "$MERGE_MODE" = push ]; then
   # gates ran on a workflow state that no longer exists.
   [ "$(team_records_digest "$TD" "$RUN")" = "$digest0" ] \
     || die 3 "void: records changed during check — rerun"
-  # Amendment 8: the commit the integrator would push now must still be the tested one — GitHub may
-  # have rebuilt its ref, or the local merge may no longer come out the same (the rest of
+  # Amendment 8: the commit the integrator would push now must still be the tested one — the host may
+  # have rebuilt its merge ref, or the local merge may no longer come out the same (the rest of
   # eligibility is integrate's own re-check).
   team_merge_commit_now "$CLONE" "$pr" "$LINE" "$BRANCH" || true
   [ "$IE_MERGE" = "$merge_commit" ] || die 4 "merge ref recalculated during check — rerun"
@@ -363,8 +376,8 @@ verdict=ok
 # push only: `merge-check.json` is the integrator's input; in host mode the PR is merged by hand
 # through /pr-merge.
 [ "$MERGE_MODE" != push ] \
-  || team_merge_check_write "$TD/runs/$RUN/merge-check.json" "$RUN" "$pr" "$TEAM_GH_REPO" \
-       "$BRANCH" "$LINE" "$SRC" "$TGT" "$tested" "$digest0" "$verdict"
+  || team_merge_check_write "$TD/runs/$RUN/merge-check.json" "$RUN" "$pr" "$REPO" \
+       "$BRANCH" "$LINE" "$SRC" "$TGT" "$tested" "$digest0" "$verdict" "$REPO_URL"
 echo "VERDICT: $verdict"
 echo "build: exit $build_rc (log: $TD/merge-check-build.log)"
 grep -E '^test-gate:|NEW FAILURE' <<<"$gate_out" || echo "test-gate: exit $gate_rc"

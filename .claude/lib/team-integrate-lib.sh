@@ -2,6 +2,7 @@
 # Shared ground between `team-merge-check.sh` (which decides) and `team-integrate.sh` (which
 # publishes): the record digest, the one eligibility check both run, and the `merge-check.json`
 # writer; and the settings verdict both the auto-merge gate and the starter lander read.
+# Every PR read goes through the main checkout's dispatcher (team_ie_pr), never the clone's.
 # Sourced from the MAIN checkout (like team-modes.sh), never executed.
 #
 # Self-contained on purpose: a team clone may sit on a base whose `team-lib.sh` predates any of
@@ -13,6 +14,47 @@
 declare -F team_mode_last_role >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/team-modes.sh"
 # Resolved at source time: a relative BASH_SOURCE would read against whatever cwd a later call has.
 TEAM_IE_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TEAM_IE_MAIN="$(cd "$TEAM_IE_LIB/../.." && pwd)"
+
+# Usage: team_ie_pr <clone> <verb> … — the MAIN checkout's dispatcher, profile and adapters; origin and
+# refs are the clone's (cwd). A role can commit its own team-pr.sh in the clone: never ask that one.
+team_ie_pr() { local c="$1"; shift; ( cd "$c" && TEAM_PR_PROFILE_ROOT="$TEAM_IE_MAIN" bash "$TEAM_IE_LIB/team-pr.sh" "$@" ); }
+
+# Usage: team_ie_hgit_env [--obj <objects dir> <git dir>] <git args…> — the lander's hardened git
+# (team-starter-land.sh hgit_env): no system/global/runtime config, attributes file, hook, replace
+# ref, graft or commit-graph takes part. --obj runs in <git dir> with <objects dir> as its store.
+team_ie_hgit_env() {
+  local x=()
+  if [ "${1:-}" = --obj ]; then x=(GIT_OBJECT_DIRECTORY="$2" GIT_DIR="$3"); shift 3; fi
+  env -u GIT_EXTERNAL_DIFF -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
+    -u GIT_OBJECT_DIRECTORY -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG \
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \
+    GIT_GRAFT_FILE=/dev/null GIT_OPTIONAL_LOCKS=0 ${x[@]+"${x[@]}"} LC_ALL=C git --no-replace-objects -c core.fsmonitor=false \
+    -c core.hooksPath=/dev/null -c core.commitGraph=false -c core.attributesFile=/dev/null "$@"
+}
+
+# Usage: team_ie_scratch <clone> → a fresh ref-less bare repository (path on stdout) whose object
+#   store is reached through an alternate on the clone's; rc 1 on failure. The caller removes it.
+team_ie_scratch() {
+  local o d
+  o="$(git -C "$1" rev-parse --path-format=absolute --git-path objects 2>/dev/null)" || return 1
+  d="$(mktemp -d "${TMPDIR:-/tmp}/team-ie.XXXXXX")" || return 1
+  team_ie_hgit_env init --bare -q --template= "$d/r.git" >/dev/null 2>&1 \
+    && mkdir -p "$d/r.git/objects/info" && printf '%s\n' "$o" > "$d/r.git/objects/info/alternates" \
+    || { rm -rf "$d"; return 1; }
+  printf '%s\n' "$d"
+}
+
+# Usage: team_ie_parents <clone> <sha> → the full `rev-list --parents -n 1` line of <sha>, read in a
+#   ref-less repository with clone-local overrides off; rc 3 with `error: …` on any failure.
+team_ie_parents() {
+  local d out rc=0
+  d="$(team_ie_scratch "$1")" || { echo "error: cannot read the parents of $2" >&2; return 3; }
+  out="$(team_ie_hgit_env -C "$d/r.git" rev-list --parents -n 1 "$2^{commit}" 2>/dev/null)" || rc=$?
+  rm -rf "$d"
+  [ "$rc" = 0 ] && [ -n "$out" ] || { echo "error: cannot read the parents of $2" >&2; return 3; }
+  printf '%s\n' "$out"
+}
 
 # The roles whose records make up a run. Hardcoded rather than taken from `$TEAM_ROLES`: the digest
 # must mean the same thing in the clone and in the main checkout, whatever either side's team-lib.
@@ -45,15 +87,15 @@ team_records_digest() {  # <td> <run>
   } | LC_ALL=C sort | shasum -a 256 | awk '{print $1}'
 }
 
-# Usage: team_lm_union_guard <clone> <pr> <line> <T> < paths → rc 3 with the reason on stderr when a
+# Usage: team_lm_union_guard <pr> <line> <T> < paths → rc 3 with the reason on stderr when a
 #   path on stdin is union-merged by T's attributes (or they cannot be read); rc 0 otherwise.
 # Union merge would splice overlapping memory edits silently, while the provider's merge reports
 # them as conflicting (team-pipeline.md): refuse instead of testing a merge GitHub would not make.
 team_lm_union_guard() {
-  local clone="$1" pr="$2" line="$3" t="$4" paths attrs union
+  local pr="$1" line="$2" t="$3" paths attrs union
   paths="$(grep -v '^$' || true)"
   [ -n "$paths" ] || return 0
-  attrs="$(printf '%s\n' "$paths" | git -C "$clone" check-attr --stdin --source "$t" merge)" \
+  attrs="$(printf '%s\n' "$paths" | team_lm_git check-attr --stdin --source "$t" merge)" \
     || { echo "error: PR #$pr: cannot read the merge attributes of $t" >&2; return 3; }
   union="$(printf '%s\n' "$attrs" | sed -n 's/: merge: union$//p')"
   [ -z "$union" ] && return 0
@@ -74,30 +116,46 @@ team_lm_union_guard() {
 # a union path both sides changed (it alone names a memory conflict merge-tree itself reports as a
 # conflict, e.g. a whole-file modify/delete), the merge guard refuses a union path merge-tree
 # content-merged (it alone sees a rename into a union path).
+# Computed in isolation (#487): from the merge base on, every git call runs in a scratch ref-less
+# repository whose object store IS the clone's (team_lm_git) — the clone's merge.default and
+# merge.<x>.driver config, info/attributes, hooks, replace refs and grafts are role-writable and
+# would decide conflicts. Objects still land in the clone; only the ref update runs there.
+TEAM_LM_OBJ=""; TEAM_LM_DIR=""
+team_lm_git() { team_ie_hgit_env --obj "$TEAM_LM_OBJ" "$TEAM_LM_DIR" "$@"; }
 team_local_merge() {  # <clone> <pr> <line> <branch> <T> <S>
-  local clone="$1" pr="$2" line="$3" branch="$4" t="$5" s="$6"
-  local ref="refs/team-pr/$pr/local-merge" have mb dt ds both out tree m mrc=0
-  # T is the live base tip from ls-remote; the clone may not have fetched it yet.
-  git -C "$clone" cat-file -e "$t^{commit}" 2>/dev/null \
-    || git -C "$clone" fetch --quiet origin "refs/heads/$line" 2>/dev/null || true
+  local clone="$1" pr="$2" line="$3" branch="$4" t="$5" s="$6" sd rc=0
+  # T is the live base tip from ls-remote and S the PR head; the clone may not have fetched them yet.
+  git -C "$clone" cat-file -e "$t^{commit}" 2>/dev/null && git -C "$clone" cat-file -e "$s^{commit}" 2>/dev/null \
+    || git -C "$clone" fetch --quiet origin "refs/heads/$line" "refs/heads/$branch" 2>/dev/null || true
   git -C "$clone" cat-file -e "$t^{commit}" 2>/dev/null \
     && git -C "$clone" cat-file -e "$s^{commit}" 2>/dev/null \
     || { echo "error: PR #$pr: $line tip $t or head $s is not in $clone — cannot build the local merge" >&2
          return 3; }
-  mb="$(git -C "$clone" merge-base "$t" "$s")" \
+  TEAM_LM_OBJ="$(git -C "$clone" rev-parse --path-format=absolute --git-path objects 2>/dev/null)" \
+    && sd="$(team_ie_scratch "$clone")" \
+    || { echo "error: PR #$pr: cannot create the isolated merge repository" >&2; return 3; }
+  TEAM_LM_DIR="$sd/r.git"
+  team_lm_build "$@" || rc=$?
+  rm -rf "$sd"
+  return "$rc"
+}
+team_lm_build() {  # <clone> <pr> <line> <branch> <T> <S> — team_local_merge's body, in isolation
+  local clone="$1" pr="$2" line="$3" branch="$4" t="$5" s="$6"
+  local ref="refs/team-pr/$pr/local-merge" have mb dt ds both out tree m mrc=0 gn ge
+  mb="$(team_lm_git merge-base "$t" "$s")" \
     || { echo "error: PR #$pr: no merge base of $t and $s" >&2; return 3; }
   # Input guard: the paths both sides changed since the merge base.
-  dt="$(git -C "$clone" diff --no-renames --name-only "$mb" "$t")" \
-    && ds="$(git -C "$clone" diff --no-renames --name-only "$mb" "$s")" \
+  dt="$(team_lm_git diff --no-renames --name-only "$mb" "$t")" \
+    && ds="$(team_lm_git diff --no-renames --name-only "$mb" "$s")" \
     || { echo "error: PR #$pr: cannot diff against the merge base $mb" >&2; return 3; }
   # comm must collate like the sort that fed it, or it silently misses common lines.
   both="$(LC_ALL=C comm -12 <(printf '%s\n' "$dt" | LC_ALL=C sort) <(printf '%s\n' "$ds" | LC_ALL=C sort) \
     | grep -v '^$' || true)"
-  printf '%s\n' "$both" | team_lm_union_guard "$clone" "$pr" "$line" "$t" || return 3
+  printf '%s\n' "$both" | team_lm_union_guard "$pr" "$line" "$t" || return 3
   # -z output: `<tree>NUL NUL`, then per message `<n>NUL<path>…NUL<type>NUL<message>NUL`; NULs become
   # newlines and newlines (inside messages) \002, so each field is one line.
   out="$(set -o pipefail
-         LC_ALL=C git -C "$clone" --attr-source "$t" merge-tree --write-tree --messages -z "$t" "$s" \
+         team_lm_git --attr-source "$t" merge-tree --write-tree --messages -z "$t" "$s" \
            2>/dev/null | LC_ALL=C tr '\n\0' '\002\n')" || mrc=$?
   case "$mrc" in
     0) ;;
@@ -112,14 +170,19 @@ team_local_merge() {  # <clone> <pr> <line> <branch> <T> <S>
       st == 1 && k < n { p = p $0 "\n"; k++; next }
       st == 1 { ty = $0; st = 2; next }
       st == 2 { if (ty == "Auto-merging") printf "%s", p; st = 0 }' \
-    | team_lm_union_guard "$clone" "$pr" "$line" "$t" || return 3
+    | team_lm_union_guard "$pr" "$line" "$t" || return 3
   have="$(git -C "$clone" rev-parse -q --verify "$ref^{commit}" 2>/dev/null || true)"
   if [ -n "$have" ] \
-    && [ "$(git -C "$clone" rev-list --parents -n 1 "$have" 2>/dev/null)" = "$have $t $s" ] \
-    && [ "$(git -C "$clone" rev-parse -q --verify "$have^{tree}" 2>/dev/null)" = "$tree" ]; then
+    && [ "$(team_lm_git rev-list --parents -n 1 "$have^{commit}" 2>/dev/null)" = "$have $t $s" ] \
+    && [ "$(team_lm_git rev-parse -q --verify "$have^{tree}" 2>/dev/null)" = "$tree" ]; then
     printf '%s\n' "$have"; return 0
   fi
-  m="$(git -C "$clone" commit-tree "$tree" -p "$t" -p "$s" -m "Merge pull request #$pr from $branch")" \
+  # The hardened env reads no config: the committer identity is the clone's, as strings only.
+  gn="$(git -C "$clone" config user.name 2>/dev/null || true)"
+  ge="$(git -C "$clone" config user.email 2>/dev/null || true)"
+  gn="${gn:-team-integrate}"; ge="${ge:-team-integrate@localhost}"
+  m="$(GIT_AUTHOR_NAME="$gn" GIT_AUTHOR_EMAIL="$ge" GIT_COMMITTER_NAME="$gn" GIT_COMMITTER_EMAIL="$ge" \
+         team_lm_git commit-tree "$tree" -p "$t" -p "$s" -m "Merge pull request #$pr from $branch")" \
     || { echo "error: PR #$pr: cannot create the local merge commit" >&2; return 3; }
   git -C "$clone" update-ref "$ref" "$m" \
     || { echo "error: PR #$pr: cannot store $ref" >&2; return 3; }
@@ -128,33 +191,44 @@ team_local_merge() {  # <clone> <pr> <line> <branch> <T> <S>
 
 # Usage: team_merge_commit_now <clone> <pr> <line> <branch>
 #   rc 0 · 3 refusal (conflict, incomplete readiness, local merge refused) · 4 recomputing
-#   The commit the integrator would push right now, from `team-pr.sh readiness`: GitHub's under
-#   `refs/team-pr/<pr>/merge` in the clone, or, when that ref is stale, the local merge under
-#   `refs/team-pr/<pr>/local-merge`. Resets, then sets IE_SRC / IE_TGT / IE_MERGE / IE_MERGE_REF.
+#   The commit the integrator would push right now, from the main dispatcher's `readiness`, by its
+#   three answers: `ok` — the host's merge under `refs/team-pr/<pr>/merge` in the clone; `pending`
+#   with reason `stale-base` — the local merge under `refs/team-pr/<pr>/local-merge` (any other
+#   pending is rc 4); `local` (reason `no-merge-ref`, a host with no merge ref) — the local merge of
+#   the answered tips. Resets, then sets IE_SRC / IE_TGT / IE_MERGE / IE_MERGE_REF.
 team_merge_commit_now() {
-  local clone="$1" pr="$2" line="$3" branch="$4" out rc=0 merge
+  local clone="$1" pr="$2" line="$3" branch="$4" out rc=0 merge how=host
   IE_SRC=""; IE_TGT=""; IE_MERGE=""; IE_MERGE_REF=""
-  out="$( cd "$clone" && bash .claude/lib/team-pr.sh readiness "$pr" )" || rc=$?
+  out="$(team_ie_pr "$clone" readiness "$pr")" || rc=$?
   # A refusal before any ref is read (fork, closed PR) prints to stderr only — no JSON to parse.
   merge=unknown
   [ -z "$out" ] || merge="$(jq -r '.merge // "unknown"' <<<"$out" 2>/dev/null || echo unknown)"
   # readiness reports `conflict` only with a non-zero exit.
   [ "$merge" != conflict ] \
     || { echo "error: PR #$pr conflicts with $line — resolve it on the PR" >&2; return 3; }
-  if [ "$rc" != 0 ] && [ "$(jq -r '.reason // ""' <<<"$out" 2>/dev/null)" != stale-base ]; then
-    echo "error: PR #$pr merge ref is $merge — GitHub is still recomputing, rerun later" >&2
-    return 4
+  # Which commit: host (ok), local (no host merge ref), stale (a merge ref built on an older base).
+  if [ "$merge" = local ]; then
+    how=local
+  elif [ "$rc" != 0 ]; then
+    [ "$(jq -r '.reason // ""' <<<"$out" 2>/dev/null)" = stale-base ] \
+      || { echo "error: PR #$pr merge ref is $merge — the host is still recomputing, rerun later" >&2
+           return 4; }
+    how=stale
   fi
   IE_TGT="$(jq -r '.target_sha // ""' <<<"$out")"
   IE_SRC="$(jq -r '.source_sha // ""' <<<"$out")"
-  [ -n "$IE_SRC" ] && [ -n "$IE_TGT" ] \
+  [ -n "$IE_SRC" ] && [ -n "$IE_TGT" ] && { [ "$how" != local ] || [ "$rc" = 0 ]; } \
     || { echo "error: readiness of PR #$pr is incomplete: $out" >&2; return 3; }
-  if [ "$rc" = 0 ]; then
+  if [ "$how" = host ]; then
     IE_MERGE="$(jq -r '.merge_sha // ""' <<<"$out")"; IE_MERGE_REF="refs/team-pr/$pr/merge"
     [ -n "$IE_MERGE" ] || { echo "error: readiness of PR #$pr is incomplete: $out" >&2; return 3; }
+    return 0
+  fi
+  IE_MERGE="$(team_local_merge "$clone" "$pr" "$line" "$branch" "$IE_TGT" "$IE_SRC")" || return 3
+  IE_MERGE_REF="refs/team-pr/$pr/local-merge"
+  if [ "$how" = local ]; then
+    echo "PR #$pr: no host merge ref — testing the local merge $IE_MERGE of $line $IE_TGT and $IE_SRC" >&2
   else
-    IE_MERGE="$(team_local_merge "$clone" "$pr" "$line" "$branch" "$IE_TGT" "$IE_SRC")" || return 3
-    IE_MERGE_REF="refs/team-pr/$pr/local-merge"
     echo "PR #$pr merge ref is stale (built on $(jq -r .merge_base_sha <<<"$out"), $line is at" \
       "$IE_TGT) — testing the local merge $IE_MERGE instead" >&2
   fi
@@ -228,15 +302,16 @@ team_run_ready() {  # <team> <clone> <run> <mode>
 }
 
 # Usage: team_integration_eligible <team> <clone> <run> <mode> <pr>
-#   rc 0 eligible · 3 refusal · 4 recoverable (GitHub still recomputing the merge ref)
+#   rc 0 eligible · 3 refusal · 4 recoverable (the host still recomputing its merge ref)
 #   sets IE_SRC / IE_TGT / IE_MERGE from `team-pr.sh readiness`, and IE_MERGE_REF to the clone ref
-#   carrying IE_MERGE. A merge ref GitHub has not rebuilt since the line moved (`stale-base`) is not
-#   waited out: M = merge(T, S) is built locally (team_local_merge) and that is what gets tested.
+#   carrying IE_MERGE. A merge ref the host has not rebuilt since the line moved (`stale-base`) is not
+#   waited out, and a host with no merge ref answers `local`: in both, M = merge(T, S) is built
+#   locally (team_local_merge) and that is what gets tested.
 #
 # Run TWICE on the same run: by merge-check before the gates, and by integrate immediately before
 # the push, under the integration lock. The second call is what makes the gate verdict mean
 # anything — between the two, a role could have restarted, the clone could have gone dirty, or
-# GitHub could have rebuilt the merge ref.
+# the host could have rebuilt the merge ref.
 IE_SRC=""; IE_TGT=""; IE_MERGE=""; IE_MERGE_REF=""
 team_integration_eligible() {  # <team> <clone> <run> <mode> <pr>
   local team="$1" clone="$2" run="$3" mode="$4" pr="$5"
@@ -250,16 +325,20 @@ team_integration_eligible() {  # <team> <clone> <run> <mode> <pr>
   # (3) the clone is clean: an uncommitted file is work that never reached the PR. The exit status
   # is read SEPARATELY from the output — a `git status` that FAILS prints nothing on stdout, so
   # testing only for empty output would read a broken or unreadable repository as a clean one.
+  # Stdout only: with GIT_GRAFT_FILE exported by the callers git prints a deprecation hint on stderr,
+  # which a 2>&1 capture would read as a dirty clone; stderr is shown only on a failed status.
   local st_out st_rc=0
-  st_out="$(git -C "$clone" status --porcelain 2>&1)" || st_rc=$?
-  [ "$st_rc" = 0 ] \
-    || { team_ie_no "cannot read the status of $clone (git exit $st_rc): $st_out"; return 3; }
+  st_out="$(git -C "$clone" status --porcelain 2>/dev/null)" || st_rc=$?
+  [ "$st_rc" = 0 ] || {
+    team_ie_no "cannot read the status of $clone (git exit $st_rc): $(git -C "$clone" status --porcelain 2>&1 >/dev/null)"
+    return 3
+  }
   [ -z "$st_out" ] || { team_ie_no "clone $clone is dirty"; return 3; }
 
   # (4) the PR is ours, active, published, and on exactly the refs team.json names.
-  ( cd "$clone" && bash .claude/lib/team-pr.sh identity "$pr" "$branch" "$line" ) \
+  team_ie_pr "$clone" identity "$pr" "$branch" "$line" \
     || { team_ie_no "PR #$pr identity mismatch ($branch → $line)"; return 3; }
-  out="$( cd "$clone" && bash .claude/lib/team-pr.sh state "$pr" )" \
+  out="$(team_ie_pr "$clone" state "$pr")" \
     || { team_ie_no "cannot read the state of PR #$pr"; return 3; }
   [ "$(jq -r '.draft' <<<"$out")" = false ] \
     || { team_ie_no "PR #$pr is still a draft — publish it first"; return 3; }
@@ -269,15 +348,15 @@ team_integration_eligible() {  # <team> <clone> <run> <mode> <pr>
 }
 
 # Usage: team_merge_check_write <file> <run> <pr> <repo> <head_ref> <base_ref> <source_sha>
-#                              <target_sha> <merge_sha> <records_digest> <verdict>
+#                              <target_sha> <merge_sha> <records_digest> <verdict> <repo_url>
 # tmp + `mv`: a reader (integrate) must never see half a verdict.
 team_merge_check_write() {
   local f="$1"
   mkdir -p "$(dirname "$f")"
   jq -n --arg run "$2" --arg pr "$3" --arg repo "$4" --arg head "$5" --arg base "$6" \
     --arg src "$7" --arg tgt "$8" --arg merge "$9" --arg dig "${10}" --arg v "${11}" \
-    --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    '{run: $run, pr: $pr, repo: $repo, head_ref: $head, base_ref: $base, source_sha: $src,
+    --arg url "${12}" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{run: $run, pr: $pr, repo: $repo, repo_url: $url, head_ref: $head, base_ref: $base, source_sha: $src,
       target_sha: $tgt, merge_sha: $merge, records_digest: $dig, verdict: $v, at: $at}' \
     > "$f.tmp" && mv "$f.tmp" "$f"
 }

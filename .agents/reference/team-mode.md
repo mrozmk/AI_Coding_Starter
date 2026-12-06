@@ -431,13 +431,15 @@ marked adapter is refused (exit 2) by the profile load and the dispatcher alike;
 layer off, and team runs, PRs and merges refuse with a message naming the setting. Every caller goes
 through the dispatcher `.claude/lib/team-pr.sh`, which execs the adapter with the same arguments;
 the runner, validator, merge check, `team-next.sh`, TeamLead and dashboard set `TEAM_PR_PROFILE_ROOT`
-(the main checkout's profile) — the close check and the integrator still read the clone's committed
-profile —; origin is the working directory's. `gh pr` runs only in `team-pr-github.sh` (needs `gh`, `teams.github.repo` — or the
+(the main checkout's profile) — the integrator and the merge check read the main checkout's profile
+and dispatcher for every PR read; only the close check still reads the clone's committed profile —;
+origin is the working directory's. `gh pr` runs only in `team-pr-github.sh` (needs `gh`, `teams.github.repo` — or the
 top-level `github.repo` when `teams.github` is absent — and `origin` matching it).
 
 - `team-pr.sh` ops: `coords`, `state [--identity <source> <target>]` (the common state document;
-  with `--identity` the fork, active and refs checks on that one response), `identity`, `readiness`,
-  `create --draft|--ready`, `publish`, `body-get`, `body-set`, `facts` (`provider`, `merge_mode`
+  with `--identity` the fork, active and refs checks on that one response), `identity`, `readiness`
+  (`merge`, `reason`, the tips: `ok`, exit 0 — the host's merge ref, two parents checked; `local`, reason `no-merge-ref`, exit 0 — no host merge ref, the integrator tests the local merge of the answered tips (GitLab, Bitbucket);
+  `pending`, exit 4 — reason `stale-base`: the integrator builds the local merge, any other: rerun; `conflict`, exit 3), `create --draft|--ready`, `publish`, `body-get`, `body-set`, `facts` (`provider`, `merge_mode`
   `push`|`host`|`host-ff`, the TeamLead `deny` rules, the prompt `label`), `url`, `preflight`. Exit: 0 ok · 2
   usage/profile/provider · 3 refusal · 4 recoverable (network, merge ref not ready). No adapter
   merges or forces. The ADO adapter (`team-pr-azure-devops.sh`) implements `create`, `publish`,
@@ -468,20 +470,26 @@ top-level `github.repo` when `teams.github` is absent — and `origin` matching 
   its host and path before any clone; `team_profile_preflight` (team-new/next and `/start-team`'s
   new-start block) names a missing or logged-out `glab`, a glab endpoint that is not the web address
   and an untrusted certificate.
-- Merge (github, merge mode push): the supervisor runs the auto-merge gate `team-automerge-check.sh <TEAM>` (it runs
+- Merge (merge mode push — every adapter whose `facts.merge_mode` is `push`): the supervisor runs the auto-merge gate `team-automerge-check.sh <TEAM>` (it runs
   `team-merge-check.sh <TEAM>`, which holds the team runner lock and writes
   `<team clone>/.agents/team/runs/<run>/merge-check.json`: target/merge/source SHAs, `records_digest`),
-  then `team-integrate.sh <TEAM> [--base <line>]`. Merge (ADO, merge mode host): `/pr-merge <id>`
+  then `team-integrate.sh <TEAM> [--base <line>]`. Merge (merge mode host): `/pr-merge <id>`
   as before.
+- **Push-mode contract** (#487): every PR read of the merge check and the integrator runs the main checkout's dispatcher (`TEAM_PR_PROFILE_ROOT`, cwd the clone).
+  A push-mode adapter creates requests with host-side source-branch deletion off (GitLab `remove_source_branch=false`, Bitbucket `close_source_branch=false`), so the integrator's `deleted`/`kept` line is the only writer of that branch;
+  its `by-branch` lists this project's open requests on the branch and **exits non-zero** when an open request in another target project uses this project's branch (a GitLab MR's iid would be ambiguous here) or when it cannot tell — the integrator then keeps the branch (`kept: … open-PR lookup failed`).
+  Accepted limit (decision d-3, accept-risk): on GitLab that cross-project check reads the instance-wide request list, which the host filters by the token's read access, so an open request from this project's branch into a project the token cannot read is invisible to `by-branch`, and the integrator deletes the source branch after the merge — a residual risk accepted because the branch is deleted only after its commits are merged (no work is lost); the integrator's behaviour does not change.
+  The local merge is computed in a hardened ref-less git environment (no clone config, attributes file, replace ref or graft); every `ls-remote` and push the integrator runs itself goes through the main checkout's git against the validated origin URL (the clone-side reads — the local merge's fetch, the adapter's `readiness` — keep the clone's `origin`; their answers are checked against the validated T, S and M); `merge-check.json` and the intent carry `repo` (`coords`) and `repo_url` (`url`).
+  Integrate refuses a clone origin whose fetch URL is not the main checkout's origin or whose push URL is not one of the main checkout's push URLs (a `pushInsteadOf` of the global config rewrites both alike), classifies settings on `T..M`, reads `M`'s parents with clone-local overrides off and pushes `M^{commit}` with `--no-follow-tags`; it waits `teams.merged_wait_secs` (0–600, default 30; `TEAM_INTEGRATE_MERGED_SECS` overrides) for the host to mark the request merged.
 - A merge ref GitHub has not rebuilt since the line moved (`readiness` → `stale-base`) is not
   waited out. Eligibility builds `M = merge(T, S)` in the clone (`refs/team-pr/<pr>/local-merge`,
   reused while its parents are still T and S), the gates run on it, and integrate pushes that sha.
   It refuses a conflict on the current base, and a union-merged memory log changed on both sides
   (the provider would report it as conflicting; `team-pipeline.md` → PR conflicting in memory files).
-- `team-integrate.sh` steps: lock the base (`team-integrate-lock.sh`, shared with the solo worker) ->
+- `team-integrate.sh` steps: the clone's origin fetch and push URLs -> lock the base (`team-integrate-lock.sh`, shared with the solo worker) ->
   recover an earlier intent read-only -> read `merge-check.json` -> base still the validated target
   -> the settings check (the auto-merge gate's classifier; a refusal is exit 3 unless the Operator confirms --settings-approved on a terminal)
-  -> re-check eligibility -> write the intent (`<main root>/.agents/team/integrate/<team>-<run>.json`) ->
+  -> re-check eligibility -> the parents of M -> write the intent (`<main root>/.agents/team/integrate/<team>-<run>.json`) ->
   plain non-force push of the tested merge commit M -> verify base == M and PR `MERGED` ->
   delete the team's remote branch (only at the validated S, never a long-lived branch or another
   open PR's head; one line, never changes the exit).

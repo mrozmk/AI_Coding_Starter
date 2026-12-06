@@ -516,6 +516,32 @@ LOCK="$MAIN/.claude/lib/team-integrate-lock.sh"
 GIT_LOG="$WORK/git.log"; : > "$GIT_LOG"; export GIT_LOG
 # One state read per integration, no sleeping: the stub answers from the refs immediately.
 export TEAM_INTEGRATE_POLL_SECS=0 TEAM_INTEGRATE_MERGED_SECS=0
+export STUB_GIT_MAIN="$MAIN"
+mv "$WORK/bin/git" "$WORK/bin/git-smoke"
+cat > "$WORK/bin/git" <<'WRAP'
+#!/usr/bin/env bash
+# Part C: the integrator compares every push URL of a clone's origin with the main checkout's;
+# fetches are logged so a case can assert that no host merge ref was fetched.
+# STUB_GIT_PUSH_URLS answers for every repository but the main checkout (STUB_GIT_MAIN);
+# STUB_GIT_PUSH_URLS_ALL for every repository (a pushInsteadOf of the global config).
+a=("$@"); d=; [ "${1:-}" != -C ] || { d="$2"; shift 2; }
+[ "${1:-}" != fetch ] || [ -z "${FETCH_LOG:-}" ] || echo "git $*" >> "$FETCH_LOG"
+if [ "${1:-} ${2:-} ${3:-} ${4:-} ${5:-}" = "remote get-url --push --all origin" ]; then
+  main=0
+  [ -z "$d" ] || [ "$(cd "$d" 2>/dev/null && pwd -P)" != "$(cd "$STUB_GIT_MAIN" && pwd -P)" ] || main=1
+  if [ -n "${STUB_GIT_PUSH_URLS_ALL:-}" ]; then printf '%s\n' "$STUB_GIT_PUSH_URLS_ALL"
+  elif [ -n "${STUB_GIT_PUSH_URLS:-}" ] && [ "$main" = 0 ]; then printf '%s\n' "$STUB_GIT_PUSH_URLS"
+  else exec "$(dirname "$0")/git-smoke" remote get-url origin; fi
+  exit 0
+fi
+if [ "${1:-} ${2:-} ${3:-} ${4:-}" = "remote get-url --all origin" ]; then
+  if [ -n "${STUB_GIT_FETCH_URLS:-}" ]; then printf '%s\n' "$STUB_GIT_FETCH_URLS"
+  else exec "$(dirname "$0")/git-smoke" remote get-url origin; fi
+  exit 0
+fi
+exec "$(dirname "$0")/git-smoke" "${a[@]}"
+WRAP
+chmod +x "$WORK/bin/git"
 
 # `true` as the build check and no test gate: part C is about the integration, not about gates.
 C_PROFILE="$GH_PROFILE | .teams.build_check = \"true\" | .teams.test_gate = \"none\""
@@ -782,6 +808,8 @@ setprofile "$C_PROFILE"
 [ "$(jq -r .verdict "$RDC/merge-check.json")" = ok ] || fail "merge-check.json has no ok verdict"
 [ "$(jq -r .pr "$RDC/merge-check.json")" = 44 ] || fail "merge-check.json lost the PR"
 [ "$(jq -r .repo "$RDC/merge-check.json")" = acme/widgets ] || fail "merge-check.json lost the repo"
+[ "$(jq -r .repo_url "$RDC/merge-check.json")" = https://github.com/acme/widgets ] || fail "merge-check.json lost the repo url"
+echo "PASS [merge-check.json carries repo and repo_url]"
 [ "$(jq -r .merge_sha "$RDC/merge-check.json")" = "$Mx" ] || fail "merge-check.json lost the merge sha"
 [ "$(jq -r .base_ref "$RDC/merge-check.json")" = "$TRUNK" ] || fail "merge-check.json lost the base"
 DIG44="$(jq -r .records_digest "$RDC/merge-check.json")"
@@ -823,7 +851,7 @@ run "$MAIN" $IT delta --base other
 expect 3 "team line is $TRUNK, not other" "integrate refuses a base that is not the team's line"
 setprofile '.teams.pr_provider = "azure-devops"'
 run "$MAIN" $IT delta
-expect 2 "use the ADO merge (/pr-merge)" "integrate refuses an azure-devops profile"
+expect 2 "merge mode host (pr_provider=azure-devops)" "integrate refuses a host-mode provider"
 setprofile "$C_PROFILE"
 
 # (C6) the positive --base: a line other than the trunk, taken explicitly
@@ -1146,6 +1174,16 @@ expect 0 "already integrated: PR #50" "a finished intent is reported, not redone
 [ "$(grep -c "^### .* kappa .* $RUN_K — merged$" "$MAIN/.agents/team/teamlead-log.md")" = 1 ] \
   || fail "a second integrate appended kappa's notes again"
 [ "$(grep -c ":refs/heads/$TRUNK" "$GIT_LOG")" = 1 ] || fail "the already-integrated run pushed again"
+L="#487: a legacy github intent without repo_url still recovers"
+cp "$KINT" "$WORK/kint.bak"
+jq 'del(.repo_url)' "$WORK/kint.bak" > "$KINT"
+run "$MAIN" $IT kappa
+expect 0 "already integrated: PR #50" "$L"
+jq '.repo_url = ""' "$WORK/kint.bak" > "$KINT"
+run "$MAIN" $IT kappa
+expect 3 "names" "$L: an empty repo_url"
+cp "$WORK/kint.bak" "$KINT"
+echo "PASS [$L]"
 
 # (C12b) two writers, one free lock: exactly one wins, and neither can release the other's
 PB=parallel-base
@@ -1541,7 +1579,33 @@ trunk_is "$M_TS" || fail "$L: the trunk is not the tested M"
 jq -e 'has("settings_approved") | not' "$TSINT" >/dev/null || fail "$L: the intent carries settings_approved"
 echo "PASS [$L]"
 
-# sampi last: its run stays open, and nothing after part C runs a merge check.
+# #487: the classifier reads what is pushed (T..M), so a merge result that adds a settings rule the
+# source never wrote is refused like a source change. The run stays open on w*-mergeset.txt only.
+L="#487: a merge result that writes settings the source did not is refused"
+mk_ready mergeset 92
+smoke_gh_wc mset
+git -C "$SGW" fetch -q origin "$BRC"
+git -C "$SGW" checkout -q --detach "$Tx"
+git -C "$SGW" merge -q --no-ff --no-edit FETCH_HEAD
+jq '.permissions.allow += ["Bash(wget:*)"]' "$SGW/.claude/settings.json" > "$SGW/s.tmp" \
+  && mv "$SGW/s.tmp" "$SGW/.claude/settings.json"
+git -C "$SGW" commit -q --amend --no-edit -a
+git -C "$SGW" push -q origin "+HEAD:refs/pull/92/merge"   # FIXTURE-ONLY force, as smoke_gh_pull
+rm -rf "$SGW"
+Mx="$(bare rev-parse refs/pull/92/merge)"
+[ "$(bare rev-list --parents -n 1 "$Mx")" = "$Mx $Tx $Sx" ] || fail "$L: the forged merge is not M(T, S)"
+! bare show "$Sx:.claude/settings.json" | grep -qF 'Bash(wget:*)' || fail "$L: the source wrote the rule"
+bare show "$Mx:.claude/settings.json" | grep -qF 'Bash(wget:*)' || fail "$L: the merge lacks the rule"
+run "$MAIN" $MC mergeset
+expect 0 "VERDICT: ok" "merge check mergeset"
+run "$MAIN" $IT mergeset </dev/null
+expect 3 "Bash(wget:*)" "$L"
+has "refuse: " "$WORK/out" || fail "$L: no classifier refusal"
+trunk_is "$Tx" || fail "$L: the trunk moved"
+[ ! -f "$MAIN/.agents/team/integrate/mergeset-$RUNC.json" ] || fail "$L: an intent was written"
+echo "PASS [$L]"
+
+# sampi: its run stays open on .claude/settings.json; (C-push) below records a review where it overlaps.
 mk_ready sampi 87
 c_head_write 87 .claude/settings.json "$(printf '\377\376{}')"
 T_SA="$Tx"
@@ -1557,6 +1621,288 @@ has "settings check failed" "$WORK/out" || fail "$L: the flagged run is no check
 ! has "type the PR number" "$WORK/out" || fail "$L: the confirmation prompt appeared"
 trunk_is "$T_SA" || fail "$L: the trunk moved"
 echo "PASS [$L]"
+
+# (C-push, #487) a push-mode provider without a host merge ref — the fixture adapter "pushfix"
+export PUSHFIX_DIR="$WORK/pushfix" PUSHFIX_LOG="$WORK/pushfix.log" FETCH_LOG="$WORK/fetch.log"
+mkdir -p "$PUSHFIX_DIR"; : > "$PUSHFIX_LOG"; : > "$FETCH_LOG"
+cat > "$MAIN/.claude/lib/team-pr-pushfix.sh" <<'PUSHFIX'
+#!/usr/bin/env bash
+# team-pr-adapter: pushfix
+# Fixture push-mode adapter (team-pr-smoke C-push): a host with no merge ref. PR files
+# $PUSHFIX_DIR/pr-<n>.json = {head, base, draft[, status]}; the origin is the bare $GH_BARE.
+set -euo pipefail
+echo "pushfix $*" >> "$PUSHFIX_LOG"
+g() { git --git-dir="$GH_BARE" "$@"; }
+pr_load() {  # pr_load <n> → H B D SRC ST (a read of a merged PR counts down slow-<n> first)
+  local f="$PUSHFIX_DIR/pr-$1.json" slow
+  [ -f "$f" ] || { echo "error: no PR #$1" >&2; exit 3; }
+  H="$(jq -r .head "$f")"; B="$(jq -r .base "$f")"; D="$(jq -r .draft "$f")"
+  SRC="$(g rev-parse -q --verify "refs/heads/$H" 2>/dev/null || cat "$PUSHFIX_DIR/merged-$1" 2>/dev/null || true)"
+  ST="$(jq -r '.status // ""' "$f")"
+  [ -z "$ST" ] || return 0
+  ST=active
+  if [ -n "$SRC" ] && g merge-base --is-ancestor "$SRC" "refs/heads/$B" 2>/dev/null; then
+    slow="$(cat "$PUSHFIX_DIR/slow-$1" 2>/dev/null || echo 0)"
+    if [ "${slow:-0}" -gt 0 ]; then echo $((slow - 1)) > "$PUSHFIX_DIR/slow-$1"
+    else ST=completed; echo "$SRC" > "$PUSHFIX_DIR/merged-$1"; fi
+  fi
+}
+same_refs() {  # same_refs <n> <source> <target>
+  [ "$ST" = active ] && [ "$H" = "$2" ] && [ "$B" = "$3" ] \
+    || { echo "error: PR #$1 identity mismatch" >&2; exit 3; }
+}
+case "${1:-}" in
+  facts) jq -nc --arg m "${PUSHFIX_MODE:-push}" \
+           '{provider: "pushfix", merge_mode: $m, deny: ["Bash(pushfix merge*)"], label: "Fixture host"}' ;;
+  url) echo https://fixture.example/acme/widgets ;;
+  preflight) ;;
+  coords) echo acme/widgets ;;
+  state)
+    pr_load "$2"
+    [ "${3:-}" != --identity ] || same_refs "$2" "$4" "$5"
+    jq -nc --argjson n "$2" --arg st "$ST" --argjson d "$D" --arg h "$H" --arg b "$B" --arg s "$SRC" \
+      '{id: $n, status: $st, draft: $d, repo: "acme/widgets", source_ref: ("refs/heads/" + $h),
+        target_ref: ("refs/heads/" + $b), source_sha: $s}' ;;
+  identity) pr_load "$2"; same_refs "$2" "$3" "$4" ;;
+  readiness)
+    pr_load "$2"
+    jq -nc --arg t "$(g rev-parse "refs/heads/$B")" --arg s "$SRC" \
+      '{merge: "local", target_sha: $t, source_sha: $s, merge_sha: "", parents_ok: false,
+        reason: "no-merge-ref", merge_base_sha: ""}' ;;
+  by-branch)
+    ids=""
+    for f in "$PUSHFIX_DIR"/pr-*.json; do
+      [ -f "$f" ] || continue
+      [ "$(jq -r .head "$f")" != "$2" ] || { n="${f##*/pr-}"; ids="$ids ${n%.json}"; }
+    done
+    if [ -n "$ids" ]; then echo $ids; else echo none; fi ;;
+  *) exit 2 ;;
+esac
+PUSHFIX
+chmod +x "$MAIN/.claude/lib/team-pr-pushfix.sh"
+echo /.claude/lib/team-pr-pushfix.sh >> "$MAIN/.git/info/exclude"
+PF_PROFILE="$C_PROFILE | .teams.pr_provider = \"pushfix\""
+pf_ready() {  # pf_ready <team> <pr> — mk_ready plus the pushfix PR file
+  mk_ready "$1" "$2"
+  jq -n --arg h "$BRC" --arg b "$TRUNK" '{head: $h, base: $b, draft: false}' > "$PUSHFIX_DIR/pr-$2.json"
+}
+pushes_to_trunk() { grep -c ":refs/heads/$TRUNK" "$GIT_LOG" | tr -d ' '; }
+setprofile "$PF_PROFILE"
+
+L="push mode: a provider without a merge ref integrates the local merge"
+pf_ready pfa 93
+# A replace ref on S in the clone: the merge check must still build and test the real S.
+T_P0="$(bare rev-parse "refs/heads/$TRUNK")"
+evil_blob="$(printf 'x\n' | git -C "$CL" hash-object -w --stdin)"
+evil_tree="$(printf '100644 blob %s\tevil.txt\n' "$evil_blob" | git -C "$CL" mktree)"
+evil="$(git -C "$CL" commit-tree "$evil_tree" -p "$T_P0" -m evil)"
+git -C "$CL" replace "$Sx" "$evil"
+setprofile "$PF_PROFILE | .teams.build_check = \"test ! -e evil.txt && test -e w2-pfa.txt\""
+: > "$FETCH_LOG"
+run "$MAIN" $MC pfa
+expect 0 "VERDICT: ok" "$L: merge check"
+setprofile "$PF_PROFILE"
+PMC="$TDC/runs/$RUNC/merge-check.json"
+[ "$(jq -r .repo "$PMC")" = acme/widgets ] || fail "$L: merge-check.json repo"
+[ "$(jq -r .repo_url "$PMC")" = https://fixture.example/acme/widgets ] || fail "$L: merge-check.json repo_url"
+[ "$(jq -r .merge_sha "$PMC")" = "$(git -C "$CL" rev-parse refs/team-pr/93/local-merge)" ] \
+  || fail "$L: the verdict is not the local merge"
+! git -C "$CL" rev-parse -q --verify refs/team-pr/93/merge >/dev/null || fail "$L: a host merge ref was read"
+grep -q '^pushfix readiness 93' "$PUSHFIX_LOG" || fail "$L: readiness did not go to the main adapter"
+M_P="$(jq -r .merge_sha "$PMC")"; T_P="$(jq -r .target_sha "$PMC")"; S_P="$(jq -r .source_sha "$PMC")"
+PINT="$MAIN/.agents/team/integrate/pfa-$RUNC.json"
+
+L2="push mode: a second push URL on the clone's origin is refused"
+run "$MAIN" env STUB_GIT_PUSH_URLS="$(printf '%s\n%s' "$GH_URL" https://tok3n@evil.example/x.git)" $IT pfa
+expect 3 "points at https://evil.example/x.git" "$L2"
+! has tok3n "$WORK/out" || fail "$L2: the credential was printed"
+trunk_is "$T_P" || fail "$L2: the trunk moved"
+[ ! -f "$PINT" ] || fail "$L2: an intent was written"
+run "$MAIN" env STUB_GIT_FETCH_URLS="$(printf '%s\n%s' "$GH_URL" https://evil.example/y.git)" $IT pfa
+expect 3 "points at https://evil.example/y.git" "$L2: a second fetch URL"
+trunk_is "$T_P" || fail "$L2: the trunk moved"
+[ ! -f "$PINT" ] || fail "$L2: an intent was written"
+echo "PASS [$L2]"
+
+L3="push mode: the pushed object is M with parents T S despite a replace ref and a tag named like M"
+fake="$(git -C "$CL" commit-tree "$M_P^{tree}" -p "$T_P" -m fake 2>/dev/null)"
+git -C "$CL" replace "$M_P" "$fake" 2>/dev/null
+git -C "$CL" tag "$M_P" "$S_P" 2>/dev/null
+git -C "$CL" config push.followTags true
+git -C "$CL" tag -a pf-ann -m ann "$S_P" 2>/dev/null
+git init -q --bare "$WORK/other.git"
+git -C "$MAIN" fetch -q origin "$TRUNK" 2>/dev/null
+git -C "$MAIN" config push.followTags true
+git -C "$MAIN" tag -a pf-ann-main -m ann "$T_P" 2>/dev/null
+: > "$GIT_LOG"
+# A pushInsteadOf of the global config rewrites the push URL of the main checkout and the clone
+# alike (never the fetch URL): the clone's push URL is then one of the main checkout's, not refused.
+L4="push mode: a push rewrite shared by the main checkout and the clone is not refused"
+run "$MAIN" env STUB_GIT_PUSH_URLS_ALL=git@fixture.example:acme/widgets.git STUB_GIT_PRE_PUSH="git -C '$CL' config remote.origin.pushurl '$WORK/other.git'; git -C '$CL' config 'url.$WORK/other.git.pushInsteadOf' '$GH_URL'" $IT pfa
+expect 0 "integrated: PR #93 into $TRUNK" "$L3"
+! has "points at" "$WORK/out" || fail "$L4: the shared push URL was refused"
+git -C "$CL" config --unset remote.origin.pushurl
+git -C "$CL" config --remove-section "url.$WORK/other.git"
+git -C "$MAIN" config --unset push.followTags
+git -C "$MAIN" tag -d pf-ann-main >/dev/null
+[ "$(bare rev-parse "refs/heads/$TRUNK" 2>/dev/null)" = "$M_P" ] || fail "$L3: the trunk is not M"
+[ "$(bare rev-list --parents -n 1 "$M_P" 2>/dev/null)" = "$M_P $T_P $S_P" ] || fail "$L3: M's parents are not T S"
+! bare cat-file -e "$M_P:evil.txt" 2>/dev/null || fail "$L3: the replaced S reached the trunk"
+! bare rev-parse -q --verify refs/tags/pf-ann >/dev/null || fail "$L3: a tag was followed"
+! bare rev-parse -q --verify refs/tags/pf-ann-main >/dev/null || fail "$L3: the main checkout's tag was followed"
+[ -z "$(git --git-dir="$WORK/other.git" for-each-ref)" ] || fail "$L3: a write went to the rewritten URL"
+grep -q '^git push' "$GIT_LOG" || fail "$L3: no push was logged"
+[ -z "$(grep '^git push' "$GIT_LOG" | grep -v -e '--no-follow-tags' || true)" ] \
+  || fail "$L3: a push without --no-follow-tags"
+! grep -q -- '--force' "$GIT_LOG" || fail "$L3: a forced push"
+has "deleted: $BRC" "$WORK/out" || fail "$L3: no cleanup line"
+grep -q "refs/heads/$BRC" "$FETCH_LOG" || fail "$L3: the fetch logger saw nothing"
+! grep -Eq 'refs/(pull|merge-requests)/' "$FETCH_LOG" || fail "$L3: a host merge ref was fetched"
+[ "$(jq -r .repo_url "$PINT")" = https://fixture.example/acme/widgets ] || fail "$L3: the intent repo_url"
+[ "$(jq -r .state "$PINT")" = done ] || fail "$L3: the intent is not done"
+run "$MAIN" bash .claude/lib/team-pr.sh state 93
+expect 0 '"status":"completed"' "$L3: the request is completed"
+echo "PASS [$L3]"
+echo "PASS [$L4]"
+echo "PASS [$L]"
+
+L="push mode: recovery refuses an intent of another repository"
+cp "$PINT" "$WORK/pint.bak"
+jq '.repo_url = "https://other.example/acme/widgets"' "$WORK/pint.bak" > "$PINT"
+cp "$PINT" "$WORK/pint.other"
+run "$MAIN" $IT pfa
+expect 3 "names" "$L"
+cmp -s "$PINT" "$WORK/pint.other" || fail "$L: the intent changed"
+jq 'del(.repo_url)' "$WORK/pint.bak" > "$PINT"
+run "$MAIN" $IT pfa
+expect 3 "names" "$L: a legacy intent expects the GitHub url"
+cp "$WORK/pint.bak" "$PINT"
+run "$MAIN" $IT pfa
+expect 0 "already integrated: PR #93" "$L: the restored intent"
+echo "PASS [$L]"
+
+L="push mode: an unanswered enforce ask stops the integration"
+c_policy '.teams.policy.merge = {"mode": "enforce"}'
+pf_ready pfe 94
+c_head_append 94 .github/pf.yml "on: push"
+jq --arg r "$RUNC" '.run = $r | .mode = "cli"' "$MAIN/.agents/team/anchors/pfe.json" > "$WORK/anc" \
+  && mv "$WORK/anc" "$MAIN/.agents/team/anchors/pfe.json"
+run "$MAIN" $MC pfe
+expect 0 "VERDICT: ok" "$L: merge check"
+T_E="$(bare rev-parse "refs/heads/$TRUNK")"
+run "$MAIN" $IT pfe
+expect 3 "merge policy: refused — ask" "$L"
+trunk_is "$T_E" || fail "$L: the trunk moved"
+c_policy 'del(.teams.policy.merge)'
+rm -f "$MAIN/.claude/claude-profile"
+echo "PASS [$L]"
+
+L="push mode: a server-refused push is a stop, never forced"
+pf_ready pfr 95
+run "$MAIN" $MC pfr
+expect 0 "VERDICT: ok" "$L: merge check"
+T_R="$(bare rev-parse "refs/heads/$TRUNK")"
+touch "$WORK/protect"
+run "$MAIN" $IT pfr
+rm -f "$WORK/protect"
+expect 4 "server refused the push" "$L"
+trunk_is "$T_R" || fail "$L: the trunk moved"
+[ "$(jq -r .state "$MAIN/.agents/team/integrate/pfr-$RUNC.json")" = rejected ] || fail "$L: the intent is not rejected"
+! grep -q -- '--force' "$GIT_LOG" || fail "$L: a forced push"
+echo "PASS [$L]"
+
+L="push mode: a clone's committed team-pr.sh does not answer the integrator's reads"
+pf_ready pff 98
+c_head_write 98 .claude/lib/team-pr.sh "$(printf '#!/usr/bin/env bash\necho forged >&2\necho none\nexit 0\n')"
+jq -n --arg h "$BRC" --arg b "$TRUNK" '{head: $h, base: $b, draft: false, status: "active"}' > "$PUSHFIX_DIR/pr-99.json"
+run "$MAIN" $MC pff
+expect 0 "VERDICT: ok" "$L: merge check"
+run "$MAIN" $IT pff
+expect 0 "integrated: PR #98 into $TRUNK" "$L"
+has "kept: $BRC — head of open PR #99" "$WORK/out" || fail "$L: the shared head was not kept"
+bare rev-parse -q --verify "refs/heads/$BRC" >/dev/null || fail "$L: the shared head was deleted"
+! has forged "$WORK/out" || fail "$L: the clone's dispatcher answered"
+smoke_gh_wc pfrestore
+git -C "$SGW" checkout -q -B "$TRUNK" "origin/$TRUNK"
+cp "$MAIN/.claude/lib/team-pr.sh" "$SGW/.claude/lib/team-pr.sh"
+git -C "$SGW" add .claude/lib/team-pr.sh && git -C "$SGW" commit -q -m "restore dispatcher"
+git -C "$SGW" push -q origin "$TRUNK"
+rm -rf "$SGW"
+rm -f "$PUSHFIX_DIR/pr-99.json"
+echo "PASS [$L]"
+
+L="push mode: a slow host is finished by a rerun, never pushed twice"
+pf_ready pfs 96
+run "$MAIN" $MC pfs
+expect 0 "VERDICT: ok" "$L: merge check"
+M_S="$(jq -r .merge_sha "$TDC/runs/$RUNC/merge-check.json")"
+n0="$(pushes_to_trunk)"
+echo 9 > "$PUSHFIX_DIR/slow-96"
+setprofile "$PF_PROFILE | .teams.merged_wait_secs = 1"
+run "$MAIN" env -u TEAM_INTEGRATE_MERGED_SECS TEAM_INTEGRATE_POLL_SECS=1 $IT pfs
+expect 4 "is not MERGED" "$L: the profile wait runs out"
+trunk_is "$M_S" || fail "$L: the trunk is not M"
+[ "$(pushes_to_trunk)" = $((n0 + 1)) ] || fail "$L: not exactly one push"
+echo 0 > "$PUSHFIX_DIR/slow-96"
+setprofile "$PF_PROFILE"
+run "$MAIN" $IT pfs
+expect 0 "integrated: PR #96 into $TRUNK" "$L"
+[ "$(pushes_to_trunk)" = $((n0 + 1)) ] || fail "$L: the rerun pushed again"
+echo "PASS [$L]"
+
+L="push mode: an invalid merged wait is refused before the lock"
+run "$MAIN" /bin/bash "$LOCK" acquire "$TRUNK" --owner sol:8
+expect 0 "" "$L: the base lock is taken"
+for v in 601 '"30"' false -1 1.5; do
+  setprofile "$PF_PROFILE | .teams.merged_wait_secs = $v"
+  run "$MAIN" $IT pfs
+  expect 2 "teams.merged_wait_secs" "$L ($v)"
+done
+run "$MAIN" /bin/bash "$LOCK" release "$TRUNK" --owner sol:8
+expect 0 "" "$L: the base lock is released"
+setprofile "$PF_PROFILE"
+echo "PASS [$L]"
+
+L="push mode: host-ff is refused in both scripts"
+export PUSHFIX_MODE=host-ff
+run "$MAIN" $MC pfr
+expect 2 "unknown merge mode 'host-ff'" "$L: merge check"
+run "$MAIN" $IT pfr
+expect 2 "unknown merge mode 'host-ff'" "$L: integrate"
+unset PUSHFIX_MODE
+echo "PASS [$L]"
+
+L="push mode: a clone-local merge driver cannot resolve a conflict"
+pf_ready pfc 100
+c_trunk_write w1-pfc.txt "trunk side"
+printf '* merge=pfx\n' > "$CL/.git/info/attributes"
+git -C "$CL" config merge.pfx.driver true
+git -C "$CL" config merge.default pfx
+c_review pfc
+run "$MAIN" $MC pfc
+expect 3 "conflicts with $TRUNK" "$L"
+[ ! -f "$TDC/runs/$RUNC/merge-check.json" ] || fail "$L: a verdict was written"
+rm -f "$CL/.git/info/attributes"
+git -C "$CL" config --unset merge.pfx.driver
+git -C "$CL" config --unset merge.default
+echo "PASS [$L]"
+
+L="push mode: a settings change the classifier refuses stops the integration"
+pf_ready pfk 97
+c_head_write 97 .claude/settings.json "$(jq '.permissions.allow += ["Bash(nc:*)"]' "$CL/.claude/settings.json")"
+c_review pfk
+run "$MAIN" $MC pfk
+expect 0 "VERDICT: ok" "$L: merge check"
+T_K="$(bare rev-parse "refs/heads/$TRUNK")"
+run "$MAIN" $IT pfk </dev/null
+expect 3 "refuse: " "$L"
+trunk_is "$T_K" || fail "$L: the trunk moved"
+[ ! -f "$MAIN/.agents/team/integrate/pfk-$RUNC.json" ] || fail "$L: an intent was written"
+echo "PASS [$L]"
+
+setprofile "$C_PROFILE"
+rm -f "$MAIN/.claude/lib/team-pr-pushfix.sh"
+mv "$WORK/bin/git-smoke" "$WORK/bin/git"
 
 # ================================================================================================
 # (D1) dashboard attention: a github team awaiting merge gets the integrate command, ADO keeps /pr-merge
