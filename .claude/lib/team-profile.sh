@@ -3,11 +3,13 @@
 # Sourced, never executed; the caller sets `set -euo pipefail`.
 # Bash 3.2 compatible (macOS /bin/bash): no mapfile, no associative arrays.
 #
-# The profile carries VALUES only (tracker, trunk, tools, gates, clone parent). Provider BEHAVIOUR
-# lives elsewhere: tracker behaviour is `team-tracker.sh` (github/none; jira stays on the session's
-# MCP), PR behaviour is the adapter `team-pr-<provider>.sh` behind the dispatcher `team-pr.sh`, and
-# `team_profile_require_supported` refuses what has no merge path at all — it must be called before
-# the first side effect (clone, tmux, team.json).
+# The profile carries VALUES (tracker, trunk, tools, gates, clone parent, provider blocks) and the
+# refusals that must come before any side effect: `team_profile_require_supported` refuses what has
+# no merge path at all and binds origin to the provider block (github, gitlab), and
+# `team_profile_preflight` names gitlab's host-tool problems (glab, its endpoint and login, the
+# certificate) — both before the first clone, tmux or team.json. Provider BEHAVIOUR lives
+# elsewhere: tracker behaviour is `team-tracker.sh` (github/none; jira stays on the session's MCP),
+# PR behaviour is the adapter `team-pr-<provider>.sh` behind the dispatcher `team-pr.sh`.
 #
 # Values are read with `jq -r` only: the profile is never `eval`ed or sourced.
 
@@ -99,9 +101,10 @@ team_pr_adapter() {
   team_profile_die "teams.pr_provider=${p:-<missing>} must be $list"
 }
 
-# Usage: team_profile_gl_load <file> — the effective gitlab block into TEAM_GL_* (pr_provider=gitlab).
-# A missing block, an empty field and a bad format are the same refusal, as for github.
-team_profile_gl_load() {
+# Usage: team_profile_gl_coords <file> — the block's address and project (web, project) into
+# TEAM_GL_SCHEME/HOST/PORT/WEB/PROJECT; the field rules of the loader, also run by /setup:teams'
+# project-id block on its proposed values. A missing or malformed field dies 2, naming it.
+team_profile_gl_coords() {
   local f="$1" v why='pr_provider=gitlab' blk=teams.gitlab
   team_profile_gh_req "$f" "$TEAM_GL_BLOCK.web.scheme" web.scheme '^https$' "$why (https)" "$blk"
   TEAM_GL_SCHEME="$TEAM_PROFILE_GH_V"
@@ -117,6 +120,15 @@ team_profile_gl_load() {
     '^[A-Za-z0-9_.][A-Za-z0-9_.-]*(/[A-Za-z0-9_.][A-Za-z0-9_.-]*)+$' "$why" "$blk"
   case "$TEAM_PROFILE_GH_V" in *.git) team_profile_die "$blk.project is required for $why" ;; esac
   TEAM_GL_PROJECT="$TEAM_PROFILE_GH_V"
+  TEAM_GL_WEB="https://$TEAM_GL_HOST"
+  [ -z "$TEAM_GL_PORT" ] || [ "$TEAM_GL_PORT" = 443 ] || TEAM_GL_WEB="$TEAM_GL_WEB:$TEAM_GL_PORT"
+}
+
+# Usage: team_profile_gl_load <file> — the effective gitlab block into TEAM_GL_* (pr_provider=gitlab).
+# A missing block, an empty field and a bad format are the same refusal, as for github.
+team_profile_gl_load() {
+  local f="$1" v why='pr_provider=gitlab' blk=teams.gitlab
+  team_profile_gl_coords "$f"
   team_profile_gh_req "$f" "$TEAM_GL_BLOCK.project_id" project_id '^[1-9][0-9]*$' "$why" "$blk"
   TEAM_GL_PROJECT_ID="$TEAM_PROFILE_GH_V"
   v="$(jq -r "$TEAM_GL_BLOCK.merge_mode | if . == null then \"\" else tostring end" "$f" \
@@ -125,8 +137,6 @@ team_profile_gl_load() {
     push|host-ff) TEAM_GL_MERGE_MODE="$v" ;;
     *) team_profile_die "$blk.merge_mode=${v:-<missing>} must be push|host-ff" ;;
   esac
-  TEAM_GL_WEB="https://$TEAM_GL_HOST"
-  [ -z "$TEAM_GL_PORT" ] || [ "$TEAM_GL_PORT" = 443 ] || TEAM_GL_WEB="$TEAM_GL_WEB:$TEAM_GL_PORT"
   jq -e "$TEAM_GL_WEB_CHECK" "$f" >/dev/null 2>&1 \
     || team_profile_die "$blk.web differs from git_web — the solo commands and the team layer would use two addresses"
 }
@@ -437,6 +447,7 @@ team_profile_timebox() {  # <secs> <cmd...> → exit 124 on timeout, 128+n when 
 # Stricter than gitlab-mr.sh: api_host must be host[:port] as a whole and is never echoed.
 team_gl_endpoint_problem() {
   local fix ah ap sf sk h p
+  command -v glab >/dev/null 2>&1 || { echo "glab not on PATH — required for pr_provider=gitlab"; return 1; }
   fix="glab auth login --hostname $TEAM_GL_HOST --api-host $TEAM_GL_HOST:${TEAM_GL_PORT:-443} --api-protocol https"
   if ! ah="$(glab config get api_host --host "$TEAM_GL_HOST" 2>/dev/null)" \
     || ! ap="$(glab config get api_protocol --host "$TEAM_GL_HOST" 2>/dev/null)" \

@@ -404,9 +404,9 @@ team_ticket_checks() {
     team_base_tracker_check "$root" "$base"
   fi
   # A SEPARATE check, not another `elif`: the PR layer is orthogonal to the tracker, and the live
-  # github rig runs tracker=none (which never reaches the branch above).
-  if git -C "$root" cat-file -e "$base:.claude/lib/team-record.sh" 2>/dev/null \
-    && { [ "$TEAM_PR_PROVIDER" = github ] || [ "$TEAM_PR_PROVIDER" = gitlab ]; }; then
+  # github rig runs tracker=none (which never reaches the branch above). Which providers have a base
+  # check is team_base_pr_check's own `case`.
+  if git -C "$root" cat-file -e "$base:.claude/lib/team-record.sh" 2>/dev/null; then
     team_base_pr_check "$root" "$base"
   fi
 }
@@ -451,7 +451,7 @@ team_base_pr_check() {
       [ "$(printf '%s' "$prof" | jq -S -c "$TEAM_GL_BLOCK" 2>/dev/null || true)" \
         = "$(jq -S -c "$TEAM_GL_BLOCK" "$root/.claude/project-profile.json")" ] || bad=1
       printf '%s' "$prof" | jq -e "$TEAM_GL_WEB_CHECK" >/dev/null 2>&1 || bad=1 ;;
-    *) bad=1 ;;
+    *) return 0 ;;  # azure-devops: no PR-layer base check
   esac
   for p in $paths; do git -C "$root" cat-file -e "$base:$p" 2>/dev/null || bad=1; done
   [ "$(printf '%s' "$prof" | jq -r '.teams.pr_provider // empty' 2>/dev/null || true)" \

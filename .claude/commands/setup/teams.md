@@ -48,18 +48,15 @@ Ask via `AskUserQuestion`: `tracker` (jira|github|none), `pr_provider` (offer `n
 # → the project id on stdout. Exit: 0 ok · 2 bad input or a failed binding (origin, glab endpoint, advertised URL) · 4 the read gave no usable identity.
 set -u
 source .claude/lib/team-profile.sh || exit 2
-[ "${GL_SCHEME:-}" = https ] || { echo "the team layer needs an https web address, not ${GL_SCHEME:-<missing>}" >&2; exit 2; }
-[[ "${GL_HOST:-}" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || { echo "GL_HOST is not a host name" >&2; exit 2; }
-[[ "${GL_PROJECT:-}" =~ ^[A-Za-z0-9_.][A-Za-z0-9_.-]*(/[A-Za-z0-9_.][A-Za-z0-9_.-]*)+$ ]] && [[ "$GL_PROJECT" != *.git ]] || { echo "GL_PROJECT is not a full project path" >&2; exit 2; }
-[ -z "${GL_PORT:-}" ] || { [[ "$GL_PORT" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$GL_PORT" -le 65535 ]; } || { echo "GL_PORT must be empty or 1-65535" >&2; exit 2; }
-TEAM_GL_SCHEME=https; TEAM_GL_HOST="$(printf '%s' "$GL_HOST" | tr '[:upper:]' '[:lower:]')"; TEAM_GL_PROJECT="$GL_PROJECT"
-TEAM_GL_PORT="${GL_PORT:-}"; [ "$TEAM_GL_PORT" != 443 ] || TEAM_GL_PORT=""
-TEAM_GL_WEB="https://$TEAM_GL_HOST${TEAM_GL_PORT:+:$TEAM_GL_PORT}"
+T="$(mktemp -d)" || exit 4
+trap 'rm -rf "$T"' EXIT
+# The proposed web and project, checked by the loader's own field rules (dies 2, naming the field).
+jq -n --arg s "${GL_SCHEME:-}" --arg h "${GL_HOST:-}" --arg p "${GL_PORT:-}" --arg j "${GL_PROJECT:-}" \
+  '{gitlab: {web: {scheme: $s, host: $h, port: (if $p == "" then null else ($p | tonumber? // $p) end)}, project: $j}}' > "$T/coords.json" || exit 2
+team_profile_gl_coords "$T/coords.json"
 team_gl_origin_require "$PWD"
 ep="$(team_gl_endpoint_problem)" || { printf '%s\n' "$ep" >&2; exit 2; }
 [ "${GL_SKIP_READ:-}" != 1 ] || exit 0
-T="$(mktemp -d)" || exit 4
-trap 'rm -rf "$T"' EXIT
 enc="$(jq -rn --arg p "$TEAM_GL_PROJECT" '$p | @uri')"
 glab api --hostname "$TEAM_GL_HOST" "projects/$enc" > "$T/project.json" 2>/dev/null || { echo "glab could not read projects/$enc on $TEAM_GL_WEB" >&2; exit 4; }
 id="$(jq -r '.id | if type == "number" and . == floor and . > 0 then tostring else "" end' "$T/project.json" 2>/dev/null)"

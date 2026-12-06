@@ -494,6 +494,11 @@ for t in "$WORK"/bin/*; do [ "$(basename "$t")" = glab ] || ln -sf "$t" "$WORK/n
 ( PATH="$WORK/noglbin:/usr/bin:/bin"; ! command -v glab >/dev/null 2>&1 ) || fail "$L: glab still on the no-glab PATH"
 PF_SNIPPET='PATH="$WORK/noglbin:/usr/bin:/bin"; . .claude/lib/team-profile.sh; team_profile_load; team_profile_preflight "$PWD"' pfc "$GL"
 expect 0 "glab not on PATH — required for pr_provider=gitlab" "$L"
+L="gitlab preflight: the endpoint check names a missing glab, not a config read"
+PF_SNIPPET='PATH="$WORK/noglbin:/usr/bin:/bin"; . .claude/lib/team-profile.sh; team_profile_load; team_gl_endpoint_problem; echo "rc=$?"' pfc "$GL"
+expect 0 "glab not on PATH — required for pr_provider=gitlab" "$L"
+has "rc=1" "$WORK/out" || fail "$L: rc"
+! has "cannot read glab's configuration" "$WORK/out" || fail "$L"
 L="gitlab preflight: a glab endpoint on another port is refused without an auth call"
 pfc "$GL" GLAB_API_HOST=gitlab.example.com:443
 expect 0 "glab is configured for gitlab.example.com:443 over https, not https://gitlab.example.com:8443" "$L"

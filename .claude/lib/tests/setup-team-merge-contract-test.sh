@@ -333,6 +333,11 @@ s="$(section "$START" '^\*\*Screen 3' '^### A\.3')" && printf '%s\n' "$s" | grep
 s="$(section "$START" '^With a kept `teams` block' '^---')" \
   && printf '%s\n' "$s" | grep -qF 'change `teams.pr_provider` with `/setup:teams`' || ok=1
 check "$ok" "start: Screen 3 names the /setup:teams step for a kept GitLab team"
+ok=0
+s="$(section "$START" '^With a kept `teams` block' '^---')" \
+  && printf '%s\n' "$s" | grep -qF 'read the project id again with `/setup:teams --rerun`' || ok=1
+grep -qF 'read the project id again with `/setup:teams --rerun`), when Screen 3 listed them' "$START" || ok=1
+check "$ok" "start: a kept team whose GitLab address or project changed is told to read the project id again"
 
 # ---- case 25 ----
 ok=0
