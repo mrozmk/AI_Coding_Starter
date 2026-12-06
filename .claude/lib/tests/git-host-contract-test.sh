@@ -4,7 +4,8 @@
 # written as one result, git_web dropped when the derived keys lack it), runs the /pr-create
 # pr-link call as the command text spells it, resolves the origins /pr-merge's GitHub path takes
 # its coordinates from, then literal checks of the screens, commands, the core plumbing, the sync
-# inventory and the playbook's pr-host-api routing. Temp dirs only; nothing touches this checkout's profile.
+# inventory and the playbook's pr-host-api routing. Temp dirs only; nothing touches this
+# checkout's profile.
 #
 # Usage: bash .claude/lib/tests/git-host-contract-test.sh [root]   (default: this checkout)
 set -u
@@ -141,7 +142,7 @@ has "$PUSH" 'allowed-tools: Bash(python3 -I .claude/lib/git_origin.py:*)' || ok=
 has .claude/skills/pr-comments/SKILL.md "relay the helper's own stderr reason verbatim" || ok=1
 check "$ok" "push and pr-comments show no raw remote"
 
-# ---- Part C: the shipped pr-link call, then the core plumbing ----
+# ---- Part C: the pr-link call, /pr-merge coordinates, playbook routing, core plumbing ----
 ok=0
 call="$(grep -oF "python3 -I .claude/lib/git_origin.py pr-link --source '<BRANCH>' --dest '<DEST>'" "$ROOT/$PRC" | head -n 1)"
 [ -n "$call" ] || ok=1
@@ -173,7 +174,7 @@ ok=0
 d="$(fx c9 '{"git_host":"github","workflow":{},"commands":{}}' https://gitlab.com/Org/Repo.git)"
 python3 -I "$CLI" resolve --root "$d" 2>/dev/null \
   | jq -e '.kind == "github" and .public_kind == "gitlab"' > /dev/null || ok=1
-# The section ends at Step G1, which holds the path's first gh pr call.
+# The section ends at Step G1, which holds the path's first gh call.
 for s in '`public_kind`' 'exactly two non-empty segments' 'is not a github.com repository'; do
   printf '%s\n' "$G" | grep -qF -- "$s" || ok=1
 done
