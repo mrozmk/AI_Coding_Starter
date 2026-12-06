@@ -432,40 +432,30 @@ team_base_tracker_check() {
 — tracker adapter/profile missing or different on the base")
 }
 
-# Same reasoning as the tracker check, for the PR layer: the clone runs the harness of its BASE, so
-# the base must carry the adapter, the provider's prompt blocks and the same `pr_provider` and
-# provider block in its COMMITTED profile. github: `team-pr.sh`, `github-create.md` and the repo.
-# gitlab: the marked adapter, all six prompt blocks, the whole effective gitlab block and a git_web
-# that agrees with it — so the clone cannot run another project, id or merge mode, or fail its first
-# load. `team-pr-render.sh` is deliberately NOT required — the runner loads it from `$root` (the main
-# checkout), like team-tracker-render.sh.
+# The PR layer, same reasoning: the base carries the adapter, its prompt blocks and the same
+# `pr_provider` and provider block (github: the repo; gitlab: the whole effective block, a git_web
+# that agrees). `team-pr-render.sh` is NOT required — the runner loads it from `$root`.
 team_base_pr_check() {
-  local root="$1" base="$2" bad="" p prof
+  local root="$1" base="$2" bad="" p prof paths=""
   prof="$(git -C "$root" show "$base:.claude/project-profile.json" 2>/dev/null || true)"
   case "$TEAM_PR_PROVIDER" in
-    github)
-      for p in ".claude/lib/team-pr.sh" ".claude/team/pr/github-create.md"; do
-        git -C "$root" cat-file -e "$base:$p" 2>/dev/null || bad=1
-      done
-      [ "$(printf '%s' "$prof" | jq -r '.teams.pr_provider // empty' 2>/dev/null || true)" = github ] \
-        || bad=1
+    github) paths=".claude/lib/team-pr.sh .claude/team/pr/github-create.md"
       [ "$(printf '%s' "$prof" | jq -r "$TEAM_GH_BLOCK.repo // empty" 2>/dev/null || true)" \
         = "$TEAM_GH_REPO" ] || bad=1 ;;
-    gitlab)
-      for p in .claude/lib/team-pr.sh .claude/lib/team-pr-gitlab.sh \
-        .claude/team/pr/gitlab-{create,create-ready,body-get,body-set,publish,tool}.md; do
-        git -C "$root" cat-file -e "$base:$p" 2>/dev/null || bad=1
-      done
+    gitlab) paths=".claude/lib/team-pr.sh .claude/lib/team-pr-gitlab.sh .claude/team/pr/gitlab-create.md
+.claude/team/pr/gitlab-create-ready.md .claude/team/pr/gitlab-body-get.md .claude/team/pr/gitlab-body-set.md
+.claude/team/pr/gitlab-publish.md .claude/team/pr/gitlab-tool.md"
       # The resolver's rule (team_pr_adapter): line 2 marks the adapter.
       [ "$(git -C "$root" show "$base:.claude/lib/team-pr-gitlab.sh" 2>/dev/null | sed -n 2p)" \
         = "# team-pr-adapter: gitlab" ] || bad=1
-      [ "$(printf '%s' "$prof" | jq -r '.teams.pr_provider // empty' 2>/dev/null || true)" = gitlab ] \
-        || bad=1
       [ "$(printf '%s' "$prof" | jq -S -c "$TEAM_GL_BLOCK" 2>/dev/null || true)" \
         = "$(jq -S -c "$TEAM_GL_BLOCK" "$root/.claude/project-profile.json")" ] || bad=1
       printf '%s' "$prof" | jq -e "$TEAM_GL_WEB_CHECK" >/dev/null 2>&1 || bad=1 ;;
     *) bad=1 ;;
   esac
+  for p in $paths; do git -C "$root" cat-file -e "$base:$p" 2>/dev/null || bad=1; done
+  [ "$(printf '%s' "$prof" | jq -r '.teams.pr_provider // empty' 2>/dev/null || true)" \
+    = "$TEAM_PR_PROVIDER" ] || bad=1
   [ -z "$bad" ] || TEAM_PROBLEMS+=("base $base cannot run pr_provider=$TEAM_PR_PROVIDER \
 — PR layer/profile missing or different on the base")
 }
