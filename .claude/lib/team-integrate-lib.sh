@@ -87,12 +87,12 @@ team_records_digest() {  # <td> <run>
   } | LC_ALL=C sort | shasum -a 256 | awk '{print $1}'
 }
 
-# Usage: team_lm_union_guard <clone> <pr> <line> <T> < paths → rc 3 with the reason on stderr when a
+# Usage: team_lm_union_guard <pr> <line> <T> < paths → rc 3 with the reason on stderr when a
 #   path on stdin is union-merged by T's attributes (or they cannot be read); rc 0 otherwise.
 # Union merge would splice overlapping memory edits silently, while the provider's merge reports
 # them as conflicting (team-pipeline.md): refuse instead of testing a merge GitHub would not make.
 team_lm_union_guard() {
-  local clone="$1" pr="$2" line="$3" t="$4" paths attrs union
+  local pr="$1" line="$2" t="$3" paths attrs union
   paths="$(grep -v '^$' || true)"
   [ -n "$paths" ] || return 0
   attrs="$(printf '%s\n' "$paths" | team_lm_git check-attr --stdin --source "$t" merge)" \
@@ -151,7 +151,7 @@ team_lm_build() {  # <clone> <pr> <line> <branch> <T> <S> — team_local_merge's
   # comm must collate like the sort that fed it, or it silently misses common lines.
   both="$(LC_ALL=C comm -12 <(printf '%s\n' "$dt" | LC_ALL=C sort) <(printf '%s\n' "$ds" | LC_ALL=C sort) \
     | grep -v '^$' || true)"
-  printf '%s\n' "$both" | team_lm_union_guard "$clone" "$pr" "$line" "$t" || return 3
+  printf '%s\n' "$both" | team_lm_union_guard "$pr" "$line" "$t" || return 3
   # -z output: `<tree>NUL NUL`, then per message `<n>NUL<path>…NUL<type>NUL<message>NUL`; NULs become
   # newlines and newlines (inside messages) \002, so each field is one line.
   out="$(set -o pipefail
@@ -170,10 +170,10 @@ team_lm_build() {  # <clone> <pr> <line> <branch> <T> <S> — team_local_merge's
       st == 1 && k < n { p = p $0 "\n"; k++; next }
       st == 1 { ty = $0; st = 2; next }
       st == 2 { if (ty == "Auto-merging") printf "%s", p; st = 0 }' \
-    | team_lm_union_guard "$clone" "$pr" "$line" "$t" || return 3
+    | team_lm_union_guard "$pr" "$line" "$t" || return 3
   have="$(git -C "$clone" rev-parse -q --verify "$ref^{commit}" 2>/dev/null || true)"
   if [ -n "$have" ] \
-    && [ "$(team_ie_parents "$clone" "$have" 2>/dev/null)" = "$have $t $s" ] \
+    && [ "$(team_lm_git rev-list --parents -n 1 "$have^{commit}" 2>/dev/null)" = "$have $t $s" ] \
     && [ "$(team_lm_git rev-parse -q --verify "$have^{tree}" 2>/dev/null)" = "$tree" ]; then
     printf '%s\n' "$have"; return 0
   fi

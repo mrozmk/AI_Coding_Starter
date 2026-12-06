@@ -61,9 +61,9 @@ die() { echo "$2" >&2; exit "$1"; }
 # push only: the Azure DevOps adapter refuses `coords`. Main dispatcher, origin of the clone (cwd).
 REPO=""; REPO_URL=""
 if [ "$MERGE_MODE" = push ]; then
-  REPO="$(TEAM_PR_PROFILE_ROOT="$root" bash "$root/.claude/lib/team-pr.sh" coords)" \
+  REPO="$(team_ie_pr "$CLONE" coords)" \
     || die 3 "cannot read the repo coordinates (team-pr.sh coords)"
-  REPO_URL="$(TEAM_PR_PROFILE_ROOT="$root" bash "$root/.claude/lib/team-pr.sh" url)" \
+  REPO_URL="$(team_ie_pr "$CLONE" url)" \
     || die 3 "cannot read the repo url (team-pr.sh url)"
 fi
 TD="$CLONE/.agents/team"
