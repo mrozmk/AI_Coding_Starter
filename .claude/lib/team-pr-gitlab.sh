@@ -79,8 +79,6 @@ case "$op" in facts|url|preflight) [ $# -eq 0 ] || die 2 "$op takes no arguments
 
 # ---- the GitLab block of the profile root -------------------------------------------------------
 
-# team_profile_load parsed and validated the block (field rules, merge mode, web = git_web) into
-# TEAM_GL_* and refused a bad one; the adapter only reads the result.
 GL_HOST="$TEAM_GL_HOST"; GL_WEB="$TEAM_GL_WEB"; GL_PROJ="$TEAM_GL_PROJECT"
 GL_PID="$TEAM_GL_PROJECT_ID"; GL_MM="$TEAM_GL_MERGE_MODE"
 GL_PE="$(jq -rn --arg p "$GL_PROJ" '$p | @uri')"
@@ -175,7 +173,7 @@ bind() {
   # The project: the recorded id, and a clone URL — the SSH port included — that is origin's.
   # team_gl_origin_require compares no SSH port (it is the SSH daemon's, not the web's).
   urls="$(git remote get-url origin 2>/dev/null)"$'\n'"$(git remote get-url --push --all origin 2>/dev/null)"
-  glc api --hostname "$GL_HOST" "projects/$GL_PE" > "$TMP/project.json" 2>"$TMP/err" \
+  api "projects/$GL_PE" > "$TMP/project.json" 2>"$TMP/err" \
     || host_fail "the project read of $GL_PROJ on $GL_WEB failed — recoverable"
   p="$(jq -r 'if type == "object" and (.id | type) == "number" then (.id | tostring) else "" end' \
     "$TMP/project.json" 2>/dev/null || true)"
