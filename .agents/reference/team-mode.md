@@ -462,6 +462,11 @@ top-level `github.repo` when `teams.github` is absent — and `origin` matching 
   `none` instead of failing; a caller that deletes the source branch on this answer (#487) owns
   that risk.
 - Prompt blocks per provider: `.claude/team/pr/<provider>-<block>.md`.
+- `pr_provider: gitlab` reads the block `teams.gitlab // gitlab` (web, project, project_id, merge_mode
+  `push`|`host-ff`); `team_profile_require_supported` binds origin's fetch URL and every push URL to
+  its host and path before any clone; `team_profile_preflight` (team-new/next and `/start-team`'s
+  new-start block) names a missing or logged-out `glab`, a glab endpoint that is not the web address
+  and an untrusted certificate.
 - Merge (github, merge mode push): the supervisor runs the auto-merge gate `team-automerge-check.sh <TEAM>` (it runs
   `team-merge-check.sh <TEAM>`, which holds the team runner lock and writes
   `<team clone>/.agents/team/runs/<run>/merge-check.json`: target/merge/source SHAs, `records_digest`),

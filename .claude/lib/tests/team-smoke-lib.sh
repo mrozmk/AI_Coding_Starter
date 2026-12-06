@@ -423,8 +423,8 @@ smoke_git_stub() {
   # `SMOKE_ORIGIN=github` swaps it for the GitHub one; unset keeps smoke 1-4 on ADO, untouched.
   # `SMOKE_ORIGIN=gitlab` shows `${SMOKE_GL_URL:-$GL_URL}`; `remote get-url --push --all origin`
   # prints `SMOKE_GL_PUSH` split on `|` (default: the fetch URL), or fails empty with
-  # `SMOKE_GL_PUSH_FAIL=1`. For github/ado that call still reaches the real git (the starter lander
-  # reads every push URL and its test depends on the real value).
+  # `SMOKE_GL_PUSH_FAIL=1`; for any other origin it reaches the real git (the egress guard and the
+  # starter lander read every push URL and their tests depend on the real value).
   #
   # The integration switches below only fire on a push to an explicit `…:refs/heads/…` refspec —
   # the shape the integrator uses — so the fixtures' own `git push origin <branch>` calls stay
@@ -435,6 +435,7 @@ smoke_git_stub() {
   #   STUB_GIT_PUSH_KILL=1         the push really lands, then the caller is SIGKILLed
   #   STUB_GIT_POST_PUSH="<cmd>"   run right after the real push (a writer landing on top of us)
   #   STUB_GIT_LSREMOTE_FAIL=1     every `ls-remote` fails (the network, mid-recovery)
+  #   STUB_GIT_LSREMOTE_CERT=1     every `ls-remote` fails on an untrusted server certificate
   #   STUB_GIT_STATUS_FAIL=1       `git status` fails with EMPTY stdout (an unreadable repository)
   # `switch`/`checkout` are logged to `$GIT_LOG` as well, so a test can assert that a refused run
   # moved nothing in the clone.
@@ -447,8 +448,8 @@ if [ -n "${STUB_GIT_FAIL_DIR:-}" ] && [ "${1:-}" = -C ] && [ "${3:-}" = "${STUB_
   echo "stub: forced $3 failure" >&2; exit 128
 fi
 [ "${1:-}" != -C ] || shift 2
-if [ "${1:-} ${2:-} ${3:-} ${4:-} ${5:-}" = "remote get-url --push --all origin" ] \
-  && [ "${SMOKE_ORIGIN:-ado}" = gitlab ]; then
+if [ "${SMOKE_ORIGIN:-}" = gitlab ] \
+  && [ "${1:-} ${2:-} ${3:-} ${4:-} ${5:-}" = "remote get-url --push --all origin" ]; then
   [ "${SMOKE_GL_PUSH_FAIL:-0}" != 1 ] || exit 2
   printf '%s\n' "${SMOKE_GL_PUSH:-${SMOKE_GL_URL:-$GL_URL}}" | tr '|' '\n'
   exit 0
@@ -460,6 +461,10 @@ if [ "${1:-} ${2:-} ${3:-}" = "remote get-url origin" ]; then
     *) echo "$ADO_URL" ;;
   esac
   exit 0
+fi
+if [ "${1:-}" = ls-remote ] && [ "${STUB_GIT_LSREMOTE_CERT:-0}" = 1 ]; then
+  echo "fatal: unable to access 'https://gitlab.example.com:8443/group/sub/widgets.git/': SSL certificate problem: unable to get local issuer certificate" >&2
+  exit 128
 fi
 if [ "${1:-}" = ls-remote ] && [ "${STUB_GIT_LSREMOTE_FAIL:-0}" = 1 ]; then
   echo "fatal: unable to access origin: Operation timed out" >&2
