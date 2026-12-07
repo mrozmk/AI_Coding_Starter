@@ -55,13 +55,15 @@ A context's `ops envelope` cell is covered by citation: the environment set by t
 `shared — see ## Infrastructure and delivery` and Phase 4 resolves it. A context needs its own
 `ops envelope` `AD-n` only for a recovery bound or alerting owner other than the shared one; a
 context with no durable data reads `N/A — stateless` for the recovery part. An environments
-`AD-n` alone never covers recovery or alerting.
+`AD-n` alone never covers recovery or alerting. On an existing system the checklist's
+`environments` and `operations` rows in a brownfield form (with the resolver in the `Note` when
+`unknown`) cover their part of the cell in place of an `AD-n`, as in A11 and A14 — never a
+baseline `AD-n`.
 
 - **finding when:** a cell has none of the three; a deferred row has a date or "later" instead of
   a trigger; an open cell has no `Q-n` or no owner; an open cell sits on a core context or on the
   critical flow with no `accepted as open by <owner>` line; a stateful context whose recovery or
-  alerting is covered neither by the `operations` row nor by its own `AD-n` (an `operations` row in
-  a brownfield form whose `Note` names its resolver covers it, as in A14); an `ops envelope`
+  alerting is covered neither by the `operations` row nor by its own `AD-n`; an `ops envelope`
   cell still reading `shared — see …` after Phase 4.
 
 ### A3 No separate deployable without a stated reason
@@ -231,6 +233,10 @@ non-production environment exists; `local + production` has the accepted-loss li
 table. The `delivery pipeline` row's deploy path matches the set. On an existing system whose
 environments are in an `unknown` brownfield form, the single row carrying that form with its
 resolver passes; the production-count and test-target checks wait until the environment names are known.
+On an existing system whose environment names are known, those two checks judge only what the facts
+or an active `AD-n` establish: a production row or a test target the facts leave unknown is an
+`unknown — see …` cell with its resolver, not a finding (never a guessed value, A16); a `yes` on
+production or local is always a finding.
 
 - **finding when:** a row without a deploy method or a config-and-secrets path; a wrong production
   count; `Test target: yes` on production or local, none or two among deployed non-production
