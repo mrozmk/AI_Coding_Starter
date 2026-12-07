@@ -87,7 +87,8 @@ Does the PRD admit what it does not know and will not do?
 - **thin** — non-goals present but unexplained, or assumptions hidden in requirement text ("users
   will have a stable connection").
 - **broken** — no NOT list, or a specific unresolved decision the material raises is neither a
-  `Q-n` nor an `A-n`.
+  `Q-n` nor an `A-n` (a quality or technical point quoted under
+  `## Handoff notes for /architect` is `/architect`'s, not an unresolved discovery decision).
 - **provenance** — an import-mode register id missing `Source:` or `Quote:` (for a legacy §6 row
   only: its `Source` cell `<file>:<row> · "<quote>"`) is a finding per id. No percentage thresholds.
 

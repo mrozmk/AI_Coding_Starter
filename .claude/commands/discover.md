@@ -153,9 +153,10 @@ brief, Jira exports saved as CSV).
   sheet as CSV and re-run. Never guess at binary content.
 - **Every row / requirement becomes an id'd entry or a quoted note.** Classify by content: a
   behaviour → `R-n` (restated as an EARS sentence, `Traces:` per contract §5), a rule or duty the
-  business imposes → `BR-n`, a question → `Q-n`; a quality, with or without a number, or a
-  technical constraint → a quoted line under `## Handoff notes for /architect`
-  (`"<verbatim>" — <file>:<row>`); a goal or success metric is not carried over — it is listed
+  business imposes → `BR-n`, a business question → `Q-n`; a quality, with or without a number, or
+  a technical constraint — or a question about either (a platform, a host) → a quoted line under
+  `## Handoff notes for /architect` (`"<verbatim>" — <file>:<row>`); a goal or success metric, or
+  a question about one, is not carried over — it is listed
   under **Import rows not carried over** with the reason
   `success metric — not part of discovery (prd-contract.md §4)`. Each id'd entry carries
   `Source: <file>:<row|line>` and the **original wording quoted verbatim** (original language) as
@@ -250,8 +251,10 @@ start Phase 2 on a project whose problem is unknown.
      actor and the swimlane roles are derived from the steps and handoffs.
    - **Glossary** — one definition per term, synonyms to avoid; reuse the codebase's terms for an
      extension.
-   - **Business rules** — `BR-n` with source, example, exceptions — a business promise or legal
-     duty a source states, with its source and no number.
+   - **Business rules** — `BR-n` with source, example, exceptions — a business rule, promise or
+     legal duty a source or an answer states, with its source; a limit the rule itself sets (a
+     cut-off time, a retention period) stays in it, while a promise gets no invented quality
+     number (contract §8).
    - **Entities** — Mermaid `erDiagram` sketch + source of truth per entity.
    - **Handoff notes** — a technical constraint or a quality a source states, quoted with its
      location (contract §8) — never asked, never classified.

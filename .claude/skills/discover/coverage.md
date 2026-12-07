@@ -96,11 +96,13 @@ any item is open. An item that cannot be satisfied gets either another question 
 count as satisfied for slice 1.
 
 A run after the PRD exists (`/discover --fault-lines`) that leaves an open blocking `Q-n` not
-accepted by the product owner (a `not asked — outside discovery` one excepted, §5 item 6) unticks the last item and adds under it, once per `Q-n`,
+accepted by the product owner (a `not asked — outside discovery` one excepted, §5 item 6)
+unticks the last item and adds under it, once per `Q-n`,
 `reopened by Q-n (fault-line run YYYY-MM-DD) — needs the product owner's decision`; an existing
 line for that `Q-n` stays, its owner set to the product owner. Every run that writes
 this list — a full run's Phase 5 too — removes a `reopened by` line once its `Q-n` is closed,
-accepted or no longer `blocks slice 1: yes` (a DoR annotation, not an id line), and ticks the
+accepted, no longer `blocks slice 1: yes` or reported `not asked — outside discovery` (a DoR
+annotation, not an id line — the `Q-n` itself stays as it is), and ticks the
 item again only when its predicate holds and no such line remains.
 
 - [ ] Problem, the roles acting in the flows and today's alternative are stated (category 1).
