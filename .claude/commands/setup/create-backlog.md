@@ -214,8 +214,8 @@ Run from the project root. It reads the PRD path from the header written in Phas
 ### Phase 7.5: Next step — /check-backlog (required before the backlog is used)
 
 Ask nothing and spawn nothing here. The backlog is not reviewed yet: `/setup:delivery-plan`,
-`/jira sync` and `/github-sync` refuse it until `/check-backlog` records a fresh `**Last check:**`
-line (or the user passes `--unchecked`, which records the skip on that line). The Phase 8 report
+`/jira sync` and `/github-sync` refuse it until `/check-backlog` records a review baseline (or the
+user passes `--unchecked`, which records the skip on the `**Last check:**` line). The Phase 8 report
 ends with the line `Next step: /check-backlog`.
 
 ### Phase 8: Report

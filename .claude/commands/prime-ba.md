@@ -83,10 +83,11 @@ page, before acting on any row.
   read later on demand, for a concrete task, is said so.
 - `CLAUDE.md` is injected — never read. `README.md` is not read (it duplicates the brief).
 - The backlog freshness check needs no extra call: `extract backlog` runs
-  `node .claude/lib/backlog-check.mjs` and `/prime-ba` recomputes the fingerprint
-  (`backlog-check.mjs --fingerprint`'s value — the review fingerprint, which ignores the `Status` / `Jira` / `Ref` cells) to mark the `**Last check:**` fresh or stale. Report
-  the recorded `mode:` and `scope:` with it: a partial scope never reads as a whole-backlog `ship`, a
-  `structure` check never as a detail check. Never fix
+  `node .claude/lib/backlog-check.mjs` and `/prime-ba` reads the review baseline (`reviewState`,
+  the consumers' own rule) to mark the `**Last check:**` fresh, stale or none and prints the reason;
+  a `revise` / `rethink` review, a scoped review that found no baseline, or a `structure` baseline
+  is never fresh for publication — a scoped review that maintained a baseline keeps it fresh. Report
+  the recorded `mode:` and `scope:` with it. Never fix
   the backlog from here — structural edits go through `/update-backlog` (`/setup:create-backlog` →
   Maintenance contract). A missing checker, a legacy work-package backlog, a pre-Scope backlog
   (`node .claude/lib/backlog-migrate.mjs --write`) or a pre-detail backlog is reported with the
@@ -153,7 +154,7 @@ the PRD or the brief (already in context), no closing summary. Narrate only an a
 ### Register & backlog — facts
 - The register header line, the counts per kind and state, the newest `D-n` titles with their `**Approval:**`
 - `backlog-check` output verbatim (errors and warnings), or "clean"
-- `**Detail:**`, `**Last check:**` fresh / stale / never checked, `Current` vs `Scope rev` (behind → `/update-backlog`)
+- `**Detail:**`, `**Last check:**` fresh / stale / none (with the reason) / never checked, `Current` vs `Scope rev` (behind → `/update-backlog`)
 - The Epic map with Task counts per `Status` when the extract carried it (the backlog over its cap or out of budget)
 
 ### Pending sources

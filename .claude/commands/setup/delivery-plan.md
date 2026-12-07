@@ -25,8 +25,8 @@ missing or stale review and records the skip (step 0.3).
 <HARD-GATE>
 This command writes the Epic files' Goal / In scope / Out of scope lines and criteria (through its
 agents; the main session only when an agent cannot be spawned or its checker errors persist), the
-`**Detail:**` header value and the `**Last check:**` line of `.agents/backlog.md` (step 2,
-*Close*), the skip field step 0.3 writes under --unchecked (in every mode, `plan` included), the generated story map and `>` meta lines through `backlog-check.mjs --write`,
+`**Detail:**` header value and the `**Last check:**` line of `.agents/backlog.md` and the review
+baseline `.agents/backlog/review-baseline.json` (step 2.8, through `--record-review`), the skip field step 0.3 writes under --unchecked (in every mode, `plan` included), the generated story map and `>` meta lines through `backlog-check.mjs --write`,
 `.agents/backlog/delivery-plan.md` and the `delivery` block of `.claude/project-profile.json` —
 never the Task table, the Epic map, a heading or a Summary line, never code. A finding about the
 backlog's structure goes through `/update-backlog`.
@@ -46,15 +46,19 @@ backlog's structure goes through `/update-backlog`.
    `node .claude/lib/backlog-migrate.mjs --write`, and stop. Warnings → keep them for the report.
 3. **Review gate.** `node .claude/lib/backlog-check.mjs --review-gate /setup:delivery-plan` (add
    `--unchecked` when the argument has it). Exit 1 → print its output verbatim and stop: the
-   review is **none** (no line, or `—`) or **stale** (a different review fingerprint —
-   `backlog.md` without its tracking cells and every Epic file, the check `/prime-ba` runs; a
-   migrated backlog always is), or the backlog's format is refused. Exit 0 → continue; with
-   `--unchecked` on a none or stale review the helper has written
-   ` · unchecked: <date> by <who> via /setup:delivery-plan` onto the `**Last check:**` line, and
-   the state stays none / stale for step 3. A fresh line with scope `E<n>` or `since D-k` (printed
-   as `fresh (partial: …)`) is state **partial**: say so in one line and continue — no question.
-   Its mode may be `structure` or `detail`: either is enough for step 2, and the plan needs
-   nothing more.
+   review is **none** (no review baseline, a partial review without one, or a `revise` /
+   `rethink` review) or **stale** (the backlog or an input it read changed since the baseline), or
+   the backlog's format is refused. Exit 0 → continue; with `--unchecked` on a none or stale review
+   the helper has written ` · unchecked: <date> by <who> via /setup:delivery-plan` onto the
+   `**Last check:**` line, and the state stays none / stale for step 3. Fresh means a recorded
+   review baseline (`.agents/backlog/review-baseline.json`): a whole `detail` review that ended
+   `ship`, unchanged since — or, while the header reads `**Detail:** structure`, a whole
+   `structure` one (this command details it). A scoped review that found no baseline authorizes
+   nothing, a `revise` / `rethink` one clears it, a stale one is refused — each like a missing one;
+   a scoped review that maintained an existing baseline leaves it fresh (the last line's `scope:`
+   is only the audit of that run). Exit 0 and fresh → snapshot the inputs:
+   `node .claude/lib/backlog-check.mjs --review-snapshot [--dir <path>] --out $SCRATCH/review-snapshot.json`
+   (`--dir` as in 2.8).
 
 ## 1. Team mode
 
@@ -303,24 +307,33 @@ a spec.
 1. 2.5 held → set `**Detail:** full` in the header (Edit; a tag pass on a `full` backlog keeps it `full`). Then
    `node .claude/lib/backlog-check.mjs --write`. Errors → fix them; they cannot be fixed → put
    `**Detail:** structure` back, rerun `--write` and say so — never leave `full` on a red checker.
-2. The step's own writes change the fingerprint. Record a review only when all of these hold: the
-   step 0 check was fresh, its scope `all` and its verdict `ship` (so no structural finding is
-   open), and every Epic with a live Task was judged by the critic in this run. Before rewriting,
+2. The step's own writes change the review units. Record a review only when all of these hold: the
+   step 0 gate was fresh (a whole `ship` baseline, so no structural finding is open) **and** this
+   run detailed every Epic: 2.5 completed, the final `node .claude/lib/backlog-check.mjs` is green
+   and the header now reads `**Detail:** full`; and every Epic with a live Task was judged by the
+   critic in this run. On the incomplete path (missing criteria after the last attempt, 2.5, or the
+   header restored to `structure`, item 1) do not record — report
+   `Last check: not recorded — detailing incomplete (<what is missing>)` and the gate state
+   `--review-gate /setup:delivery-plan` prints. Before recording,
    run `node .claude/lib/backlog-check.mjs --mockups` (with `--dir <path>` when `CLAUDE.md` or
    `.agents/memory/architecture.md` names the project's mockup directory, as `/check-backlog` step
    2a does). A **non-empty** set → leave the line untouched: the criteria just written were never
    compared with the mockups (this step's critic and Codex never sweep K13), so the report names
    the design step (K13) — run /check-backlog — next to the review it says is missing. An **empty**
-   set → rewrite the `**Last check:**` line in place:
+   set → record, after `--write` and after the Codex fixes, through
+   `node .claude/lib/backlog-check.mjs --record-review --mode detail --scope all --verdict <ship|revise> --design skipped [--dir <path>] --snapshot $SCRATCH/review-snapshot.json --by /setup:delivery-plan`
+   (the same `--dir` as the 0.3 snapshot and the `--mockups` call above; `--design skipped`: this
+   step runs no K13, and the recorder refuses a baseline over a non-empty set), which writes the
+   line
 
    ```
    **Last check:** YYYY-MM-DD · mode: detail · scope: all · verdict: ship | revise · design: skipped — no mockups · backlog sha256: <12 hex>
    ```
 
-   — today's date, verdict `ship` when no kept finding stays open, else `revise`, and the hash from
-   `node .claude/lib/backlog-check.mjs --fingerprint` computed after `--write` and after the Codex
-   fixes. In every other case leave the line untouched (it reads stale from now on) and say in the
-   report which review is missing and that `/check-backlog` gives the whole detail review.
+   — verdict `ship` when no kept finding stays open, else `revise` — and the baseline; report its
+   `Baseline:` line. In every other case leave the line untouched (the gate reads stale from now
+   on) and say in the report which review is missing and that `/check-backlog` gives the whole
+   detail review.
 
 ## 3. Plan
 
@@ -332,12 +345,12 @@ Exit ≠ 0 → print its output verbatim and stop (exit 1 = the backlog has erro
 work-package backlog; exit 2 = a profile that is not valid JSON or an invalid `delivery` value, named
 in the message — fix the profile and rerun from step 1). Nothing is written in either case.
 
-When step 0.3 found the review state **none**, **stale** or **partial** — or step 2 ran and left
-the `**Last check:**` line stale (2.8) — add one line directly under the `**Backlog:** …` header
-line of the plan file (Edit):
+When step 0.3 found the review state **none** or **stale** — or step 2 ran and left the review
+stale (2.8) — add one line directly under the `**Backlog:** …` header line of the plan file (Edit)
+— the state after step 2 (`--review-gate /setup:delivery-plan` rerun, read only):
 
 ```
-**Backlog review:** none | stale | partial
+**Backlog review:** none | stale
 ```
 
 Then the analyst's input:
@@ -389,7 +402,7 @@ In the project's communication language:
   the day it is first needed and the day it can start (none → one line saying so);
 - every warning of the plan verbatim, then the checker warnings from step 0 (the ones step 2
   resolved left out);
-- the backlog review state when it is not fresh and whole;
+- the backlog review state when it is not fresh;
 - the three most useful points of the analysis;
 - one closing line: the plan is a forecast computed from the Task sizes and the stated velocity,
   not a commitment.

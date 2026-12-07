@@ -6,11 +6,15 @@
 // Scheduling lives in `delivery-plan.mjs`, not here. Also warns on a Task delivered by a done plan
 // whose Status / Ref was never written back. `--candidate <dir>` validates `<dir>/PRD.md` +
 // `<dir>/backlog.md` + `<dir>/backlog/E*.md`; `--fingerprint` prints the review hash of the backlog
-// set; `--review-gate <command>` refuses a backlog whose review is missing or stale.
+// set; `--review-gate <command>` refuses a backlog without a fresh review baseline
+// (`.agents/backlog/review-baseline.json`), which `--record-review` writes from a review run and
+// `--review-snapshot` the inputs it is checked against.
 // `--mockups` prints the design set /check-backlog K13 reviews (the mockup dir + `**Mockups:**` ties).
 // Node builtins only — ships to every downstream (umbrella D4).
 //
 //   node .claude/lib/backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--candidate <dir>] [--fingerprint] [--review-gate <command> [--unchecked]] [--mockups [--dir <path>]] [--mapped]
+//   node .claude/lib/backlog-check.mjs [--root <dir>] --review-snapshot [--dir <path>] --out <file>
+//   node .claude/lib/backlog-check.mjs [--root <dir>] --record-review --mode <m> --scope <s> --verdict <v> --design <d> [--tasks <ids>] [--dir <path>] --snapshot <file> --by <command>
 //   exit 0 = no errors · 1 = errors · 2 = usage / missing backlog or system.yaml
 
 import { execFileSync } from 'node:child_process';
@@ -509,43 +513,208 @@ export function reviewFingerprint(md, epicFiles = []) {
   const drop = reviewLineIndex(lines);
   const kept = lines.filter((_, i) => i !== drop);
   const tables = parseTables(kept.join('\n'));
-  const blank = (table, cols) => {
-    const idx = table ? cols.map((c) => table.header.indexOf(c)).filter((k) => k !== -1) : [];
-    for (const row of idx.length ? table.rows : []) {
-      const i = row._line - 1;
-      const cells = splitCells(kept[i]);
-      for (const k of idx) if (k < cells.length) cells[k] = '';
-      kept[i] = `| ${cells.join(' | ')} |${kept[i].endsWith('\r') ? '\r' : ''}`;
-    }
-  };
-  blank(findTaskTable(tables), ['Status', 'Jira', 'Ref']);
-  blank(findTable(tables, 'Epic', 'Title', 'Pts'), ['Jira']);
+  blankCells(kept, findTaskTable(tables), ['Status', 'Jira', 'Ref']);
+  blankCells(kept, findTable(tables, 'Epic', 'Title', 'Pts'), ['Jira']);
   let text = kept.length ? `${kept.join('\n')}\n` : '';
   for (const f of [...epicFiles].sort((a, b) => byIdAsc(a.name, b.name))) text += `\n--- ${f.name} ---\n${f.text}`;
-  return crypto.createHash('sha256').update(text).digest('hex').slice(0, 12);
+  return sha12(text);
+}
+
+const sha12 = (data) => crypto.createHash('sha256').update(data).digest('hex').slice(0, 12);
+
+/** Blank the cells `cols` of every row of `table` in `lines` (in place; a row keeps its CR). */
+function blankCells(lines, table, cols) {
+  const idx = table ? cols.map((c) => table.header.indexOf(c)).filter((k) => k !== -1) : [];
+  for (const row of idx.length ? table.rows : []) {
+    const i = row._line - 1;
+    const cells = splitCells(lines[i]);
+    for (const k of idx) if (k < cells.length) cells[k] = '';
+    lines[i] = `| ${cells.join(' | ')} |${lines[i].endsWith('\r') ? '\r' : ''}`;
+  }
 }
 
 const UNCHECKED_TAIL = / · unchecked: .*$/;
 const REVIEW_HASH = /(?:^|· )backlog sha256: ([0-9a-f]{12})(?= ·|$)/;
-const REVIEW_SCOPE = /(?:^|· )scope: ([^·]+?)(?= ·|$)/;
+const reviewField = (fields, name) => new RegExp(`(?:^|· )${name}: ([^·]+?)(?= ·|$)`).exec(fields)?.[1].trim() ?? null;
 /** The commands that refuse an unreviewed backlog — the only `--review-gate` values. */
 export const REVIEW_CONSUMERS = ['/setup:delivery-plan', '/jira sync', '/jira send', '/github-sync'];
+/** The review baseline (relative to the root): the gate's authority; the `**Last check:**` line is the human record. */
+export const REVIEW_BASELINE = '.agents/backlog/review-baseline.json';
+/** The commands that record a review run (`--record-review --by`). */
+const REVIEW_WRITERS = ['/check-backlog', '/setup:delivery-plan'];
+const GLOBAL_INPUTS = ['docs/architecture.md', 'docs/map/system.yaml'];
+// An older inline review field on the `**Date:**` line, up to the next ` · **` field or the end.
+const INLINE_REVIEW = / · \*\*Last check:\*\*[^\r]*?(?= · \*\*|\r|$)/;
+const STORYMAP_BEGIN = '<!-- storymap:begin -->';
+const STORYMAP_END = '<!-- storymap:end -->';
+
+const hashFile = (abs) => {
+  try { return fs.statSync(abs).isFile() ? sha12(fs.readFileSync(abs)) : 'absent'; } catch { return 'absent'; }
+};
+const sortedObject = (obj) => Object.fromEntries(Object.entries(obj).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+
+/** The text of an Epic file before its first unfenced Task heading (title, preamble). */
+function epicPreamble(text) {
+  const lines = text.split(/\r?\n/);
+  const fenced = fenceMask(lines);
+  const at = lines.findIndex((l, i) => !fenced[i] && TASK_HEADING.test(l));
+  return (at === -1 ? lines : lines.slice(0, at)).join('\n');
+}
 
 /**
- * The review state of the backlog set: `{ state, line, scope, recorded, current }`. `state` is
- * `none` (no header line, or no 12-hex `backlog sha256:` field), `fresh` (the recorded hash equals
- * `reviewFingerprint`) or `stale`. An ` · unchecked: …` tail is audit text, never read as a field.
+ * A missing tied mockup, as the repo-relative POSIX path it would hold — only for a relative path
+ * of a mockup type inside `root`, so a tie's disappearance is an input change. Else null.
  */
-export function reviewState(md, epicFiles = []) {
+function missingTie(root, p) {
+  if (path.isAbsolute(p) || UNSUPPORTED_NAME.test(p) || !isMockupType(p)) return null;
+  const abs = path.resolve(root, p);
+  return within(root, abs) && abs !== root ? path.relative(root, abs).split(path.sep).join('/') : null;
+}
+
+/**
+ * The review units of the backlog set (spec #526 item 1): per Task its row (Status / Jira / Ref
+ * blanked), Epic-file block, resolved criteria and approved specs; per Epic its map row (Jira /
+ * Pts blanked) and file preamble; `global` = the rest of `backlog.md` (no review line, rows, story
+ * map, `**Scope rev:**` value) plus the architecture, system map and design set. `{ order, units:
+ * { tasks, epics, global }, inputs, mockups }` — `inputs` maps every hashed file to its hash or
+ * `absent`, `mockups` is the size of the design set (not stored).
+ */
+export function reviewUnits(root, md, epicFiles, { dir = MOCKUP_DIR } = {}) {
+  const parsed = parseBacklog(md, { epicFiles });
+  const lines = md.split('\n');
+  const tables = parseTables(md);
+  const taskTable = findTaskTable(tables);
+  const epicTable = findTable(tables, 'Epic', 'Title', 'Pts');
+  const taskRows = [...lines];
+  blankCells(taskRows, taskTable, ['Status', 'Jira', 'Ref']);
+  const epicRows = [...lines];
+  blankCells(epicRows, epicTable, ['Jira', 'Pts']);
+  const row = (rows, n) => (rows[n - 1] ?? '').replace(/\r$/, '');
+
+  const inputs = {};
+  const tasks = {};
+  for (const t of parsed.tasks) {
+    const specs = refSpecs(root, t);
+    const r = resolveTask(root, parsed, t, specs);
+    const pairs = approvedSpecs(specs).map((s) => {
+      const h = sha12(s.bytes);
+      inputs[s.path] = h;
+      return `${s.path}:${h}`;
+    }).sort();
+    tasks[t.id] = sha12([row(taskRows, t.line), parsed.details?.get(t.id)?.text ?? '', `source:${r.source}`, JSON.stringify(r.current), ...pairs].join('\n'));
+  }
+
+  const epics = {};
+  for (const e of parsed.epics) {
+    const preamble = epicFiles.filter((f) => epicOfFile(f.name) === e.id).map((f) => epicPreamble(f.text)).join('\n');
+    epics[e.id] = sha12(`${row(epicRows, e.line)}\n${preamble}`);
+  }
+
+  const drop = new Set();
+  const at = reviewLineIndex(lines);
+  if (at !== -1) drop.add(at);
+  for (const r of taskTable?.rows ?? []) if (cleanId(r.ID) !== '') drop.add(r._line - 1);
+  for (const r of epicTable?.rows ?? []) if (cleanId(r.Epic) !== '') drop.add(r._line - 1);
+  const begin = lines.findIndex((l) => l.trim() === STORYMAP_BEGIN);
+  const end = begin === -1 ? -1 : lines.findIndex((l, i) => i > begin && l.trim() === STORYMAP_END);
+  for (let i = begin + 1; end !== -1 && i < end; i += 1) drop.add(i);
+  const firstSection = lines.findIndex((l) => l.startsWith('## '));
+  const globalText = lines
+    .map((l, i) => (firstSection === -1 || i < firstSection ? l.replace(/(\*\*Scope rev:\*\*)[^·\r\n]*/, '$1 ') : l))
+    .filter((_, i) => !drop.has(i)).map((l) => l.replace(/\r$/, '')).join('\n');
+
+  const set = mockupSet(root, parsed, { dir });
+  const globalInputs = {};
+  for (const p of GLOBAL_INPUTS) globalInputs[p] = hashFile(path.join(root, p));
+  for (const m of set.mockups) globalInputs[m.path] = hashFile(path.join(root, m.path));
+  for (const r of set.rejected) {
+    const p = r.reason === 'not found' ? missingTie(root, r.path) : null;
+    if (p && !(p in globalInputs)) globalInputs[p] = 'absent';
+  }
+  const global = sha12(`${globalText}\n${Object.entries(sortedObject(globalInputs)).map(([p, h]) => `${p}:${h}`).join('\n')}`);
+  Object.assign(inputs, globalInputs);
+  return { order: parsed.tasks.map((t) => t.id), units: { tasks, epics, global }, inputs: sortedObject(inputs), mockups: set.mockups.length };
+}
+
+/** The inputs a review saw (`--review-snapshot`): `reviewUnits(...).inputs`. */
+export function reviewSnapshot(root, md, epicFiles, { dir = MOCKUP_DIR } = {}) {
+  return reviewUnits(root, md, epicFiles, { dir }).inputs;
+}
+
+/** The review baseline of `root`: `{ data }` (`null` when there is none) or `{ why }` when it is unreadable. */
+export function readBaseline(root) {
+  const file = path.join(root, REVIEW_BASELINE);
+  if (!fs.existsSync(file)) return { data: null };
+  let data;
+  try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { why: 'not JSON' }; }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return { why: 'not an object' };
+  if (data.schema !== 1) return { why: `schema ${data.schema}` };
+  const obj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const b = data.baseline;
+  if (b !== null && b !== undefined) {
+    const ok = obj(b) && typeof b.date === 'string' && REVIEW_MODES.includes(b.mode) && obj(data.units) && obj(data.units.tasks)
+      && obj(data.units.epics) && typeof data.units.global === 'string' && Array.isArray(data.order) && obj(data.inputs);
+    if (!ok) return { why: 'malformed baseline' };
+  }
+  return { data };
+}
+const REVIEW_MODES = ['structure', 'detail'];
+
+/** What differs between a baseline and the current units: changed / added / removed ids and paths. */
+function compareBaseline(base, cur) {
+  const diff = (a = {}, b = {}) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k]);
+  const was = new Set(base.order);
+  const now = new Set(cur.order);
+  const order = JSON.stringify(base.order.filter((id) => now.has(id))) !== JSON.stringify(cur.order.filter((id) => was.has(id)));
+  return {
+    tasks: diff(base.units.tasks, cur.units.tasks).sort(byIdAsc),
+    epics: diff(base.units.epics, cur.units.epics).sort(byIdAsc),
+    global: base.units.global !== cur.units.global,
+    order,
+    inputs: diff(base.inputs, cur.inputs).sort(),
+  };
+}
+const changedList = (c) => [...c.tasks, ...c.epics, ...(c.order ? ['order'] : []), ...(c.global ? ['global'] : []), ...c.inputs];
+const nameList = (items) => (items.length > 8 ? `${items.slice(0, 8).join(', ')}, +${items.length - 8} more` : items.join(', '));
+
+/**
+ * The review state of the backlog set: `{ state, reason, line, run, baseline, recorded, current,
+ * changed }`. `state` is `none` (no readable review baseline under `root`, or the last review
+ * cleared it), `stale` (the baseline is of another mode than `command` needs, or a unit, the Task
+ * order or an input changed since) or `fresh`. `command` = `/setup:delivery-plan` on a `**Detail:**
+ * structure` backlog accepts a `structure` baseline; everything else needs `detail`. `run` is the
+ * scope / mode / verdict of the `**Last check:**` line (audit); `recorded` its hash, `current` =
+ * `reviewFingerprint`. An ` · unchecked: …` tail is audit text, never read as a field.
+ */
+export function reviewState(md, epicFiles = [], { root = null, command = null } = {}) {
   const lines = (md ?? '').split('\n');
   const at = reviewLineIndex(lines);
   const line = at === -1 ? null : lines[at].replace(/\r$/, '');
   const fields = (line ?? '').replace(UNCHECKED_TAIL, '');
   const recorded = REVIEW_HASH.exec(fields)?.[1] ?? null;
-  const scope = REVIEW_SCOPE.exec(fields)?.[1].trim() ?? null;
+  const run = { scope: reviewField(fields, 'scope'), mode: reviewField(fields, 'mode'), verdict: reviewField(fields, 'verdict') };
   const current = reviewFingerprint(md, epicFiles);
-  const state = line === null || recorded === null ? 'none' : recorded === current ? 'fresh' : 'stale';
-  return { state, line, scope, recorded, current };
+  const result = (state, reason, extra = {}) => ({ state, reason, line, run, baseline: null, recorded, current, changed: [], ...extra });
+  if (root === null) return result('none', 'no review baseline');
+  const read = readBaseline(root);
+  if (read.why) return result('none', `unreadable review baseline (${read.why})`);
+  const data = read.data;
+  if (!data?.baseline) {
+    const c = data?.cleared;
+    return result('none', c?.verdict ? `the last review ended ${c.verdict} (${c.date})` : 'no review baseline');
+  }
+  const b = data.baseline;
+  const parsed = parseBacklog(md ?? '', { epicFiles });
+  const bootstrap = command === '/setup:delivery-plan' && parsed.detail === 'structure';
+  if (b.mode !== (bootstrap ? 'structure' : 'detail')) {
+    return result('stale', `the baseline is a ${b.mode} review; ${command ?? 'publication'} needs a detail review`, { baseline: b });
+  }
+  const dir = typeof data.mockup_dir === 'string' ? data.mockup_dir : MOCKUP_DIR;
+  const changed = changedList(compareBaseline(data, reviewUnits(root, md ?? '', epicFiles, { dir })));
+  if (changed.length) return result('stale', `changed since the baseline: ${nameList(changed)}`, { baseline: b, changed });
+  if (bootstrap) return result('fresh', 'structure baseline — /setup:delivery-plan details it', { baseline: b });
+  const m = b.maintained;
+  return result('fresh', `baseline ${b.date}${m ? `, maintained ${m.date} (${m.scope})` : ''}`, { baseline: b });
 }
 
 /** The one refusal message of the review gate. */
@@ -567,10 +736,119 @@ export function recordUnchecked(md, { date, who, command }) {
     const cr = lines[at].endsWith('\r') ? '\r' : '';
     lines[at] = `${lines[at].replace(/\r$/, '').replace(UNCHECKED_TAIL, '')}${field}${cr}`;
   } else {
-    const dateAt = lines.findIndex((l) => l.startsWith('**Date:**'));
-    lines.splice(dateAt === -1 ? 1 : dateAt + 1, 0, `**Last check:** —${field}${md.includes('\r\n') ? '\r' : ''}`);
+    insertReviewLine(lines, `**Last check:** —${field}`, md.includes('\r\n'));
   }
   return lines.join('\n');
+}
+
+/** Insert `line` under the first `**Date:**` line of `lines` (else under line 1), in place. */
+function insertReviewLine(lines, line, crlf) {
+  const dateAt = lines.findIndex((l) => l.startsWith('**Date:**'));
+  lines.splice(dateAt === -1 ? 1 : dateAt + 1, 0, `${line}${crlf ? '\r' : ''}`);
+}
+
+/** `md` without an older inline ` · **Last check:** …` field on its first `**Date:**` line (other fields and the EOL kept). Pure. */
+function dropInlineReviewField(md) {
+  const lines = md.split('\n');
+  const at = lines.findIndex((l) => l.startsWith('**Date:**'));
+  if (at !== -1) lines[at] = lines[at].replace(INLINE_REVIEW, '');
+  return lines.join('\n');
+}
+
+/** `md` with `line` as its header review line: the old line replaced whole (a skip field with it), else inserted under `**Date:**`. Pure. */
+function placeReviewLine(md, line) {
+  const lines = md.split('\n');
+  const at = reviewLineIndex(lines);
+  if (at !== -1) lines[at] = `${line}${lines[at].endsWith('\r') ? '\r' : ''}`;
+  else insertReviewLine(lines, line, md.includes('\r\n'));
+  return lines.join('\n');
+}
+
+/** Why a backlog write must wait for /update-backlog under `root`, else null. */
+function pendingUpdate(root) {
+  const pending = path.join(root, '.agents', '.pending-update');
+  if (!fs.existsSync(pending)) return null;
+  return fs.existsSync(path.join(pending, 'manifest.json'))
+    ? 'an interrupted /update-backlog is pending — rerun /update-backlog first'
+    : 'an /update-backlog candidate build is in progress or was interrupted before its manifest — let it finish, or remove .agents/.pending-update/ once no /update-backlog is running';
+}
+
+/**
+ * The one recorder of a review run (spec #526 item 3): writes the `**Last check:**` line and,
+ * when the run earns it, the review baseline. `opts` = `{ mode, scope, verdict, design, tasks,
+ * dir, snapshot, by }` (validated by the CLI). Returns `{ code, out }` — `out` the `Baseline:` line
+ * for stdout, or with code 2 a usage message for stderr (`stderr: true`).
+ */
+export function recordReview(root, backlogPath, md, epicFiles, opts) {
+  const parsed = parseBacklog(md, { epicFiles });
+  if (parsed.legacy) return { code: 1, out: `backlog-check: ${LEGACY_MESSAGE}` };
+  if (parsed.preScope) return { code: 1, out: `backlog-check: ${PRE_SCOPE_MESSAGE}` };
+  if (parsed.preDetail) return { code: 1, out: `backlog-check: ${PRE_DETAIL_MESSAGE}` };
+  const level = { full: 'detail', structure: 'structure' }[parsed.detail];
+  if (level !== opts.mode) {
+    return { code: 2, stderr: true, out: `backlog-check: --mode ${opts.mode} does not match the backlog's detail level (${parsed.detail ?? 'no **Detail:** field'})` };
+  }
+  const pending = pendingUpdate(root);
+  if (pending) return { code: 1, out: `backlog-check: ${pending}` };
+  let snap;
+  try { snap = JSON.parse(fs.readFileSync(opts.snapshot, 'utf8')); } catch (err) {
+    return { code: 2, stderr: true, out: `backlog-check: --snapshot ${opts.snapshot} is unreadable (${err.message})` };
+  }
+  if (!snap || typeof snap !== 'object' || Array.isArray(snap)) return { code: 2, stderr: true, out: `backlog-check: --snapshot ${opts.snapshot} is not an inputs object` };
+
+  const sidecar = path.join(root, REVIEW_BASELINE);
+  const sideBefore = fs.existsSync(sidecar) ? fs.readFileSync(sidecar) : null;
+  const prev = readBaseline(root);
+  const dir = opts.dir ?? MOCKUP_DIR;
+  const normalized = dropInlineReviewField(md);
+  const cur = reviewUnits(root, normalized, epicFiles, { dir });
+  const date = new Date().toISOString().slice(0, 10);
+  const ran = /^ran:(\d+)$/.exec(opts.design);
+  const designText = ran ? `ran (${ran[1]} mockups)` : cur.mockups ? 'skipped — not reviewed' : 'skipped — no mockups';
+  const lineWith = (design) => `**Last check:** ${date} · mode: ${opts.mode} · scope: ${opts.scope} · verdict: ${opts.verdict} · design: ${design} · backlog sha256: ${reviewFingerprint(normalized, epicFiles)}`;
+  const stored = { order: cur.order, units: cur.units, inputs: cur.inputs };
+  const json = (data) => `${JSON.stringify(data, null, 2)}\n`;
+
+  // Every write goes through here: one re-read right before it, so a concurrent change is refused, not overwritten.
+  const write = (steps, message) => {
+    const sideNow = fs.existsSync(sidecar) ? fs.readFileSync(sidecar) : null;
+    const moved = fs.readFileSync(backlogPath, 'utf8') !== md || (sideNow === null ? sideBefore !== null : sideBefore === null || !sideNow.equals(sideBefore));
+    if (moved || pendingUpdate(root)) return { code: 1, out: 'Baseline: not recorded — the backlog or its baseline changed while recording; rerun the same call' };
+    for (const [file, text] of steps) {
+      try { writeAtomic(file, text); } catch (err) {
+        return { code: 1, out: `Baseline: write failed — ${path.relative(root, file).split(path.sep).join('/')}: ${err.message}; rerun the same call` };
+      }
+    }
+    return { code: 0, out: message };
+  };
+  const lineOnly = (message, design = designText) => write([[backlogPath, placeReviewLine(normalized, lineWith(design))]], message);
+
+  if (opts.verdict !== 'ship') {
+    const data = { schema: 1, baseline: null, cleared: { date, scope: opts.scope, verdict: opts.verdict, by: opts.by }, mockup_dir: dir, ...stored };
+    return write([[sidecar, json(data)], [backlogPath, placeReviewLine(normalized, lineWith(designText))]], `Baseline: cleared — the review ended ${opts.verdict}`);
+  }
+  const moved = [...new Set([...Object.keys(snap), ...Object.keys(cur.inputs)])].filter((p) => snap[p] !== cur.inputs[p]).sort();
+  if (moved.length) return lineOnly(`Baseline: not recorded — changed during the review: ${moved.join(', ')}; rerun the review`);
+
+  if (opts.scope === 'all') {
+    if (cur.mockups && (!ran || Number(ran[1]) !== cur.mockups)) {
+      return lineOnly('Baseline: not recorded — the design set was not reviewed (K13)', 'skipped — not reviewed');
+    }
+    const data = { schema: 1, baseline: { date, mode: opts.mode, design: designText, by: opts.by, maintained: null }, cleared: null, mockup_dir: dir, ...stored };
+    return write([[backlogPath, placeReviewLine(normalized, lineWith(designText))], [sidecar, json(data)]], 'Baseline: recorded');
+  }
+
+  const base = prev.data;
+  if (!base?.baseline || base.baseline.mode !== opts.mode) return lineOnly('Baseline: none — a scoped review never creates one; run /check-backlog');
+  const c = compareBaseline(base, cur);
+  const epicScope = EPIC_ID.test(opts.scope) ? opts.scope : null;
+  const inScope = epicScope
+    ? new Set([...base.order, ...Object.keys(base.units.tasks), ...cur.order].filter((id) => id.split('-')[0] === epicScope))
+    : new Set(opts.tasks);
+  const uncovered = [...c.tasks.filter((id) => !inScope.has(id)), ...c.epics.filter((e) => e !== epicScope), ...(c.order ? ['order'] : []), ...(c.global ? ['global'] : [])];
+  if (uncovered.length) return lineOnly(`Baseline: kept — changed outside the scope: ${nameList(uncovered)}; run /check-backlog`);
+  const data = { ...base, ...stored, baseline: { ...base.baseline, maintained: { date, scope: opts.scope, by: opts.by } } };
+  return write([[backlogPath, placeReviewLine(normalized, lineWith(designText))], [sidecar, json(data)]], 'Baseline: maintained');
 }
 
 /** Who skipped the review: `git config user.name` under `root`, else `$USER`, else `unknown`; one line. */
@@ -590,13 +868,8 @@ export function reviewSkipper(root) {
  */
 export function skipReview(root, backlogPath, command) {
   if (!REVIEW_CONSUMERS.includes(command)) throw new Error(`skipReview: unknown command ${JSON.stringify(command)}`);
-  const pending = path.join(root, '.agents', '.pending-update');
-  if (fs.existsSync(pending)) {
-    const message = fs.existsSync(path.join(pending, 'manifest.json'))
-      ? 'an interrupted /update-backlog is pending — rerun /update-backlog first'
-      : 'an /update-backlog candidate build is in progress or was interrupted before its manifest — let it finish, or remove .agents/.pending-update/ once no /update-backlog is running';
-    return { ok: false, message };
-  }
+  const message = pendingUpdate(root);
+  if (message) return { ok: false, message };
   const who = reviewSkipper(root);
   const date = new Date().toISOString().slice(0, 10);
   writeAtomic(backlogPath, recordUnchecked(fs.readFileSync(backlogPath, 'utf8'), { date, who, command }));
@@ -1517,6 +1790,23 @@ function specCriteria(md, taskId) {
   return out.map((a) => ({ id: a.id, text: criterionText(a.lines) }));
 }
 
+/** The existing `.md` files a Task's `Ref` cell names, in cell order: `{ path, bytes, md }` — each read once. */
+function refSpecs(root, task) {
+  return (task.ref ?? '').split(',').map((s) => cleanId(s)).filter((p) => p.endsWith('.md')).map((p) => {
+    const abs = path.resolve(root, p);
+    const bytes = fs.existsSync(abs) ? fs.readFileSync(abs) : null;
+    return { path: p, bytes, md: bytes?.toString('utf8') ?? null };
+  }).filter((s) => s.md !== null);
+}
+
+/** The approved, dated specs with an `## Acceptance Criteria` section, by filename date (a stable sort: same-day specs keep `Ref` order, the last one wins). */
+function approvedSpecs(specs) {
+  const day = (s) => SPEC_DATE.exec(s.path)[1];
+  return specs
+    .filter((s) => /^\*\*Status:\*\*\s*Approved/im.test(s.md) && /^##\s+Acceptance criteria\b/im.test(s.md) && SPEC_DATE.test(s.path))
+    .sort((a, b) => (day(a) < day(b) ? -1 : day(a) > day(b) ? 1 : 0));
+}
+
 /**
  * The AC resolver `brainstorm.md` Step 5 and `qa-verify.md` define, made mechanical: `current` =
  * the Task-filtered `## Acceptance Criteria` of the approved spec in `Ref` with the newest
@@ -1525,14 +1815,10 @@ function specCriteria(md, taskId) {
  * included). `summary` is the block's Summary line; `missing` lists what the detail step still owes
  * (`goal`, `inScope`, `outOfScope`, `criteria` = no active resolved criterion from either source).
  */
-export function resolveTask(root, backlog, task) {
-  const specs = (task.ref ?? '').split(',').map((s) => cleanId(s)).filter((p) => p.endsWith('.md'))
-    .map((p) => ({ path: p, md: readIfExists(path.resolve(root, p)) })).filter((s) => s.md !== null);
+export function resolveTask(root, backlog, task, specs = refSpecs(root, task)) {
   const fromBacklog = backlog.acs.filter((a) => a.task === task.id && a.inCriteria && a.block === a.task).map((a) => ({ id: a.id, text: a.text }));
   const block = backlog.details?.get(task.id) ?? null;
-  const approved = specs
-    .filter((s) => /^\*\*Status:\*\*\s*Approved/im.test(s.md) && /^##\s+Acceptance criteria\b/im.test(s.md) && SPEC_DATE.test(s.path))
-    .sort((a, b) => (SPEC_DATE.exec(a.path)[1] < SPEC_DATE.exec(b.path)[1] ? -1 : SPEC_DATE.exec(a.path)[1] > SPEC_DATE.exec(b.path)[1] ? 1 : 0));
+  const approved = approvedSpecs(specs);
   const owner = approved.length ? approved[approved.length - 1] : null;
   const fromSpec = owner ? specCriteria(owner.md, task.id) : [];
   const currentList = owner && fromSpec.length ? fromSpec : fromBacklog;
@@ -1796,8 +2082,35 @@ export function impactOf(ids, backlog, prdMd) {
 // CLI
 // ---------------------------------------------------------------------------------------------
 
-const BOOL_FLAGS = new Set(['write', 'json', 'system-only', 'chains', 'next-ids', 'fingerprint', 'help', 'unchecked', 'mockups', 'mapped']);
-const VALUE_FLAGS = new Set(['root', 'prd', 'impact', 'candidate', 'review-gate', 'dir']);
+const BOOL_FLAGS = new Set(['write', 'json', 'system-only', 'chains', 'next-ids', 'fingerprint', 'help', 'unchecked', 'mockups', 'mapped', 'record-review', 'review-snapshot']);
+const VALUE_FLAGS = new Set(['root', 'prd', 'impact', 'candidate', 'review-gate', 'dir', 'mode', 'scope', 'verdict', 'design', 'tasks', 'snapshot', 'by', 'out']);
+const RECORD_FLAGS = ['mode', 'scope', 'verdict', 'design', 'tasks', 'snapshot', 'by'];
+const REVIEW_SCOPE_VALUE = /^(all|E\d+|since D-\d+)$/;
+
+/** Usage problems of `--record-review` / `--review-snapshot`, or null. */
+function reviewArgProblem(args) {
+  if (args['review-snapshot']) {
+    if (Object.keys(args).some((k) => !['_', 'root', 'review-snapshot', 'dir', 'out'].includes(k))) return '--review-snapshot takes only --root, --dir and --out';
+    if (args.out === undefined) return '--review-snapshot needs --out <file>';
+    return null;
+  }
+  if (Object.keys(args).some((k) => !['_', 'root', 'record-review', 'dir', ...RECORD_FLAGS].includes(k))) return `--record-review takes only --root, --dir, --${RECORD_FLAGS.join(', --')}`;
+  const missing = RECORD_FLAGS.filter((k) => k !== 'tasks' && args[k] === undefined);
+  if (missing.length) return `--record-review needs --${missing.join(', --')}`;
+  if (!REVIEW_MODES.includes(args.mode)) return `--mode must be one of ${REVIEW_MODES.join(', ')}`;
+  if (!['ship', 'revise', 'rethink'].includes(args.verdict)) return '--verdict must be one of ship, revise, rethink';
+  if (!/^(skipped|ran:\d+)$/.test(args.design)) return '--design must be skipped or ran:<n>';
+  if (!REVIEW_SCOPE_VALUE.test(args.scope)) return '--scope must be all, E<n> or "since D-<k>"';
+  if (!REVIEW_WRITERS.includes(args.by)) return `--by must be one of ${REVIEW_WRITERS.join(', ')}`;
+  const since = args.scope.startsWith('since ');
+  if (since !== (args.tasks !== undefined)) return since ? '--scope "since D-<k>" needs --tasks <ids>' : '--tasks goes only with --scope "since D-<k>"';
+  if (since) {
+    args.tasks = args.tasks.split(',').map((s) => s.trim()).filter(Boolean);
+    const bad = args.tasks.filter((id) => !TASK_ID.test(id));
+    if (!args.tasks.length || bad.length) return `--tasks must list Task ids (E<n>-<m>), comma-separated${bad.length ? ` — not: ${bad.join(', ')}` : ''}`;
+  }
+  return null;
+}
 
 /** `{ _: positionals, <flag>: true | value }`, or `null` on an unknown flag / value flag without a value. */
 function parseArgs(argv) {
@@ -1815,7 +2128,9 @@ function parseArgs(argv) {
 }
 
 const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--chains] [--next-ids] [--impact <ids>] [--candidate <dir>] [--fingerprint] [--review-gate <command> [--unchecked]] [--mockups [--dir <path>]] [--mapped]
-  --root         project root (default: cwd); reads .agents/backlog.md, .agents/backlog/E*.md, docs/PRD.md, docs/discovery.md, docs/architecture.md, docs/map/system.yaml, .claude/regression.json (existence) and .claude/project-profile.json (app_surface)
+       backlog-check.mjs [--root <dir>] --review-snapshot [--dir <path>] --out <file>
+       backlog-check.mjs [--root <dir>] --record-review --mode structure|detail --scope all|E<n>|"since D-<k>" --verdict ship|revise|rethink --design skipped|ran:<n> [--tasks <ids>] [--dir <path>] --snapshot <file> --by <command>
+  --root        project root (default: cwd); reads .agents/backlog.md, .agents/backlog/E*.md, docs/PRD.md, docs/discovery.md, docs/architecture.md, docs/map/system.yaml, .claude/regression.json (existence) and .claude/project-profile.json (app_surface)
   --prd          PRD path override (default: the backlog header's **Source PRD:**, else docs/PRD.md)
   --write        regenerate the storymap marker region in .agents/backlog.md and the \`>\` meta line under every Task heading of the Epic files (only when there are no errors)
   --json         print { errors, warnings, notes, outsideCovered } instead of text
@@ -1825,8 +2140,10 @@ const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] 
   --impact       print the impact of changing the comma-separated ids (R-/G-/NFR-/AD-/BR-/FL-/Task/X-) as JSON — goals, flows, rules, requirements, tasks (with via), dependents, outside, scopes, epics, jira (read-only)
   --candidate    validate <dir>/PRD.md + <dir>/backlog.md + <dir>/backlog/E*.md instead of the repo's (also checks the storymap region and renders it in memory); with --write, renders inside <dir> only
   --fingerprint  print the review sha256 (12 hex) of .agents/backlog.md (minus its **Last check:** line, the Task table's Status/Jira/Ref and the Epic map's Jira cells) + the Epic files, then exit 0 — any backlog generation; refused with --candidate
-  --review-gate <command> [--unchecked]  refuse (exit 1) a backlog whose **Last check:** is missing or stale, naming /check-backlog; fresh → exit 0; --unchecked proceeds and records " · unchecked: <date> by <who> via <command>" on that line; legacy / pre-Scope / pre-detail → their message, exit 1, never writes; <command> is one of ${REVIEW_CONSUMERS.join(', ')}; takes only --root and --unchecked
+  --review-gate <command> [--unchecked]  print "backlog review: <none|stale|fresh> — <reason>"; refuse (exit 1) a backlog without a fresh review baseline (${REVIEW_BASELINE}), naming /check-backlog; fresh → exit 0; --unchecked proceeds and records " · unchecked: <date> by <who> via <command>" on that line; legacy / pre-Scope / pre-detail → their message, exit 1, never writes; <command> is one of ${REVIEW_CONSUMERS.join(', ')}; takes only --root and --unchecked
   --mockups [--dir <path>]  print the design set { dir, mockups: [{ path, tasks }], rejected: [{ task, path, reason }], skipped } as JSON — every ${MOCKUP_EXT.join(' ')} regular file under <path> (default ${MOCKUP_DIR}) and every path a live Task ties on its **Mockups:** line, all inside the repo (read-only); with --candidate adds "changed" — the mockups of Tasks the candidate changes; refused with --next-ids, --impact, --write, --fingerprint, --chains, --review-gate
+  --review-snapshot  write the hashes of every input a review reads (architecture, system map, design set under --dir, approved specs in Ref) as JSON to --out <file> (/dev/stdout works), then exit 0
+  --record-review    record a review run after its last write: the **Last check:** line, and the review baseline when a whole ship review (design set reviewed when non-empty, no input changed since --snapshot) records it, a scoped ship review maintains it, or a revise / rethink review clears it; prints one "Baseline: …" line; --tasks (the --since Task set) only with --scope "since D-<k>"; --by is /check-backlog or /setup:delivery-plan; refused (exit 2) when --mode is not the backlog's **Detail:** level, (exit 1) while an /update-backlog is pending
   --mapped       print { epics, tasks, reason } as JSON — the Epic-map and Task rows of .agents/backlog.md whose Jira cell holds a key (KEY, #n, either with " (unverified)"); reads backlog.md only, never the Epic files; null + reason when the backlog is legacy, pre-Scope, pre-detail or has no table with a Jira column; takes only --root (read-only)
 a pre-Scope backlog (Wave / Slice columns) or one with criteria still in .agents/backlog.md exits 1 in every mode until it is migrated (backlog-migrate.mjs)
 exit 0 = no errors · 1 = errors · 2 = usage / missing input`;
@@ -1878,12 +2195,9 @@ function reviewGate(root, backlogPath, md, epicFiles, command, unchecked) {
   if (parsed.legacy) { console.log(`backlog-check: ${LEGACY_MESSAGE}`); return 1; }
   if (parsed.preScope) { console.log(`backlog-check: ${PRE_SCOPE_MESSAGE}`); return 1; }
   if (parsed.preDetail) { console.log(`backlog-check: ${PRE_DETAIL_MESSAGE}`); return 1; }
-  const review = reviewState(md, epicFiles);
-  if (review.state === 'fresh') {
-    const partial = review.scope && review.scope !== 'all' ? ` (partial: ${review.scope})` : '';
-    console.log(`backlog review: fresh${partial} — ${review.line}`);
-    return 0;
-  }
+  const review = reviewState(md, epicFiles, { root, command });
+  console.log(`backlog review: ${review.state} — ${review.reason}`);
+  if (review.state === 'fresh') return 0;
   if (!unchecked) { console.log(reviewGateMessage(review.state, command)); return 1; }
   const r = skipReview(root, backlogPath, command);
   if (!r.ok) { console.log(`backlog review: ${review.state} — ${r.message}`); return 1; }
@@ -1923,7 +2237,15 @@ export function main(argv = process.argv.slice(2)) {
   if (!args || args.help || (args._.length && !args['next-ids'])) { console.error(USAGE); return 2; }
   const gate = args['review-gate'];
   if (args.unchecked && gate === undefined) { console.error(`backlog-check: --unchecked needs --review-gate\n${USAGE}`); return 2; }
-  if (args.dir !== undefined && !args.mockups) { console.error(`backlog-check: --dir needs --mockups\n${USAGE}`); return 2; }
+  const review = args['record-review'] ? 'record-review' : args['review-snapshot'] ? 'review-snapshot' : null;
+  if (args.dir !== undefined && !args.mockups && !review) { console.error(`backlog-check: --dir needs --mockups, --review-snapshot or --record-review\n${USAGE}`); return 2; }
+  const orphan = [...RECORD_FLAGS, 'out'].filter((k) => args[k] !== undefined);
+  if (orphan.length && !review) { console.error(`backlog-check: --${orphan.join(', --')} needs --record-review or --review-snapshot\n${USAGE}`); return 2; }
+  if (args['record-review'] && args['review-snapshot']) { console.error(`backlog-check: --record-review and --review-snapshot are separate calls\n${USAGE}`); return 2; }
+  if (review) {
+    const problem = reviewArgProblem(args);
+    if (problem) { console.error(`backlog-check: ${problem}\n${USAGE}`); return 2; }
+  }
   const clash = ['next-ids', 'impact', 'write', 'fingerprint', 'chains', 'review-gate'].filter((k) => args.mockups && args[k] !== undefined);
   if (clash.length) { console.error(`backlog-check: --mockups is refused with --${clash.join(', --')}\n${USAGE}`); return 2; }
   if (gate !== undefined) {
@@ -1958,6 +2280,15 @@ export function main(argv = process.argv.slice(2)) {
   const preBacklog = allocationOnly && md === null && !epicFiles.length;
   if (!preBacklog && (md === null || md.trim() === '')) { console.error(`backlog-check: ${candidate ? `${backlogPath}` : '.agents/backlog.md'} not found under ${root}\n${USAGE}`); return 2; }
   if (gate !== undefined) return reviewGate(root, backlogPath, md, epicFiles, gate, args.unchecked === true);
+  if (args['review-snapshot']) {
+    fs.writeFileSync(path.resolve(args.out), `${JSON.stringify(reviewSnapshot(root, md, epicFiles, { dir: args.dir }), null, 2)}\n`);
+    return 0;
+  }
+  if (args['record-review']) {
+    const r = recordReview(root, backlogPath, md, epicFiles, { ...args, snapshot: path.resolve(args.snapshot) });
+    if (r.stderr) console.error(r.out); else console.log(r.out);
+    return r.code;
+  }
   if (args.fingerprint) { console.log(reviewFingerprint(md, epicFiles)); return 0; }
   const parsed = parseBacklog(md ?? '', { epicFiles });
   if (parsed.legacy && candidate) { console.error('backlog-check: --candidate: legacy WP backlog — a candidate must be a new-format backlog'); return 1; }

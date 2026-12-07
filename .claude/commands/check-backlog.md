@@ -13,7 +13,7 @@ and minimal, is this `H` really an `XH`, are the criteria testable outcomes, is 
 developer-only, is a dependency really a soft relation — need an independent reader. This command
 adds one (plus one cross-model Codex review), and, when the project has mockups, a design step (K13) compares them with the requirements; it routes every accepted fix through `/update-backlog` (the backlog's only structural writer).
 
-**This command writes nothing itself** except the `**Last check:**` header line (step 10) and an upkeep decline (`upkeep.sh decline`, step 5a) in the item's home record.
+**This command writes nothing itself** except the `**Last check:**` header line and the review baseline `.agents/backlog/review-baseline.json` (step 10, through `backlog-check.mjs --record-review`) and an upkeep decline (`upkeep.sh decline`, step 5a) in the item's home record.
 Every structural change goes through `/update-backlog`'s apply phases.
 
 Mode: read from the backlog header's `**Detail:**` field. **Structure** (`**Detail:** structure`,
@@ -44,6 +44,13 @@ passed to the critic as known context (it must not re-report them).
 When `.claude/regression.json` exists, also run `node .claude/lib/regression/catalog.mjs --backlog` (regression.md §16.5) — its errors stop like checker errors, its `warning:` lines go to the critic as known context; otherwise nothing.
 
 ## 2. Current view
+
+First fix the mockup directory for the whole run (`--dir <path>` when the project keeps its
+mockups elsewhere — see 2a — else none) and snapshot the review's inputs with it:
+`node .claude/lib/backlog-check.mjs --review-snapshot [--dir <path>] --out $SCRATCH/review-snapshot.json`.
+Steps 2a and 10 use the same `--dir`; step 10 records only when no input changed since this
+snapshot. The snapshot is taken **once per run**: when step 7 or 8 reruns step 2 after an apply, it
+refreshes only the current-view file, never the snapshot.
 
 `node .claude/lib/backlog-check.mjs --next-ids` → write, for every in-scope **live** Task, its
 `summary`, its `current` criteria (id, text; withdrawn ones omitted) and its `source` (the approved
@@ -195,7 +202,7 @@ The step 5a upkeep intents are part of this input (`/update-backlog` leaves one 
 
 ## 7. Post-fix review
 
-After a structural write: regenerate the current view (step 2) for the round-2 `SCOPE` below — Tasks outside the run's `--epic` / `--since` scope included, so a Task the run added elsewhere (an upkeep reminder in `Quality & upkeep`) reaches the critic with its Summary and criteria — then **one** more critic call —
+After a structural write: regenerate the current view (step 2 — the current view only, the step 2 snapshot stays) for the round-2 `SCOPE` below — Tasks outside the run's `--epic` / `--since` scope included, so a Task the run added elsewhere (an upkeep reminder in `Quality & upkeep`) reaches the critic with its Summary and criteria — then **one** more critic call —
 `SCOPE` = the changed and new **live** Task ids (a Task withdrawn by the fix is history, not
 re-graded) plus the outside rows the run changed or whose `Needed by` / `Starts after` / `Traces` touch those Tasks,
 `RULES: K1–K12` (K12 under its step 3 condition), `ROUND: 2`, `PRIOR` = the applied findings, `SOURCES` as in step 3, with `.claude/skills/backlog/quality-tasks.md` when the round-2 scope holds a quality Task. Unresolved findings are
@@ -212,7 +219,7 @@ Runs once, after step 7 (or after step 4 when nothing was applied), only when `c
 (`command -v codex`). Absent → the report line `Codex: not reviewed — not on PATH` and go to step 9
 — never silent, never a pass.
 
-When any fix was applied in step 6, regenerate the current view (step 2) first, so Codex reads the
+When any fix was applied in step 6, regenerate the current view (step 2 — the current view only, the step 2 snapshot stays) first, so Codex reads the
 written backlog. Write `$SCRATCH/check-backlog.schema.json` — the JSON Schema of the critic's
 output: top level `additionalProperties: false`, required `verdict`, `summary`, `findings`; each
 finding `additionalProperties: false` with all seven keys required (`rule`, `severity`, `kind`,
@@ -315,28 +322,27 @@ The report says `Last check: not recorded — critic not reviewed`, or
 `Last check: not recorded — write pending recovery, rerun /update-backlog`. A run whose Codex was
 absent or failed (`Codex: not reviewed`) records as usual: Codex is optional.
 
-Otherwise write the backlog header line — **its own line**, directly under the `**Date:** …` line
-(create it when absent; the new line replaces the old one whole — an ` · unchecked: …` field a consumer's `--unchecked` wrote goes with it; an older inline `· **Last check:** …` field is moved onto its
-own line first):
+Otherwise record the review, after every write of this run:
+`node .claude/lib/backlog-check.mjs --record-review --mode <structure|detail> --scope <all|E<n>|since D-k> --verdict <ship|revise|rethink> --design <ran:<n>|skipped> [--tasks <the --since Task set, comma-separated>] [--dir <path>] --snapshot $SCRATCH/review-snapshot.json --by /check-backlog`
+(`--design ran:<n>` with `<n>` = round 1's set; `--dir` as in step 2). It writes the backlog
+header line — **its own line**, directly under the `**Date:** …` line (created when absent;
+the new line replaces the old one whole — an ` · unchecked: …` field a consumer's `--unchecked`
+wrote goes with it; an older inline `· **Last check:** …` field is moved onto its own line first):
 
 ```
 **Last check:** YYYY-MM-DD · mode: structure | detail · scope: all | E2 | since D-4 · verdict: ship | revise | rethink · design: ran (<n> mockups) | skipped — no mockups · backlog sha256: <12 hex>
 ```
 
-`design:` states whether the step 2a design step ran (`<n>` = round 1's set). The review gate reads
-the hash after any field, so the longer line gates as before.
+and the review baseline. Report its `Baseline:` line verbatim. Only a whole (`scope: all`) review
+ending `ship`, with the design step run on a non-empty design set and no input changed since the
+snapshot, records a baseline; a scoped `ship` review only maintains one whose changes it covered;
+`revise` / `rethink` clears it. `--fingerprint` still prints the line's hash; the gate reads the
+baseline.
 
-The hash is **canonical** — `backlog.md` without its own `**Last check:**` line and with its tracking cells blanked (the Task table's `Status`, `Jira`, `Ref` and the Epic map's `Jira` — the cells the pipeline writes), plus every Epic file (never `delivery-plan.md`), computed after every write of this run, so writing the line does
-not invalidate it:
-
-```bash
-node .claude/lib/backlog-check.mjs --fingerprint
-```
-
-`/prime-ba` recomputes it the same way; a different value means the backlog changed since the check.
-A partial scope never reads as a whole-backlog `ship`, and a `structure` check never reads as a
-detail check — `/setup:delivery-plan` details the Epics, and a `/check-backlog` after it records
-`mode: detail`.
+The consumers read the baseline, not this line: a scoped `ship` review with no baseline authorizes
+nothing, and a scoped review that maintained the baseline leaves it fresh — the `Baseline:` line
+says which. A `structure` check never reads as a detail check — `/setup:delivery-plan` details the
+Epics, and a `/check-backlog` after it records `mode: detail`.
 
 ---
 
@@ -344,6 +350,6 @@ detail check — `/setup:delivery-plan` details the Epics, and a `/check-backlog
 
 - Not folded into `/setup:create-backlog` — the backlog changes for months after creation; run it
   after `/setup:create-backlog` and after each `/update-backlog` (the next step both name):
-  `/setup:delivery-plan`, `/jira sync` and `/github-sync` refuse a backlog whose `**Last check:**`
-  is missing or stale (`node .claude/lib/backlog-check.mjs --review-gate`).
-- The critic never writes; this command never writes outside the `/update-backlog` apply phases, the `**Last check:**` line and the step 5a upkeep decline.
+  `/setup:delivery-plan`, `/jira sync` and `/github-sync` refuse a backlog without a fresh review
+  baseline (`node .claude/lib/backlog-check.mjs --review-gate`).
+- The critic never writes; this command never writes outside the `/update-backlog` apply phases, the `**Last check:**` line, the review baseline `.agents/backlog/review-baseline.json` and the step 5a upkeep decline.

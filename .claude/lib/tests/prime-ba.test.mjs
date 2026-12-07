@@ -723,6 +723,13 @@ test('create-backlog Last check placeholder reads as never checked', () => {
   assert.ok(!/— stale$/m.test(out), out);
 });
 
+test('extract backlog names why the review baseline is not fresh', () => {
+  const d = tmpRepo();
+  write(d, '.agents/backlog.md', '# Backlog\n\n**Last check:** 2026-11-29 · mode: detail · scope: all · verdict: ship · backlog sha256: 000000000000\n');
+  const out = run(['extract', 'backlog', '--root', d]).stdout;
+  assert.ok(out.includes('— none — no review baseline'), out);
+});
+
 test('a meeting slug ending in -correction without Corrects line is an original', () => {
   const d = tmpRepo();
   frame(d);

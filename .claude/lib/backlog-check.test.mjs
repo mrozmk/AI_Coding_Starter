@@ -2234,11 +2234,11 @@ const reviewLine = (hash, scope = 'all') => `**Last check:** 2026-11-29 · mode:
 const PLACEHOLDER = '**Last check:** — (written by `/check-backlog`, always on its own line)';
 const SKIP_FIELD = / · unchecked: \d{4}-\d{2}-\d{2} by .+ via \/setup:delivery-plan$/m;
 
-/** A project whose header carries a review line built from its own review fingerprint. */
-function reviewedProject(scope = 'all') {
+/** A project with a recorded review baseline (a whole detail ship review through the recorder). */
+function reviewedProject() {
   const dir = project();
-  const fp = run(dir, '--fingerprint').out.trim();
-  fs.writeFileSync(backlogFile(dir), withLine(readBacklog(dir), reviewLine(fp, scope)));
+  const r = record(dir);
+  assert.ok(r.out.includes('Baseline: recorded'), r.out);
   return dir;
 }
 
@@ -2280,14 +2280,14 @@ test('--review-gate refuses a backlog with no review and names /check-backlog', 
   const placeholder = run(dir, '--review-gate', '/github-sync');
   assert.equal(placeholder.code, 1, placeholder.out);
   assert.match(placeholder.out, /backlog review: none/);
-  assert.equal(reviewState(readBacklog(dir), []).state, 'none');
+  assert.equal(reviewState(readBacklog(dir), [], { root: dir }).state, 'none');
 });
 
 test('--review-gate passes a fresh review and refuses a structural change', () => {
   const dir = reviewedProject();
   const fresh = run(dir, '--review-gate', '/setup:delivery-plan');
   assert.equal(fresh.code, 0, fresh.out);
-  assert.match(fresh.out, /backlog review: fresh — \*\*Last check:\*\* 2026-11-29/);
+  assert.match(fresh.out, /backlog review: fresh — baseline \d{4}-\d{2}-\d{2}/);
   fs.writeFileSync(backlogFile(dir), readBacklog(dir).replace(E0_2, E0_2.replace('| TODO |', '| DONE |')));
   assert.equal(run(dir, '--review-gate', '/setup:delivery-plan').code, 0, 'a Status-only edit keeps the review fresh');
   fs.writeFileSync(backlogFile(dir), readBacklog(dir).replace('Auth skeleton', 'Auth core'));
@@ -2296,11 +2296,12 @@ test('--review-gate passes a fresh review and refuses a structural change', () =
   assert.match(stale.out, /backlog review: stale — run \/check-backlog before \/setup:delivery-plan/);
 });
 
-test('--review-gate passes a fresh partial review', () => {
-  const dir = reviewedProject('since D-4');
+test('--review-gate refuses a partial review', () => {
+  const dir = project();
+  assert.ok(record(dir, { scope: 'since D-4', tasks: 'E1-1' }).out.includes('Baseline: none'));
   const r = run(dir, '--review-gate', '/jira sync');
-  assert.equal(r.code, 0, r.out);
-  assert.ok(r.out.includes('fresh (partial: since D-4)'), r.out);
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.includes('backlog review: none — no review baseline'), r.out);
 });
 
 test('--review-gate --unchecked records the skip and keeps the hash', () => {
@@ -2308,7 +2309,7 @@ test('--review-gate --unchecked records the skip and keeps the hash', () => {
   fs.writeFileSync(backlogFile(dir), withLine(readBacklog(dir), reviewLine('000000000000')));
   const skipped = run(dir, '--review-gate', '/setup:delivery-plan', '--unchecked');
   assert.equal(skipped.code, 0, skipped.out);
-  assert.match(skipped.out, /backlog review: stale — skipped on record: unchecked: /);
+  assert.match(skipped.out, /backlog review: none — skipped on record: unchecked: /);
   const line = () => readBacklog(dir).split('\n').find((l) => l.startsWith('**Last check:**'));
   assert.match(line(), SKIP_FIELD);
   assert.match(line(), / · backlog sha256: 000000000000 · unchecked: /, 'the recorded hash is unchanged');
@@ -2413,9 +2414,10 @@ test('reviewState reads only the review fields', () => {
   const files = epicFilesFor(md);
   const fp = reviewFingerprint(md, files);
   const tail = withLine(md, `${reviewLine('000000000000')} · unchecked: 2026-11-29 by x · backlog sha256: ${fp} via /jira sync`);
-  assert.equal(reviewState(tail, files).state, 'stale', 'audit text is not review metadata');
-  assert.equal(reviewState(withLine(md, reviewLine(`${fp}0`)), files).state, 'none', 'a 13-hex value is no hash field');
-  assert.equal(reviewState(withLine(md, reviewLine(fp)), files).state, 'fresh');
+  assert.equal(reviewState(tail, files).recorded, '000000000000', 'audit text is not review metadata');
+  assert.equal(reviewState(withLine(md, reviewLine(`${fp}0`)), files).recorded, null, 'a 13-hex value is no hash field');
+  assert.equal(reviewState(withLine(md, reviewLine(fp)), files).recorded, fp);
+  assert.equal(reviewState(withLine(md, reviewLine(fp)), files).state, 'none', 'no root, no baseline');
 });
 
 test('skipReview keeps a cell written after the caller read the backlog', () => {
@@ -2435,7 +2437,7 @@ test('a skip on a never-reviewed backlog never reads as fresh', () => {
   const { md, epicFiles: files } = readBacklogFiles(backlogFile(dir));
   const fp = reviewFingerprint(md, files);
   fs.writeFileSync(backlogFile(dir), withLine(md, `${PLACEHOLDER} · unchecked: 2026-11-29 by x · backlog sha256: ${fp} via /jira sync`));
-  assert.equal(reviewState(readBacklog(dir), files).state, 'none');
+  assert.equal(reviewState(readBacklog(dir), files, { root: dir }).state, 'none');
   assert.equal(run(dir, '--review-gate', '/jira sync').code, 1);
 });
 
@@ -2444,7 +2446,7 @@ test('the header Last check line is the one read and written', () => {
   const md = backlogMd().replace('## Open questions\n- none', `## Open questions\n${example}`);
   const dir = project({ backlog: md });
   const { epicFiles: files } = readBacklogFiles(backlogFile(dir));
-  assert.equal(reviewState(md, files).state, 'none', 'a body example is content');
+  assert.equal(reviewState(md, files, { root: dir }).recorded, null, 'a body example is content');
   assert.equal(run(dir, '--review-gate', '/setup:delivery-plan', '--unchecked').code, 0);
   const after = readBacklog(dir);
   const lines = after.split('\n');
@@ -2587,15 +2589,18 @@ test('--next-ids: each Task carries its mockups', () => {
   assert.deepEqual(out.tasks['E1-1'].mockups, []);
 });
 
-test('review gate: a **Last check:** line with a design field reads fresh', () => {
-  for (const design of ['ran (2 mockups)', 'skipped — no mockups']) {
-    const dir = project();
-    const { md, epicFiles: files } = readBacklogFiles(backlogFile(dir));
-    const next = withLine(md, `**Last check:** 2026-11-30 · mode: detail · scope: all · verdict: ship · design: ${design} · backlog sha256: ${reviewFingerprint(md, files)}`);
-    fs.writeFileSync(backlogFile(dir), next);
-    assert.equal(reviewState(next, files).state, 'fresh', design);
-    assert.equal(run(dir, '--review-gate', '/github-sync').code, 0, design);
-  }
+test('review gate: the recorder writes the design field and reads fresh', () => {
+  const empty = project();
+  assert.ok(record(empty, { design: 'skipped' }).out.includes('Baseline: recorded'));
+  assert.ok(lastCheck(empty)[0].includes('design: skipped — no mockups'), lastCheck(empty)[0]);
+  assert.equal(run(empty, '--review-gate', '/github-sync').code, 0);
+
+  const two = project();
+  touch(two, 'docs/m/A.html');
+  touch(two, 'docs/m/B.html');
+  assert.ok(record(two, { design: 'ran:2', dir: 'docs/m' }).out.includes('Baseline: recorded'));
+  assert.ok(lastCheck(two)[0].includes('design: ran (2 mockups)'), lastCheck(two)[0]);
+  assert.equal(run(two, '--review-gate', '/github-sync').code, 0);
 });
 
 test('--mockups and --dir: usage refusals exit 2', () => {
@@ -2620,4 +2625,373 @@ test('--next-ids: a Mockups line keeps its paths as written and takes no continu
     { path: `${READY}/Search, compact.png`, reason: 'unsupported name' },
     { path: `${READY}/x\ny.png`, reason: 'unsupported name' },
   ]);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Review baseline (--record-review, --review-snapshot): units, inputs, scope, mode
+// ---------------------------------------------------------------------------------------------
+
+const DEFAULT_HEADER = '**Date:** 2026-10-10 · **Source PRD:** `docs/PRD.md` · **Architecture:** `docs/architecture.md` · **Jira namespace:** `shop` · **Sizes:** M=4 · H=8 · XH=16 points (currency, not hours)';
+const sidecarFile = (dir) => path.join(dir, '.agents', 'backlog', 'review-baseline.json');
+const GATED = ['/github-sync', '/jira sync', '/jira send', '/setup:delivery-plan'];
+
+/** Snapshot the inputs, then record a review run — the two calls a review writer makes. */
+function record(dir, { mode = 'detail', scope = 'all', verdict = 'ship', design = 'skipped', tasks, by = '/check-backlog', dir: mdir } = {}) {
+  const snap = path.join(dir, 'snap.json');
+  const s = run(dir, '--review-snapshot', '--out', snap, ...(mdir ? ['--dir', mdir] : []));
+  assert.equal(s.code, 0, s.out);
+  return run(dir, '--record-review', '--mode', mode, '--scope', scope, '--verdict', verdict, '--design', design, '--snapshot', snap, '--by', by,
+    ...(tasks ? ['--tasks', tasks] : []), ...(mdir ? ['--dir', mdir] : []));
+}
+const gate = (dir, cmd = '/github-sync') => run(dir, '--review-gate', cmd);
+function edit(dir, rel, from, to) {
+  const file = path.join(dir, rel);
+  const before = fs.readFileSync(file, 'utf8');
+  const after = before.replace(from, to);
+  assert.notEqual(after, before, `${rel}: the edit applied`);
+  fs.writeFileSync(file, after);
+}
+/** The backlog, every Epic file and the sidecar (null when absent), as Buffers. */
+function bytes(dir) {
+  const epicDir = path.join(dir, EPIC_DIR);
+  const epics = fs.readdirSync(epicDir).filter((n) => /^E\d+-.+\.md$/.test(n)).sort().map((n) => [n, fs.readFileSync(path.join(epicDir, n))]);
+  return { backlog: fs.readFileSync(backlogFile(dir)), epics, sidecar: fs.existsSync(sidecarFile(dir)) ? fs.readFileSync(sidecarFile(dir)) : null };
+}
+const lastCheck = (dir) => readBacklog(dir).split('\n').filter((l) => /\*\*Last check:\*\*/.test(l));
+/** Remove a Task: its row, its Epic-file block, and its points from the Epic's Pts. */
+function dropTask(dir, id, epicRow, ptsFrom, ptsTo) {
+  const md = readBacklog(dir).split('\n').filter((l) => !l.startsWith(`| ${id} |`)).join('\n');
+  fs.writeFileSync(backlogFile(dir), md);
+  edit(dir, '.agents/backlog.md', `${epicRow} | ${ptsFrom} |`, `${epicRow} | ${ptsTo} |`);
+  edit(dir, `${EPIC_DIR}/E1-ordering.md`, new RegExp(`## ${id} — [\\s\\S]*?(?=\\n## |$)`), '');
+}
+const E1_ROW = '| E1 | Ordering | first order placed (G-1) | users accept email confirmation';
+
+test('review baseline: a partial review never creates a baseline', () => {
+  for (const opts of [{ scope: 'E1' }, { scope: 'since D-4', tasks: 'E1-1' }]) {
+    const dir = project();
+    const r = record(dir, opts);
+    assert.equal(r.code, 0, r.out);
+    assert.ok(r.out.includes('Baseline: none — a scoped review never creates one'), r.out);
+    assert.equal(fs.existsSync(sidecarFile(dir)), false, 'no sidecar');
+    for (const cmd of GATED) {
+      const g = gate(dir, cmd);
+      assert.equal(g.code, 1, g.out);
+      assert.ok(g.out.includes('backlog review: none — no review baseline'), g.out);
+      assert.ok(g.out.includes(`run /check-backlog before ${cmd}`), g.out);
+    }
+  }
+});
+
+test('review baseline: a revise or rethink review clears the baseline', () => {
+  for (const [verdict, scope] of [['rethink', 'all'], ['revise', 'all'], ['revise', 'E1']]) {
+    const dir = project();
+    assert.ok(record(dir).out.includes('Baseline: recorded'));
+    assert.equal(gate(dir).code, 0, gate(dir).out);
+    const r = record(dir, { verdict, scope });
+    assert.equal(r.code, 0, r.out);
+    assert.ok(r.out.includes(`Baseline: cleared — the review ended ${verdict}`), r.out);
+    const g = gate(dir);
+    assert.equal(g.code, 1, g.out);
+    assert.ok(g.out.includes(`the last review ended ${verdict}`), g.out);
+    assert.equal(JSON.parse(fs.readFileSync(sidecarFile(dir), 'utf8')).baseline, null);
+  }
+});
+
+test('review baseline: a whole detail ship review is fresh; Status, Jira and Scope rev edits keep it, a namespace edit does not', () => {
+  const md = backlogMd({ header: `${DEFAULT_HEADER} · **Scope rev:** v1.0` });
+  const dir = project({ backlog: md });
+  const r = record(dir);
+  assert.equal(r.code, 0, r.out);
+  assert.ok(r.out.includes('Baseline: recorded'), r.out);
+  assert.deepEqual(lastCheck(dir).length, 1);
+  assert.match(readBacklog(dir), /^\*\*Last check:\*\* \d{4}-\d{2}-\d{2} · mode: detail · scope: all · verdict: ship · design: skipped — no mockups · backlog sha256: [0-9a-f]{12}$/m);
+  assert.equal(JSON.parse(fs.readFileSync(sidecarFile(dir), 'utf8')).schema, 1);
+  for (const cmd of GATED) {
+    const g = gate(dir, cmd);
+    assert.equal(g.code, 0, `${cmd}: ${g.out}`);
+    assert.ok(g.out.includes('backlog review: fresh — baseline '), g.out);
+  }
+  edit(dir, '.agents/backlog.md', E0_2, E0_2.replace('| TODO | — | — |', '| DONE | PROJ-9 | — |'));
+  assert.equal(gate(dir).code, 0, 'a Status / Jira edit keeps it fresh');
+  edit(dir, '.agents/backlog.md', 'v1.0', 'v1.1');
+  assert.equal(gate(dir).code, 0, 'a Scope rev edit keeps it fresh');
+  edit(dir, '.agents/backlog.md', '`shop`', '`shop2`');
+  const g = gate(dir);
+  assert.equal(g.code, 1, g.out);
+  assert.ok(g.out.includes('changed since the baseline: global'), g.out);
+});
+
+test('review baseline: a structure baseline passes only delivery-plan on a structure backlog', () => {
+  const dir = project({ backlog: backlogMd({ detail: 'structure' }) });
+  const r = record(dir, { mode: 'structure' });
+  assert.ok(r.out.includes('Baseline: recorded'), r.out);
+  const dp = gate(dir, '/setup:delivery-plan');
+  assert.equal(dp.code, 0, dp.out);
+  assert.ok(dp.out.includes('structure baseline — /setup:delivery-plan details it'), dp.out);
+  for (const cmd of ['/github-sync', '/jira sync', '/jira send']) {
+    const g = gate(dir, cmd);
+    assert.equal(g.code, 1, g.out);
+    assert.ok(g.out.includes(`backlog review: stale — the baseline is a structure review; ${cmd} needs a detail review`), g.out);
+  }
+  edit(dir, '.agents/backlog.md', '**Detail:** structure', '**Detail:** full');
+  const full = gate(dir, '/setup:delivery-plan');
+  assert.equal(full.code, 1, full.out);
+  assert.ok(full.out.includes('needs a detail review'), full.out);
+});
+
+test('review baseline: a changed approved spec or a reordered same-day spec makes it stale', () => {
+  const specProject = (ref, specs) => {
+    const dir = shop({ rows: withRow('E1-2', `| E1-2 | E1 | Place order | story | H | 8 | E0-1 | MUST | orders | R-2, FL-1.A2, AD-5 | WIP | — | ${ref} |`) });
+    fs.mkdirSync(path.join(dir, '.agents', 'specs'), { recursive: true });
+    for (const [file, text] of Object.entries(specs)) fs.writeFileSync(path.join(dir, file), specFor('Approved', `- **E1-2.AC1** — ${text}`));
+    return dir;
+  };
+  const A = '.agents/specs/2026-11-01-a.md';
+  const B = '.agents/specs/2026-11-01-b.md';
+  const dir = specProject(`${A}, ${B}`, { [A]: 'Given a cart, When placed, Then confirmed.', [B]: 'Given a cart, When placed, Then confirmed by email.' });
+  assert.ok(record(dir).out.includes('Baseline: recorded'));
+  assert.equal(gate(dir).code, 0);
+  edit(dir, B, 'confirmed by email.', 'confirmed by text.');
+  const changed = gate(dir);
+  assert.equal(changed.code, 1, changed.out);
+  assert.ok(changed.out.includes('E1-2'), changed.out);
+  assert.ok(record(dir).out.includes('Baseline: recorded'));
+  edit(dir, '.agents/backlog.md', `${A}, ${B}`, `${B}, ${A}`);
+  const swapped = gate(dir);
+  assert.equal(swapped.code, 1, swapped.out);
+  assert.ok(swapped.out.includes('E1-2'), swapped.out);
+
+  const C = '.agents/specs/2026-10-01-c.md';
+  const D = '.agents/specs/2026-10-01-d.md';
+  const losers = specProject(`${C}, ${D}, ${A}`, { [C]: 'Given c, When c, Then c.', [D]: 'Given d, When d, Then d.', [A]: 'Given a, When a, Then a.' });
+  assert.ok(record(losers).out.includes('Baseline: recorded'));
+  edit(losers, '.agents/backlog.md', `${C}, ${D}, ${A}`, `${D}, ${C}, ${A}`);
+  const kept = gate(losers);
+  assert.equal(kept.code, 0, `a reorder of losing specs keeps the unit: ${kept.out}`);
+});
+
+test('review baseline: a changed tied mockup or a new untied mockup makes it stale and blocks maintenance', () => {
+  const dir = tied({ 'E1-1': 'docs/m/A.html' });
+  touch(dir, 'docs/m/A.html');
+  assert.ok(record(dir, { design: 'ran:1', dir: 'docs/m' }).out.includes('Baseline: recorded'));
+  assert.equal(gate(dir).code, 0, gate(dir).out);
+  touch(dir, 'docs/m/A.html', '<p>changed</p>');
+  const a = gate(dir);
+  assert.equal(a.code, 1, a.out);
+  assert.ok(a.out.includes('docs/m/A.html'), a.out);
+  const scoped = record(dir, { scope: 'E1', design: 'ran:1', dir: 'docs/m' });
+  assert.ok(scoped.out.includes('Baseline: kept — changed outside the scope: global'), scoped.out);
+  assert.equal(gate(dir).code, 1, 'still stale');
+  assert.ok(record(dir, { design: 'ran:1', dir: 'docs/m' }).out.includes('Baseline: recorded'));
+  touch(dir, 'docs/m/B.html');
+  const b = gate(dir);
+  assert.equal(b.code, 1, b.out);
+  assert.ok(b.out.includes('docs/m/B.html'), b.out);
+
+  for (const design of ['skipped', 'ran:0']) {
+    const k = tied({ 'E1-1': 'docs/m/A.html' });
+    touch(k, 'docs/m/A.html');
+    const before = bytes(k).sidecar;
+    const r = record(k, { design, dir: 'docs/m' });
+    assert.ok(r.out.includes('Baseline: not recorded — the design set was not reviewed (K13)'), `${design}: ${r.out}`);
+    assert.deepEqual(bytes(k).sidecar, before, 'the sidecar is unchanged');
+  }
+
+  fs.writeFileSync(path.join(dir, 'docs/m/C.png'), Buffer.from([0xff, 0xfe]));
+  assert.ok(record(dir, { design: 'ran:3', dir: 'docs/m' }).out.includes('Baseline: recorded'));
+  fs.writeFileSync(path.join(dir, 'docs/m/C.png'), Buffer.from([0xfe, 0xff]));
+  const c = gate(dir);
+  assert.equal(c.code, 1, c.out);
+  assert.ok(c.out.includes('docs/m/C.png'), c.out);
+
+  assert.ok(record(dir, { design: 'ran:3', dir: 'docs/m' }).out.includes('Baseline: recorded'));
+  fs.rmSync(path.join(dir, 'docs/m/A.html'));
+  const gone = gate(dir);
+  assert.equal(gone.code, 1, gone.out);
+  assert.ok(gone.out.includes('docs/m/A.html'), gone.out);
+  assert.ok(record(dir, { design: 'ran:2', dir: 'docs/m' }).out.includes('Baseline: recorded'));
+  assert.equal(JSON.parse(fs.readFileSync(sidecarFile(dir), 'utf8')).inputs['docs/m/A.html'], 'absent');
+});
+
+test('review baseline: a changed architecture or system map makes it stale', () => {
+  const dir = project();
+  assert.ok(record(dir).out.includes('Baseline: recorded'));
+  fs.appendFileSync(path.join(dir, 'docs/architecture.md'), '\nOne more line.\n');
+  const arch = gate(dir);
+  assert.equal(arch.code, 1, arch.out);
+  assert.ok(arch.out.includes('docs/architecture.md'), arch.out);
+  assert.ok(record(dir).out.includes('Baseline: recorded'));
+  fs.rmSync(path.join(dir, 'docs/map/system.yaml'));
+  const map = gate(dir);
+  assert.equal(map.code, 1, map.out);
+  assert.ok(map.out.includes('docs/map/system.yaml'), map.out);
+  assert.ok(record(dir).out.includes('Baseline: recorded'));
+  assert.equal(gate(dir).code, 0, 'recorded with the map absent');
+  fs.writeFileSync(path.join(dir, 'docs/map/system.yaml'), SYSTEM);
+  assert.equal(gate(dir).code, 1, 'an input appearing is a change');
+});
+
+test('review baseline: a scoped ship review maintains only within its scope', () => {
+  const since = { scope: 'since D-4', tasks: 'E1-1' };
+  const dir = project();
+  assert.ok(record(dir).out.includes('Baseline: recorded'));
+  edit(dir, '.agents/backlog.md', '| E1-1 | E1 | Sign in |', '| E1-1 | E1 | Sign in v2 |');
+  const stale = gate(dir);
+  assert.equal(stale.code, 1, stale.out);
+  assert.ok(stale.out.includes('E1-1'), stale.out);
+  assert.ok(record(dir, since).out.includes('Baseline: maintained'));
+  const fresh = gate(dir);
+  assert.equal(fresh.code, 0, fresh.out);
+  assert.ok(fresh.out.includes('maintained'), fresh.out);
+
+  edit(dir, '.agents/backlog.md', '| E2-1 | E2 | Report view |', '| E2-1 | E2 | Report view v2 |');
+  assert.ok(record(dir, since).out.includes('Baseline: kept — changed outside the scope: E2-1'));
+  assert.ok(record(dir, { scope: 'E2' }).out.includes('Baseline: maintained'));
+
+  edit(dir, '.agents/backlog.md', '| first order placed (G-1) |', '| first order placed fast (G-1) |');
+  const epic = record(dir, since);
+  assert.ok(epic.out.includes('Baseline: kept — changed outside the scope: E1;'), epic.out);
+  assert.ok(record(dir, { scope: 'E1' }).out.includes('Baseline: maintained'));
+
+  edit(dir, '.agents/backlog.md', '| E1-1 | E1 | Sign in v2 | story | M | 4 |', '| E1-1 | E1 | Sign in v2 | story | H | 8 |');
+  edit(dir, '.agents/backlog.md', '| users accept email confirmation | 16 |', '| users accept email confirmation | 20 |');
+  assert.ok(record(dir, since).out.includes('Baseline: maintained'), 'a resize moves no Epic unit');
+
+  const lines = readBacklog(dir).split('\n');
+  const i2 = lines.findIndex((l) => l.startsWith('| E1-2 |'));
+  const i3 = lines.findIndex((l) => l.startsWith('| E1-3 |'));
+  [lines[i2], lines[i3]] = [lines[i3], lines[i2]];
+  fs.writeFileSync(backlogFile(dir), lines.join('\n'));
+  const order = record(dir, { scope: 'since D-4', tasks: 'E1-2,E1-3' });
+  assert.ok(order.out.includes('Baseline: kept'), order.out);
+  assert.ok(order.out.includes('order'), order.out);
+
+  const removed = project();
+  assert.ok(record(removed).out.includes('Baseline: recorded'));
+  dropTask(removed, 'E1-3', E1_ROW, 16, 12);
+  assert.ok(record(removed, { scope: 'E1' }).out.includes('Baseline: maintained'));
+
+  const outside = project();
+  assert.ok(record(outside).out.includes('Baseline: recorded'));
+  dropTask(outside, 'E1-3', E1_ROW, 16, 12);
+  const kept = record(outside, { scope: 'E2' });
+  assert.ok(kept.out.includes('Baseline: kept'), kept.out);
+  assert.ok(kept.out.includes('E1-3'), kept.out);
+
+  const inserted = project();
+  assert.ok(record(inserted).out.includes('Baseline: recorded'));
+  edit(inserted, '.agents/backlog.md', '| E1-2 | E1 | Place order |', '| E1-4 | E1 | Cancel order | story | M | 4 | E0-1 | MUST | orders | R-2 | TODO | — | — |\n| E1-2 | E1 | Place order |');
+  edit(inserted, '.agents/backlog.md', `${E1_ROW} | 16 |`, `${E1_ROW} | 20 |`);
+  edit(inserted, `${EPIC_DIR}/E1-ordering.md`, '## E1-2 — ', '## E1-4 — Cancel order\n**Summary:** Cancel order for the shop.\n### Acceptance criteria\n- **E1-4.AC1** — Given an order, when cancelled, then it is void.\n\n## E1-2 — ');
+  const ins = record(inserted, { scope: 'E1' });
+  assert.ok(ins.out.includes('Baseline: maintained'), `an in-scope insertion is no order change: ${ins.out}`);
+});
+
+test('review baseline: an input changed during the review leaves no new baseline', () => {
+  const dir = project();
+  assert.ok(record(dir).out.includes('Baseline: recorded'));
+  const side = fs.readFileSync(sidecarFile(dir));
+  const snap = path.join(dir, 'snap.json');
+  assert.equal(run(dir, '--review-snapshot', '--out', snap).code, 0);
+  const arch = path.join(dir, 'docs/architecture.md');
+  const old = fs.readFileSync(arch, 'utf8');
+  fs.appendFileSync(arch, '\nEdited mid-review.\n');
+  const r = run(dir, '--record-review', '--mode', 'detail', '--scope', 'all', '--verdict', 'ship', '--design', 'skipped', '--snapshot', snap, '--by', '/check-backlog');
+  assert.ok(r.out.includes('Baseline: not recorded — changed during the review: docs/architecture.md'), r.out);
+  assert.deepEqual(fs.readFileSync(sidecarFile(dir)), side, 'the sidecar is unchanged');
+  const g = gate(dir);
+  assert.equal(g.code, 1, g.out);
+  assert.ok(g.out.includes('backlog review: stale'), g.out);
+  assert.ok(g.out.includes('docs/architecture.md'), g.out);
+  fs.writeFileSync(arch, old);
+  assert.equal(gate(dir).code, 0, 'the old baseline was kept');
+});
+
+test('review baseline: an old fresh line without a baseline file is none', () => {
+  const dir = project();
+  fs.writeFileSync(backlogFile(dir), withLine(readBacklog(dir), reviewLine(run(dir, '--fingerprint').out.trim())));
+  const g = gate(dir);
+  assert.equal(g.code, 1, g.out);
+  assert.ok(g.out.includes('backlog review: none — no review baseline'), g.out);
+  fs.writeFileSync(sidecarFile(dir), '{"schema":7}\n');
+  const bad = gate(dir);
+  assert.equal(bad.code, 1, bad.out);
+  assert.ok(bad.out.includes('unreadable review baseline'), bad.out);
+});
+
+test('review baseline: --record-review refuses a wrong mode and a pending update', () => {
+  for (const recorded of [false, true]) {
+    const dir = project();
+    if (recorded) assert.ok(record(dir).out.includes('Baseline: recorded'));
+    const snap = path.join(dir, 'snap.json');
+    assert.equal(run(dir, '--review-snapshot', '--out', snap).code, 0);
+    const before = bytes(dir);
+    const base = ['--record-review', '--scope', 'all', '--verdict', 'ship', '--design', 'skipped'];
+    const wrong = run(dir, ...base, '--mode', 'structure', '--snapshot', snap, '--by', '/check-backlog');
+    assert.equal(wrong.code, 2, wrong.out);
+    assert.ok(wrong.out.includes('detail level'), wrong.out);
+    assert.deepEqual(bytes(dir), before);
+    for (const c of [
+      [...base, '--mode', 'detail', '--by', '/check-backlog'],
+      ['--record-review', '--scope', 'since D-4', '--verdict', 'ship', '--design', 'skipped', '--mode', 'detail', '--snapshot', snap, '--by', '/check-backlog'],
+      [...base, '--mode', 'detail', '--snapshot', snap, '--by', '/github-sync'],
+    ]) {
+      const r = run(dir, ...c);
+      assert.equal(r.code, 2, `${c.join(' ')} → ${r.out}`);
+      assert.deepEqual(bytes(dir), before);
+    }
+    writeCandidate(dir, backlogMd());
+    const pending = run(dir, ...base, '--mode', 'detail', '--snapshot', snap, '--by', '/check-backlog');
+    assert.equal(pending.code, 1, pending.out);
+    assert.ok(pending.out.includes('an /update-backlog candidate build is in progress'), pending.out);
+    assert.deepEqual(bytes(dir), before);
+  }
+});
+
+test('review baseline: --unchecked proceeds on none and on stale and records its skip', () => {
+  const none = project();
+  const a = run(none, '--review-gate', '/github-sync', '--unchecked');
+  assert.equal(a.code, 0, a.out);
+  assert.match(readBacklog(none), / · unchecked: \d{4}-\d{2}-\d{2} by .+ via \/github-sync$/m);
+
+  const stale = project();
+  assert.ok(record(stale).out.includes('Baseline: recorded'));
+  fs.appendFileSync(path.join(stale, 'docs/architecture.md'), '\nChanged.\n');
+  const b = run(stale, '--review-gate', '/github-sync', '--unchecked');
+  assert.equal(b.code, 0, b.out);
+  assert.match(readBacklog(stale), / · unchecked: \d{4}-\d{2}-\d{2} by .+ via \/github-sync$/m);
+  const after = gate(stale);
+  assert.equal(after.code, 1, after.out);
+  assert.ok(after.out.includes('stale'), after.out);
+});
+
+test('review baseline: the first record moves an inline Last check field off the Date line', () => {
+  const dir = project({ backlog: backlogMd({ header: `${DEFAULT_HEADER} · **Last check:** 2026-11-01 · mode: detail · scope: all · verdict: ship` }) });
+  const r = record(dir);
+  assert.ok(r.out.includes('Baseline: recorded'), r.out);
+  const found = lastCheck(dir);
+  assert.equal(found.length, 1, found.join('\n'));
+  assert.ok(found[0].startsWith('**Last check:**'), found[0]);
+  assert.ok(readBacklog(dir).split('\n').includes(DEFAULT_HEADER), 'the Date line keeps every other field');
+  assert.equal(/backlog sha256: ([0-9a-f]{12})$/.exec(found[0])[1], run(dir, '--fingerprint').out.trim());
+  assert.equal(gate(dir).code, 0, gate(dir).out);
+});
+
+test('review baseline: a matching partial or rethink line alone no longer passes the gate', () => {
+  for (const fields of ['scope: E1 · verdict: ship', 'scope: all · verdict: rethink']) {
+    const dir = project();
+    const fp = run(dir, '--fingerprint').out.trim();
+    fs.writeFileSync(backlogFile(dir), withLine(readBacklog(dir), `**Last check:** 2026-11-29 · mode: detail · ${fields} · backlog sha256: ${fp}`));
+    const g = gate(dir);
+    assert.equal(g.code, 1, `${fields}: ${g.out}`);
+  }
+});
+
+test('review baseline: the review fingerprint keeps its value', () => {
+  const lf = project();
+  assert.equal(run(lf, '--fingerprint').out.trim(), '953a21d77d1e');
+  const crlf = project();
+  fs.writeFileSync(backlogFile(crlf), readBacklog(crlf).replace(/\n/g, '\r\n'));
+  assert.equal(run(crlf, '--fingerprint').out.trim(), '502e5aa27d20');
 });

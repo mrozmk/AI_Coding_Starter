@@ -383,10 +383,11 @@ export function extractBacklog(root, { summary = false } = {}) {
   const { md, epicFiles } = BC.readBacklogFiles(backlogPath);
   const parsed = BC.parseBacklog(md, { epicFiles });
   out.push(`Detail: ${parsed.detail ?? 'none'}`);
-  // The consumers' own definition of fresh; `none` covers an absent line and the placeholder.
-  const review = BC.reviewState(md, epicFiles);
-  if (review.state === 'none') out.push('Last check: never checked — /check-backlog');
-  else out.push(`Last check: ${review.line} — ${review.state}`);
+  // The consumers' own definition of fresh (the publication view: a detail baseline); no line or
+  // the placeholder (no recorded hash) reads as never checked.
+  const review = BC.reviewState(md, epicFiles, { root });
+  if (review.line === null || review.recorded === null) out.push('Last check: never checked — /check-backlog');
+  else out.push(`Last check: ${review.line} — ${review.state} — ${review.reason}`);
   const current = BC.loadInventory(root).scopeRev;
   const rev = SCOPE_REV.exec(md)?.[1] ?? null;
   out.push(`Register: Current ${current ?? '—'} · Scope rev ${rev ?? '—'}${current && rev && current !== rev ? ' — behind — run /update-backlog' : ''}`);
