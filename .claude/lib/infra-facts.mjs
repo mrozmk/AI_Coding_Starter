@@ -155,6 +155,27 @@ function validateStated(stated) {
   });
 }
 
+// The file this render writes: the bound `--update` target, else the canonical file, else the draft.
+function settleTarget(outRoot, update, expectSha) {
+  const canonical = path.resolve(outRoot, CANON_REL);
+  const draft = path.resolve(outRoot, DRAFT_REL);
+  if (update != null) {
+    const target = path.resolve(update);
+    if (target !== canonical && target !== draft) throw new Error(`--update ${update} is neither ${CANON_REL} nor ${DRAFT_REL} under ${outRoot}`);
+    safeTarget(outRoot, target);
+    let bytes;
+    try { bytes = fs.readFileSync(target); } catch { throw new Error(`--update ${update} does not exist — nothing written`); }
+    if (!/^---\n[\s\S]*?^populated_by: \/setup:map-codebase$[\s\S]*?^---$/m.test(bytes.toString('utf8'))) throw new Error(`--update ${update} was not written by /setup:map-codebase — nothing written`);
+    if (sha256(bytes) !== expectSha) throw new Error(`${update} changed since the sha given — nothing written`);
+    return { target, reconstructed: target === draft };
+  }
+  safeTarget(outRoot, canonical);
+  if (!lstat(canonical)) return { target: canonical, reconstructed: false };
+  safeTarget(outRoot, draft);
+  if (lstat(draft)) throw new Error('reconcile docs/infrastructure.reconstructed.md first — nothing written');
+  return { target: draft, reconstructed: true };
+}
+
 export function render({ analysis, infraFiles, repo, outRoot = repo, stated = [], update = null, expectSha = null, date, by = '/setup:map-codebase' }) {
   validateStated(stated);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date ?? ''))) throw new Error('--date must be YYYY-MM-DD');
@@ -163,29 +184,7 @@ export function render({ analysis, infraFiles, repo, outRoot = repo, stated = []
   const facts = readerStatus === 'failed' ? [] : (Array.isArray(analysis.facts) ? analysis.facts : []);
 
   // The target is settled and checked before any repository file is read.
-  const canonical = path.resolve(outRoot, CANON_REL);
-  const draft = path.resolve(outRoot, DRAFT_REL);
-  let target;
-  let reconstructed = false;
-  if (update != null) {
-    target = path.resolve(update);
-    if (target !== canonical && target !== draft) throw new Error(`--update ${update} is neither ${CANON_REL} nor ${DRAFT_REL} under ${outRoot}`);
-    safeTarget(outRoot, target);
-    let bytes;
-    try { bytes = fs.readFileSync(target); } catch { throw new Error(`--update ${update} does not exist — nothing written`); }
-    if (!/^---\n[\s\S]*?^populated_by: \/setup:map-codebase$[\s\S]*?^---$/m.test(bytes.toString('utf8'))) throw new Error(`--update ${update} was not written by /setup:map-codebase — nothing written`);
-    if (sha256(bytes) !== expectSha) throw new Error(`${update} changed since the sha given — nothing written`);
-    reconstructed = target === draft;
-  } else {
-    safeTarget(outRoot, canonical);
-    if (!lstat(canonical)) target = canonical;
-    else {
-      safeTarget(outRoot, draft);
-      if (lstat(draft)) throw new Error(`reconcile ${DRAFT_REL} first — nothing written`);
-      target = draft;
-      reconstructed = true;
-    }
-  }
+  const { target, reconstructed } = settleTarget(outRoot, update, expectSha);
 
   const manifest = (Array.isArray(infraFiles) ? infraFiles : [])
     .map((f) => (typeof f === 'string' ? { path: f, kind: 'unknown' } : { path: f && f.path, kind: (f && f.kind) || 'unknown' }))

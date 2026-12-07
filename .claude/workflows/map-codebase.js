@@ -497,7 +497,7 @@ const refOk = (s) => {
 // Only found facts whose cited path is a routed, non-template file reach the synthesizer.
 const synthFacts = infraAnalysis.facts.filter((f) => {
   const ev = String((f && f.evidence) || '')
-  const file = ev.slice(0, ev.lastIndexOf(':'))
+  const file = fileOfRef(ev)
   return f && f.status === 'found' && refOk(ev) && !envTemplatePaths.includes(file) && infraPaths.includes(file)
 })
 const infraJson = synthFacts.length ? JSON.stringify(synthFacts, null, 2) : 'none detected'
