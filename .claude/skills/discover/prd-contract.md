@@ -119,7 +119,7 @@ An activity no active `R-n` delivers — possible only in a legacy or mixed PRD,
 grade on the reverse rule — is traced by its story alone; no `R-n` is invented for the pair.
 Two layers, stated apart:
 
-- **The checker enforces only the aggregate:** every active activity of a critical flow is traced by some CORE or MUST Task (`backlog-check.mjs:1105-1109`; it never follows an `R-n` to its flow), and every active `R-n` and `NFR-n` by some Task or outside row (`backlog-check.mjs:1100-1104`).
+- **The checker enforces only the aggregate:** every active activity of a critical flow is traced by some CORE or MUST Task (`checkBacklog` in `backlog-check.mjs`; it never follows an `R-n` to its flow), and, when the register holds at least one `R-n`, every active `R-n` and `NFR-n` by some Task or outside row (the same function).
 - **The same-story pair is a rubric rule:** the activity and its `R-n` on one story row. Today's backlog rubric still accepts an activity-only story (`backlog-rubric.md:31`, D-A15); it stays valid for a story off the critical flow, and aligning the rubric's wording with the pair is #515's.
 
 A tech Task traces `NFR-n` / `AD-n`. A quality Task (a marker of
@@ -165,7 +165,8 @@ change (`discover.md:89-99`, a `D-n`), since `/update-backlog` needs `.agents/ba
 **The map cites.** `## NFR → decision map` cites, never defines: it lists every active `NFR-n` of both homes and names only defined ids; it stays after `## Qualities` in the file.
 
 **Draft defines nothing.** A draft architecture (`**Status:** draft`) defines nothing — its
-`NFR-n` and `AD-n` are not binding until it is reviewed (`backlog-check.mjs:166`, `:719`).
+`NFR-n` and `AD-n` are not binding until it is reviewed (`ARCHITECTURE_DRAFT` and `loadInventory`
+in `backlog-check.mjs`).
 Re-run hazard: updating `docs/architecture.md` in place and leaving it `draft` while a review
 holds would drop every published `NFR-n` and `AD-n` (backlog traces turn into `unknown trace`). Rule: the last reviewed definitions stay binding until
 their successor is published; mechanism: `/architect` authors into a staging root and promotes it
@@ -174,8 +175,8 @@ pair in place (the `# architect:publish` block in `.claude/commands/architect.md
 
 **Backlog handoff.** A quality added, superseded or withdrawn in a reviewed architecture after a
 backlog exists needs a Task (the checker reports an untraced active `NFR-n` at once —
-`backlog-check.mjs:1103`), but today `/update-backlog` neither reads `docs/architecture.md` as a
-source nor triggers on it (it keys on the PRD's version). Rule: publishing a quality never bumps
+`checkBacklog` in `backlog-check.mjs`, once the register holds an `R-n`), but today
+`/update-backlog` neither reads `docs/architecture.md` as a source nor triggers on it (it keys on the PRD's version). Rule: publishing a quality never bumps
 the PRD baseline; `/architect` reports the changed `NFR-n` ids; the backlog owner reconciles them
 through `/update-backlog`. Whether that reconciliation's `D-n` is a `scope` one (bumping `Current`
 per today's `/update-backlog` rules, `update-backlog.md:204-210`) or a new kind is #515's decision —
@@ -201,17 +202,17 @@ nothing). Business promises and legal duties stay `BR-n` with their source and n
 |---|---|---|
 | §5 `Traces:` grammar on new `R-n` (`FL-n.Ak` / `FL-n` / `BR-n`, targets defined and active) | nobody — template text | #512 (PRD template, PRD rubric) |
 | §5 reverse rule, new shape only | nobody | #512 (PRD rubric, DoR) |
-| §5 typed `R-n` → flow / rule edges for `--impact` | nobody | #510 |
-| §6 aggregate: every critical activity traced by a CORE or MUST Task | `backlog-check.mjs:1105-1109` | — |
-| §6 aggregate: every active `R-n` / `NFR-n` traced by a Task or outside row | `backlog-check.mjs:1100-1104` | — |
+| §5 typed `R-n` → flow / rule edges for `--impact` | `backlog-check.mjs` `requirementEdges`, `impactOf` (`--impact`) | #510 |
+| §6 aggregate: every critical activity traced by a CORE or MUST Task | `backlog-check.mjs` `checkBacklog` | — |
+| §6 aggregate: every active `R-n` / `NFR-n` traced by a Task or outside row | `backlog-check.mjs` `checkBacklog`, when the register holds an `R-n` | — |
 | §6 the same-story pair | nobody — rubric text accepts an activity-only story | #515 (backlog rubric, downstream texts) |
-| §7 one definition: an architecture `NFR-n` shadowed by a PRD row | nobody — the checker keeps the first definition silently | #510 (collision diagnostic) |
-| §7 one sequence across both files | nobody | #510 (cross-file allocator) |
-| §7 the map cites, never defines | nobody — a map row is read as a definition | #510 |
-| §7 BA priming reads qualities from both homes | nobody — `source === 'prd'` filter | #510 |
+| §7 one definition: an architecture `NFR-n` shadowed by a PRD row | `backlog-check.mjs` `loadInventory` — the collision is a `checkBacklog` error; `prime-ba.mjs` `extractRegister` prints it as a problem | #510 (collision diagnostic) |
+| §7 one sequence across both files | `backlog-check.mjs` `nfrReservations`, `nextIds` (`--next-ids` allocates the next number); a skipped number: `architecture-rubric.md` A10 | #510 (cross-file allocator) |
+| §7 the map cites, never defines | `backlog-check.mjs` `loadInventory` — a map row defines nothing, a map id defined in neither home is an error; an active `NFR-n` missing from the map: `architecture-rubric.md` A4 | #510 |
+| §7 BA priming reads qualities from both homes | `prime-ba.mjs` `extractRegister` | #510 |
 | §7 the `## Qualities` section and its writer, the re-run hazard, the reported `NFR-n` ids | `architecture-rubric.md` A10 · `architect.md` Phase 1b / 4 / 7 / 10 | #511 (qualities step, template sections) |
 | §7 legacy-row retirement hand-off | `architect.md` Phase 1b and Phase 10 (producer) | #511 (producer), #515 (consumer) |
-| §7 draft architecture defines nothing | `backlog-check.mjs:166`, `:719` | — |
+| §7 draft architecture defines nothing | `backlog-check.mjs` `ARCHITECTURE_DRAFT`, `loadInventory` | — |
 | §4 new PRD template sections | nobody — the template is still legacy | #512 |
 | §8 handoff section written by `/discover`, read by `/architect` | `architect.md` Phase 0, `architecture-rubric.md` A8 / A10 (reader) | #512 (writer), #511 (reader) |
 | the split of the PRD and architecture rules, offline | nobody | #516 (offline split test) |

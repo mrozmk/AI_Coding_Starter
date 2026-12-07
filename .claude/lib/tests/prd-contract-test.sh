@@ -6,7 +6,8 @@
 # under ## Qualities of a reviewed architecture and its stories pair each critical activity with the
 # R-n that traces it; two negative copies make the checker fail. Cases 17–23 run the checker and BA
 # priming on scratch copies for the qualities half (one definition per NFR-n, the citing map, one
-# NFR sequence, --next-ids without a backlog) and the typed --impact edges. Text checks and checker
+# NFR sequence, --next-ids without a backlog) and the typed --impact edges. The §9 enforcement rows
+# name existing checker and priming functions, never a checker line number. Text checks and checker
 # runs only; slices fail closed. Prints `ok: <label>` per case.
 #
 # Usage: bash .claude/lib/tests/prd-contract-test.sh [root]   (default: this checkout)
@@ -98,7 +99,7 @@ check $? 'contract describes both PRD shapes'
   && in_slice_i "$C5" 'legacy lines stay valid' && in_slice_i "$C5" 'reverse rule, new shape only'; }
 check $? 'contract states the trace rule, the legacy exception and the reverse rule'
 
-{ in_slice "$C6" 'backlog-check.mjs:1105-1109' && in_slice "$C6" 'backlog-check.mjs:1100-1104' \
+{ in_slice "$C6" '`checkBacklog` in `backlog-check.mjs`' && in_slice "$C6" 'when the register holds at least one `R-n`' \
   && in_slice "$C6" 'Traces —' && in_slice_i "$C6" 'same-story pair'; }
 check $? 'contract states the direct story trace and its checker lines'
 
@@ -109,6 +110,34 @@ check $? 'contract states one definition per NFR, one sequence, the citing map'
 
 in_slice "$C8" '## Handoff notes for /architect'
 check $? 'contract states the handoff section'
+
+# --- 6a. the enforcement table names the code ------------------------------------------------------
+C9="$(slice "$ROOT/$CT" '## 9. Enforcement' '## 10. Example projects' 2>/dev/null)"
+row9() { printf '%s\n' "$C9" | grep -F -- "$1"; }
+rc=0
+# row9_names <row prefix> <text>... — exactly one row, not "nobody", carrying every text.
+row9_names() {
+  local row n
+  row="$(row9 "$1")"; shift
+  [ -n "$row" ] && [ "$(printf '%s\n' "$row" | wc -l | tr -d ' ')" -eq 1 ] || return 1
+  case "$row" in *nobody*) return 1 ;; esac
+  for n in "$@"; do in_slice "$row" "$n" || return 1; done
+}
+row9_names '| §5 typed `R-n` → flow / rule edges' '`requirementEdges`' '`impactOf`' || rc=1
+row9_names '| §6 aggregate: every critical activity' '`checkBacklog`' || rc=1
+row9_names '| §6 aggregate: every active `R-n` ' '`checkBacklog`' 'holds an' || rc=1
+row9_names '| §7 one definition' '`loadInventory`' '`extractRegister`' || rc=1
+row9_names '| §7 one sequence' '`nfrReservations`' '`nextIds`' '`architecture-rubric.md` A10' || rc=1
+row9_names '| §7 the map cites' '`loadInventory`' '`architecture-rubric.md` A4' || rc=1
+row9_names '| §7 BA priming' '`extractRegister`' || rc=1
+row9_names '| §7 draft architecture' '`ARCHITECTURE_DRAFT`' '`loadInventory`' || rc=1
+grep -qE 'backlog-check\.mjs:[0-9]' "$ROOT/$CT" && rc=1
+for fn in checkBacklog loadInventory nfrReservations nextIds requirementEdges impactOf; do
+  grep -qE "^(export )?function $fn\(" "$ROOT/$BC" || rc=1
+done
+grep -qE '^const ARCHITECTURE_DRAFT = ' "$ROOT/$BC" || rc=1
+grep -qE '^export function extractRegister\(' "$ROOT/.claude/lib/prime-ba.mjs" || rc=1
+check $rc 'contract §9 names what enforces each checked rule'
 
 # --- 7. template pointers -------------------------------------------------------------------------
 rc=0
