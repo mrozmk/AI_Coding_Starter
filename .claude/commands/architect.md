@@ -177,6 +177,10 @@ Decisions cite `NFR-n`, so the qualities come first. Their home is `docs/archite
    register owner retires `NFR-k`; never write a PRD register line (the retirement proposal is a
    Phase 10 line). When the user keeps the legacy value, no row is written: the note lands in the
    `Note` cell of `NFR-k`'s map row — quoted, with `kept — user decision <date>`.
+   A conflict an earlier run settled is not asked again: an active successor whose `Requirement`
+   names `NFR-k`, or a `kept — user decision <date>` note in `NFR-k`'s map row quoting the same
+   source, stays as it is with its id and date; only a changed source quote or a changed `NFR-k`
+   reopens it.
 6. **Update mode.** Rows keep their ids; a changed target → a new `NFR-m`, the old row
    `superseded by NFR-m`.
 
@@ -232,14 +236,18 @@ production that did not run on staging."), Evidence `user decision <date>`.
 
 **Not asked, derived** — and recorded the same way:
 
-- an active environments `AD-n` exists and no new source contradicts it → reused as it is;
+- an active environments `AD-n` exists, no new source contradicts it and it
+  agrees with the Phase 3 hosting row (`local only — nothing is deployed` beside
+  `N/A — nothing is hosted`, a deployed set beside a hosting `AD-n`) → reused as it is;
 - a source or a handoff note states the set and no active `AD-n` says otherwise → the `AD-n`
   with the quote as its Evidence;
 - no deployed component → `local only — nothing is deployed`.
 
-**Conflict:** an active environments `AD-n` and a new source that contradicts it → ask, showing
-the recorded decision and the quote; a changed set appends `AD-m` and marks the old row
-`superseded by AD-m` (`decision-dimensions.md` §3).
+**Conflict:** an active environments `AD-n` and a new source that contradicts it, or
+a hosting row that disagrees with it (Phase 3 turned a product with no deployed component into a
+deployed one, or back) → ask, showing the recorded decision and the quote or the hosting row;
+a changed set appends `AD-m` and marks the old row `superseded by AD-m`
+(`decision-dimensions.md` §3).
 
 Test accounts and paid-integration sandbox modes are not part of this question (#521).
 

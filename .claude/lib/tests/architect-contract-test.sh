@@ -170,6 +170,10 @@ check $? 'the stage path is written out and stack mode drafts the header'
   && in_slice "$S1B" 'kept — user decision <date>' && in_slice "$A10" 'kept — user decision <date>'; }
 check $? 'stack mode keeps the map and the environments consistent and a kept legacy conflict is cited'
 
+{ in_slice "$S1B" 'A conflict an earlier run settled is not asked again' \
+  && in_slice "$S3B" 'agrees with the Phase 3 hosting row' && in_slice "$S3B" 'a hosting row that disagrees with it'; }
+check $? 'a re-run does not re-ask a settled conflict and re-asks environments when hosting flips'
+
 # --- 18–28. runs of the publish block -------------------------------------------------------------
 # run_block <dir> <step> <stage> → OUT, ERR, RC
 run_block() {
