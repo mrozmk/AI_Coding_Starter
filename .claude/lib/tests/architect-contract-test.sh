@@ -457,6 +457,19 @@ write_cmp() {
 }
 no_leftovers() { [ -z "$(find "$1/docs" -name '.PRD.md.*')" ] && [ ! -e "$1/docs/.architect.lock" ]; }
 showed() { case "$OUT" in "section $1: $2 sum="*) return 0 ;; esac; return 1; }
+# offered <n> — show printed the Keep / Replace offer as its second and last line
+offered() {
+  [ "$(printf '%s\n' "$OUT" | sed -n '2,$p')" = \
+    "§$1 holds content /architect does not own: Keep (Recommended) / Replace with an /architect digest" ]
+}
+# previewed <n> <heading> <current body file> <candidate> — prepare printed its sum and the full preview block
+previewed() {
+  printf '%s\n' "$OUT" > "$WORK/got"
+  { echo "candidate §$1 sum=$(sum_of "$4")"; printf 'PRD section: %s\n\nCURRENT:\n' "$2"; cat "$3"
+    printf '\nPROPOSED:\n'; cat "$4"; printf '\nApply this update? (yes / no / edit)\n'; } > "$WORK/want-preview"
+  [ "$RC" -eq 0 ] && cmp -s "$WORK/want-preview" "$WORK/got" && grep -qxF "PRD section: $2" "$WORK/got" \
+    && grep -qxF 'CURRENT:' "$WORK/got" && grep -qxF 'PROPOSED:' "$WORK/got"
+}
 
 rc=1; PH=
 if [ -s "$WORK/prd-section.sh" ] && P="$(prd_copy new)"; then
@@ -465,10 +478,11 @@ if [ -s "$WORK/prd-section.sh" ] && P="$(prd_copy new)"; then
   run_sec "$P" STEP=show SECTION=10 OUT="$WORK/n10"; showed 10 placeholder || ok=1
   cand "$WORK/c9" 'Access: `BR-4` · payment data: `AD-3` · compliance: `BR-3`.'
   cand "$WORK/c10" 'No external API in slice 1; the card-provider exchange is `R-3`, its integration `AD-3`.'
-  for n in 9 10; do
-    run_sec "$P" STEP=prepare SECTION=$n BODY="$WORK/c$n"
-    { [ "$RC" -eq 0 ] && [ "$OUT" = "candidate §$n sum=$(sum_of "$WORK/c$n")" ]; } || ok=1
-  done
+  run_sec "$P" STEP=prepare SECTION=9 BODY="$WORK/c9"
+  { previewed 9 '## 9. Security & Configuration' "$WORK/n9" "$WORK/c9" \
+    && in_slice "$OUT" '> Until then: *pending `/architect`*.' && in_slice "$OUT" 'compliance: `BR-3`.'; } || ok=1
+  run_sec "$P" STEP=prepare SECTION=10 BODY="$WORK/c10"
+  { previewed 10 '## 10. API' "$WORK/n10" "$WORK/c10" && in_slice "$OUT" '*pending `/architect`*'; } || ok=1
   b9="$(sum_of "$WORK/c9")"; e9="$(sum_of "$WORK/n9")"; b10="$(sum_of "$WORK/c10")"; e10="$(sum_of "$WORK/n10")"
   write_cmp "$P" 9 "$WORK/c9" "$b9" "$e9" || ok=1
   write_cmp "$P" 10 "$WORK/c10" "$b10" "$e10" || ok=1
@@ -485,7 +499,8 @@ if [ -s "$WORK/prd-section.sh" ] && [ -n "$PH" ]; then
   if showed 9 owned; then
     cand "$WORK/c9b" 'Access: `BR-4`.'
     run_sec "$PH" STEP=prepare SECTION=9 BODY="$WORK/c9b"
-    [ "$RC" -eq 0 ] && write_cmp "$PH" 9 "$WORK/c9b" "$(sum_of "$WORK/c9b")" "$(sum_of "$WORK/n9r")" \
+    previewed 9 '## 9. Security & Configuration' "$WORK/n9r" "$WORK/c9b" && in_slice "$OUT" "$OWN" \
+      && in_slice "$OUT" 'compliance: `BR-3`.' && write_cmp "$PH" 9 "$WORK/c9b" "$(sum_of "$WORK/c9b")" "$(sum_of "$WORK/n9r")" \
       && grep -qF 'Access: `BR-4`.' "$PH/docs/PRD.md" && ! grep -qF 'compliance: `BR-3`.' "$PH/docs/PRD.md" && rc=0
   fi
 fi
@@ -494,8 +509,8 @@ check $rc 'an owned section is rewritten'
 rc=1
 if [ -s "$WORK/prd-section.sh" ] && P="$(prd_copy legacy)" && Q="$(prd_copy new)"; then
   ok=0; LX="$ROOT/.claude/lib/tests/fixtures/prd-contract/legacy/docs/PRD.md"
-  run_sec "$P" STEP=show SECTION=9 OUT="$WORK/l9"; showed 9 other || ok=1
-  run_sec "$P" STEP=show SECTION=10 OUT="$WORK/l10"; showed 10 other || ok=1
+  run_sec "$P" STEP=show SECTION=9 OUT="$WORK/l9"; { showed 9 other && offered 9; } || ok=1
+  run_sec "$P" STEP=show SECTION=10 OUT="$WORK/l10"; { showed 10 other && offered 10; } || ok=1
   cand "$WORK/cl9" 'Access: `BR-4` · Legacy, no BR-n yet: "card data never reaches the product (`NFR-2`)".'
   run_sec "$P" STEP=prepare SECTION=9 BODY="$WORK/cl9"; [ "$RC" -eq 0 ] || ok=1
   run_sec "$P" STEP=write SECTION=9 BODY="$WORK/cl9" BODY_SUM="$(sum_of "$WORK/cl9")" EXPECT="$(sum_of "$WORK/l9")"

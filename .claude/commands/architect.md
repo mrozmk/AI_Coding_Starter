@@ -599,20 +599,22 @@ refuses anything else; PROPOSED shows exactly those bytes.
 **(c) Flow per section.** First, `STEP=show` with a fresh `OUT` in `$SCRATCH`.
 
 - `empty` / `placeholder` / `owned`: write the candidate to a new `$SCRATCH` file and run
-  `STEP=prepare`. Then show the preview block — `PRD section: ## 9. Security & Configuration`,
-  `CURRENT:` (the `OUT` file), `PROPOSED:` (the candidate file printed as is),
-  `Apply this update? (yes / no / edit)` — printed in full before the section's `write`, also
-  when the answer is already known. `yes` → `STEP=write` with `BODY_SUM` from `prepare` and
+  `STEP=prepare` — the preview step: the block itself prints the preview block —
+  `PRD section: ## 9. Security & Configuration`, `CURRENT:` (the section's body now), `PROPOSED:`
+  (the candidate file as is), `Apply this update? (yes / no / edit)` — so the run's output carries
+  it before the section's `write`, also when the answer is already known; relay it in full where
+  the user reads it. `yes` → `STEP=write` with `BODY_SUM` from `prepare` and
   `EXPECT` from `show`. `no` → `declined`. `edit` → a new candidate file, then `prepare` and the
   preview again.
-- `other`: before any preview, one `AskUserQuestion`, once per section per run, with both sections
+- `other`: `show` itself prints the offer line `§<n> holds content /architect does not own: Keep
+  (Recommended) / Replace with an /architect digest`. Before any preview, one `AskUserQuestion`,
+  once per section per run, with both sections
   in one call when both are `other`. Options: **Keep (Recommended)** — the section stays
   byte-identical, reported `kept — legacy content`; **Replace with an /architect digest** — the
   section takes the `empty` / `placeholder` / `owned` path with `ADOPT=yes` on `write`, and its
   candidate carries every legacy duty or exchange per (b). The offer never writes; only the
   preview's `yes` does. When the answer is already known or no question can be asked, print the
-  offer instead — `§<n> holds content /architect does not own: Keep (Recommended) / Replace with
-  an /architect digest` and the answer taken — before the section is reported. A kept section is
+  answer taken under the offer line before the section is reported. A kept section is
   reported with the literal `kept — legacy content`, never in other words.
 - Never two sections on one answer.
 - A refusal (exit 3) is reported verbatim as `not written — <stderr line>`. After a
@@ -640,9 +642,11 @@ writer of PRD §9 and §10.
 ```bash
 # architect:prd-section
 # STEP=show SECTION=<9|10> OUT=<new file> (Phase 8) → writes the section's current body to OUT (the CURRENT of the
-#   preview); prints `section <n>: <empty|placeholder|owned|other> sum=<cksum>`
-# STEP=prepare SECTION=<n> BODY=<candidate> → checks the candidate; prints `candidate §<n> sum=<cksum>` — the candidate
-#   file is the PROPOSED, and its bytes are what write installs
+#   preview); prints `section <n>: <empty|placeholder|owned|other> sum=<cksum>`, and for `other` the offer line
+#   `§<n> holds content /architect does not own: Keep (Recommended) / Replace with an /architect digest`
+# STEP=prepare SECTION=<n> BODY=<candidate> → checks the candidate; prints `candidate §<n> sum=<cksum>`, then the preview:
+#   `PRD section: <heading>`, `CURRENT:` (the section's body now), `PROPOSED:` (the candidate's bytes, which write
+#   installs) and `Apply this update? (yes / no / edit)`
 # STEP=write SECTION=<n> BODY=<candidate> BODY_SUM=<sum> EXPECT=<sum> [ADOPT=yes] → under docs/.architect.lock, from one
 #   snapshot of docs/PRD.md, replaces the section body with the candidate's bytes, every other byte and the file mode
 #   unchanged; prints `written: §<n>`
@@ -724,10 +728,18 @@ show)
   set -- $b; S=$1; E=$2
   ( set -C; body > "$OUT" ) || die "cannot write $OUT" 3
   classify "$OUT"
-  echo "section $SECTION: $st sum=$(cksum < "$OUT")" ;;
+  echo "section $SECTION: $st sum=$(cksum < "$OUT")"
+  [ "$st" != other ] \
+    || echo "§$SECTION holds content /architect does not own: Keep (Recommended) / Replace with an /architect digest" ;;
 prepare)
   c="$(candidate)" || exit $?
-  echo "candidate §$SECTION sum=$c" ;;
+  safe; F="$P"; b="$(bounds)" || nobounds $?
+  set -- $b; S=$1; E=$2
+  echo "candidate §$SECTION sum=$c"
+  printf 'PRD section: %s\n\nCURRENT:\n' "$(sed -n "${S}p" "$F" | tr -d '\r')"
+  if body | grep -q '[^[:space:]]'; then body; else echo "(empty)"; fi
+  printf '\nPROPOSED:\n'; cat "$BODY"
+  printf '\nApply this update? (yes / no / edit)\n' ;;
 write)
   [ -n "${EXPECT:-}" ] && [ -n "${BODY_SUM:-}" ] || die "EXPECT and BODY_SUM are required" 2
   safe
