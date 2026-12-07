@@ -520,6 +520,9 @@ Every other PRD section stays as it is:
   no PRD line outside §7–§10.
 - §9 and §10 are written only as the sub-section below allows.
 
+**Order:** §7, then §8 — preview, answer and `Edit` each — and only then §9, then §10 through the
+section block. No §7/§8 `Edit` runs after the first block call.
+
 Each digest is **≤10 lines** — unless the slice has more binding `AD-n` than fit, in which case
 every binding id is listed and the lines are shortened, never the ids dropped — and ends with
 `Source of truth: docs/architecture.md`. No prose that is not in the architecture; the digest
@@ -539,6 +542,8 @@ PROPOSED:
 Apply this update? (yes / no / edit)
 ```
 
+Print this block in full for every section before its write — also when the answer is already
+known (given up front or by a lead): a known answer skips the wait, never the preview.
 Apply each section on its own approval, CURRENT and PROPOSED shown (one `Edit` per section). `edit` → take the adjustments,
 re-show. Never write both sections on one answer — the PRD may carry prose the user wrote by hand
 in those sections. Then run the A9 check yourself: every `AD-n` and context named in the digests
@@ -596,7 +601,8 @@ refuses anything else; PROPOSED shows exactly those bytes.
 - `empty` / `placeholder` / `owned`: write the candidate to a new `$SCRATCH` file and run
   `STEP=prepare`. Then show the preview block — `PRD section: ## 9. Security & Configuration`,
   `CURRENT:` (the `OUT` file), `PROPOSED:` (the candidate file printed as is),
-  `Apply this update? (yes / no / edit)`. `yes` → `STEP=write` with `BODY_SUM` from `prepare` and
+  `Apply this update? (yes / no / edit)` — printed in full before the section's `write`, also
+  when the answer is already known. `yes` → `STEP=write` with `BODY_SUM` from `prepare` and
   `EXPECT` from `show`. `no` → `declined`. `edit` → a new candidate file, then `prepare` and the
   preview again.
 - `other`: before any preview, one `AskUserQuestion`, once per section per run, with both sections
@@ -604,7 +610,10 @@ refuses anything else; PROPOSED shows exactly those bytes.
   byte-identical, reported `kept — legacy content`; **Replace with an /architect digest** — the
   section takes the `empty` / `placeholder` / `owned` path with `ADOPT=yes` on `write`, and its
   candidate carries every legacy duty or exchange per (b). The offer never writes; only the
-  preview's `yes` does.
+  preview's `yes` does. When the answer is already known or no question can be asked, print the
+  offer instead — `§<n> holds content /architect does not own: Keep (Recommended) / Replace with
+  an /architect digest` and the answer taken — before the section is reported. A kept section is
+  reported with the literal `kept — legacy content`, never in other words.
 - Never two sections on one answer.
 - A refusal (exit 3) is reported verbatim as `not written — <stderr line>`. After a
   `§<n> changed since show`, run `show` and the preview again.
@@ -752,8 +761,8 @@ The block writes no `rm`. Its snapshots and a failed temp file stay in a private
 directory under `$TMPDIR`. The lock is the publish block's `docs/.architect.lock`, free again after
 Phase 7.
 
-The §7/§8 `Edit` calls do not take the lock. Run them before or after the §9/§10 block calls, never
-in between. The block compares the live PRD with its snapshot right before the rename, and refuses
+The §7/§8 `Edit` calls do not take the lock, so they all run before the first §9/§10 `show` (the
+Order above), never between a `show` / `prepare` and its `write`. The block compares the live PRD with its snapshot right before the rename, and refuses
 if they differ.
 
 ## Phase 9 — Decision pointers
@@ -799,7 +808,7 @@ unresolved blocker needs its evidence quoted, which is never compressed:
 1. **Files written** — where the staged pair went (the block's line: `published` /
    `held: draft pair` / `held: live draft`), `docs/architecture.md`, `docs/map/system.yaml`
    (created / updated) or the draft pair, `docs/PRD.md` §7–§10 (applied / declined / kept per
-   section; for §9/§10 also `kept — legacy content`, `adopted`, `not written — <refusal>`), and
+   section; for §9/§10 also `kept — legacy content`, word for word, `adopted`, `not written — <refusal>`), and
    every `Legacy, no … yet` line §9/§10 still carry, as "reconcile through `/discover`",
    `.agents/memory/decisions.md` (+N entries) — or "drafts only — <reason>". On
    `published` or `held: draft pair`, an earlier held draft pair the block moved aside is named
