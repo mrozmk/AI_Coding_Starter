@@ -60,7 +60,8 @@ context with no durable data reads `N/A — stateless` for the recovery part. An
 - **finding when:** a cell has none of the three; a deferred row has a date or "later" instead of
   a trigger; an open cell has no `Q-n` or no owner; an open cell sits on a core context or on the
   critical flow with no `accepted as open by <owner>` line; a stateful context whose recovery or
-  alerting is covered neither by the `operations` row nor by its own `AD-n`; an `ops envelope`
+  alerting is covered neither by the `operations` row nor by its own `AD-n` (an `operations` row in
+  a brownfield form whose `Note` names its resolver covers it, as in A14); an `ops envelope`
   cell still reading `shared — see …` after Phase 4.
 
 ### A3 No separate deployable without a stated reason

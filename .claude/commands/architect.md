@@ -219,7 +219,8 @@ Hosting is decided at the close of the stack phase: one `AD-n` (`Dimension: stac
 `## Stack` hosting row, naming the region and the data residency it satisfies; a product with no
 deployed component writes the row `N/A — nothing is hosted` and no hosting `AD-n`. On an existing
 system the hosting row takes the hosting item's state from the `infrastructure.md` §7 table
-(`existing — see .agents/memory/domain/infrastructure.md` or `unknown — see …`) and no hosting
+(its brownfield form: `existing — see .agents/memory/domain/infrastructure.md`,
+`unknown — see …` or `unknown — capture with /setup:map-codebase`) and no hosting
 `AD-n` is written. A full run decides hosting (on an update run whose architecture has none it
 fills the gap). When Phase 3b finds the hosting cannot carry what the infrastructure needs (a
 long-running worker, the region, the path's container, the environment count), a hosting chosen
@@ -363,6 +364,28 @@ put() {  # put <source> <target>: through a fresh mktemp sibling; never writes a
   t="$(mktemp "$(dirname "$2")/.$(basename "$2").XXXXXX")" || die "cannot create a temp file next to $2"
   cp "$1" "$t" && chmod 644 "$t" && mv "$t" "$2" || { mv "$t" "$STAGE/" 2>/dev/null; die "cannot write $2"; }
 }
+label() {  # label <shown path> <file>: `<path>:<line><TAB><text>`, one stream line per Markdown table cell
+  awk -v f="$1" '/^\|/ { n = split($0, c, "|"); for (i = 2; i <= n; i++) if (c[i] != "") print f ":" FNR "\t" c[i]; next }
+    { print f ":" FNR "\t" $0 }' "$2"
+}
+leak_gate() {  # A15 gate: the commit hooks' patterns, in artifact mode — no allow marker, one stream line per table cell
+  export LC_ALL=C
+  LP=.claude/hooks/lib/leak-patterns.sh
+  [ -r "$LP" ] || die "secret scan cannot run — $LP is missing" 4
+  . "./$LP" || die "secret scan cannot run — $LP cannot be sourced" 4
+  grep -E -- "$LEAK_HIGH_RE" </dev/null; [ $? -eq 1 ] || die "secret scan cannot run — the patterns do not compile" 4
+  sa="$(label docs/architecture.md "$SA")" || die "secret scan cannot run — cannot read $SA" 4
+  sm="$(label docs/map/system.yaml "$SM")" || die "secret scan cannot run — cannot read $SM" 4
+  stream="$(printf '%s\n%s\n' "$sa" "$sm")"
+  marks="$(printf '%s\n' "$stream" | grep -iE -- "$LEAK_ALLOW_MARK" | cut -f1 | sort -u)"
+  leak_scan "$stream"
+  hits="$({ printf '%s\n' "$LEAK_HITS_HIGH" "$LEAK_HITS_A4" | cut -f1; printf '%s\n' "$LEAK_HITS_A6"; } | grep . | sort -u)"
+  if [ -n "$marks" ] || [ -n "$hits" ]; then
+    for h in $marks; do echo "architect:publish: A15: $h — an allow marker has no place in the architecture" >&2; done
+    for h in $hits; do echo "architect:publish: A15: $h — a credential-like value; replace it with the name of its secret-store entry" >&2; done
+    exit 4
+  fi
+}
 [ -n "${STAGE:-}" ] && [ -d "$STAGE" ] || die "STAGE is not a directory" 2
 SA="$STAGE/$A"; SM="$STAGE/$M"
 case "${STEP:-}" in
@@ -381,25 +404,7 @@ publish|hold)
   [ -f "$SA" ] && [ -f "$SM" ] || die "the staged pair is incomplete" 3
   if [ "$STEP" = publish ]; then want=reviewed; else want=draft; fi
   [ "$(staged_state "$SA")" = "$want" ] || die "the staged architecture is not $([ "$want" = draft ] && echo a draft || echo reviewed)" 3
-  # A15 gate: the commit hooks' patterns, in artifact mode — no allow marker, one stream line per table cell
-  export LC_ALL=C
-  LP=.claude/hooks/lib/leak-patterns.sh
-  [ -r "$LP" ] || die "secret scan cannot run — $LP is missing" 4
-  . "./$LP" || die "secret scan cannot run — $LP cannot be sourced" 4
-  grep -E -- "$LEAK_HIGH_RE" </dev/null; [ $? -eq 1 ] || die "secret scan cannot run — the patterns do not compile" 4
-  label() { awk -v f="$1" '/^\|/ { n = split($0, c, "|"); for (i = 2; i <= n; i++) if (c[i] != "") print f ":" FNR "\t" c[i]; next }
-    { print f ":" FNR "\t" $0 }' "$2"; }
-  sa="$(label docs/architecture.md "$SA")" || die "secret scan cannot run — cannot read $SA" 4
-  sm="$(label docs/map/system.yaml "$SM")" || die "secret scan cannot run — cannot read $SM" 4
-  stream="$(printf '%s\n%s\n' "$sa" "$sm")"
-  marks="$(printf '%s\n' "$stream" | grep -iE -- "$LEAK_ALLOW_MARK" | cut -f1 | sort -u)"
-  leak_scan "$stream"
-  hits="$({ printf '%s\n' "$LEAK_HITS_HIGH" "$LEAK_HITS_A4" | cut -f1; printf '%s\n' "$LEAK_HITS_A6"; } | grep . | sort -u)"
-  if [ -n "$marks" ] || [ -n "$hits" ]; then
-    for h in $marks; do echo "architect:publish: A15: $h — an allow marker has no place in the architecture" >&2; done
-    for h in $hits; do echo "architect:publish: A15: $h — a credential-like value; replace it with the name of its secret-store entry" >&2; done
-    exit 4
-  fi
+  leak_gate
   mkdir -p docs || die "cannot create docs"  # a first run has no docs/ to hold the lock
   mkdir "$L" 2>/dev/null \
     || die "another publish is running ($L) — if no /architect run is active, remove that empty directory and retry" 3

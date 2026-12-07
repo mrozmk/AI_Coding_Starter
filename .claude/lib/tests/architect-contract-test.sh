@@ -221,9 +221,7 @@ fi
 check $rc 'the checklist names the ten items of infra-facts in order'
 
 rc=1
-D="$(line_of "$AT" '---')"
 if [ -n "$D" ]; then
-  after() { awk -v d="$D" -v s="$1" 'NR > d && $0 == s { print NR; exit }' "$ROOT/$AT"; }
   SRH="$(after '## Stack research')"; ID="$(after '## Infrastructure and delivery')"
   EN="$(after '## Environments')"; MP="$(after '## NFR → decision map')"
   lt "$SRH" "$ID" && lt "$ID" "$EN" && lt "$EN" "$MP" \
@@ -279,7 +277,7 @@ check $? 'an existing system is never re-chosen and gets no baseline AD-n'
 
 rc=1
 if has "$IF" 'nothing is deployed → no ownership and no path question' && in_slice "$S3B" 'local only — nothing is deployed'; then
-  EX="$(awk 'a && /^## / { exit } a { print } !a && index($0, "nothing is deployed → no ownership and no path question") { a = 1 }' "$ROOT/$IF")"
+  EX="$(slice_to_next "$IF" '## 6. The question round')"
   na="$(printf '%s\n' "$EX" | grep '^|' | grep -cF 'N/A — nothing is deployed')"
   { [ "$na" = 8 ] && printf '%s\n' "$EX" | grep -q '^| local setup |' \
     && printf '%s\n' "$EX" | grep -q '^| config and secrets |' \
@@ -569,6 +567,19 @@ if [ -s "$WORK/publish.sh" ] && [ -s "$CASES" ]; then
   run_block "$P" stage "$S"; save "$P"; printf 'a note gitleaks:allow\n' >> "$S/docs/architecture.md"
   run_block "$P" publish "$S"
   { [ "$RC" -eq 4 ] && in_slice "$ERR" 'allow marker' && unchanged "$P"; } || ok=1
+  # no scanner: the scan cannot run, nothing is written
+  P="$(project reviewed)" && S="$(newdir stage)" || ok=1
+  run_block "$P" stage "$S"; save "$P"; echo '## added' >> "$S/docs/architecture.md"
+  mv "$P/.claude/hooks/lib/leak-patterns.sh" "$P.lp"
+  run_block "$P" publish "$S"
+  { [ "$RC" -eq 4 ] && in_slice "$ERR" 'secret scan cannot run' && unchanged "$P"; } || ok=1
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'a secret in the staged pair stops hold and publish and changes nothing'
+
+rc=1
+if [ -s "$WORK/publish.sh" ]; then
+  ok=0
   # a secret-store reference and an .env.example mention pass
   P="$(project reviewed)" && S="$(newdir stage)" || ok=1
   run_block "$P" stage "$S"
@@ -576,12 +587,6 @@ if [ -s "$WORK/publish.sh" ] && [ -s "$CASES" ]; then
     'Local values come from `.env.example`.' >> "$S/docs/architecture.md"
   run_block "$P" publish "$S"
   { [ "$RC" -eq 0 ] && [ "$OUT" = published ]; } || ok=1
-  # no scanner: the scan cannot run, nothing is written
-  P="$(project reviewed)" && S="$(newdir stage)" || ok=1
-  run_block "$P" stage "$S"; save "$P"; echo '## added' >> "$S/docs/architecture.md"
-  mv "$P/.claude/hooks/lib/leak-patterns.sh" "$P.lp"
-  run_block "$P" publish "$S"
-  { [ "$RC" -eq 4 ] && in_slice "$ERR" 'secret scan cannot run' && unchanged "$P"; } || ok=1
   # a stage path holding `[` publishes a clean pair
   P="$(project reviewed)" && S="$WORK/st[1" && mkdir "$S" || ok=1
   run_block "$P" stage "$S"; echo '## added' >> "$S/docs/architecture.md"
@@ -589,7 +594,7 @@ if [ -s "$WORK/publish.sh" ] && [ -s "$CASES" ]; then
   { [ "$RC" -eq 0 ] && [ "$OUT" = published ] && cmp -s "$S/docs/architecture.md" "$P/docs/architecture.md"; } || ok=1
   [ "$ok" -eq 0 ] && rc=0
 fi
-check $rc 'a secret in the staged pair stops hold and publish and changes nothing'
+check $rc 'a clean staged pair passes the secret scan'
 
 # --- runs of the prd-section block ----------------------------------------------------------------
 OWN='Source of truth: docs/architecture.md'
