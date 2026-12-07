@@ -165,8 +165,8 @@ change (`discover.md:89-99`, a `D-n`), since `/update-backlog` needs `.agents/ba
 **The map cites.** `## NFR → decision map` cites, never defines: it lists every active `NFR-n` of both homes and names only defined ids; it stays after `## Qualities` in the file.
 
 **Draft defines nothing.** A draft architecture (`**Status:** draft`) defines nothing — its
-`NFR-n` and `AD-n` are not binding until it is reviewed (`ARCHITECTURE_DRAFT` and `loadInventory`
-in `backlog-check.mjs`).
+`NFR-n` and `AD-n` are not binding until it is reviewed
+(`ARCHITECTURE_DRAFT` and `loadInventory` in `backlog-check.mjs`).
 Re-run hazard: updating `docs/architecture.md` in place and leaving it `draft` while a review
 holds would drop every published `NFR-n` and `AD-n` (backlog traces turn into `unknown trace`). Rule: the last reviewed definitions stay binding until
 their successor is published; mechanism: `/architect` authors into a staging root and promotes it
