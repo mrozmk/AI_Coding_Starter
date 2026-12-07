@@ -66,6 +66,22 @@ test('route: compose, GitLab CI and a platform file are routed with their kinds'
   }
 });
 
+test('route: GitHub, Bitbucket and Azure CI files are routed with kind ci', () => {
+  const ci = ['.github/workflows/build.yml', 'bitbucket-pipelines.yml', 'azure-pipelines.yml'];
+  const o = out(cli(['route', '--files-from', listFile(ci)]));
+  for (const p of ci) assert.ok(o.infraFiles.some((f) => f.path === p && f.kind === 'ci'), p);
+});
+
+test('route: directory rules route only manifest-shaped files', () => {
+  const list = ['src/components/charts/BarChart.tsx', 'charts/shop/values.yaml', 'charts/shop/templates/_helpers.tpl', 'k8s/deploy.yaml',
+    'ansible/site.yml', 'ansible/README.md', 'ansible/library/check_port.py'];
+  const o = out(cli(['route', '--files-from', listFile(list)]));
+  const kind = (p) => (o.infraFiles.find((f) => f.path === p) || {}).kind;
+  for (const p of ['src/components/charts/BarChart.tsx', 'ansible/README.md', 'ansible/library/check_port.py']) assert.ok(!paths(o).includes(p), p);
+  for (const p of ['charts/shop/values.yaml', 'charts/shop/templates/_helpers.tpl', 'k8s/deploy.yaml']) assert.equal(kind(p), 'k8s', p);
+  assert.equal(kind('ansible/site.yml'), 'iac');
+});
+
 test('route: .env is never routed; deploy.sh and the env template are, the rest is counted', () => {
   const creds = ['ansible/keys/deploy.key', 'charts/shop/kubeconfig'];
   const list = listFile([...listFiles(REPO), '.env', '.env.local', ...creds]);

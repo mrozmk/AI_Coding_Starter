@@ -33,6 +33,9 @@ const PLATFORM = new Set(['vercel.json', 'netlify.toml', 'fly.toml', 'render.yam
 const SHELL = /\.(sh|bash|zsh|ps1)$/;
 const OPS_WORD = /(^|[/._-])(deploy|release|provision|backup|restore|rollback|migrate|bootstrap|infra|ops)([/._-]|$)/i;
 const CONFIG_EXT = /\.(json|jsonc|json5|toml|ya?ml|ini|cfg|conf|properties|xml)$/;
+// The directory rules (ansible, k8s, kubernetes, helm, charts) route only manifest-shaped files, so
+// `src/components/charts/BarChart.tsx` is not infrastructure.
+const MANIFEST = /\.(ya?ml|json|tpl)$/;
 
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const inside = (realRoot, real) => real === realRoot || real.startsWith(realRoot + path.sep);
@@ -55,8 +58,8 @@ export function classify(p) {
   if (/^(docker-)?compose([.-][\w-]+)?\.ya?ml$/.test(b)) return 'compose';
   if (b === 'Dockerfile' || b === 'Containerfile' || /^Dockerfile\./.test(b) || /\.Dockerfile$/.test(b)) return 'container';
   if (/\.tf(vars)?$/.test(b) || /^Pulumi(\.[\w-]+)?\.ya?ml$/.test(b) || ['serverless.yml', 'serverless.yaml', 'cdk.json'].includes(b)
-    || dirs.includes('ansible') || /playbook[\w.-]*\.ya?ml$/.test(b)) return 'iac';
-  if (dirs.some((d) => ['k8s', 'kubernetes', 'helm', 'charts'].includes(d)) || ['kustomization.yaml', 'kustomization.yml', 'Chart.yaml'].includes(b)) return 'k8s';
+    || (dirs.includes('ansible') && MANIFEST.test(b)) || /playbook[\w.-]*\.ya?ml$/.test(b)) return 'iac';
+  if ((MANIFEST.test(b) && dirs.some((d) => ['k8s', 'kubernetes', 'helm', 'charts'].includes(d))) || ['kustomization.yaml', 'kustomization.yml', 'Chart.yaml'].includes(b)) return 'k8s';
   if (/^nginx[\w.-]*\.conf$/.test(b) || /(^|\/)nginx\/.+\.conf$/.test(p) || ['Caddyfile', '.htaccess', 'httpd.conf', 'supervisord.conf'].includes(b)
     || /^apache[\w.-]*\.conf$/.test(b)) return 'webserver';
   if (SHELL.test(b)) return OPS_WORD.test(p) ? 'script' : 'skip-script';
