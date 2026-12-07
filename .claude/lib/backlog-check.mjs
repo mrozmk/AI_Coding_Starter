@@ -475,6 +475,8 @@ export function readBacklogFiles(backlogPath, epicDir = path.join(path.dirname(b
   return { md, epicFiles };
 }
 
+const sha12 = (data) => crypto.createHash('sha256').update(data).digest('hex').slice(0, 12);
+
 /**
  * sha256 (12 hex) of the backlog set: `backlog.md` without its `**Last check:**` line, then every
  * Epic file in id order behind a `--- <name> ---` separator. With no Epic files it equals the old
@@ -487,7 +489,7 @@ export function backlogFingerprint(md, epicFiles = []) {
   const kept = lines.filter((l) => !l.startsWith('**Last check:**'));
   let text = kept.length ? `${kept.join('\n')}\n` : '';
   for (const f of [...epicFiles].sort((a, b) => byIdAsc(a.name, b.name))) text += `\n--- ${f.name} ---\n${f.text}`;
-  return crypto.createHash('sha256').update(text).digest('hex').slice(0, 12);
+  return sha12(text);
 }
 
 /** Index of the header review line: the first unfenced `**Last check:**` line before the first `## ` heading, else -1. */
@@ -520,8 +522,6 @@ export function reviewFingerprint(md, epicFiles = []) {
   return sha12(text);
 }
 
-const sha12 = (data) => crypto.createHash('sha256').update(data).digest('hex').slice(0, 12);
-
 /** Blank the cells `cols` of every row of `table` in `lines` (in place; a row keeps its CR). */
 function blankCells(lines, table, cols) {
   const idx = table ? cols.map((c) => table.header.indexOf(c)).filter((k) => k !== -1) : [];
@@ -542,11 +542,11 @@ export const REVIEW_CONSUMERS = ['/setup:delivery-plan', '/jira sync', '/jira se
 export const REVIEW_BASELINE = '.agents/backlog/review-baseline.json';
 /** The commands that record a review run (`--record-review --by`). */
 const REVIEW_WRITERS = ['/check-backlog', '/setup:delivery-plan'];
+const REVIEW_MODES = ['structure', 'detail'];
 const GLOBAL_INPUTS = ['docs/architecture.md', 'docs/map/system.yaml'];
 // An older inline review field on the `**Date:**` line, up to the next ` · **` field or the end.
 const INLINE_REVIEW = / · \*\*Last check:\*\*[^\r]*?(?= · \*\*|\r|$)/;
-const STORYMAP_BEGIN = '<!-- storymap:begin -->';
-const STORYMAP_END = '<!-- storymap:end -->';
+const isMap = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 const hashFile = (abs) => {
   try { return fs.statSync(abs).isFile() ? sha12(fs.readFileSync(abs)) : 'absent'; } catch { return 'absent'; }
@@ -615,8 +615,8 @@ export function reviewUnits(root, md, epicFiles, { dir = MOCKUP_DIR } = {}) {
   if (at !== -1) drop.add(at);
   for (const r of taskTable?.rows ?? []) if (cleanId(r.ID) !== '') drop.add(r._line - 1);
   for (const r of epicTable?.rows ?? []) if (cleanId(r.Epic) !== '') drop.add(r._line - 1);
-  const begin = lines.findIndex((l) => l.trim() === STORYMAP_BEGIN);
-  const end = begin === -1 ? -1 : lines.findIndex((l, i) => i > begin && l.trim() === STORYMAP_END);
+  const begin = lines.findIndex((l) => l.trim() === REGIONS.storymap.begin);
+  const end = begin === -1 ? -1 : lines.findIndex((l, i) => i > begin && l.trim() === REGIONS.storymap.end);
   for (let i = begin + 1; end !== -1 && i < end; i += 1) drop.add(i);
   const firstSection = lines.findIndex((l) => l.startsWith('## '));
   const globalText = lines
@@ -647,18 +647,16 @@ export function readBaseline(root) {
   if (!fs.existsSync(file)) return { data: null };
   let data;
   try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { why: 'not JSON' }; }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return { why: 'not an object' };
+  if (!isMap(data)) return { why: 'not an object' };
   if (data.schema !== 1) return { why: `schema ${data.schema}` };
-  const obj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
   const b = data.baseline;
   if (b !== null && b !== undefined) {
-    const ok = obj(b) && typeof b.date === 'string' && REVIEW_MODES.includes(b.mode) && obj(data.units) && obj(data.units.tasks)
-      && obj(data.units.epics) && typeof data.units.global === 'string' && Array.isArray(data.order) && obj(data.inputs);
+    const ok = isMap(b) && typeof b.date === 'string' && REVIEW_MODES.includes(b.mode) && isMap(data.units) && isMap(data.units.tasks)
+      && isMap(data.units.epics) && typeof data.units.global === 'string' && Array.isArray(data.order) && isMap(data.inputs);
     if (!ok) return { why: 'malformed baseline' };
   }
   return { data };
 }
-const REVIEW_MODES = ['structure', 'detail'];
 
 /** What differs between a baseline and the current units: changed / added / removed ids and paths. */
 function compareBaseline(base, cur) {
@@ -707,7 +705,7 @@ export function reviewState(md, epicFiles = [], { root = null, command = null } 
   const parsed = parseBacklog(md ?? '', { epicFiles });
   const bootstrap = command === '/setup:delivery-plan' && parsed.detail === 'structure';
   if (b.mode !== (bootstrap ? 'structure' : 'detail')) {
-    return result('stale', `the baseline is a ${b.mode} review; ${command ?? 'publication'} needs a detail review`, { baseline: b });
+    return result('stale', `the baseline is a ${b.mode} review; ${command ?? 'publication'} needs a ${bootstrap ? 'structure' : 'detail'} review`, { baseline: b });
   }
   const dir = typeof data.mockup_dir === 'string' ? data.mockup_dir : MOCKUP_DIR;
   const changed = changedList(compareBaseline(data, reviewUnits(root, md ?? '', epicFiles, { dir })));
@@ -716,6 +714,9 @@ export function reviewState(md, epicFiles = [], { root = null, command = null } 
   const m = b.maintained;
   return result('fresh', `baseline ${b.date}${m ? `, maintained ${m.date} (${m.scope})` : ''}`, { baseline: b });
 }
+
+/** The one state line of the review gate and its consumers (`review` = `reviewState`'s result). */
+export const reviewStateMessage = (review) => `backlog review: ${review.state} — ${review.reason}`;
 
 /** The one refusal message of the review gate. */
 export const reviewGateMessage = (state, command) => `backlog review: ${state} — run /check-backlog before ${command}, or rerun the same command with --unchecked appended to proceed and record the skip`;
@@ -776,8 +777,8 @@ function pendingUpdate(root) {
 /**
  * The one recorder of a review run (spec #526 item 3): writes the `**Last check:**` line and,
  * when the run earns it, the review baseline. `opts` = `{ mode, scope, verdict, design, tasks,
- * dir, snapshot, by }` (validated by the CLI). Returns `{ code, out }` — `out` the `Baseline:` line
- * for stdout, or with code 2 a usage message for stderr (`stderr: true`).
+ * dir, snapshot, by }` (validated by the CLI; `tasks` an id list). Returns `{ code, out }` — `out`
+ * the `Baseline:` line for stdout, or with code 2 a usage message for stderr.
  */
 export function recordReview(root, backlogPath, md, epicFiles, opts) {
   const parsed = parseBacklog(md, { epicFiles });
@@ -786,15 +787,15 @@ export function recordReview(root, backlogPath, md, epicFiles, opts) {
   if (parsed.preDetail) return { code: 1, out: `backlog-check: ${PRE_DETAIL_MESSAGE}` };
   const level = { full: 'detail', structure: 'structure' }[parsed.detail];
   if (level !== opts.mode) {
-    return { code: 2, stderr: true, out: `backlog-check: --mode ${opts.mode} does not match the backlog's detail level (${parsed.detail ?? 'no **Detail:** field'})` };
+    return { code: 2, out: `backlog-check: --mode ${opts.mode} does not match the backlog's detail level (${parsed.detail ?? 'no **Detail:** field'})` };
   }
   const pending = pendingUpdate(root);
   if (pending) return { code: 1, out: `backlog-check: ${pending}` };
   let snap;
   try { snap = JSON.parse(fs.readFileSync(opts.snapshot, 'utf8')); } catch (err) {
-    return { code: 2, stderr: true, out: `backlog-check: --snapshot ${opts.snapshot} is unreadable (${err.message})` };
+    return { code: 2, out: `backlog-check: --snapshot ${opts.snapshot} is unreadable (${err.message})` };
   }
-  if (!snap || typeof snap !== 'object' || Array.isArray(snap)) return { code: 2, stderr: true, out: `backlog-check: --snapshot ${opts.snapshot} is not an inputs object` };
+  if (!isMap(snap)) return { code: 2, out: `backlog-check: --snapshot ${opts.snapshot} is not an inputs object` };
 
   const sidecar = path.join(root, REVIEW_BASELINE);
   const sideBefore = fs.existsSync(sidecar) ? fs.readFileSync(sidecar) : null;
@@ -1126,7 +1127,6 @@ export function checkSystem(system) {
   if (!system || typeof system !== 'object' || Array.isArray(system)) { err('top level must be a map with nodes / links / flows'); return { errors, warnings }; }
   if (system.schema !== 1) err(`schema must be 1 (got ${JSON.stringify(system.schema ?? null)})`);
   // Shape errors are reported, never filtered away: `--system-only` must judge the file as written.
-  const isMap = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
   const listOfMaps = (key, { required }) => {
     const value = system[key];
     if (value === undefined && !required) return [];
@@ -2087,8 +2087,8 @@ const VALUE_FLAGS = new Set(['root', 'prd', 'impact', 'candidate', 'review-gate'
 const RECORD_FLAGS = ['mode', 'scope', 'verdict', 'design', 'tasks', 'snapshot', 'by'];
 const REVIEW_SCOPE_VALUE = /^(all|E\d+|since D-\d+)$/;
 
-/** Usage problems of `--record-review` / `--review-snapshot`, or null. */
-function reviewArgProblem(args) {
+/** Usage problems of `--record-review` / `--review-snapshot`, or null (`tasks` = `--tasks` split on commas). */
+function reviewArgProblem(args, tasks) {
   if (args['review-snapshot']) {
     if (Object.keys(args).some((k) => !['_', 'root', 'review-snapshot', 'dir', 'out'].includes(k))) return '--review-snapshot takes only --root, --dir and --out';
     if (args.out === undefined) return '--review-snapshot needs --out <file>';
@@ -2105,9 +2105,8 @@ function reviewArgProblem(args) {
   const since = args.scope.startsWith('since ');
   if (since !== (args.tasks !== undefined)) return since ? '--scope "since D-<k>" needs --tasks <ids>' : '--tasks goes only with --scope "since D-<k>"';
   if (since) {
-    args.tasks = args.tasks.split(',').map((s) => s.trim()).filter(Boolean);
-    const bad = args.tasks.filter((id) => !TASK_ID.test(id));
-    if (!args.tasks.length || bad.length) return `--tasks must list Task ids (E<n>-<m>), comma-separated${bad.length ? ` — not: ${bad.join(', ')}` : ''}`;
+    const bad = tasks.filter((id) => !TASK_ID.test(id));
+    if (!tasks.length || bad.length) return `--tasks must list Task ids (E<n>-<m>), comma-separated${bad.length ? ` — not: ${bad.join(', ')}` : ''}`;
   }
   return null;
 }
@@ -2196,7 +2195,7 @@ function reviewGate(root, backlogPath, md, epicFiles, command, unchecked) {
   if (parsed.preScope) { console.log(`backlog-check: ${PRE_SCOPE_MESSAGE}`); return 1; }
   if (parsed.preDetail) { console.log(`backlog-check: ${PRE_DETAIL_MESSAGE}`); return 1; }
   const review = reviewState(md, epicFiles, { root, command });
-  console.log(`backlog review: ${review.state} — ${review.reason}`);
+  console.log(reviewStateMessage(review));
   if (review.state === 'fresh') return 0;
   if (!unchecked) { console.log(reviewGateMessage(review.state, command)); return 1; }
   const r = skipReview(root, backlogPath, command);
@@ -2242,8 +2241,9 @@ export function main(argv = process.argv.slice(2)) {
   const orphan = [...RECORD_FLAGS, 'out'].filter((k) => args[k] !== undefined);
   if (orphan.length && !review) { console.error(`backlog-check: --${orphan.join(', --')} needs --record-review or --review-snapshot\n${USAGE}`); return 2; }
   if (args['record-review'] && args['review-snapshot']) { console.error(`backlog-check: --record-review and --review-snapshot are separate calls\n${USAGE}`); return 2; }
+  const tasks = args.tasks?.split(',').map((s) => s.trim()).filter(Boolean);
   if (review) {
-    const problem = reviewArgProblem(args);
+    const problem = reviewArgProblem(args, tasks);
     if (problem) { console.error(`backlog-check: ${problem}\n${USAGE}`); return 2; }
   }
   const clash = ['next-ids', 'impact', 'write', 'fingerprint', 'chains', 'review-gate'].filter((k) => args.mockups && args[k] !== undefined);
@@ -2285,8 +2285,8 @@ export function main(argv = process.argv.slice(2)) {
     return 0;
   }
   if (args['record-review']) {
-    const r = recordReview(root, backlogPath, md, epicFiles, { ...args, snapshot: path.resolve(args.snapshot) });
-    if (r.stderr) console.error(r.out); else console.log(r.out);
+    const r = recordReview(root, backlogPath, md, epicFiles, { ...args, tasks, snapshot: path.resolve(args.snapshot) });
+    if (r.code === 2) console.error(r.out); else console.log(r.out);
     return r.code;
   }
   if (args.fingerprint) { console.log(reviewFingerprint(md, epicFiles)); return 0; }

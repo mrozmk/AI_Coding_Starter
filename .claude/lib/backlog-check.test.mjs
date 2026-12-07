@@ -2230,7 +2230,7 @@ const E0_2 = '| E0-2 | E0 | Auth skeleton | tech | M | 4 | E0-1 | CORE | authn |
 const backlogFile = (dir) => path.join(dir, '.agents', 'backlog.md');
 const readBacklog = (dir) => fs.readFileSync(backlogFile(dir), 'utf8');
 const withLine = (md, line) => md.replace(/^(\*\*Date:\*\*.*)$/m, `$1\n${line}`);
-const reviewLine = (hash, scope = 'all') => `**Last check:** 2026-11-29 · mode: detail · scope: ${scope} · verdict: ship · backlog sha256: ${hash}`;
+const reviewLine = (hash) => `**Last check:** 2026-11-29 · mode: detail · scope: all · verdict: ship · backlog sha256: ${hash}`;
 const PLACEHOLDER = '**Last check:** — (written by `/check-backlog`, always on its own line)';
 const SKIP_FIELD = / · unchecked: \d{4}-\d{2}-\d{2} by .+ via \/setup:delivery-plan$/m;
 
@@ -2738,6 +2738,13 @@ test('review baseline: a structure baseline passes only delivery-plan on a struc
   const full = gate(dir, '/setup:delivery-plan');
   assert.equal(full.code, 1, full.out);
   assert.ok(full.out.includes('needs a detail review'), full.out);
+  // The converse: a detail baseline on a backlog restored to structure names the mode it needs.
+  const back = project();
+  assert.ok(record(back).out.includes('Baseline: recorded'));
+  edit(back, '.agents/backlog.md', '**Detail:** full', '**Detail:** structure');
+  const restored = gate(back, '/setup:delivery-plan');
+  assert.equal(restored.code, 1, restored.out);
+  assert.ok(restored.out.includes('backlog review: stale — the baseline is a detail review; /setup:delivery-plan needs a structure review'), restored.out);
 });
 
 test('review baseline: a changed approved spec or a reordered same-day spec makes it stale', () => {

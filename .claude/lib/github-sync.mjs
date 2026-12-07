@@ -32,7 +32,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   PRE_DETAIL_MESSAGE, PRE_SCOPE_MESSAGE, cleanId, loadInventory, parseBacklog, parseTables, readBacklogFiles, resolveTask,
-  reviewFingerprint, reviewGateMessage, reviewSkipMessage, reviewState, skipReview,
+  reviewFingerprint, reviewGateMessage, reviewSkipMessage, reviewState, reviewStateMessage, skipReview,
 } from './backlog-check.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -212,7 +212,7 @@ function run(a) {
   }
   let { epics, tasks } = loadRows(a.root, md, epicFiles);
   const review = reviewState(md, epicFiles, { root: a.root, command: '/github-sync' });
-  const reason = `backlog review: ${review.state} — ${review.reason}`;
+  const reason = reviewStateMessage(review);
   if (review.state !== 'fresh' && !a.unchecked) throw new Stop(1, `${reason}\n${reviewGateMessage(review.state, '/github-sync')}`);
   say(reason);
   if (review.state !== 'fresh' && a.apply) {

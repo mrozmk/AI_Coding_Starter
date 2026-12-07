@@ -323,7 +323,7 @@ The report says `Last check: not recorded — critic not reviewed`, or
 absent or failed (`Codex: not reviewed`) records as usual: Codex is optional.
 
 Otherwise record the review, after every write of this run:
-`node .claude/lib/backlog-check.mjs --record-review --mode <structure|detail> --scope <all|E<n>|since D-k> --verdict <ship|revise|rethink> --design <ran:<n>|skipped> [--tasks <the --since Task set, comma-separated>] [--dir <path>] --snapshot $SCRATCH/review-snapshot.json --by /check-backlog`
+`node .claude/lib/backlog-check.mjs --record-review --mode <structure|detail> --scope <all|E<n>|"since D-k"> --verdict <ship|revise|rethink> --design <ran:<n>|skipped> [--tasks <the --since Task set, comma-separated>] [--dir <path>] --snapshot $SCRATCH/review-snapshot.json --by /check-backlog`
 (`--design ran:<n>` with `<n>` = round 1's set; `--dir` as in step 2). It writes the backlog
 header line — **its own line**, directly under the `**Date:** …` line (created when absent;
 the new line replaces the old one whole — an ` · unchecked: …` field a consumer's `--unchecked`
