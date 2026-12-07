@@ -165,7 +165,6 @@ S4="$(section "$AR" '## Phase 4 — Write the artifacts')"; S10="$(section "$AR"
   && in_slice "$S10" 'old-architecture.draft.md'; }
 check $? 'the stage path is written out and stack mode drafts the header'
 
-A10="$(rule_slice A10)"
 { in_slice "$P0" 'it is re-pointed to an active `AD-n` that still addresses the quality' \
   && in_slice "$S3" 'set changes with it — run a full `/architect`' \
   && in_slice "$S1B" 'kept — user decision <date>' && in_slice "$A10" 'kept — user decision <date>'; }
@@ -245,6 +244,20 @@ if [ -s "$WORK/publish.sh" ] && P="$(project reviewed)" && S="$(newdir stage)"; 
     && cmp -s "$S/docs/map/system.yaml" "$P/docs/map/system.draft.yaml" && rc=0
 fi
 check $rc 'hold on a reviewed architecture keeps the live pair byte-identical and writes the draft pair'
+
+rc=1
+if [ -s "$WORK/publish.sh" ] && P="$(project reviewed)" && S="$(newdir stage)"; then
+  draft "$P/docs/architecture.draft.md"; printf 'old: draft\n' > "$P/docs/map/system.draft.yaml"
+  cp "$P/docs/architecture.draft.md" "$WORK/old-a"; cp "$P/docs/map/system.draft.yaml" "$WORK/old-m"
+  run_block "$P" stage "$S"; save "$P"
+  set_draft "$S/docs/architecture.md"; echo 'links: []' >> "$S/docs/map/system.yaml"
+  run_block "$P" hold "$S"
+  [ "$RC" -eq 0 ] && [ "$OUT" = 'held: draft pair' ] && unchanged "$P" \
+    && cmp -s "$S/docs/architecture.md" "$P/docs/architecture.draft.md" \
+    && cmp -s "$S/docs/map/system.yaml" "$P/docs/map/system.draft.yaml" \
+    && cmp -s "$WORK/old-a" "$S/old-architecture.draft.md" && cmp -s "$WORK/old-m" "$S/old-system.draft.yaml" && rc=0
+fi
+check $rc 'a second hold moves the earlier draft pair into the stage'
 
 rc=1
 if [ -s "$WORK/publish.sh" ] && P="$(project empty)" && S="$(newdir stage)"; then

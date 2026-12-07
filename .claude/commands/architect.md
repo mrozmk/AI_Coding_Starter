@@ -103,7 +103,8 @@ transformation, the Loader Convention's explicit exception.
    inventory, the ids allocated in Phases 1b–3b and the candidate all derive from the bytes
    `live.sum` records, so Phase 7 can tell when the live files moved underneath. An existing
    `docs/architecture.draft.md` is a held earlier run: name it in the printout — it is not staged,
-   and a publish moves it (and `docs/map/system.draft.yaml`) into the stage (Phase 10 item 1).
+   and a publish or a `held: draft pair` moves it (and `docs/map/system.draft.yaml`) into the
+   stage (Phase 10 item 1).
    **Existing architecture → update mode.** A staged `docs/architecture.md` → every
    `AD-n` stays, a changed decision gets a new `AD-m` and the old row `superseded by AD-m`, a
    dropped context's rows get `withdrawn`; an existing `## Qualities` row keeps its id, a changed
@@ -288,7 +289,8 @@ and of the draft pair.
 # STEP=publish (Phase 7) → staged header reviewed: installs the map, then the architecture, each through a mktemp
 #   sibling; resumes an install whose map is already in; moves an old draft pair into $STAGE; prints `published`
 # STEP=hold (Phase 7) → staged header draft: a binding live architecture (no draft line — backlog-check loads it)
-#   keeps the live pair and gets the draft pair (`held: draft pair`); otherwise the live paths (`held: live draft`)
+#   keeps the live pair and gets the draft pair (`held: draft pair`, an old draft pair moved into $STAGE first);
+#   otherwise the live paths (`held: live draft`)
 # Refuses (exit 3): a symlinked or non-regular target, an incomplete or ambiguous staged pair, a live pair changed
 #   since stage, a publish already running (docs/.architect.lock).
 set -u
@@ -349,6 +351,8 @@ publish|hold)
     echo published
   else
     if [ "$(live_state "$A")" = binding ]; then
+      [ ! -f "$AD" ] || mv "$AD" "$STAGE/old-architecture.draft.md" || die "cannot move $AD"
+      [ ! -f "$MD" ] || mv "$MD" "$STAGE/old-system.draft.yaml" || die "cannot move $MD"
       put "$SA" "$AD"; put "$SM" "$MD"; echo "held: draft pair"
     else
       put "$SM" "$M"; put "$SA" "$A"; echo "held: live draft"
@@ -573,9 +577,9 @@ unresolved blocker needs its evidence quoted, which is never compressed:
    `held: draft pair` / `held: live draft`), `docs/architecture.md`, `docs/map/system.yaml`
    (created / updated) or the draft pair, `docs/PRD.md` §7–§8 (applied / declined / kept per
    section), `.agents/memory/decisions.md` (+N entries) — or "drafts only — <reason>". On
-   `published`, an earlier held draft pair the block moved aside is named at its new path
-   (`<stage path>/old-architecture.draft.md`, `<stage path>/old-system.draft.yaml` — the session
-   scratchpad, which a reboot can clear).
+   `published` or `held: draft pair`, an earlier held draft pair the block moved aside is named
+   at its new path (`<stage path>/old-architecture.draft.md`, `<stage path>/old-system.draft.yaml`
+   — the session scratchpad, which a reboot can clear).
 2. **Subdomains** — one line per context: type, evidence id.
 3. **Decisions** — count of `AD-n` active / superseded / withdrawn; deferred cells with triggers;
    open cells with `Q-n` and owner, flagged when they block slice 1.
