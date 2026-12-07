@@ -2,7 +2,7 @@
 
 `/discover` Phase 5 fills this skeleton first; the PRD is derived from it. It is the working
 record of discovery — coverage, every answer, the flows, the rules, the glossary, the
-assumptions — and the file `backlog-check.mjs` (and later `/architect`) reads for `FL-n` /
+assumptions, the handoff notes for `/architect` — and the file `backlog-check.mjs` (and later `/architect`) reads for `FL-n` /
 `FL-n.Ak` / `BR-n` / `A-n` / `Q-n` ids.
 `/discover --fault-lines` on a project without this file writes only the header,
 `## Clarifications`, `## Open questions` and the line
@@ -35,14 +35,11 @@ product | internal tool | integration | data / AI | existing codebase extension
 | Functional scope & behaviour ★ | | |
 | Domain & data model ★ | | |
 | Interaction & UX flow (incl. error / empty / loading) | | |
-| Non-functional qualities ★ | | |
-| Integrations & failure modes ★ | | |
+| Integrations (business half) ★ | | |
 | Edge cases & failure handling | | |
-| Constraints & tradeoffs | | |
+| Scope boundary & business constraints | | |
 | Terminology | | |
-| Completion signals ★ | | |
 | Misc / placeholders & vague adjectives | | |
-| Stakeholders & decision rights | | |
 
 ## Clarifications
 
@@ -50,14 +47,6 @@ product | internal tool | integration | data / AI | existing codebase extension
 
 - Q: <question as asked> → A: <answer as given; "Recommended accepted" when the user said yes>
 - …
-
-## Stakeholders
-
-| Role | Uses | Pays | Approves | Operates | Name | Decision latency |
-|---|---|---|---|---|---|---|
-| … | | | | | | |
-
-**Decision owner:** <role / name>.
 
 ## Flows
 
@@ -139,54 +128,54 @@ Source of truth per entity:
 
 ## Assumptions
 
-- **A-1** — <assumption> · confidence H/M/L · owner <role> · validate by <date | event>
+- **A-1** — <assumption> · confidence H/M/L · owner product owner · validate by <date | event>
 - …
 
 ## Open questions
 
-- **Q-1** — <question> · owner <role> · blocks slice 1: yes | no · <accepted as open by <owner>,
-  when applicable>
-- **Q-2** — <question> · owner PO · blocks slice 1: no → D-3
-- **Q-3** — Fault line (<lens>): someone proposes <change> for <horizon> — in or out? · tests
-  <principle id or quote> · for: <one sentence> · against: <one sentence> ·
-  owner team | analyst | client · blocks slice 1: yes | no
+- **Q-1** — <question> · owner product owner · blocks slice 1: yes | no · <accepted as open by
+  product owner, when applicable>
+- **Q-2** — <question> · owner product owner · blocks slice 1: no → D-3
+- **Q-3** — <gap or conflict> · basis: <the step and the sources searched | both quotes with their
+  locations> · owner product owner · blocks slice 1: yes | no
 - …
+
+A question answered in a `--fault-lines` session whose answer would change a section that mode
+does not write stays open with ` · decided in session YYYY-MM-DD: <answer> — a full /discover run
+writes it` appended (`coverage.md` §5).
 
 This file owns every `Q-n`'s text and state. Closing a question appends ` → D-n` (the scope
 decision in `docs/PRD.md` → `## Change log`) or ` → answered in session YYYY-MM-DD` to its line —
-the line is never deleted. A fault-line question (`coverage.md` §5) closes with
-` → answered in session YYYY-MM-DD (team: in | out, horizon now | slice 1 | later)`, and its
-Clarifications line names the id and the chosen outcome; its answer writes no other section. One
-that an existing record decides closes with
-` → resolved by <file id | file:line> (in | out, horizon now | slice 1 | later)`. PRD §13 mirrors
-the **open** ids only.
+the line is never deleted. One that an existing record decides closes with
+` → resolved by <file id | file:line>`. A legacy `Fault line (<lens>)` line keeps its text; only
+its owner and state change. PRD §13 mirrors the **open** ids only.
 
-## Risks & pre-mortem
+## Handoff notes for /architect
 
-**Pre-mortem** (six months later, it failed — why): <the answer, verbatim where possible>.
+A technical constraint or a quality a source states, quoted — never asked, never classified
+(`/architect` decides what each one is). A conflict between two such statements lists both, each
+with its location.
 
-| Risk | Likelihood | Impact | Rests on | Cheapest test / mitigation | Owner |
-|---|---|---|---|---|---|
-| <…> | H/M/L | H/M/L | `A-n` | <…> | <role> |
+- "<verbatim statement>" — <file>:<line|row>
 
 ## Definition of Ready
 
 The checklist from `.claude/skills/discover/coverage.md` §4, ticked honestly. An item satisfied
 by an owner accepting an open question names that `Q-n`.
 
-- [ ] Problem, users and the current alternative are stated.
-- [ ] At least one `G-n` with a target value and a date.
-- [ ] Appetite and what gives first when it overruns.
-- [ ] NOT list — non-goals with rationale.
-- [ ] Stakeholders mapped; decision owner named with latency.
-- [ ] Key journey drawn as a to-be `FL-n` with `FL-n.Ak` activities, one flow `**Critical:** yes`,
-      `BR-n` for the rules it depends on.
+- [ ] Problem, the roles acting in the flows and today's alternative are stated.
+- [ ] A NOT list — non-goals, each with a one-line rationale.
+- [ ] Key journey drawn as a to-be `FL-n` with `FL-n.Ak` activities, `**Critical:** yes` on at
+      least one flow, `BR-n` for the rules it depends on.
+- [ ] Every active activity of a critical flow has at least one drafted requirement — checked for a
+      new-shape PRD only (contract §5 reverse rule).
 - [ ] Glossary consistent.
 - [ ] Entity sketch with a source of truth per entity.
-- [ ] Measurable `NFR-n` for every applicable ISO/IEC 25010 characteristic; the rest N/A with
-      reason.
-- [ ] Compliance flags resolved or logged as owned risks.
-- [ ] Top risks have owners.
+- [ ] Every promise or legal duty a source states is a `BR-n` with its source; compliance flags
+      resolved or an owned `Q-n`.
+- [ ] Every technical constraint or quality a source states is quoted under
+      `## Handoff notes for /architect`.
 - [ ] No critical category (★) is Missing.
-- [ ] Every open question is an owned `Q-n`; none blocks slice 1 (or the block is accepted in
-      writing).
+- [ ] Every open question is an owned `Q-n` (owner product owner), and none blocks slice 1 unless
+      `accepted as open by product owner` — a legacy `Q-n` reported `not asked — outside
+      discovery` does not count here.
