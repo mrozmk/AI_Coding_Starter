@@ -1,0 +1,9 @@
+{
+  "readerStatus": "ok",
+  "facts": [
+    { "item": "hosting", "status": "found", "fact": "Fly.io app past EOF", "evidence": "fly.toml:40", "resolveBy": "" },
+    { "item": "operations", "status": "found", "fact": "the app exports a constant", "evidence": "src/app.js:1", "resolveBy": "" },
+    { "item": "edge", "status": "found", "fact": "TLS somewhere", "evidence": "", "resolveBy": "" },
+    { "item": "packaging", "status": "found", "fact": "a Procfile process", "evidence": "Procfile:1", "resolveBy": "" }
+  ]
+}

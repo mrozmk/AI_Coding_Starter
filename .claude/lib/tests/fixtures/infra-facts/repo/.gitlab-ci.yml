@@ -1,0 +1,15 @@
+stages:
+  - test
+  - deploy
+
+test:
+  stage: test
+  script:
+    - npm test
+
+deploy:
+  stage: deploy
+  script:
+    - flyctl deploy --remote-only
+  only:
+    - main
