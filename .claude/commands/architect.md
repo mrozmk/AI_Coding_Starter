@@ -570,14 +570,17 @@ on its own, through the `# architect:prd-section` block below — never with an 
   `not stated — no docs/discovery.md`). An item no active `AD-n` decides is written
   `not decided in docs/architecture.md`, never invented.
 - **§10** — one line per external exchange: the system, the integration `AD-n`, and the `R-n` that
-  holds its business half when one exists; no external exchange → `No external API in slice 1.`
+  holds its business half when one exists — an exchange whose integration no active `AD-n` decides
+  carries `not decided in docs/architecture.md` in place of the id; no external exchange →
+  `No external API in slice 1.`
 - **Adopted content keeps its evidence.** Every access restriction or compliance duty in CURRENT
   §9, and every external exchange in CURRENT §10, appears in PROPOSED: by the active `BR-n` /
   `AD-n` / `R-n` that states it, or, when none does, as a verbatim line
   `Legacy, no <BR-n|AD-n|R-n> yet: "<quote>"`. A quote restates the source and decides nothing.
 
-Each digest is **≤10 lines** (every binding id and every `Legacy, no … yet` line kept — only the
-other lines are shortened) and ends with `Source of truth: docs/architecture.md`.
+Each digest is **≤10 lines** — unless its binding ids and `Legacy, no … yet` lines need more, in
+which case every one of them is kept and only the other lines are shortened — and ends with
+`Source of truth: docs/architecture.md`.
 
 **On every refresh of an owned section**, each `Legacy, no … yet` line in CURRENT stays in
 PROPOSED, verbatim, until an active `BR-n` / `AD-n` / `R-n` states it — then that id replaces it.
