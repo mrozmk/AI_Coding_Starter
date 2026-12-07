@@ -37,7 +37,8 @@ The names and order are those of `ITEMS` in `.claude/lib/infra-facts.mjs` so a b
   environments `AD-n`, the path `AD-n`, the ownership `AD-n`, an item-specific one);
 - `N/A — <reason>`;
 - `deferred — until <observable trigger>` (never a date alone, `decision-dimensions.md` §2);
-- on an existing system only, the item's **brownfield form** from the §7 table:
+- on an existing system, or for an item a tracked file establishes (§7 table row 4), the item's
+  **brownfield form** from the §7 table:
   `existing — see .agents/memory/domain/infrastructure.md`,
   `unknown — see .agents/memory/domain/infrastructure.md` or
   `unknown — capture with /setup:map-codebase`.

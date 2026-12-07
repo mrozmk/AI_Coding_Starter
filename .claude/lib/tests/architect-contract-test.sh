@@ -286,12 +286,13 @@ for lit in 'existing — see .agents/memory/domain/infrastructure.md' 'unknown �
   'unknown — capture with /setup:map-codebase' 'no baseline `AD-n`' 'never asked as a choice' 'never a default' \
   'outside `.claude/` and `.agents/`' 'establishes only its own item' 'a test-only CI workflow' 'whatever its statuses' \
   'never `existing` — a file is evidence the item exists, not a captured fact' \
-  'no ownership, path or environments question'; do
+  'no ownership, path or environments question' 'or for an item a tracked file establishes (§7 table row 4)'; do
   has "$IF" "$lit" || rc=1
 done
 { [ "$rc" -eq 0 ] && in_slice "$P0" '.agents/memory/domain/infrastructure.md' && in_slice "$P0" 'the decision table of' \
   && in_slice "$HG" 'never writes' && in_slice "$HG" '.agents/memory/domain/infrastructure.md' \
-  && in_slice "$S10" 'unknown' && in_slice "$S3B" 'Existing system: no question in this round'; }
+  && in_slice "$S10" 'unknown' && in_slice "$S3B" 'Existing system: no question in this round' \
+  && in_slice "$S3" 'an active hosting `AD-n` is kept and cited'; }
 check $? 'an existing system is never re-chosen and gets no baseline AD-n'
 
 rc=1

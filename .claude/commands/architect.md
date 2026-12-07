@@ -219,9 +219,9 @@ Hosting is decided at the close of the stack phase: one `AD-n` (`Dimension: stac
 `## Stack` hosting row, naming the region and the data residency it satisfies; a product with no
 deployed component writes the row `N/A — nothing is hosted` and no hosting `AD-n`. On an existing
 system the hosting row takes the hosting item's state from the `infrastructure.md` §7 table
-(its brownfield form: `existing — see .agents/memory/domain/infrastructure.md`,
-`unknown — see …` or `unknown — capture with /setup:map-codebase`) and no hosting
-`AD-n` is written. A full run decides hosting (on an update run whose architecture has none it
+(an active hosting `AD-n` is kept and cited; otherwise its brownfield form:
+`existing — see .agents/memory/domain/infrastructure.md`, `unknown — see …` or
+`unknown — capture with /setup:map-codebase`) and no new hosting `AD-n` is written. A full run decides hosting (on an update run whose architecture has none it
 fills the gap). When Phase 3b finds the hosting cannot carry what the infrastructure needs (a
 long-running worker, the region, the path's container, the environment count), a hosting chosen
 here goes back to Phase 3 and is re-decided before Phase 4 writes; a host fixed by a source is kept — the packaging row takes what it runs (`infrastructure.md` §5). Test data and sandbox modes
