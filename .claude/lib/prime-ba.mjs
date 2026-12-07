@@ -193,7 +193,11 @@ export function extractRegister(root) {
   const lines = prd.text.split('\n');
   const out = [lines.find((l) => l.includes('**Baseline:**')) ?? 'no register header — /discover adopts it'];
   const inv = BC.loadInventory(root);
-  const reg = new Map([...inv.ids].filter(([id, v]) => v.source === 'prd' && REGISTER_ID.test(id)));
+  // An NFR-n lives in the PRD or under ## Qualities of a reviewed architecture (prd-contract.md §7).
+  const archNfr = (id, v) => v.source === 'architecture' && /^NFR-\d+$/.test(id);
+  const reg = new Map([...inv.ids].filter(([id, v]) => (v.source === 'prd' && REGISTER_ID.test(id)) || archNfr(id, v)));
+  const fromPrd = (id) => reg.get(id)?.source === 'prd';
+  const naGist = (entry, cell) => gistOf(entry?.state === 'n/a' ? cell.replace(/^N\/A\b\s*[—:-]?\s*/, '') : cell);
   const counts = ['G', 'R', 'NFR'].map((k) => {
     const c = { active: 0, superseded: 0, withdrawn: 0, 'n/a': 0 };
     for (const [id, v] of reg) if (id.startsWith(`${k}-`)) c[v.state] = (c[v.state] ?? 0) + 1;
@@ -222,20 +226,34 @@ export function extractRegister(root) {
     const t = tableRows.get(i + 1);
     if (t) {
       id = t.id;
-      const entry = reg.get(id);
-      gist = entry?.state === 'n/a' ? t.cell.replace(/^N\/A\b\s*[—:-]?\s*/, '') : t.cell;
-      gist = gistOf(gist);
+      gist = naGist(reg.get(id), t.cell);
     } else {
       const m = BOLD_ID_LINE.exec(line);
       if (m && REGISTER_ID.test(m[1])) { id = m[1]; gist = gistOf(line); }
     }
-    if (!id || seen.has(id) || !reg.has(id)) return;
+    if (!id || seen.has(id) || !fromPrd(id)) return;
     seen.add(id);
     if (heading) { out.push(heading); heading = null; }
     out.push(indexLine(id, reg.get(id), gist));
   });
   // An id the walk did not meet (an unusual layout) is still listed, never dropped.
-  for (const [id, v] of reg) if (!seen.has(id)) out.push(indexLine(id, v, ''));
+  for (const [id, v] of reg) if (fromPrd(id) && !seen.has(id)) out.push(indexLine(id, v, ''));
+
+  const arch = readText(root, 'docs/architecture.md');
+  // The checker's own matcher, so the rows listed are exactly the rows it reads.
+  const qualities = arch ? BC.qualitiesRows(arch.text) : [];
+  const archIds = [...reg].filter(([id, v]) => archNfr(id, v));
+  if (archIds.length) {
+    out.push('### Qualities — docs/architecture.md');
+    const met = new Set();
+    for (const { id, row } of qualities) {
+      if (met.has(id) || !archNfr(id, reg.get(id) ?? {})) continue;
+      met.add(id);
+      out.push(indexLine(id, reg.get(id), naGist(reg.get(id), BC.cleanId(row.Requirement ?? ''))));
+    }
+    for (const [id, v] of archIds) if (!met.has(id)) out.push(indexLine(id, v, ''));
+  }
+  if (inv.architectureDraft && qualities.length) out.push('docs/architecture.md is draft — its ## Qualities rows are not binding yet');
   for (const p of inv.problems) out.push(`problem: ${p}`);
   return `${out.join('\n')}\n`;
 }

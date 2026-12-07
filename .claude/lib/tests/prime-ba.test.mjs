@@ -517,6 +517,52 @@ test('register index keeps n/a NFR rows', () => {
   assert.ok(out.includes('NFR active=0 superseded=0 withdrawn=0 n/a=2'), out);
 });
 
+const QUAL_TABLE = '| ID | ISO 25010 characteristic | Requirement | Target | Measured by | Source | Added | Status |\n|---|---|---|---|---|---|---|---|\n'
+  + '| NFR-4 | Performance efficiency | fast list | p95 < 1 s | load test | default | 2026-01-06 | active |\n'
+  + '| NFR-5 | Portability | N/A — offline only | — | — | default | 2026-01-06 | active |\n';
+const archText = ({ status = 'reviewed', heading = '## Qualities', before = '' } = {}) => `# Architecture — Fixture\n\n**Status:** ${status}\n\n${heading}\n\n${before}${QUAL_TABLE}\n## Decisions\n\n_none_\n`;
+const PRD_NFR1 = '### Quality\n\n| ID | Requirement | Status |\n|---|---|---|\n| NFR-1 | small pages | active |\n';
+const register = (d) => run(['extract', 'register', '--root', d]).stdout;
+
+test('register index lists architecture qualities under their own heading and counts both homes', () => {
+  const d = tmpRepo();
+  write(d, 'docs/PRD.md', prdText({ ids: 2, extra: PRD_NFR1 }));
+  write(d, 'docs/architecture.md', archText({ before: '```\n| ID | Requirement |\n|---|---|\n| NFR-4 | slow example |\n```\n\n' }));
+  const out = register(d);
+  assert.ok(out.includes('### Qualities — docs/architecture.md'), out);
+  assert.ok(out.includes('NFR-4 · active · fast list'), out);
+  assert.ok(!out.includes('slow example'), out);
+  assert.ok(out.includes('NFR-5 · n/a · offline only'), out);
+  assert.equal(out.split('\n').filter((l) => l.startsWith('NFR-1 · active ·')).length, 1, out);
+  assert.ok(out.includes('NFR active=2 superseded=0 withdrawn=0 n/a=1'), out);
+});
+
+test('register index prints the draft line for a draft architecture and lists none of its rows', () => {
+  const d = tmpRepo();
+  write(d, 'docs/PRD.md', prdText({ ids: 2, extra: PRD_NFR1 }));
+  write(d, 'docs/architecture.md', archText({ status: 'draft' }));
+  const out = register(d);
+  assert.ok(out.includes('docs/architecture.md is draft — its ## Qualities rows are not binding yet'), out);
+  assert.ok(!out.includes('NFR-4 ·'), out);
+});
+
+test('register index prints a collision as a problem line', () => {
+  const d = tmpRepo();
+  write(d, 'docs/PRD.md', prdText({ ids: 2, extra: `${PRD_NFR1}| NFR-4 | fast list | active |\n` }));
+  write(d, 'docs/architecture.md', archText());
+  const out = register(d);
+  assert.ok(out.includes('problem: NFR-4: defined in both docs/PRD.md'), out);
+});
+
+test('register index finds the qualities under a heading with extra spaces', () => {
+  const d = tmpRepo();
+  write(d, 'docs/PRD.md', prdText({ ids: 2 }));
+  write(d, 'docs/architecture.md', archText({ heading: '##  Qualities' }));
+  const out = register(d);
+  assert.ok(out.includes('NFR-4 · active · fast list'), out);
+  assert.ok(out.includes('NFR-5 · n/a · offline only'), out);
+});
+
 test('correction conflict in a skipped family is reported and blocks full coverage', () => {
   const d = tmpRepo();
   frame(d);
