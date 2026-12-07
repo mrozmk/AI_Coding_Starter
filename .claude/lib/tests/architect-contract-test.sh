@@ -296,6 +296,16 @@ done
   && in_slice "$S3" 'an active hosting `AD-n` is kept and cited'; }
 check $? 'an existing system is never re-chosen and gets no baseline AD-n'
 
+{ has "$IF" 'in greenfield mode never the `delivery pipeline` established only by a test-only CI workflow (row 6)' \
+  && has "$IF" 'Phase 3b decides the deploy path, rollback and schema migration' \
+  && has "$IF" 'workflow as the gates that already exist'; }
+check $? 'a greenfield test-only CI workflow leaves the delivery pipeline to Phase 3b, recorded as the existing gates'
+
+{ has "$IF" 'whose `Evidence` takes a form A5 accepts' \
+  && has "$IF" 'never an `AD-n` id or a setting name alone' \
+  && fail_if_has "$IF" 'the environments `AD-n`, the profile'\''s `git_host`)'; }
+check $? 'a derived-default AD-n names an Evidence form A5 accepts, never the environments AD-n or git_host'
+
 rc=1
 if has "$IF" 'nothing is deployed → no ownership and no path question' && in_slice "$S3B" 'local only — nothing is deployed'; then
   EX="$(slice_to_next "$IF" '## 6. The question round')"

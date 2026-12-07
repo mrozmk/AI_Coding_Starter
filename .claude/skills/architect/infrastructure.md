@@ -68,8 +68,10 @@ tier ("3 days on one plan, 7 on another") left for the backlog to choose.
 New decisions are `AD-n` rows with `Context: all` and `Dimension: infrastructure`. The hosting
 `AD-n` keeps `Dimension: stack` and the environments `AD-n` keeps `Dimension: ops envelope`
 (`architecture-rubric.md` A11). A derived default (§5) is recorded the same way: inside the path
-`AD-n` when the path decides the item, else in an `AD-n` whose `Evidence` names what makes it the
-default (the `NFR-n`, the environments `AD-n`, the profile's `git_host`).
+`AD-n` when the path decides the item, else in an `AD-n` whose `Evidence` takes a form A5 accepts:
+the `R-n` / `NFR-n` / `BR-n` id that makes it the default, or the quoted line that does (the
+profile's `"git_host": "github"` line) — never an `AD-n` id or a setting name alone; a default that
+follows another `AD-n` cites that `AD-n`'s own `Evidence`.
 
 ## 3. The two paths
 
@@ -217,11 +219,16 @@ pipeline. Otherwise greenfield; a file establishing another item does not switch
 | 1 | an active `AD-n` decides it | that `AD-n` |
 | 2 | the facts file holds it `found` or `stated` | `existing — see .agents/memory/domain/infrastructure.md`, the `Note` naming every `unknown` aspect with its resolver |
 | 3 | the facts file holds it `unknown` (or has no fact for it) | `unknown — see .agents/memory/domain/infrastructure.md` |
-| 4 | no facts file and a tracked file establishes it | `unknown — capture with /setup:map-codebase`, the `Note` naming the file |
+| 4 | no facts file and a tracked file establishes it — in greenfield mode never the `delivery pipeline` established only by a test-only CI workflow (row 6) | `unknown — capture with /setup:map-codebase`, the `Note` naming the file |
 | 5 | existing-system mode, none of the above | `unknown — capture with /setup:map-codebase` |
 | 6 | greenfield | decided by this phase (§3–§6) |
 
 Row 4 is never `existing` — a file is evidence the item exists, not a captured fact.
+
+A greenfield `delivery pipeline` whose only tracked file is a test-only CI workflow is row 6:
+Phase 3b decides the deploy path, rollback and schema migration, and the `Note` records the
+workflow as the gates that already exist — `/setup:map-codebase` cannot capture a deploy path that
+does not exist.
 
 These three spellings are the brownfield forms. Every consumer — the `## Stack` hosting row, the
 checklist, the `## Environments` table, the PRD §8 line, the rubric rules that accept a brownfield form — takes the
