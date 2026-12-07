@@ -346,7 +346,8 @@ work-package backlog; exit 2 = a profile that is not valid JSON or an invalid `d
 in the message — fix the profile and rerun from step 1). Nothing is written in either case.
 
 When step 0.3 found the review state **none** or **stale** — or step 2 ran and left the review
-stale (2.8) — add one line directly under the `**Backlog:** …` header line of the plan file (Edit)
+**none** or **stale** (2.8; a `revise` record clears the baseline) — add one line directly under
+the `**Backlog:** …` header line of the plan file (Edit)
 — the state after step 2 (`--review-gate /setup:delivery-plan` rerun, read only):
 
 ```
