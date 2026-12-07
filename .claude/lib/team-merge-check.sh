@@ -4,10 +4,15 @@
 # mode — the host's merge ref when its readiness answers `ok`, else the local merge (`stale-base`, or
 # `local` for a host with no merge ref; team_local_merge); host mode — the host's merge (/pr-merge).
 #
-# Usage: bash .claude/lib/team-merge-check.sh <team> [--memory-reviewed]
+# Usage: bash .claude/lib/team-merge-check.sh <team> [--memory-reviewed] [--resolution-reviewed]
 #   e.g. bash .claude/lib/team-merge-check.sh alfa
-#   --memory-reviewed: the supervisor read a reported memory overlap (or committed a memory-only fix
-#   on top of the wrapup) and accepts it.
+#   --memory-reviewed: the supervisor read a reported memory overlap (or committed a linear
+#   memory-only fix on top of the wrapup) and accepts it.
+#   --resolution-reviewed: the supervisor merged the line into the team branch to resolve a
+#   mechanical conflict (team-pipeline.md §6 → PR conflicting outside memory); push mode only; the
+#   source may be that one merge on the final revision when it changes only conflicted paths,
+#   matches the landed starter half, passes the steps naming those paths and has an overlap review
+#   recorded for it. Any refusal of a flagged run removes the run's earlier verdict.
 #   cli mode: the accepted cli record replaces qa + wrapup; no memory checks.
 #   quick: the accepted qa record replaces qa + wrapup; no memory checks (a quick run provisioned
 #   before quick lost its wrapup keeps it — the final record is the mode's last role).
@@ -28,10 +33,18 @@
 #     clone's objects, e.g. git fetch, then rerun)
 set -euo pipefail
 
-usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
-[ $# -ge 1 ] && [ $# -le 2 ] || usage
-case "${2:-}" in "") REVIEWED=0 ;; --memory-reviewed) REVIEWED=1 ;; *) usage ;; esac
-TEAM="$1"
+usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 1 ] && [ $# -le 3 ] || usage
+TEAM="$1"; shift
+REVIEWED=0; RESOLVE=0
+for a in "$@"; do
+  case "$a" in
+    --memory-reviewed) [ "$REVIEWED" = 0 ] || usage; REVIEWED=1 ;;
+    --resolution-reviewed) [ "$RESOLVE" = 0 ] || usage; RESOLVE=1 ;;
+    *) usage ;;
+  esac
+done
+case "$TEAM" in -*) usage ;; esac
 
 root="$(git rev-parse --show-toplevel)"
 . "$root/.claude/lib/team-profile.sh"
@@ -46,6 +59,10 @@ case "$MERGE_MODE" in
   push|host) ;;
   *) echo "unknown merge mode '$MERGE_MODE'" >&2; exit 2 ;;
 esac
+if [ "$RESOLVE" = 1 ] && [ "$MERGE_MODE" = host ]; then
+  echo "--resolution-reviewed: push mode only — the host merges this PR; bring the conflict to the Operator" >&2
+  exit 2
+fi
 CLONE="$(team_clone_dir "$TEAM" "$root")"
 [ -f "$CLONE/.agents/team/team.json" ] || { echo "error: no team clone at $CLONE" >&2; exit 1; }
 cd "$CLONE"
@@ -69,6 +86,18 @@ fi
 TD="$CLONE/.agents/team"
 BRANCH="$(team_json branch)"; LINE="$(team_json line)"
 RUN="$(cat "$TD/run" 2>/dev/null || true)"
+# Any unsuccessful check removes this run's earlier verdict and auto-merge gate result, so neither
+# integrate nor /pr-merge --auto acts on an `ok` the latest check contradicts (#394, #410).
+mc_drop_verdict() {
+  [ "$(jq -r '.run // ""' "$TD/runs/$RUN/merge-check.json" 2>/dev/null)" != "$RUN" ] \
+    || rm -f "$TD/runs/$RUN/merge-check.json"
+  local am="$root/.agents/team/watch/automerge/$TEAM.json"
+  [ "$(jq -r '.run // ""' "$am" 2>/dev/null)" != "$RUN" ] || rm -f "$am"
+}
+ov_refuse() { mc_drop_verdict; die 3 "$1"; }
+# A flagged run starts without the earlier verdict: every refusal below, a plain `die` included,
+# leaves no `ok` behind.
+[ "$RESOLVE" = 0 ] || [ -z "$RUN" ] || mc_drop_verdict
 MODE="$(team_mode "$TD/team.json")" || die 1 "cannot read the mode of $TD/team.json"
 # Taken BEFORE the qualification and confirmed after the gates: the verdict this writes is only
 # about the records that were in the run when it started (Amendment 3 point 2). push only — in
@@ -105,6 +134,7 @@ finish() {
     || echo "warning: clone left detached — git switch $orig" >&2
   ! declare -F mc_run_lock_free >/dev/null || mc_run_lock_free
   gate_lock_release
+  team_resolution_cleanup
 }
 trap finish EXIT
 trap 'gate_lock_cancel; exit 130' INT TERM HUP
@@ -141,17 +171,53 @@ tips() {
 tips
 [ -n "$SRC" ] || die 3 "source branch $BRANCH absent on origin"
 git fetch --quiet origin "refs/heads/$BRANCH" "refs/heads/$LINE" || die 3 "cannot fetch $BRANCH / $LINE"
-if [ "$LAST" != wrapup ]; then
-  [ "$SRC" = "$want" ] || die 3 "source tip ${SRC:-absent} is not the $LAST revision $want — someone pushed after the $LAST role"
+# The starter root: the overlap check reads it, and so does a resolution's starter comparison.
+OSR="$(jq -r '.teams.starter_root // empty' "$root/.claude/project-profile.json" 2>/dev/null || true)"
+if [ -n "$OSR" ]; then
+  case "$OSR" in /*) ;; *) OSR="$root/$OSR" ;; esac
+  git -C "$OSR" fetch --quiet origin main 2>/dev/null \
+    || ov_refuse "overlap: unresolved — refused, starter fetch failed ($OSR)"
+  ost="$(git -C "$OSR" rev-parse --verify -q refs/remotes/origin/main 2>/dev/null)" \
+    || ov_refuse "overlap: unresolved — refused, starter origin/main unreadable ($OSR)"
+fi
+# A two-parent tip on the final revision reads like a conflict resolution: say where that goes.
+res_hint() {
+  local p
+  p="$(team_ie_parents "$CLONE" "$SRC" 2>/dev/null)" || return 0
+  [ "$(awk '{ print NF }' <<<"$p")" = 3 ] && [ "$(awk '{ print $2 }' <<<"$p")" = "$want" ] || return 0
+  printf '%s' " — a conflict-resolution merge? read team-pipeline.md §6 → PR conflicting outside memory, then rerun with --resolution-reviewed"
+}
+RES=0
+if [ "$SRC" != "$want" ] && [ "$RESOLVE" = 1 ]; then
+  # No fallback to the memory-only route: the flag accepts exactly one resolution merge on W (the
+  # check's step 1 refuses any other shape).
+  team_resolution_check "$CLONE" "$want" "$SRC" "$TGT" "$OSR" \
+    "$root/.agents/team/overlap/$TEAM-$RUN.starter.json" "$TEAM" "$(team_json ticket)" "$RUN" "$BRANCH" \
+    || ov_refuse "resolution: refused — the reason is above"
+  RES=1
+  echo "resolution: R=$SRC W=$want L=$RES_L resolved $(tr -cd '\0' < "$RES_PATHS_FILE" | wc -c | tr -d ' ') path(s): $(tr '\0' ' ' < "$RES_PATHS_FILE")"
+  [ -z "$RES_STARTER_LINES" ] || printf '%s\n' "$RES_STARTER_LINES"
+elif [ "$LAST" != wrapup ]; then
+  [ "$SRC" = "$want" ] || die 3 "source tip ${SRC:-absent} is not the $LAST revision $want — someone pushed after the $LAST role$(res_hint)"
 elif [ "$SRC" != "$want" ]; then
   # After a reviewed conflict the supervisor may add a memory-only fix on top of the wrapup.
   [ "$REVIEWED" = 1 ] && git merge-base --is-ancestor "$want" "$SRC" 2>/dev/null \
-    || die 3 "source tip ${SRC:-absent} is not the wrapup revision $want — someone pushed after wrapup"
+    || die 3 "source tip ${SRC:-absent} is not the wrapup revision $want — someone pushed after wrapup$(res_hint)"
+  mg="$(team_ie_merges "$CLONE" "$want" "$SRC")" || die 3 "cannot read the commits $want..$SRC"
+  [ -z "$mg" ] || die 3 "source tip $SRC holds a merge commit after the $LAST revision — --memory-reviewed accepts linear memory fixes only; a conflict-resolution merge goes through --resolution-reviewed (team-pipeline.md §6)"
   fix="$(memory_only "$want" "$SRC")"
   echo "supervisor memory fix after wrapup: $(echo $fix)"
 fi
+[ "$RESOLVE" = 0 ] || [ "$RES" = 1 ] || echo "resolution: none — the source is the $LAST revision"
 delta=""
-[ "$LAST" != wrapup ] || delta="$(memory_only "$qa_rev" "$SRC")"
+if [ "$LAST" = wrapup ]; then
+  if [ "$RES" = 1 ]; then delta="$(memory_only "$qa_rev" "$want")"; else delta="$(memory_only "$qa_rev" "$SRC")"; fi
+fi
+if [ "$RES" = 1 ] && [ -n "$RES_UNION" ]; then
+  [ "$REVIEWED" = 1 ] \
+    || ov_refuse "memory overlap (resolution): $RES_UNION — union-merged logs both sides changed; review them, then rerun with --memory-reviewed --resolution-reviewed"
+  echo "memory overlap (resolution) reviewed: $RES_UNION"
+fi
 if [ -n "$delta" ]; then
   tr_rev="$(sed -n 's/^target_rev: //p' "$TD/runs/$(team_run_ref "$TD" "$RUN")/wrapup-$(jq -r .attempt "$wr").md" 2>/dev/null)"
   [ -n "$tr_rev" ] || die 3 "wrapup summary has no target_rev"
@@ -176,25 +242,9 @@ if [ -n "$delta" ]; then
 fi
 
 # Cross-run overlap (#394, #410): the validated pair against the line since the run's base and this
-# machine's other teams. Any unsuccessful check removes this run's earlier verdict and auto-merge
-# gate result, so neither integrate nor /pr-merge --auto acts on an `ok` the latest check contradicts.
-ov_refuse() {
-  [ "$(jq -r '.run // ""' "$TD/runs/$RUN/merge-check.json" 2>/dev/null)" != "$RUN" ] \
-    || rm -f "$TD/runs/$RUN/merge-check.json"
-  local am="$root/.agents/team/watch/automerge/$TEAM.json"
-  [ "$(jq -r '.run // ""' "$am" 2>/dev/null)" != "$RUN" ] || rm -f "$am"
-  die 3 "$1"
-}
+# machine's other teams (ov_refuse above).
 ov_pins="--source $SRC --target $TGT"
-OSR="$(jq -r '.teams.starter_root // empty' "$root/.claude/project-profile.json" 2>/dev/null || true)"
-if [ -n "$OSR" ]; then
-  case "$OSR" in /*) ;; *) OSR="$root/$OSR" ;; esac
-  git -C "$OSR" fetch --quiet origin main 2>/dev/null \
-    || ov_refuse "overlap: unresolved — refused, starter fetch failed ($OSR)"
-  ost="$(git -C "$OSR" rev-parse --verify -q refs/remotes/origin/main 2>/dev/null)" \
-    || ov_refuse "overlap: unresolved — refused, starter origin/main unreadable ($OSR)"
-  ov_pins="$ov_pins --starter-target $ost"
-fi
+[ -z "$OSR" ] || ov_pins="$ov_pins --starter-target $ost"
 orc=0
 # shellcheck disable=SC2086 # the pins are shas and flags, no spaces
 oout="$(cd "$root" && bash "$root/.claude/lib/team-overlap.sh" check "$TEAM" $ov_pins --save-list 2>&1)" || orc=$?
@@ -206,6 +256,17 @@ if [ "$orc" != 0 ]; then
   [ -n "$dig" ] || ov_refuse "${res:-overlap: unresolved — overlap check exit $orc} — refused; no list to review: fix the cause above, then rerun the merge check"
   ov_refuse "${res:-overlap: unresolved — overlap check exit $orc} — refused; record a review:
   bash .claude/lib/team-overlap.sh record $TEAM $ov_pins --list $dig --by <who> --note \"<what you read>\""
+fi
+# A resolution is a reviewed decision on the places it resolved: an entry recorded for R on this
+# line tip must name every resolved path (an earlier review of W does not cover R).
+if [ "$RES" = 1 ] && [ -s "$RES_PATHS_FILE" ]; then
+  rrc=0
+  rmiss="$(team_resolution_review "$root/.agents/team/overlap/$TEAM-$RUN.json" "$RUN" "$SRC" "$TGT")" || rrc=$?
+  case "$rrc" in
+    0) echo "resolution: overlap review recorded for R=$SRC" ;;
+    3) ov_refuse "resolution: the overlap review for R does not list $rmiss — bring it to the Operator" ;;
+    *) ov_refuse "resolution: no overlap review recorded for R=$SRC — record it: bash .claude/lib/team-overlap.sh record $TEAM $ov_pins --list <digest> --by <who> --note \"<what you read>\" (the check listed nothing → bring it to the Operator)" ;;
+  esac
 fi
 
 if [ "$MERGE_MODE" = push ]; then
@@ -224,6 +285,9 @@ if [ "$MERGE_MODE" = push ]; then
   # readiness read the tips itself; if they disagree with ours, something moved mid-check already.
   [ "$IE_SRC" = "$SRC" ] && [ "$IE_TGT" = "$TGT" ] \
     || die 3 "PR head/base differ from origin tips — rerun"
+  # A line move after the resolution may rewrite a starter-resolved path in the merge we would push.
+  [ "$RES" = 0 ] || [ ! -s "$RES_COMPARED_FILE" ] || team_resolution_merge_keeps "$merge_commit" \
+    || ov_refuse "resolution: refused — the reason is above"
 elif [ "$MERGE_MODE" = host ]; then
 # One read, judged whole: identity (fork included) on the same response the merge fields come from.
 # Exit 3 is the identity refusal, 2 the coordinate failure (the adapter printed it), anything else
@@ -345,6 +409,13 @@ elif [ "$build_rc" = 0 ]; then
   gate_out="$(bash "$TEAM_TEST_GATE" 2>&1)"
   gate_rc=$?
 fi
+# The suite steps naming the resolved paths, on M, still under both locks (team_resolution_steps).
+res_rc=0; res_out=""
+if [ "$RES" = 1 ] && [ -s "$RES_PATHS_FILE" ]; then
+  team_resolution_steps "$root" "$CLONE" "$want" "$RES_L" "$tested" > "$RES_DIR/steps.txt" 2>&1
+  res_rc=$?
+  res_out="$(cat "$RES_DIR/steps.txt")"
+fi
 set -e
 
 # Still on the commit the gates were started on: a build check that switched the clone underneath
@@ -371,13 +442,23 @@ if [ "$MERGE_MODE" = push ]; then
   [ "$IE_MERGE" = "$merge_commit" ] || die 4 "merge ref recalculated during check — rerun"
 fi
 
+[ -z "$res_out" ] || printf '%s\n' "$res_out"
+[ "$res_rc" != 3 ] || ov_refuse "resolution steps: refused — the reason is above"
 verdict=ok
-[ "$build_rc" = 0 ] && [ "$gate_rc" = 0 ] || verdict=fail
+[ "$build_rc" = 0 ] && [ "$gate_rc" = 0 ] && [ "$res_rc" = 0 ] || verdict=fail
+res_json=""
+if [ "$RES" = 1 ]; then
+  res_json="$(jq -cn --arg m "$SRC" --arg w "$want" --arg l "$RES_L" --arg st "$RES_STARTER_TREE" \
+    --arg steps "$RES_STEPS" --argjson p "$(team_resolution_paths_json)" \
+    '{merge: $m, wrapup: $w, line_parent: $l, paths: $p,
+      starter_tree: $st, steps: ($steps | split(" ") | map(select(. != "")))}')" \
+    || die 3 "cannot write the resolution record"
+fi
 # push only: `merge-check.json` is the integrator's input; in host mode the PR is merged by hand
 # through /pr-merge.
 [ "$MERGE_MODE" != push ] \
   || team_merge_check_write "$TD/runs/$RUN/merge-check.json" "$RUN" "$pr" "$REPO" \
-       "$BRANCH" "$LINE" "$SRC" "$TGT" "$tested" "$digest0" "$verdict" "$REPO_URL"
+       "$BRANCH" "$LINE" "$SRC" "$TGT" "$tested" "$digest0" "$verdict" "$REPO_URL" "$res_json"
 echo "VERDICT: $verdict"
 echo "build: exit $build_rc (log: $TD/merge-check-build.log)"
 grep -E '^test-gate:|NEW FAILURE' <<<"$gate_out" || echo "test-gate: exit $gate_rc"

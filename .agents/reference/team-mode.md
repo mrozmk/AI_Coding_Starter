@@ -323,7 +323,7 @@ on top of it (`git diff --name-only <qa rev> <output_rev>` lists only `.agents/m
 re-renders it and compares bytes);
 `runs/<run>/wrapup-<attempt>.md` exists with a `target_rev:` line. `team-merge-check` then expects
 the PR source to be this revision and refuses a memory overlap with the target line unless rerun
-with `--memory-reviewed`.
+with `--memory-reviewed`. A merge of the line into the branch that resolves a conflict is accepted only with `--resolution-reviewed` (push mode, team-pipeline.md §6 → PR conflicting outside memory).
 
 Each call writes a new `<seq>`; nothing is overwritten. Every record carries `round` (from
 `session.json`); a rework round n ≥ 2 writes into `runs/<run>/r<n>/` (team-lead.md §9).
@@ -454,7 +454,7 @@ top-level `github.repo` when `teams.github` is absent — and `origin` matching 
   `team_profile_require_supported` binds origin's fetch and push URLs to it before any clone;
   `team_profile_preflight` names a missing or logged-out `glab`, a wrong glab endpoint and an untrusted certificate.
 - Merge (merge mode push — every adapter whose `facts.merge_mode` is `push`): the supervisor runs the auto-merge gate `team-automerge-check.sh <TEAM>` (it runs
-  `team-merge-check.sh <TEAM>`, which holds the team runner lock and writes `<team clone>/.agents/team/runs/<run>/merge-check.json`:
+  `team-merge-check.sh <TEAM>` (`--memory-reviewed` / `--resolution-reviewed` for the reviewed exceptions), which holds the team runner lock and writes `<team clone>/.agents/team/runs/<run>/merge-check.json`:
   target/merge/source SHAs, `records_digest`), then `team-integrate.sh <TEAM> [--base <line>]`. Merge (merge mode host): `/pr-merge <id>` as before.
 - **Push-mode contract** (#487): every PR read of the merge check and the integrator runs the main checkout's dispatcher (`TEAM_PR_PROFILE_ROOT`, cwd the clone).
   A push-mode adapter creates requests with host-side source-branch deletion off (GitLab `remove_source_branch=false`, Bitbucket `close_source_branch=false`), so the integrator's `deleted`/`kept` line is the only writer of that branch;
