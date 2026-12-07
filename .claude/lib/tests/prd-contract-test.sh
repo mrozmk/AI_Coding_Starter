@@ -7,8 +7,10 @@
 # R-n that traces it; two negative copies make the checker fail. Cases 17–23 run the checker and BA
 # priming on scratch copies for the qualities half (one definition per NFR-n, the citing map, one
 # NFR sequence, --next-ids without a backlog) and the typed --impact edges. The §9 enforcement rows
-# name existing checker and priming functions, never a checker line number. Text checks and checker
-# runs only; slices fail closed. Prints `ok: <label>` per case.
+# name existing checker and priming functions, never a checker line number. Cases 24–26 read the
+# /discover template skeletons: the PRD one is the v2 shape and its §9/§10 classify `placeholder`
+# under /architect's `# architect:prd-section` block; the discovery one carries the handoff notes.
+# Text checks and checker runs only; slices fail closed. Prints `ok: <label>` per case.
 #
 # Usage: bash .claude/lib/tests/prd-contract-test.sh [root]   (default: this checkout)
 set -u
@@ -17,6 +19,8 @@ ROOT="$(cd "${1:-$(dirname "$0")/../../..}" && pwd)" || exit 2
 
 CT=.claude/skills/discover/prd-contract.md
 PT=.claude/skills/discover/prd-template.md
+DT=.claude/skills/discover/discovery-template.md
+AR=.claude/commands/architect.md
 AT=.claude/skills/architect/architecture-template.md
 BC=.claude/lib/backlog-check.mjs
 PB=.claude/lib/prime-ba.mjs
@@ -427,6 +431,70 @@ if S="$(scratch_copy "$ROOT/$N" pre-backlog)" && T2="$(scratch_copy "$ROOT/$N" i
     && in_slice "$OUT" '.agents/backlog.md not found' && rc=0
 fi
 check $rc '--next-ids allocates across both files and runs without a backlog'
+
+# --- 24–26. the /discover templates (#512) ----------------------------------------------------------
+# skeleton <file> — the lines after the first whole-line `---` (the part /discover fills).
+skeleton() { awk 'd { print } !d && $0 == "---" { d = 1 }' "$1"; }
+# extract <file> <marker> <out> — the marker line and the lines after it up to the next bare fence
+# (a copy of architect-contract-test.sh's helper: the suite tests never source each other).
+extract() {
+  [ -f "$ROOT/$1" ] || return 1
+  grep -qxF -- "$2" "$ROOT/$1" || return 1
+  awk -v m="$2" '$0 == m { f = 1 } f && $0 == "```" { exit } f { print }' "$ROOT/$1" > "$3"
+  [ "$(wc -l < "$3")" -gt 1 ]
+}
+# run_sec <dir> <VAR=value>… → OUT, ERR, RC — one run of the extracted prd-section block.
+mkdir -p "$WORK/tmp"
+run_sec() {
+  local d="$1"; shift
+  OUT="$( (cd "$d" && env -u STEP -u SECTION -u OUT -u BODY -u BODY_SUM -u EXPECT -u ADOPT \
+    TMPDIR="$WORK/tmp" "$@" \
+    bash "$WORK/prd-section.sh" < /dev/null) 2>"$WORK/err")"; RC=$?
+  ERR="$(cat "$WORK/err")"
+}
+# the block's bounds() imports fenceScanner from the project root
+prd_lib() { mkdir -p "$1/.claude/lib" && cp "$ROOT/.claude/lib/backlog-check.mjs" "$ROOT/.claude/lib/yaml-subset.mjs" "$1/.claude/lib/"; }
+showed() { case "$OUT" in "section $1: $2 sum="*) return 0 ;; esac; return 1; }
+PS="$(skeleton "$ROOT/$PT" 2>/dev/null)"
+rc=0
+[ -n "$PS" ] || rc=1
+for s in '## 2. Purpose' '## 3. Users & roles' '— serves FL-' 'Traces: FL-' \
+  'in `docs/architecture.md` → `## Qualities`' '## 11. Success criteria' \
+  'works end to end and every in-scope capability is delivered' 'Not part of discovery' 'flows touched'; do
+  in_slice "$PS" "$s" || rc=1
+done
+for s in '## 2. Goals' '- **G-' 'Traces: G-' '· Flow: ' '· Rule: ' 'Stakeholder map' 'Decision owner' \
+  '**Appetite:**' 'Cut first when over' '| NFR-1 |' 'G-n moved'; do
+  in_slice "$PS" "$s" && rc=1
+done
+in_slice_i "$PS" 'why now' && rc=1
+check $rc 'PRD template skeleton is the v2 shape'
+
+rc=1
+if extract "$AR" '# architect:prd-section' "$WORK/prd-section.sh" && mkdir -p "$WORK/tpl/docs" \
+  && prd_lib "$WORK/tpl" && printf '%s\n' "$PS" > "$WORK/tpl/docs/PRD.md"; then
+  ok=0
+  for n in 9 10; do
+    run_sec "$WORK/tpl" STEP=show SECTION="$n" OUT="$WORK/t$n"
+    # with this quoted line in the body, `placeholder` can only come from the block's exact-string
+    # branch (architect.md `state()`), never from the lone `pending /architect` line
+    { [ "$RC" -eq 0 ] && showed "$n" placeholder \
+      && grep -qxF -- '> Written by `/architect` as a digest of `docs/architecture.md`.' "$WORK/t$n"; } || ok=1
+  done
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'PRD template §9 and §10 classify placeholder for /architect'
+
+DS="$(skeleton "$ROOT/$DT" 2>/dev/null)"
+printf '%s\n' "$DS" > "$WORK/dskel"
+HN="$(slice_to_next "$WORK/dskel" '## Handoff notes for /architect')"
+rc=0
+{ [ -n "$DS" ] && grep -qxF '## Handoff notes for /architect' "$WORK/dskel" \
+  && printf '%s\n' "$HN" | grep -F '" — <file>:' | grep -q '^- "' \
+  && in_slice "$DS" 'owner product owner'; } || rc=1
+grep -qxF -e '## Stakeholders' -e '## Risks & pre-mortem' "$WORK/dskel" && rc=1
+for s in 'G-n' 'NFR-n' 'Decision latency' 'Appetite'; do in_slice "$DS" "$s" && rc=1; done
+check $rc 'discovery template carries the handoff notes and no stakeholder or risk section'
 
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done
 [ "${#FAILS[@]}" -eq 0 ] || exit 1

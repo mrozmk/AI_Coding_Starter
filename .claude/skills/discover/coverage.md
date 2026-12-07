@@ -1,6 +1,6 @@
 # Coverage — what `/discover` must know before it writes
 
-The coverage table is the control loop of `/discover`: eleven categories, each *Clear*, *Partial*,
+The coverage table is the control loop of `/discover`: eight categories, each *Clear*, *Partial*,
 *Missing* or *Deferred*. Questions are asked to move a category, never to be thorough; the loop
 stops when no **critical** category is *Missing*. Completeness is **this table**, never a numeric
 score — a percentage hides which category is the hole.
@@ -10,27 +10,27 @@ and the discovery method of the BMAD PRD rubric, the pm-skills red team and Kiro
 
 ---
 
-## 1. The eleven categories
+## 1. The eight categories
 
 Critical categories are marked ★ — the Definition of Ready (section 4) refuses a PRD while any of
 them is *Missing*.
 
 | # | Category | Clear | Partial | Missing | Produces |
 |---|---|---|---|---|---|
-| 1 ★ | Functional scope & behaviour | every in-scope capability named, with the one must-work scenario walked end to end | capabilities listed but a flow has gaps or the scenario is implied | no agreed in-scope list or no must-work scenario | PRD §4 Scope, `R-n`, `FL-n` |
+| 1 ★ | Functional scope & behaviour | every in-scope capability names the flow it serves and the must-work scenario is walked end to end | capabilities listed but a flow has gaps or the scenario is implied | no agreed in-scope list or no must-work scenario | PRD §4 Scope, `R-n`, `FL-n`, Release intent, PRD §11 |
 | 2 ★ | Domain & data model | main entities, identities and the source of truth for each are known | entities named but identity or ownership unclear for at least one | entities not identified | discovery Entities, `BR-n` |
 | 3 | Interaction & UX flow (incl. error / empty / loading) | each `FL-n` has actor, trigger, steps and what the user sees on error, empty and waiting states | happy path known, failure/empty states not | no flow drawn | `FL-n`, `FL-n.Ak` |
-| 4 ★ | Non-functional qualities | every applicable ISO/IEC 25010 characteristic has a number + measurement method, or an explicit N/A with reason | some characteristics have numbers, others adjectives ("fast") | no NFR stated | `NFR-n` |
-| 5 ★ | Integrations & failure modes | every external system named with direction, auth, limits and what happens when it fails | systems named, failure handling not | an external system is implied but not identified | PRD §10, `R-n` (unwanted), `NFR-n` |
-| 6 | Edge cases & failure handling | the known exceptions and overrides are listed with their handling | exceptions named without handling | nobody has asked "what goes wrong" | `BR-n`, `R-n` (IF…THEN) |
-| 7 | Constraints & tradeoffs | hard constraints listed; appetite and the cut order are stated | constraints listed, appetite or cut order missing | neither | PRD §4, Release intent |
-| 8 | Terminology | every domain term has one definition and the synonyms to avoid | terms used consistently but undefined | the same thing has two names in the material | discovery Glossary |
-| 9 ★ | Completion signals | ≥1 `G-n` with a target value and a date; "done" for slice 1 is unambiguous | goals stated without numbers or dates | no success definition | `G-n`, Release intent |
-| 10 | Misc / placeholders & vague adjectives | no TBD, TODO, "etc.", or unmeasured adjective ("robust", "intuitive", "scalable") left in a requirement | a few remain, each tracked as `Q-n` | requirements are mostly adjectives | `Q-n`, rewritten `R-n` / `NFR-n` |
-| 11 | Stakeholders & decision rights | who uses / pays / approves / operates is named, plus the decision owner and their latency | roles named, decision owner missing | nobody knows who decides | discovery Stakeholders, PRD §3, `Q-n` owner |
+| 4 ★ | Integrations (business half) | every external system named with the business exchange, the flow step and what the user sees when it fails | systems named, failure behaviour not | an external system is implied but not identified | `R-n` (unwanted), discovery Entities, `BR-n` (protocol, auth, limits and SLA are `/architect`'s) |
+| 5 | Edge cases & failure handling | the known exceptions and overrides are listed with their handling | exceptions named without handling | nobody has asked "what goes wrong" | `BR-n`, `R-n` (IF…THEN) |
+| 6 | Scope boundary & business constraints | non-goals each with a reason; every promise or legal duty a source states is a `BR-n` with its source; every technical constraint or quality a source states is quoted under the handoff notes | a non-goal without a reason, or a stated duty not yet a `BR-n` | no NOT list | PRD §4 non-goals, `BR-n`, `## Handoff notes for /architect` |
+| 7 | Terminology | every domain term has one definition and the synonyms to avoid | terms used consistently but undefined | the same thing has two names in the material | discovery Glossary |
+| 8 | Misc / placeholders & vague adjectives | no TBD, TODO, "etc.", or unmeasured adjective ("robust", "intuitive", "scalable") left in a requirement | a few remain, each tracked as `Q-n` | requirements are mostly adjectives | `Q-n`, rewritten `R-n` |
 
 *Deferred* is a legitimate fourth status: the category is consciously left for later, by a named
 owner, with the reason on the row — never used for a critical category in slice 1.
+
+Qualities are `/architect`'s (`.claude/skills/discover/prd-contract.md` §7); measurable goals, stakeholders, time, budget and
+priority are not discovery's (Operator decisions 2026-12-06).
 
 ---
 
@@ -75,16 +75,15 @@ owner, with the reason on the row — never used for a critical category in slic
 Anything not asked and not derivable is written down, never carried in the head:
 
 ```
-- **A-n** — <assumption, one sentence> · confidence H/M/L · owner <role or name> · validate by <date | event>
+- **A-n** — <assumption, one sentence> · confidence H/M/L · owner product owner · validate by <date | event>
 ```
 
 - `confidence` — H: the sources imply it; M: a reasonable default; L: a guess that should be
   tested before slice 1 ships.
-- `owner` — who can confirm or refute it.
+- `owner` — the product owner — the person running `/discover` owns every open item.
 - `validate by` — a date or an event ("first user interview", "load test of the import").
 
-A confidence-L assumption behind a `G-n` or a critical `R-n` also appears in `## Risks &
-pre-mortem`. Every `A-n` is listed in the PRD's Assumptions index (`prd-template.md` §14) by id
+Every `A-n` is listed in the PRD's Assumptions index (`prd-template.md` §14) by id
 only — `docs/discovery.md` holds the text.
 
 ---
@@ -93,59 +92,70 @@ only — `docs/discovery.md` holds the text.
 
 A **gate**, not a checklist to tick optimistically: `/discover` does not write `docs/PRD.md` while
 any item is open. An item that cannot be satisfied gets either another question round or an owned
-`Q-n` with an explicit line `accepted as open by <owner>` — that line is what lets the item count
-as satisfied for slice 1.
+`Q-n` with an explicit line `accepted as open by product owner` — that line is what lets the item
+count as satisfied for slice 1.
 
 A run after the PRD exists (`/discover --fault-lines`) that leaves an open blocking `Q-n` not
-accepted by its current owner unticks the last item and adds under it, once per `Q-n`,
-`reopened by Q-n (fault-line run YYYY-MM-DD) — needs <owner>'s decision`; an existing line for
-that `Q-n` stays, its `<owner>` set to the current one. Every run that writes
+accepted by the product owner (a `not asked — outside discovery` one excepted, §5 item 6)
+unticks the last item and adds under it, once per `Q-n`,
+`reopened by Q-n (fault-line run YYYY-MM-DD) — needs the product owner's decision`; an existing
+line for that `Q-n` stays, its owner set to the product owner. Every run that writes
 this list — a full run's Phase 5 too — removes a `reopened by` line once its `Q-n` is closed,
-accepted or no longer `blocks slice 1: yes` (a DoR annotation, not an id line), and ticks the
+accepted, no longer `blocks slice 1: yes` or reported `not asked — outside discovery` (a DoR
+annotation, not an id line — the `Q-n` itself stays as it is), and ticks the
 item again only when its predicate holds and no such line remains.
 
-- [ ] Problem, users and the current alternative are stated (categories 1, 11).
-- [ ] At least one `G-n` with a target value **and** a date (category 9).
-- [ ] Appetite and what gives first when it overruns (category 7).
-- [ ] A NOT list — non-goals, each with a one-line rationale (category 7).
-- [ ] Stakeholders mapped (uses / pays / approves / operates) and a decision owner named with their
-      latency (category 11).
+- [ ] Problem, the roles acting in the flows and today's alternative are stated (category 1).
+- [ ] A NOT list — non-goals, each with a one-line rationale (category 6).
 - [ ] The key journey is drawn as a to-be `FL-n` with backbone activities `FL-n.Ak`, `**Critical:**
       yes` on at least one flow, and the business rules it depends on as `BR-n` (categories 1, 3).
-- [ ] Glossary consistent — one name per concept, synonyms listed as avoided (category 8).
+- [ ] Every active activity of a critical flow has at least one drafted requirement — checked for a
+      new-shape PRD only (contract §5 reverse rule).
+- [ ] Glossary consistent — one name per concept, synonyms listed as avoided (category 7).
 - [ ] Entity sketch with a source of truth per entity (category 2).
-- [ ] A measurable `NFR-n` for every applicable ISO/IEC 25010 characteristic; the rest marked N/A
-      with a reason (category 4).
-- [ ] Compliance flags resolved, or logged as owned risks (categories 5, 6).
-- [ ] Top risks have owners (pre-mortem answered).
+- [ ] Every promise or legal duty a source states is a `BR-n` with its source; compliance flags
+      resolved or an owned `Q-n` (categories 4, 6).
+- [ ] Every technical constraint or quality a source states is quoted under
+      `## Handoff notes for /architect` (category 6).
 - [ ] No critical category (★) is *Missing*.
-- [ ] Every open question is an owned `Q-n`, and none of them blocks slice 1 (or the block is
-      accepted in writing by the owner).
+- [ ] Every open question is an owned `Q-n` (owner product owner), and none blocks slice 1 unless
+      `accepted as open by product owner` — a legacy `Q-n` reported `not asked — outside
+      discovery` (§5 item 6) does not count here.
 
 The ticked copy of this list lives at the end of `docs/discovery.md` (`## Definition of Ready`);
 `prd-rubric.md` treats an unticked item as a `blocker`.
 
 ---
 
-## 5. Fault lines
+## 5. Walkthrough
 
-The fourth Challenge pass (`/discover` Phase 3, and alone under `/discover --fault-lines`) looks
-for what the plan has **not** decided — "someone proposes X — in or out?". The lenses and the
-proposal shape live in `.claude/skills/discover/question-bank.md` → Fault lines; these are its
-rules.
+Internal checks, not questions (`/discover` Phase 3, and alone under `/discover --fault-lines`):
+the run looks for the real gaps and conflicts in the material and settles each from a source or a
+deciding record, or writes it as a `Q-n`. The check names live in
+`.claude/skills/discover/question-bank.md` → Walkthrough; these are its rules.
 
-1. **Principles in.** A full run reads the working state of Phases 0–2 — goal candidates, the
-   non-goals list, the critical flow draft, `BR-n`, NFRs, the Source precedence answer, imported
-   rows and the user's corrections — and quotes what has no id yet. `--fault-lines` reads
-   `docs/PRD.md` (`G-n`, §4 non-goals, the critical-flow `R-n`, `NFR-n`, §3), `docs/discovery.md`
-   (`BR-n`) and the active `AD-n` of a published `docs/architecture.md` — never a superseded or
-   withdrawn id; a PRD without ids (one `/setup:map-codebase` reconstructed) gives quoted lines.
-2. **Draft 8–12 proposals**, at least one per lens when the principles give material. Fewer than
-   8 only when they do not, and the report says why; never more than 12. Each names the
-   principle it tests (an id or a quote) and argues both sides, one sentence each.
-3. **Discard only on a deciding record.** A proposal is discarded when an existing record
-   decides it — the record is current and states in or out for this proposal, for the same scope
-   and horizon — and the report cites it (file + id, or `file:line`). Records: an explicit in/out
+1. **Inputs.** A full run reads the working state of Phases 0–2 — the non-goals list, the flow
+   drafts, `BR-n`, the drafted `R-n`, the handoff notes, imported rows and the user's
+   corrections. `--fault-lines` reads `docs/PRD.md`, `docs/discovery.md` and the active `AD-n`
+   of a published `docs/architecture.md` — never a superseded or withdrawn id; a PRD without ids
+   (one `/setup:map-codebase` reconstructed) gives quoted lines.
+2. **The four checks.**
+   1. **Critical-flow steps** — every active activity of a critical flow has a drafted requirement
+      (contract §5: active ids only; the reverse check is skipped in a PRD with a `G-n`
+      definition), and its error, empty or waiting path where the material makes one applicable —
+      an inapplicable state is never a gap.
+   2. **Competing rules** — two `BR-n` / `R-n` that give different outcomes for one case.
+   3. **Missing branches** — an exception in a flow's `Exceptions:` line, or an entity lifecycle
+      state, that no `BR-n`, `R-n` or flow handles.
+   4. **Source conflicts** — two sources (or a source and the conversation, or a source and a
+      deciding record) that state different things. **Routed by subject first:** a conflict about
+      a quality or a technical constraint (two uptime targets, two hosting statements) is never
+      asked — both statements are quoted, each with its location, under
+      `## Handoff notes for /architect`; a `Q-n` is written only for a distinct business
+      consequence the sources raise. The same routing applies in Phase 0 intake and Import mode.
+3. **Settle from a source or a deciding record.** A finding a source or a deciding record settles
+   is written from it, citing it (file + id, or `file:line`) — in a full run; under
+   `--fault-lines` it is listed in the report only. Records: an explicit in/out
    statement anywhere in `docs/PRD.md` (§4 scope lines, an active register id, a `D-n`, or a
    plain sentence elsewhere, cited by line); in `docs/discovery.md` active `BR-n`,
    `## Clarifications` lines and closed `Q-n`; the active `AD-n` of a published
@@ -160,46 +170,51 @@ rules.
    decides nothing — the named replacement does.
    Superseded or withdrawn ids, a draft architecture and any other spec content decide nothing;
    an inferred statement — hedged ("appears to", "likely") or describing what the code does, as
-   a reconstructed PRD does — can motivate a proposal, never decide one. Two records that
-   disagree decide nothing — keep one `Q-n` quoting both. An open `Q-n` of any kind asking the
-   same decision for the same scope and horizon is not a new proposal: no second id, its id and
-   provenance stay. Discards are reported, never written to a file.
-4. **Owner.** Every survivor becomes a `Q-n` (line shape: `discovery-template.md` → Open
-   questions) with one owner:
-   - `team` — the call stays inside the stated goals and non-goals and changes only how or when
-     the team delivers;
-   - `analyst` — it changes which capability or user is in scope inside the agreed goals; the
-     business analyst or product owner decides;
-   - `client` — it moves a goal, a non-goal, the appetite or what the client pays for; the
-     decision owner named in `## Stakeholders` decides.
-5. **Who is asked.** First every fault-line `Q-n` still open from an earlier run, whatever its
-   owner, is rechecked against the current deciding records (item 3); one a record now decides
-   is closed with ` → resolved by <file id | file:line> (in | out, horizon now | slice 1 | later)`,
-   not asked — except, under `--fault-lines`, an `analyst` or `client` one whose decision
-   `docs/PRD.md` does not carry yet: it stays open, the report cites the record, and the full
-   update run of item 7 closes it. A full run closes it here like any other, and its Phase 5
-   writes the decision into the PRD.
-   ` → resolved by` is only for a record cited by file: an earlier `analyst` or `client` one
-   whose owner decides it in a full run's session closes with item 7's form alone (` → D-n` or
-   ` → answered in session`), never with both. Then only `team`-owned questions are asked — the
-   new survivors and the earlier ones still open — in the session's question round (`/discover`
-   Phase 3 and the mode's step 4 say which), ranked with the other questions under §2 (≤5 per
-   round); none when the user has said done (§2 item 8). The others are listed for their owner;
-   a `team` question left over stays open. The Phase 5 DoR round may ask a blocking `team` one,
-   never an `analyst` or `client` one: that one needs its owner's `accepted as open by <owner>`
-   line (§4), or the PRD stays unwritten.
-6. **`blocks slice 1`.** `yes` only when, without a decision, the slice 1 already agreed cannot
+   a reconstructed PRD does — can raise a finding, never settle one. Two records that
+   disagree decide nothing — keep one `Q-n` quoting both (a quality or technical disagreement is
+   routed per item 2.4). An open `Q-n` of any kind asking the
+   same decision for the same scope and horizon is not a new finding: no second id, its id and
+   provenance stay. Settled findings are reported, never written as `Q-n`.
+4. **A `Q-n` quotes its basis.** Every finding nothing settles becomes a `Q-n` (line shape:
+   `discovery-template.md` → Open questions) that quotes what raised it — the step and the
+   sources searched for a gap, both quotes with their locations for a conflict. A scope question
+   ("in or out?") is written only when the material itself leaves the point open: a source names a
+   capability, user or platform without placing it, or two sources disagree on scope. Nothing is
+   drafted that no source raises. Every new `Q-n` is owned `product owner`.
+5. **Owner normalisation.** At the start of every run (full, update, `--fault-lines`) every
+   still-open `Q-n` is re-owned `product owner` before ranking, and its PRD §13 row and any
+   `reopened by` DoR line are synced by id; closed `Q-n` keep their historical owner, and a
+   still-open blocker needs `accepted as open by product owner`. This is bookkeeping over every
+   open `Q-n`, separate from choosing what to ask.
+6. **Who is asked.** The open `Q-n` — the new ones and the earlier ones still open — are asked in
+   the session's question rounds under §2 (≤5 per round, `/discover` Phase 3 and the mode's
+   step 4 say which), ranked with the other questions; none when the user has said done (§2
+   item 8). Leftovers stay open. The Phase 5 DoR round may ask a blocking one. First every earlier
+   `Q-n` still open — a legacy `Fault line (<lens>)` one too — is rechecked against the current
+   deciding records (item 3) and closed by item 8 when one decides it. Never put into a round:
+   - a `Q-n` carrying ` · decided in session …` — it is already answered: a full run writes the
+     parked answer to its target and then closes it ` → answered in session <the parked date>`;
+   - a legacy `Q-n` whose subject is no longer discovery's (source precedence, a goal or metric, a
+     stakeholder, a quality, hosting) — it stays open, re-owned per item 5 and otherwise
+     untouched, does not count against the DoR's last item (§4), and is listed in the report as
+     `not asked — outside discovery`.
+7. **`blocks slice 1`.** `yes` only when, without a decision, the slice 1 already agreed cannot
    be defined, delivered or verified. An optional extension is `no` even when one of its answers
    would touch the critical flow.
-7. **Closing.** A `team` answer closes the `Q-n` with
-   ` → answered in session YYYY-MM-DD (team: in | out, horizon now | slice 1 | later)` and one
-   `## Clarifications` line naming the id and the chosen outcome — a "yes" to the Recommended
-   option is written out as that option, never as "Recommended accepted"
-   (`- Q: Q-7 — … in or out? → A: out (team, horizon slice 1)`) — and nothing else: unlike
-   §2 item 7 it feeds no target section — never a PRD non-goal, never a register id. An answer
-   that turns out to move scope leaves the `Q-n` open, re-owned to `analyst` or `client`. Their
-   decision later goes through a full `/discover` update run, which closes the `Q-n`
-   (` → D-n` or ` → answered in session`), drops it from PRD §13 and records any register
-   change; a project with a backlog then reconciles it with `/update-backlog`, as that run's
-   report says. PRD §13 follows `docs/discovery.md` by id for every `Q-n` a run touches: a
-   closed one leaves it, an open one's row carries its current owner and `blocks slice 1`.
+8. **Closing.** A full run writes the answer to its target section (§2 item 7) and closes the
+   `Q-n` with ` → answered in session YYYY-MM-DD`, or ` → D-n` when a register id moves; a "yes"
+   to the Recommended option is written out as that option, never as "Recommended accepted".
+   An earlier `Q-n` a deciding record decides **and** whose target section already records the
+   outcome closes ` → resolved by <file id | file:line>`; when applying the record would exceed
+   the mode's write set, it stays open with the record cited in the report. Under
+   `--fault-lines` the run writes only `Q-n`, `## Clarifications` and PRD §13: an answer that
+   would change any other section leaves the `Q-n` open with
+   ` · decided in session YYYY-MM-DD: <answer> — a full /discover run writes it`, and the next
+   full run writes the change (register rules, a `D-n` when a register id moves) and closes it;
+   a repeated `--fault-lines` run keeps that parked item. A technical or quality conflict a
+   `--fault-lines` run finds is **not written** there: its report lists both quotes with their
+   locations under `handoff conflicts — a full /discover run writes them`, and the next full run,
+   which re-reads the sources, writes them under `## Handoff notes for /architect`. A project
+   with a backlog reconciles a closed decision with `/update-backlog`, as that run's report says.
+   PRD §13 follows `docs/discovery.md` by id for every `Q-n` a run touches: a closed one leaves
+   it, an open one's row carries its current owner and `blocks slice 1`.

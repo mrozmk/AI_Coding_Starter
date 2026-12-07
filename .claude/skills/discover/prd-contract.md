@@ -11,9 +11,9 @@ This contract governs: the shape of `docs/PRD.md`; the trace lines of `docs/disc
 `/architect` and the PRD read (flows `FL-n`, activities `FL-n.Ak`, rules `BR-n`, the handoff
 notes); the qualities in `docs/architecture.md`; and the trace rule of `.agents/backlog.md`.
 
-Status: the `/architect` half landed with #511: it writes `## Qualities` and reads the handoff
-notes; the PRD template still writes the legacy shape until #512 (`/discover`). This file is the
-reference those tickets implement; what it states is the target, and §9 says who checks each rule
+Status: both halves landed — `/architect` with #511 (it writes `## Qualities`, reads the handoff
+notes) and #539 (§9/§10 digests), `/discover` with #512 (its templates write the new shape). This
+file is the reference those tickets implement; what it states is the target, and §9 says who checks each rule
 today.
 
 ## 2. Reading a PRD
@@ -200,8 +200,8 @@ nothing). Business promises and legal duties stay `BR-n` with their source and n
 
 | Rule | Checked today by | Added by |
 |---|---|---|
-| §5 `Traces:` grammar on new `R-n` (`FL-n.Ak` / `FL-n` / `BR-n`, targets defined and active) | nobody — template text | #512 (PRD template, PRD rubric) |
-| §5 reverse rule, new shape only | nobody | #512 (PRD rubric, DoR) |
+| §5 `Traces:` grammar on new `R-n` (`FL-n.Ak` / `FL-n` / `BR-n`, targets defined and active) | `prd-rubric.md` P3 / P6 · `prd-template.md` §5 | #512 (PRD template, PRD rubric) |
+| §5 reverse rule, new shape only | `prd-rubric.md` P3 · DoR (`coverage.md` §4) | #512 (PRD rubric, DoR) |
 | §5 typed `R-n` → flow / rule edges for `--impact` | `backlog-check.mjs` `requirementEdges`, `impactOf` (`--impact`) | #510 |
 | §6 aggregate: every critical activity traced by a CORE or MUST Task | `backlog-check.mjs` `checkBacklog` | — |
 | §6 aggregate: every active `R-n` / `NFR-n` traced by a Task or outside row | `backlog-check.mjs` `checkBacklog`, when the register holds an `R-n` | — |
@@ -213,8 +213,8 @@ nothing). Business promises and legal duties stay `BR-n` with their source and n
 | §7 the `## Qualities` section and its writer, the re-run hazard, the reported `NFR-n` ids | `architecture-rubric.md` A10 · `architect.md` Phase 1b / 4 / 7 / 10 | #511 (qualities step, template sections) |
 | §7 legacy-row retirement hand-off | `architect.md` Phase 1b and Phase 10 (producer) | #511 (producer), #515 (consumer) |
 | §7 draft architecture defines nothing | `backlog-check.mjs` `ARCHITECTURE_DRAFT`, `loadInventory` | — |
-| §4 new PRD template sections | nobody — the template is still legacy | #512 |
-| §8 handoff section written by `/discover`, read by `/architect` | `architect.md` Phase 0, `architecture-rubric.md` A8 / A10 (reader) | #512 (writer), #511 (reader) |
+| §4 new PRD template sections | `prd-template.md` · `prd-contract-test.sh` cases 24–25 | #512 |
+| §8 handoff section written by `/discover`, read by `/architect` | `discovery-template.md` · `discover.md` Phases 0 / 2 / Import (writer) · `architect.md` Phase 0, `architecture-rubric.md` A8 / A10 (reader) | #512 (writer), #511 (reader) |
 | the split of the PRD and architecture rules, offline | nobody | #516 (offline split test) |
 
 ## 10. Example projects

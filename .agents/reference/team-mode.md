@@ -323,7 +323,7 @@ on top of it (`git diff --name-only <qa rev> <output_rev>` lists only `.agents/m
 re-renders it and compares bytes);
 `runs/<run>/wrapup-<attempt>.md` exists with a `target_rev:` line. `team-merge-check` then expects
 the PR source to be this revision and refuses a memory overlap with the target line unless rerun
-with `--memory-reviewed`.
+with `--memory-reviewed`. A merge of the line into the branch that resolves a conflict is accepted only with `--resolution-reviewed` (push mode, team-pipeline.md §6 → PR conflicting outside memory).
 
 Each call writes a new `<seq>`; nothing is overwritten. Every record carries `round` (from
 `session.json`); a rework round n ≥ 2 writes into `runs/<run>/r<n>/` (team-lead.md §9).
@@ -440,7 +440,7 @@ top-level `github.repo` when `teams.github` is absent — and `origin` matching 
   with `--identity` the fork, active and refs checks on that one response), `identity`, `readiness`
   (`merge`, `reason`, the tips: `ok`, exit 0 — the host's merge ref, two parents checked; `local`, reason `no-merge-ref`, exit 0 — no host merge ref, the integrator tests the local merge of the answered tips (GitLab, Bitbucket);
   `pending`, exit 4 — reason `stale-base`: the integrator builds the local merge, any other: rerun; `conflict`, exit 3), `create --draft|--ready`, `publish`, `body-get`, `body-set`, `facts` (`provider`, `merge_mode`
-  `push`|`host`|`host-ff`, the TeamLead `deny` rules, the prompt `label`), `url`, `preflight`. Exit: 0 ok · 2
+  `push`|`host`|`host-ff`|`closed`, the TeamLead `deny` rules, the prompt `label`), `url`, `preflight`. Exit: 0 ok · 2
   usage/profile/provider · 3 refusal · 4 recoverable (network, merge ref not ready). No adapter
   merges or forces. The ADO adapter (`team-pr-azure-devops.sh`) implements `create`, `publish`,
   `by-branch`, `state`, `identity`, `facts`, `url`, `preflight` (wrapping the `team-lib.sh`
@@ -449,12 +449,13 @@ top-level `github.repo` when `teams.github` is absent — and `origin` matching 
 - The GitLab adapter (`team-pr-gitlab.sh`, #490): its per-call binding checks, REST verbs and
   limits are in [pr-host-api.md](pr-host-api.md) → Merge requests (team adapter).
   `facts.merge_mode` is the block's `push` or `host-ff`; every merge path refuses `host-ff` until #489.
+- `team-pr-bitbucket.sh` (#494): block, uuid binding, `BITBUCKET_TEAM_*` on curl's stdin, `closed` (merge check and integrator refuse, validator judges as push, PR stays open until #496), `starter_root` refused, the `by-branch` limit — [pr-host-api.md](pr-host-api.md) §3.
 - Prompt blocks per provider: `.claude/team/pr/<provider>-<block>.md`.
-- `pr_provider: gitlab` reads the block `teams.gitlab // gitlab` (web, project, project_id, merge_mode);
+- `pr_provider: gitlab` reads the block `teams.gitlab // gitlab` (web, project, project_id, merge_mode; bitbucket: `teams.bitbucket // bitbucket`);
   `team_profile_require_supported` binds origin's fetch and push URLs to it before any clone;
   `team_profile_preflight` names a missing or logged-out `glab`, a wrong glab endpoint and an untrusted certificate.
 - Merge (merge mode push — every adapter whose `facts.merge_mode` is `push`): the supervisor runs the auto-merge gate `team-automerge-check.sh <TEAM>` (it runs
-  `team-merge-check.sh <TEAM>`, which holds the team runner lock and writes `<team clone>/.agents/team/runs/<run>/merge-check.json`:
+  `team-merge-check.sh <TEAM>` (`--memory-reviewed` / `--resolution-reviewed` for the reviewed exceptions), which holds the team runner lock and writes `<team clone>/.agents/team/runs/<run>/merge-check.json`:
   target/merge/source SHAs, `records_digest`), then `team-integrate.sh <TEAM> [--base <line>]`. Merge (merge mode host): `/pr-merge <id>` as before.
 - **Push-mode contract** (#487): every PR read of the merge check and the integrator runs the main checkout's dispatcher (`TEAM_PR_PROFILE_ROOT`, cwd the clone).
   A push-mode adapter creates requests with host-side source-branch deletion off (GitLab `remove_source_branch=false`, Bitbucket `close_source_branch=false`), so the integrator's `deleted`/`kept` line is the only writer of that branch;

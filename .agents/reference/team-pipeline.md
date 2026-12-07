@@ -282,7 +282,7 @@ the contract is [team-lead.md](team-lead.md). Before you rely on it, read the li
 
    | Event | Means | Run |
    |---|---|---|
-   | `accepted` | the lead accepted the delivery and the wrapup is done (quick: right after the accept); the runner printed `ready:` | (both providers, first) the merge-policy evaluator `bash .claude/lib/team-merge-policy.sh <team>` ([supervisor-sessions.md → Auto-merge](supervisor-sessions.md#auto-merge) item 2; §6 step 2); then (push) `bash .claude/lib/team-starter-land.sh <team>` when the run has a starter half (§6), then the auto-merge gate `bash .claude/lib/team-automerge-check.sh <team>` (it runs `team-merge-check.sh` itself), then `bash .claude/lib/team-integrate.sh <team>`, then the tracker step (§6 step 6); (host) `bash .claude/lib/team-starter-land.sh <team>` when the run has a starter half (§6), then `bash .claude/lib/team-merge-check.sh <team>`, then `/pr-merge` (its Step 6a is the same tracker step); the brief is the event's `ref` |
+   | `accepted` | the lead accepted the delivery and the wrapup is done (quick: right after the accept); the runner printed `ready:` | (both providers, first) the merge-policy evaluator `bash .claude/lib/team-merge-policy.sh <team>` ([supervisor-sessions.md → Auto-merge](supervisor-sessions.md#auto-merge) item 2; §6 step 2); then (push) `bash .claude/lib/team-starter-land.sh <team>` when the run has a starter half (§6), then the auto-merge gate `bash .claude/lib/team-automerge-check.sh <team>` (it runs `team-merge-check.sh` itself), then `bash .claude/lib/team-integrate.sh <team>`, then the tracker step (§6 step 6); (host) `bash .claude/lib/team-starter-land.sh <team>` when the run has a starter half (§6), then `bash .claude/lib/team-merge-check.sh <team>`, then `/pr-merge` (its Step 6a is the same tracker step); (closed — Bitbucket until #496) the merge check refuses; the PR stays open; no merge step; the brief is the event's `ref` |
    | `closed` | the run ended without merge (exit 8); the body says `PR <id> to abandon before team-next`, `clone free`, or (reason `abandon-before-mode`) `clone free — release the claim` | reason `remode` → `bash .claude/lib/team-remode.sh <team> brainstorm`, then `/start-team <team>`; any other reason but `abandon-before-mode` → abandon the named PR (if any) and free the clone with `team-next`; reason `abandon-before-mode` (a close before the mode choice) → in this order: (1) the anchor `<main>/.agents/team/anchors/<team>.json` still names the event's ticket (`.ticket`) and run (`.lead_sessions.run`) — another ticket or run means the clone has moved on: mark **only this inbox file** done and stop (no cleanup, no release, no `team-next`: every later command addresses the team's current run); an unreadable or missing anchor is an error and the event stays pending; (2) `bash .claude/lib/team-run.sh <team> status` names the event's run, prints `closed: abandon-before-mode` and shows no live runner lock (`unlock` a stale one); then `bash .claude/lib/session-host.sh alive <team>-runner` → `kill` the idle `; read` session; (3) github `bash .claude/lib/team-claim.sh check <KEY> --who <team>` → `held id=<id> …` → `bash .claude/lib/team-claim.sh release <KEY> --id <id> --reason closed` (`free` → already released; `refused:` — a foreign holder, a closed or moved ticket — say so, post nothing, go on to (4)); jira the MCP release of `/start-team` step 4, with `CLAIM_ID` and the decoded `previous` taken only from a complete re-read (snapshot `.status` `complete`) whose `holder --who <team>` prints `self=yes` (`self=no`, verified by a complete read: this team no longer holds the ticket — no transition, no comment, go on to (4); `holder none` → already released → (4); an incomplete read keeps the event pending); none: nothing; (4) `bash .claude/lib/team-inbox.sh done Supervisor <file>`. The clone is then free: the next `/start-team <team> <KEY>` reuses it through `team-next` after its own steps 3a and 3b; nothing runs `team-next` by hand here (it needs the next ticket). A failed call (exit 4) keeps the event pending; rerun the steps from the tracker's state. **Release before reuse:** while such an event is pending, the clone gets no `team-next` and no `/start-team <team> <KEY>` — `team-next` rewrites the anchor step (1) binds to. Only `abandon-before-mode` releases a claim |
    | `collision` | the lead found another team's in-flight work touching this run | answer the lead: `bash .claude/lib/team-inbox.sh write <team> collision-answer --from Supervisor --ticket <k> --run <run> --message "<line>"` |
    | `session_dead` | the lead died, or a stage died with partial work (`ref` = its `.session`) | `/start-team <team>` (it relaunches the lead, or resumes the stage) |
@@ -338,8 +338,11 @@ team question.
    `--resolved <the merge commit>`, which checks and pushes it (below). A refusal stops both halves: nothing is merge-checked or integrated
    until the starter half is landed. After a starter conflict resolved in the starter (exit 5 or an
    enforced-policy conflict), compare each
-   resolved path the team PR also carries with the PR's version before step 4 — a difference stops
-   for the Operator (the PR must carry the same resolution). A rerun after a successful landing
+   resolved path the team PR also carries with the PR's version before step 4 — a difference on a
+   path the project PR also conflicts on means the PR needs the same resolution: follow
+   **PR conflicting outside memory** below, taking the landed starter bytes; a difference on a path
+   the project merges cleanly stops for the Operator (a resolution may change only conflicted
+   paths). A rerun after a successful landing
    finds no worktree (exit 3): the earlier `landed: … M=<sha>` line, or that merge on the starter's
    `origin/main`, is the evidence to continue at step 4. A run without a starter half skips this.
    With `teams.pr_provider` = `github` or `azure-devops`, after the target fetch the lander runs the
@@ -378,6 +381,7 @@ team question.
    `bash .claude/lib/team-merge-check.sh <team>` itself (below), which runs the overlap check
    (both providers) after its memory checks and prints its `overlap:` line. On GitHub, after a reviewed
    `memory overlap` refusal run the merge check alone with --memory-reviewed (the gate cannot pass the flag on), then go on to step 5;
+   after the Supervisor's own resolution merge (**PR conflicting outside memory**) run the merge check alone with --resolution-reviewed, record the overlap review it asks for, rerun, then go on to step 5;
    with the starter half still unlanded, after the reviewed merge check run the settings check on
    the starter pair (`python3 -I .claude/lib/team_settings_diff.py <starter> <main checkout> <starter origin/main sha> <worktree tip>`),
    handle its verdict (a refusal is the Operator's), land (step 3), then step 5;
@@ -520,9 +524,41 @@ The procedure:
    still equals `T` from step 0 (moved → repeat from step 0). Red → stop, nothing
    pushed; bring the output to the Operator.
 
+**PR conflicting outside memory** — the provider reports the PR as conflicting and the conflict is
+mechanical: both sides edited the same lines of a path outside `.agents/memory/` and the right
+result keeps both changes. Push merge mode only (GitHub, GitLab); on Azure DevOps it stays the
+Operator's. It does not apply to:
+(i) a run whose starter half changes `.claude/**/*settings*.json` — the gate-before-landing order
+holds, so a project conflict there stops both repos for the Operator before the starter is published;
+(ii) a run the full auto-merge gate refuses for anything else (QA report, records, readiness) — the
+flagged merge check runs only after the gate, rerun on the pushed `R`, refused at its merge check
+with "someone pushed after".
+The procedure:
+0. land the starter half first (step 3 above) — the resolution takes its landed bytes;
+1. in the team clone `git fetch origin` **once**, note `T` (`git rev-parse origin/<line>`), then
+   `git merge --no-ff <T>` on the team branch at the final revision; never rebase, never force-push;
+2. resolve **only** the conflicted paths: keep both changes; a path the starter half carries takes
+   the landed bytes (`git -C <starter> show <landed>:<path>`); commit as
+   `chore(merge): merge <line> into #<ticket> branch, resolve <paths>` with `Refs #<ticket>` in the body;
+3. plain push, check `git ls-remote origin refs/heads/<branch>` equals the commit;
+4. rerun the full gate (`bash .claude/lib/team-automerge-check.sh <team>`); only its merge-check
+   refusal "someone pushed after" leads on to
+   `bash .claude/lib/team-merge-check.sh <team> --resolution-reviewed` (add `--memory-reviewed` for
+   a reported union-log overlap). It checks that the source is one merge `R` on the final revision
+   `W` whose second parent is on the line; that `R` changes only the paths git's own replay of `W`
+   and that parent leaves conflicted; that no resolved path takes the line's version of a change
+   the run made; that every resolved path the starter half carries equals the landed starter tree
+   (the receipt; an unlanded half refuses) and keeps those bytes in the tested merge; that the
+   suite registrations of both parents survive and the suite steps naming the resolved paths pass
+   on the tested merge; and that an overlap review is recorded for `R` listing every resolved
+   path. Record the overlap review it names for `R`, rerun;
+5. `bash .claude/lib/team-integrate.sh <team>`.
+
+Under an enforced merge policy the integrator refuses this source (`merge policy: refused — … source moved …`) — the Operator decides; nothing else changes (#502 decision).
+A conflict that is not mechanical — the resolution needs a decision (keeping the line's version drops the run's change and is refused), a rename or directory conflict, or any refusal of the check — is the Operator's.
+
 A conflict in an excluded memory file (`git check-attr merge` → `unspecified`: `index.md`,
-`architecture.md`, …) or in any path outside `.agents/memory/` is not covered —
-`git merge --abort`, stop and bring it to the Operator.
+`architecture.md`, …) is not covered by this procedure; a mechanical conflict outside `.agents/memory/` goes through **PR conflicting outside memory** above; anything else — `git merge --abort`, stop and bring it to the Operator.
 
 That stop still holds for a git conflict in `docs/coding-standards.md`. A reviewed overlap there
 (the merge check's `memory overlap`) is resolved by keeping both additions; when both runs took the

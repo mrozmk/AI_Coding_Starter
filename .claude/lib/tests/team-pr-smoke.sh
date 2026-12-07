@@ -2159,7 +2159,32 @@ smoke_glab_stub
 GL_PROFILE='.teams.pr_provider = "gitlab" | .teams.tracker = "none"
   | .teams.gitlab = {web: {scheme: "https", host: "gitlab.example.com", port: 8443},
       project: "group/sub/widgets", project_id: 42, merge_mode: "push"}'
-hostcalls() { echo $(( $(wc -l < "$GH_LOG") + $(grep -c '^az ' "$STUB_LOG" || true) + $(wc -l < "$GL_LOG") )); }
+FACTS_bitbucket='{"provider":"bitbucket","merge_mode":"closed","deny":["Bash(curl*api.bitbucket.org*)"],"label":"Bitbucket repository"}'
+BB_DIR="$WORK/bb"; BB_LOG="$WORK/bb.log"; BB_ARGV="$WORK/bb.argv"; export BB_DIR BB_LOG BB_ARGV
+: > "$BB_LOG"; : > "$BB_ARGV"
+smoke_curl_stub
+BB_UUID='{11111111-2222-3333-4444-555555555555}'
+BB_PROFILE='.teams.pr_provider = "bitbucket" | .teams.tracker = "none"
+  | .teams.bitbucket = {workspace: "acme", repo: "widgets", repository_uuid: "{11111111-2222-3333-4444-555555555555}"}'
+export BITBUCKET_TEAM_TOKEN=tok-zeta-494
+hostcalls() { echo $(( $(wc -l < "$GH_LOG") + $(grep -c '^az ' "$STUB_LOG" || true) + $(wc -l < "$GL_LOG") + $(wc -l < "$BB_LOG") )); }
+bbpr() {  # bbpr <id> <source> <target> <draft> [fork] [state] [hash] — a Bitbucket PR document
+  jq -n --argjson n "$1" --arg s "$2" --arg t "$3" --argjson d "$4" --arg fk "${5:-}" \
+    --arg st "${6:-OPEN}" --arg h "${7:-}" --arg u "$BB_UUID" \
+    '{id: $n, state: $st, draft: $d, title: "T", description: "the body\n",
+      source: {branch: {name: $s}, commit: {hash: $h},
+        repository: (if $fk == "" then {uuid: $u, full_name: "acme/widgets"}
+          else {uuid: "{99999999-8888-7777-6666-555555555555}", full_name: "evil/widgets"} end)},
+      destination: {branch: {name: $t}, commit: {hash: "0123456789ab"},
+        repository: {uuid: $u, full_name: "acme/widgets"}},
+      reviewers: [], close_source_branch: false, updated_on: "2026-12-07T10:00:00.000000+00:00",
+      links: {html: {href: ("https://bitbucket.org/acme/widgets/pull-requests/" + ($n | tostring))}}}' \
+    > "$BB_DIR/pr-$1.json"
+}
+bbset() {  # bbset <id> <jq args…> — edit a Bitbucket PR document in place
+  local n="$1"; shift
+  jq "$@" "$BB_DIR/pr-$n.json" > "$BB_DIR/set.t" && mv "$BB_DIR/set.t" "$BB_DIR/pr-$n.json"
+}
 glmr() {  # glmr <iid> <source> <target> <draft> [fork] [state] [sha] — a GitLab MR document
   jq -n --argjson n "$1" --arg s "$2" --arg t "$3" --argjson d "$4" --arg fk "${5:-}" \
     --arg st "${6:-opened}" --arg sha "${7:-}" \
@@ -2188,6 +2213,8 @@ contract() {  # contract <adapter>
     github) SMOKE_ORIGIN=github; other=ado; host="https://github.com/acme/widgets"; setprofile ;;
     gitlab) SMOKE_ORIGIN=gitlab; other=github; host="https://gitlab.example.com:8443/group/sub/widgets"
        setprofile "$GL_PROFILE" ;;
+    bitbucket) SMOKE_ORIGIN=bitbucket; other=github; host="https://bitbucket.org/acme/widgets"
+       setprofile "$BB_PROFILE" ;;
     *) SMOKE_ORIGIN=ado; other=github; host="https://dev.azure.com/fixture"
        setprofile '.teams.pr_provider = "azure-devops"' ;;
   esac
@@ -2195,6 +2222,7 @@ contract() {  # contract <adapter>
     case "$A" in
       github) pr_file "$1" "$2" "$3" "$4" "${5:+evil}" ;;
       gitlab) glmr "$1" "$2" "$3" "$4" "${5:+fork}" ;;
+      bitbucket) bbpr "$1" "$2" "$3" "$4" "${5:+fork}" ;;
       *) adopr "$1" "$2" "$3" "$4" active "${5:+fixture}" ;;
     esac
   }
@@ -2202,6 +2230,7 @@ contract() {  # contract <adapter>
     case "$A" in
       github) jq -r .isDraft "$GH_DIR/pr-$1.json" ;;
       gitlab) jq -r .draft "$GL_DIR/mr-$1.json" ;;
+      bitbucket) jq -r .draft "$BB_DIR/pr-$1.json" ;;
       *) jq -r .isDraft "$ADO_DIR/pr-$1.json" ;;
     esac
   }
@@ -2209,6 +2238,7 @@ contract() {  # contract <adapter>
     case "$A" in
       github) cat "$GH_DIR"/pr-*.json | jq -s --arg h "$1" '[.[] | select(.headRefName == $h)] | length' ;;
       gitlab) cat "$GL_DIR"/mr-*.json | jq -s --arg h "$1" '[.[] | select(.source_branch == $h)] | length' ;;
+      bitbucket) cat "$BB_DIR"/pr-*.json | jq -s --arg h "$1" '[.[] | select(.source.branch.name == $h)] | length' ;;
       *) cat "$ADO_DIR"/pr-*.json | jq -s --arg h "refs/heads/$1" '[.[] | select(.sourceRefName == $h)] | length' ;;
     esac
   }
@@ -2216,6 +2246,7 @@ contract() {  # contract <adapter>
     case "$A" in
       github) grep -c '^gh pr view' "$GH_LOG" || true ;;
       gitlab) grep -c '^glab api .*merge_requests/[0-9][0-9]*$' "$GL_LOG" || true ;;
+      bitbucket) grep -c '^curl GET .*/pullrequests/[0-9][0-9]* ' "$BB_LOG" || true ;;
       *) grep -c '^az repos pr show' "$STUB_LOG" || true ;;
     esac
   }
@@ -2278,7 +2309,7 @@ contract() {  # contract <adapter>
     expect 2 "azure-devops uses the team-lib.sh helpers (team-pr.sh is github-only)" "$L ($A): no verb"
   fi
   [ "$(hostcalls)" = "$n0" ] || fail "$L ($A): an unknown verb reached the host"
-  case "$A" in github) SMOKE_ORIGIN=github ;; gitlab) SMOKE_ORIGIN=gitlab ;; *) SMOKE_ORIGIN=ado ;; esac
+  case "$A" in github) SMOKE_ORIGIN=github ;; gitlab) SMOKE_ORIGIN=gitlab ;; bitbucket) SMOKE_ORIGIN=bitbucket ;; *) SMOKE_ORIGIN=ado ;; esac
 
   L="contract: a fork is refused first"
   cmk 902 feature/LF-a rel-merged false fork
@@ -2312,6 +2343,7 @@ contract() {  # contract <adapter>
   case "$A" in
     github) STUB_GH_CREATE_FAIL_AFTER=1 run "$MAIN" $PR create --draft --head feature/LF-lost --base "$TRUNK" --title T --body-file "$BF" ;;
     gitlab) GL_LOSE_ANSWER=1 run "$MAIN" $PR create --draft --head feature/LF-lost --base "$TRUNK" --title T --body-file "$BF" ;;
+    bitbucket) BB_LOSE_ANSWER=1 run "$MAIN" $PR create --draft --head feature/LF-lost --base "$TRUNK" --title T --body-file "$BF" ;;
     *) ADO_LOSE_ANSWER=1 run "$MAIN" $PR create --draft --head feature/LF-lost --base "$TRUNK" --title T --body-file "$BF" ;;
   esac
   expect 0 "pr=" "$L ($A)"
@@ -2342,6 +2374,7 @@ contract() {  # contract <adapter>
 contract github
 contract azure-devops
 contract gitlab
+contract bitbucket
 
 # ================================================================================================
 # (H) the GitLab adapter — the binding, and the verbs the contract does not cover
@@ -2740,8 +2773,450 @@ SMOKE_ORIGIN=github
 setprofile
 echo "PASS [gitlab]"
 
+# ================================================================================================
+# (I) the Bitbucket adapter — the binding, the credential, and the verbs the contract does not cover
+# ================================================================================================
+SMOKE_ORIGIN=bitbucket
+setprofile "$BB_PROFILE"
+bbfresh() { BB_DIR="$WORK/bb-$1"; mkdir -p "$BB_DIR"; }  # an empty PR store for one case
+bbmark() { BBM="$(wc -l < "$BB_LOG" | tr -d ' ')"; }
+bbsince() { tail -n +"$((BBM + 1))" "$BB_LOG"; }      # the curl calls since the last bbmark
+bbrun() {  # bbrun <verb…> — like run, stdout ($WORK/stdout) and stderr ($WORK/out) apart
+  set +e; (cd "$MAIN" && $PR "$@") > "$WORK/stdout" 2> "$WORK/out"; RC=$?; set -e
+}
+bbzero() { rm -f "$BB_DIR/calls"; }                  # BB_FAIL_AT counts from the next call
+bbrepo() {  # bbrepo <jq filter> — the repository read, edited from the stub's default
+  jq -n --arg u "$BB_UUID" '{uuid: $u, full_name: "acme/widgets", is_private: true,
+    links: {clone: [{name: "ssh", href: "git@ssh.bitbucket.org:acme/widgets.git"},
+                    {name: "https", href: "https://bitbucket.org/acme/widgets.git"}]}}' \
+    | jq "$1" > "$BB_DIR/repo.json"
+}
+nopr() { ! bbsince | grep -q pullrequests || fail "$1: a PR request was sent"; }
+bbfresh bind
+bbpr 901 feature/BB-a "$TRUNK" true
+
+L="bitbucket: an origin or push URL elsewhere is refused before any request"
+bbmark
+SMOKE_BB_URL=git@ssh.bitbucket.org:acme/other.git run "$MAIN" $PR state 901
+expect 2 "is not teams.bitbucket bitbucket.org/acme/widgets" "$L"
+SMOKE_BB_PUSH="$BB_URL|https://evil.example/acme/widgets.git" run "$MAIN" $PR state 901
+expect 2 "is not teams.bitbucket" "$L: a push URL elsewhere"
+SMOKE_BB_URL=git@bitbucket.org:acme/widgets.git run "$MAIN" $PR state 901
+expect 2 "serves SSH only on ssh.bitbucket.org" "$L: SSH on bitbucket.org"
+[ -z "$(bbsince)" ] || fail "$L: a request was sent"
+SMOKE_BB_URL=ssh://git@ssh.bitbucket.org:2222/acme/widgets.git run "$MAIN" $PR state 901
+expect 2 "is not teams.bitbucket" "$L: another SSH port"
+nopr "$L"
+
+L="bitbucket: a repository uuid other than the block's is refused before any PR request"
+bbmark
+bbrepo '.uuid = "{00000000-0000-0000-0000-000000000000}"'
+run "$MAIN" $PR state 901
+expect 2 "has uuid {00000000-0000-0000-0000-000000000000}" "$L"
+has "run /setup:teams" "$WORK/out" || fail "$L: no /setup:teams hint"
+[ "$(bbsince | wc -l | tr -d ' ')" = 1 ] || fail "$L: not one repository read"
+nopr "$L"
+
+L="bitbucket: a full_name or clone link other than origin's is refused before any PR request"
+bbmark
+bbrepo '.full_name = "acme/other"'
+run "$MAIN" $PR state 901
+expect 2 "not acme/widgets" "$L"
+bbrepo '.links.clone[0].href = "git@ssh.bitbucket.org:acme/other.git"'
+run "$MAIN" $PR state 901
+expect 2 "is not the ssh clone link of acme/widgets" "$L: another ssh clone link"
+bbrepo '.links.clone = [.links.clone[1]]'
+run "$MAIN" $PR state 901
+expect 2 "is not the ssh clone link" "$L: no ssh clone link"
+nopr "$L"
+rm -f "$BB_DIR/repo.json"
+
+L="bitbucket: only the team credential is read, last value wins"
+[ ! -e "$MAIN/.env" ] || cp -p "$MAIN/.env" "$WORK/env.bak"
+unset BITBUCKET_TEAM_TOKEN
+bbmark
+BITBUCKET_TOKEN=tok-zeta-494 BITBUCKET_EMAIL=me@example.com run "$MAIN" $PR state 901
+expect 2 "BITBUCKET_TEAM_TOKEN not found" "$L"
+[ -z "$(bbsince)" ] || fail "$L: a request was sent without the team token"
+printf 'BITBUCKET_TEAM_TOKEN=bad\nOTHER=1\nBITBUCKET_TEAM_TOKEN=tok-zeta-494\n' > "$MAIN/.env"
+BB_WANT_TOKEN=tok-zeta-494 run "$MAIN" $PR state 901
+expect 0 '"id":901' "$L: the last .env value"
+bbsince | grep -q ' bearer' || fail "$L: no Bearer from .env"
+rm -f "$MAIN/.env"
+[ ! -e "$WORK/env.bak" ] || mv "$WORK/env.bak" "$MAIN/.env"
+export BITBUCKET_TEAM_TOKEN=tok-zeta-494
+
+L="bitbucket: the token reaches no argument, file or log"
+bbfresh leak
+bbpr 902 feature/BB-a "$TRUNK" true "" OPEN aaaaaaaaaaaa
+: > "$BB_DIR/scan.hits"
+export BB_SCAN_DIRS="$TMPDIR $WORK" BB_WANT_TOKEN=tok-zeta-494
+run "$MAIN" $PR state 902;   expect 0 "" "$L: state"
+run "$MAIN" $PR create --draft --head feature/BB-leak --base "$TRUNK" --title T --body-file "$BF"
+expect 0 "pr=" "$L: create"
+run "$MAIN" $PR files 902;   expect 0 "" "$L: files"
+unset BB_SCAN_DIRS BB_WANT_TOKEN
+! grep -rF tok-zeta-494 "$BB_LOG" "$BB_ARGV" "$WORK/out" || fail "$L: the token is in a log or an argument"
+hits="$(grep -rlF tok-zeta-494 "$WORK" "$TMPDIR" 2>/dev/null | grep -v "^$MAIN/.env$" || true)"
+[ -z "$hits" ] || fail "$L: the token is in $hits"
+[ ! -s "$BB_DIR/scan.hits" ] || fail "$L: the token was on disk during a request: $(sort -u "$BB_DIR/scan.hits")"
+
+L="bitbucket: a credential with a line break is refused before any request"
+bbmark
+BITBUCKET_TEAM_TOKEN=$'a\rb' run "$MAIN" $PR state 902
+expect 2 "holds a line break" "$L"
+[ -z "$(bbsince)" ] || fail "$L: a request was sent"
+
+L="bitbucket: Basic with an email, Bearer without"
+bbmark
+BITBUCKET_TEAM_EMAIL=me@example.com run "$MAIN" $PR state 902
+expect 0 "" "$L: Basic"
+bbsince | grep -q ' basic' && ! bbsince | grep -q ' bearer' || fail "$L: not Basic with an email"
+bbmark
+run "$MAIN" $PR state 902
+expect 0 "" "$L: Bearer"
+bbsince | grep -q ' bearer' && ! bbsince | grep -q ' basic' || fail "$L: not Bearer without an email"
+bbsince | grep -q ' mt=30' || fail "$L: no --max-time"
+
+L="bitbucket: 401 and 403 are exit 2 with the scope lists, 429 and 5xx exit 4"
+BB_WANT_TOKEN=other run "$MAIN" $PR state 902
+expect 2 "refused the team credential (401)" "$L: 401"
+BITBUCKET_TEAM_EMAIL=me@example.com BB_WANT_TOKEN=other run "$MAIN" $PR state 902
+expect 2 "BITBUCKET_TEAM_EMAIL" "$L: 401 with Basic"
+BB_CODE=403 BB_BODY='{"type":"error","error":{"message":"m","detail":{"required":["write:pullrequest:bitbucket"],"granted":["read:pullrequest:bitbucket"]}}}' \
+  run "$MAIN" $PR state 902
+expect 2 "required scopes: write:pullrequest:bitbucket; granted: read:pullrequest:bitbucket" "$L: 403"
+BB_CODE=429 run "$MAIN" $PR state 902; expect 4 "recoverable" "$L: 429"
+BB_CODE=503 run "$MAIN" $PR state 902; expect 4 "recoverable" "$L: 503"
+BB_CODE=404 run "$MAIN" $PR state 902; expect 2 "not found (404)" "$L: 404"
+bbzero; BB_EXIT=28 BB_FAIL_AT=2 run "$MAIN" $PR state 902; expect 4 "curl exit 28" "$L: a timeout"
+
+L="bitbucket: a next page off the collection is refused unsent"
+for nx in "https://evil.example/2.0/repositories/acme/%7B11111111-2222-3333-4444-555555555555%7D/pullrequests?page=2" \
+  "http://api.bitbucket.org/2.0/repositories/acme/%7B11111111-2222-3333-4444-555555555555%7D/pullrequests?page=2" \
+  "https://api.bitbucket.org/2.0/repositories/acme/other/pullrequests?page=2"; do
+  bbmark
+  BB_NEXT_URL="$nx" run "$MAIN" $PR by-branch feature/BB-a
+  expect 4 "a next page outside" "$L: $nx"
+  ! bbsince | grep -qF -- "$nx" || fail "$L: $nx was requested"
+done
+
+L="bitbucket: a diffstat redirect off the repository is refused unsent"
+bbfresh files
+bbpr 950 feature/BB-f "$TRUNK" true "" OPEN aaaaaaaaaaaa
+jq -n '{values: [range(12) | {new: {path: "f\(.).txt"}, old: null}] + [{new: null, old: {path: "gone.txt"}}]}' \
+  > "$BB_DIR/diffstat-950.json"
+A2=https://api.bitbucket.org/2.0/repositories
+for loc in "https://evil.example/2.0/repositories/acme/widgets/diffstat/acme/widgets:aaaaaaaaaaaa%0D0123456789ab" \
+  "$A2/acme/other/diffstat/acme/other:aaaaaaaaaaaa%0D0123456789ab" \
+  "$A2/acme/widgets/diffstat/../../other/diffstat/aaaaaaaaaaaa%0D0123456789ab" \
+  "$A2/acme/widgets/diffstat/acme/widgets:bbbbbbbbbbbb%0D0123456789ab" \
+  "$A2/acme/widgets/diffstat/acme/widgets:aaaaaaaaaaaa%0D0123456789ab?path=README.md"; do
+  bbmark
+  BB_DIFF_LOCATION="$loc" run "$MAIN" $PR files 950
+  expect 4 "the diffstat of PR #950" "$L: $loc"
+  ! bbsince | grep -q '/diffstat/' || fail "$L: $loc was requested"
+done
+bbmark
+BB_DIFF_LOCATION="$A2/acme/widgets/diffstat/aaaaaaaaaaaa..0123456789ab?from_pullrequest_id=950" bbrun files 950
+[ "$RC" = 0 ] || fail "$L: the two-dot form exit $RC"
+bbmark
+bbrun files 950
+[ "$RC" = 0 ] || fail "$L: the default Location exit $RC"
+bbsince | grep -q "acme/%7B11111111-2222-3333-4444-555555555555%7D/diffstat/" \
+  || fail "$L: the diffstat was not requested under the uuid base"
+! bbsince | grep -q 'repositories/acme/widgets/diffstat/' || fail "$L: the slug Location was followed"
+
+L="bitbucket: files flags a comparison that changed between reads"
+[ "$(jq -c '[(.files | length), .files[0], .files[-1], .truncated]' "$WORK/stdout")" = '[13,"f0.txt","gone.txt",false]' ] \
+  || fail "$L: complete pages $(cat "$WORK/stdout")"
+bbsince | grep -q 'diffstat/.*page=2' || fail "$L: no second diffstat page"
+for edit in '.destination.branch.name = "other"' '.destination.commit.hash = "0123456789ac"'; do
+  bbpr 951 feature/BB-f "$TRUNK" true "" OPEN aaaaaaaaaaaa
+  mv "$BB_DIR/pr-951.json" "$BB_DIR/s951a.json"
+  jq "$edit" "$BB_DIR/s951a.json" > "$BB_DIR/s951b.json"
+  printf 's951a.json\ns951b.json\n' > "$BB_DIR/pr-951.seq"
+  cp "$BB_DIR/diffstat-950.json" "$BB_DIR/diffstat-951.json"
+  # The redirect names the first read's comparison; the second read sees the changed one.
+  BB_DIFF_LOCATION="$A2/acme/widgets/diffstat/acme/widgets:aaaaaaaaaaaa%0D0123456789ab?from_pullrequest_id=951" \
+    bbrun files 951
+  [ "$RC" = 0 ] && [ "$(jq -r .truncated "$WORK/stdout")" = true ] || fail "$L: $edit exit $RC $(cat "$WORK/stdout")"
+  rm -f "$BB_DIR/pr-951.seq" "$BB_DIR"/s951*.json
+done
+bbzero; BB_CODE=555 BB_FAIL_AT=3 run "$MAIN" $PR files 950
+expect 4 "HTTP 555" "$L: a failed diffstat"
+
+L="bitbucket: state takes the full head only when it extends the short hash"
+bbfresh state
+smoke_gh_commit feature/BB-s bbs
+full="$(bare rev-parse refs/heads/feature/BB-s)"
+bbpr 952 feature/BB-s "$TRUNK" true "" OPEN "${full:0:12}"
+bbrun state 952
+[ "$RC" = 0 ] && [ "$(jq -r .source_sha "$WORK/stdout")" = "$full" ] || fail "$L: a matching hash $(cat "$WORK/stdout")"
+bbset 952 '.source.commit.hash = "0123456789ab"'
+bbrun state 952
+[ "$RC" = 0 ] && [ "$(jq -r .source_sha "$WORK/stdout")" = "" ] || fail "$L: another hash $(cat "$WORK/stdout")"
+local_c="$(git -C "$MAIN" rev-parse HEAD)"
+bbpr 953 feature/BB-gone "$TRUNK" false "" MERGED "${local_c:0:12}"
+bbrun state 953
+[ "$RC" = 0 ] && [ "$(jq -r .source_sha "$WORK/stdout")" = "$local_c" ] && [ "$(jq -r .status "$WORK/stdout")" = completed ] \
+  || fail "$L: a merged PR's local commit $(cat "$WORK/stdout")"
+bbset 953 '.source.commit.hash = "deadbeefdead"'
+bbrun state 953
+[ "$RC" = 0 ] && [ "$(jq -r .source_sha "$WORK/stdout")" = "" ] || fail "$L: a merged PR's unknown commit"
+bbpr 954 feature/BB-s "$TRUNK" true fork OPEN "${full:0:12}"
+STUB_GIT_LSREMOTE_FAIL=1 run "$MAIN" $PR state 954 --identity feature/BB-s "$TRUNK"
+expect 3 "is from a fork" "$L: a fork before a failing ls-remote"
+STUB_GIT_LSREMOTE_FAIL=1 run "$MAIN" $PR identity 952 feature/BB-s "$TRUNK"
+expect 0 "" "$L: identity needs no ls-remote"
+STUB_GIT_LSREMOTE_FAIL=1 run "$MAIN" $PR state 952
+expect 4 "git ls-remote origin 'refs/heads/feature/BB-s' failed — recoverable" "$L: a failing ls-remote on our open PR"
+
+L="bitbucket: readiness prints the live tips for a local merge"
+bbset 952 ".source.commit.hash = \"${full:0:12}\""
+tgt="$(bare rev-parse "refs/heads/$TRUNK")"
+bbrun readiness 952
+[ "$RC" = 0 ] && [ "$(jq -c '[.merge, .reason, .source_sha, .target_sha, .parents_ok]' "$WORK/stdout")" \
+  = "[\"local\",\"no-merge-ref\",\"$full\",\"$tgt\",false]" ] || fail "$L: exit $RC $(cat "$WORK/stdout")"
+
+L="bitbucket: readiness waits for a moved source or a missing target"
+bbset 952 '.source.commit.hash = "0123456789ab"'
+bbrun readiness 952
+[ "$RC" = 4 ] && [ "$(jq -r '.merge + " " + .reason' "$WORK/stdout")" = "pending source-moved" ] || fail "$L: source-moved exit $RC"
+bbpr 955 feature/BB-s nosuch-target true "" OPEN "${full:0:12}"
+bbrun readiness 955
+[ "$RC" = 4 ] && [ "$(jq -r '.merge + " " + .reason' "$WORK/stdout")" = "pending no-target" ] || fail "$L: no-target exit $RC"
+run "$MAIN" $PR readiness 954
+expect 3 "is from a fork" "$L: a fork"
+
+L="bitbucket: publish sends draft false alone and checks the re-read"
+bbfresh publish
+bbpr 940 feature/BB-p "$TRUNK" true
+bbmark
+run "$MAIN" $PR publish 940
+expect 0 "pr=940" "$L"
+[ "$(bbsince | grep -c '^curl PUT')" = 1 ] && bbsince | grep '^curl PUT' | grep -q ' keys=draft mt=' \
+  || fail "$L: not one draft-only PUT"
+[ "$(jq -r .draft "$BB_DIR/pr-940.json")" = false ] || fail "$L: still a draft"
+bbpr 941 feature/BB-p "$TRUNK" true
+BB_PUT_ALSO='.description = "edited"' run "$MAIN" $PR publish 941
+expect 4 "another field changed" "$L: the description changed"
+bbpr 942 feature/BB-p "$TRUNK" true; bbset 942 'del(.description) | .summary = {raw: "the body\n"}'
+BB_PUT_ALSO='.summary.raw = "edited"' run "$MAIN" $PR publish 942
+expect 4 "another field changed" "$L: summary.raw changed"
+bbpr 943 feature/BB-p "$TRUNK" true; mv "$BB_DIR/pr-943.json" "$BB_DIR/s943a.json"
+jq '.title = "edited"' "$BB_DIR/s943a.json" > "$BB_DIR/s943b.json"
+printf 's943a.json\ns943b.json\n' > "$BB_DIR/pr-943.seq"
+bbmark
+run "$MAIN" $PR publish 943
+expect 4 "#943 changed while publishing" "$L: a change before the PUT"
+! bbsince | grep -q '^curl PUT' || fail "$L: a PUT after a changed re-read"
+bbpr 944 feature/BB-p "$TRUNK" true
+BB_PUT_CODE=400 run "$MAIN" $PR publish 944
+expect 4 "#496" "$L: a 400"
+bbpr 945 feature/BB-p "$TRUNK" false
+bbmark
+run "$MAIN" $PR publish 945
+expect 0 "pr=945" "$L: already published"
+! bbsince | grep -q '^curl PUT' || fail "$L: a published PR was written"
+
+L="bitbucket: body-set sends the description alone and checks the re-read"
+printf 'a new body\nline two\n' > "$WORK/nb.md"
+bbpr 946 feature/BB-p "$TRUNK" true
+bbmark
+run "$MAIN" $PR body-set 946 "$WORK/nb.md"
+expect 0 "" "$L"
+[ "$(bbsince | grep -c '^curl PUT')" = 1 ] && bbsince | grep '^curl PUT' | grep -q ' keys=description mt=' \
+  || fail "$L: not one description-only PUT"
+bbrun body-get 946
+[ "$RC" = 0 ] && cmp -s "$WORK/stdout" "$WORK/nb.md" || fail "$L: body-get does not read it back"
+BB_PUT_ALSO='.reviewers = [{uuid: "{r}"}]' run "$MAIN" $PR body-set 946 "$WORK/ok.md"
+expect 4 "another field changed" "$L: the reviewers changed"
+bbpr 947 feature/BB-p "$TRUNK" true; mv "$BB_DIR/pr-947.json" "$BB_DIR/s947a.json"
+jq '.description = "edited"' "$BB_DIR/s947a.json" > "$BB_DIR/s947b.json"
+printf 's947a.json\ns947b.json\n' > "$BB_DIR/pr-947.seq"
+bbmark
+run "$MAIN" $PR body-set 947 "$WORK/nb.md"
+expect 4 "#947 changed while" "$L: a change before the PUT"
+bbpr 948 feature/BB-p "$TRUNK" true fork
+run "$MAIN" $PR body-set 948 "$WORK/nb.md"
+expect 3 "is from a fork" "$L: a fork"
+! bbsince | grep -q '^curl PUT' || fail "$L: a refused body-set was written"
+
+L="bitbucket: prs finds a key by title, description and branch"
+bbfresh prs
+bbpr 960 feature/X-1 "$TRUNK" false; bbset 960 '.title = "ABC-17: a title"'
+bbpr 961 feature/X-2 "$TRUNK" false; bbset 961 '.description = "Closes ABC-17\n"'
+bbpr 962 feature/ABC-17-x "$TRUNK" false
+bbpr 963 feature/X-3 "$TRUNK" false; bbset 963 '.title = "ABC-175 only"'
+bbpr 964 feature/X-4 "$TRUNK" false; bbset 964 'del(.description) | .summary.raw = "Fixes ABC-17\n"'
+bbmark
+bbrun prs ABC-17
+[ "$RC" = 0 ] && [ "$(jq -c '[.[] | [.number, .relation]]' "$WORK/stdout")" \
+  = '[[960,"mentions"],[961,"closes"],[962,"branch"],[964,"closes"]]' ] || fail "$L: exit $RC $(cat "$WORK/stdout")"
+bbsince | grep -qF 'q=title ~ "ABC-17" OR description ~ "ABC-17" OR source.branch.name ~ "ABC-17"' \
+  || fail "$L: the query"
+run "$MAIN" $PR prs 12
+expect 2 "the Bitbucket tracker is Jira" "$L: a number"
+
+L="bitbucket: merged lists merges updated since a date"
+bbfresh merged
+mc="$(git -C "$MAIN" rev-parse HEAD)"
+bbpr 970 feature/M-1 "$TRUNK" false "" MERGED; bbset 970 ".merge_commit = {hash: \"${mc:0:12}\"} | .updated_on = \"2026-12-03T10:00:00.000000+00:00\""
+bbpr 971 feature/M-2 "$TRUNK" false "" MERGED; bbset 971 '.merge_commit = {hash: "abcdef123456"} | .updated_on = "2026-12-02T10:00:00.000000+00:00"'
+bbpr 972 feature/M-3 "$TRUNK" false "" MERGED; bbset 972 '.updated_on = "2026-11-20T10:00:00.000000+00:00"'
+bbpr 973 feature/M-4 main false "" MERGED
+git -C "$MAIN" tag abcdef123456 HEAD
+bbmark
+bbrun merged --base "$TRUNK" --since 2026-12-01
+[ "$RC" = 0 ] && [ "$(jq -c '[.[] | [.number, .merge_commit, .head_ref, .base_ref, .closes, .merged_at]]' "$WORK/stdout")" \
+  = "[[971,null,\"feature/M-2\",\"$TRUNK\",[],\"2026-12-02T10:00:00.000000+00:00\"],[970,\"$mc\",\"feature/M-1\",\"$TRUNK\",[],\"2026-12-03T10:00:00.000000+00:00\"]]" ] \
+  || fail "$L: exit $RC $(cat "$WORK/stdout")"
+bbsince | grep -qF 'updated_on >= 2026-12-01T00:00:00+00:00' || fail "$L: the cutoff was not normalised"
+bbmark
+bbrun merged --base "$TRUNK" --since 2026-12-02T10:00Z
+[ "$RC" = 0 ] && [ "$(jq -c 'map(.number)' "$WORK/stdout")" = '[971,970]' ] || fail "$L: minutes and Z"
+bbsince | grep -qF 'updated_on >= 2026-12-02T10:00:00+00:00' || fail "$L: Z was not normalised"
+bbrun merged --base "$TRUNK" --since 2026-12-03T10:00:00+02:00
+[ "$RC" = 0 ] && [ "$(jq -c 'map(.number)' "$WORK/stdout")" = '[970]' ] || fail "$L: an offset $(cat "$WORK/stdout")"
+git -C "$MAIN" tag -d abcdef123456 >/dev/null
+
+L="bitbucket: by-branch names this repository's PRs and stops on the parent's"
+bbfresh bybranch
+bbpr 980 feature/BB-b "$TRUNK" false
+bbpr 981 feature/BB-b "$TRUNK" false "" DECLINED
+bbpr 982 feature/BB-b "$TRUNK" false fork
+bbrun by-branch feature/BB-b
+[ "$RC" = 0 ] && [ "$(cat "$WORK/stdout")" = "980 981" ] || fail "$L: exit $RC $(cat "$WORK/stdout")"
+bbrun by-branch feature/BB-none
+[ "$RC" = 0 ] && [ "$(cat "$WORK/stdout")" = none ] || fail "$L: none"
+echo '{"uuid": "{aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}", "full_name": "upstream/widgets"}' > "$BB_DIR/parent.json"
+bbrun by-branch feature/BB-b
+[ "$RC" = 0 ] && [ "$(cat "$WORK/stdout")" = "980 981" ] || fail "$L: an empty parent list"
+bbpr 7 feature/BB-b main false
+bbset 7 '.destination.repository = {uuid: "{aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}", full_name: "upstream/widgets"}'
+jq -s . "$BB_DIR/pr-7.json" > "$BB_DIR/parent-prs.json"; rm -f "$BB_DIR/pr-7.json"
+bbrun by-branch feature/BB-b
+[ "$RC" = 4 ] && [ ! -s "$WORK/stdout" ] && has "targets upstream/widgets (#7)" "$WORK/out" \
+  || fail "$L: an open request to the parent exit $RC"
+BB_PARENT_CODE=403 bbrun by-branch feature/BB-b
+[ "$RC" = 4 ] && [ ! -s "$WORK/stdout" ] || fail "$L: a denied parent list exit $RC"
+
+L="bitbucket: an unusable answer is a failed read"
+bbfresh unusable
+bbpr 990 feature/BB-u "$TRUNK" true
+for body in '{"page":1}' '{"values":[{"state":"OPEN"}]}' \
+  '{"values":[{"id":5,"state":"OPEN","source":{"branch":{"name":"feature/BB-u"},"repository":{"full_name":"x/y"}},"destination":{"branch":{"name":"develop"},"repository":{"uuid":"{11111111-2222-3333-4444-555555555555}"}}}]}'; do
+  bbzero; BB_CODE=200 BB_BODY="$body" BB_FAIL_AT=2 run "$MAIN" $PR by-branch feature/BB-u
+  expect 4 "not usable" "$L: $body"
+done
+bbmark
+bbzero; BB_CODE=200 BB_BODY='not json' BB_FAIL_AT=2 run "$MAIN" $PR publish 990
+expect 4 "is not a pull request" "$L: a non-JSON PR"
+bbpr 991 feature/BB-u "$TRUNK" true; bbset 991 '.id = 992'
+run "$MAIN" $PR body-set 991 "$WORK/nb.md"
+expect 4 "is not a pull request" "$L: another id"
+! bbsince | grep -q '^curl PUT' || fail "$L: a write followed an unusable read"
+
+L="bitbucket: preflight prints its problems and exits 0"
+mkdir -p "$WORK/nocurl"
+IFS=: read -r -a pdirs <<<"$PATH"
+for d in "${pdirs[@]}"; do
+  for x in "$d"/*; do
+    b="${x##*/}"
+    [ "$b" != curl ] && [ -x "$x" ] && [ ! -e "$WORK/nocurl/$b" ] && ln -s "$x" "$WORK/nocurl/$b" || true
+  done
+done
+PATH="$WORK/nocurl" run "$MAIN" $PR preflight
+expect 0 "curl not on PATH" "$L: no curl"
+unset BITBUCKET_TEAM_TOKEN
+run "$MAIN" $PR preflight
+expect 0 "BITBUCKET_TEAM_TOKEN not found" "$L: no token"
+export BITBUCKET_TEAM_TOKEN=tok-zeta-494
+BB_WANT_TOKEN=other run "$MAIN" $PR preflight
+expect 0 "refused the team credential (401)" "$L: a 401"
+bbmark
+bbzero; BB_EXIT=28 BB_FAIL_AT=1 run "$MAIN" $PR preflight
+expect 0 "curl exit 28" "$L: a timeout"
+bbsince | grep -q ' mt=30' || fail "$L: no --max-time on the timed-out call"
+run "$MAIN" $PR preflight
+expect 0 "" "$L: all good"
+[ ! -s "$WORK/out" ] || fail "$L: printed something when all is good"
+
+L="bitbucket: the merge check and the integrator refuse closed before any push"
+pushes0="$(grep -c 'push' "$GIT_LOG" || true)"; trunk0="$(bare rev-parse "refs/heads/$TRUNK")"
+run "$MAIN" $MC alfa
+expect 2 "unknown merge mode 'closed'" "$L: the merge check"
+run "$MAIN" $IT alfa
+expect 2 "unknown merge mode 'closed'" "$L: the integrator"
+[ "$(grep -c 'push' "$GIT_LOG" || true)" = "$pushes0" ] || fail "$L: a push was attempted"
+[ "$(bare rev-parse "refs/heads/$TRUNK")" = "$trunk0" ] || fail "$L: the trunk moved"
+
+L="bitbucket: the validator judges a closed-mode PR as push"
+bbfresh validate
+smoke_gh_commit feature/BB-v bbv
+rev="$(bare rev-parse refs/heads/feature/BB-v)"
+bbpr 960 feature/BB-v "$TRUNK" true "" OPEN "${rev:0:12}"
+vcheck() {  # vcheck <expected draft>
+  run "$MAIN" bash -c 'root=$1; BRANCH=feature/BB-v; LINE=$2; ADO_WAIT=0; ADO_POLL=0
+    team_cancelled() { return 1; }; cancel_exit() { exit 9; }
+    . .claude/lib/team-validate.sh; check_pr 960 "$3" "$4"' _ "$MAIN" "$TRUNK" "$rev" "$1"
+}
+vcheck true
+expect 0 "" "$L"
+vcheck false
+[ "$RC" != 0 ] && has "isDraft is not false" "$WORK/out" || fail "$L: a draft PR expected published, exit $RC"
+
+L="bitbucket: the probe refuses before any push"
+PB="$SRC/.claude/lib/bitbucket-push-probe.sh"
+bash -n "$PB" || fail "$L: syntax"
+! grep -nE '^[^#]*(--force|push -f|--mirror|/merge["'"'"'/ ]|/merge$|/decline)' "$PB" || fail "$L: a forbidden call"
+! grep -nE '^[^#]*push[^_].*\+' "$PB" || fail "$L: a forced refspec"
+[ "$(grep -c '^[^#]*probe_push ' "$PB")" = 2 ] || fail "$L: the pushes are not the two probe_push calls"
+bbfresh probe
+mkdir -p "$WORK/pbin" "$WORK/probe-run" "$WORK/probe-team/.agents/team"
+ln -sf "$WORK/bin/curl" "$WORK/pbin/curl"
+echo '{}' > "$WORK/probe-team/.agents/team/team.json"
+PP="$WORK/pbin:${PATH//"$WORK/bin:"/}"
+refs0="$(bare for-each-ref)"
+probe() {  # probe [env assignments…] — the probe from a scratch dir, the real git, the curl stub
+  run "$WORK/probe-run" env PATH="$PP" BB_REPO=acme/widgets BB_TARGET="$TRUNK" BITBUCKET_TEAM_TOKEN=tok-zeta-494 \
+    CLAUDE_PROJECT_DIR= "$@" bash "$PB"
+}
+bbmark
+probe CLAUDE_PROJECT_DIR="$WORK/probe-team"
+[ "$RC" != 0 ] && has "STOP: the probe is Operator-run" "$WORK/out" && has "Operator" "$WORK/out" \
+  || fail "$L: a team checkout, exit $RC"
+[ -z "$(bbsince)" ] || fail "$L: a team checkout reached the host"
+bbrepo '.is_private = false'
+probe
+[ "$RC" != 0 ] && has "is not private" "$WORK/out" || fail "$L: a public repository, exit $RC"
+bbrepo '.'
+probe GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.https://x-token:tok-zeta-494@bitbucket.org/acme/widgets.git.pushInsteadOf" \
+  GIT_CONFIG_VALUE_0="git@ssh.bitbucket.org:acme/widgets.git"
+[ "$RC" != 0 ] && has "is not the API's clone link" "$WORK/out" || fail "$L: a rewritten origin, exit $RC"
+! grep -rqE 'tok-zeta-494|x-token' "$WORK/out" "$WORK/probe-run" || fail "$L: the token or the user info was printed"
+! bbsince | grep -q '^curl POST' || fail "$L: a PR was created"
+[ "$(bare for-each-ref)" = "$refs0" ] || fail "$L: the origin's refs changed"
+
+L="bitbucket: the blocks render with no placeholder left"
+set +e
+( . "$MAIN/.claude/lib/team-pr-render.sh"
+  team_pr_render bitbucket "$MAIN/.claude/team/pr" "Bitbucket repository" h auto \
+    "{{PR_CREATE}} {{PR_CREATE_READY}} {{PR_BODY_GET}} {{PR_BODY_SET}} {{PR_PUBLISH}} {{PR_TOOL}}" ) \
+  > "$WORK/out" 2>&1
+RC=$?; set -e
+expect 0 "never merge or decline the pull request" "$L"
+! has "{{PR_" "$WORK/out" || fail "$L: a placeholder is left"
+
+BB_DIR="$WORK/bb"
+SMOKE_ORIGIN=github
+setprofile
+unset BITBUCKET_TEAM_TOKEN
+echo "PASS [bitbucket]"
+
 L="contract: no merge verb and no force in an adapter"
-for f in team-pr.sh team-pr-github.sh team-pr-azure-devops.sh team-pr-gitlab.sh; do
+for f in team-pr.sh team-pr-github.sh team-pr-azure-devops.sh team-pr-gitlab.sh team-pr-bitbucket.sh; do
   [ -f "$SRC/.claude/lib/$f" ] || fail "$L: $f is missing"
   ! grep -nE '^[^#]*(pr merge|--admin|--force|--auto-complete|--status completed|git rebase)' \
     "$SRC/.claude/lib/$f" | grep -v 'Bash(gh pr merge\*)' || fail "$L: $f"
@@ -2751,6 +3226,9 @@ done
 ! grep -E 'pr merge|--admin|--force|--auto-complete|--status completed' "$GH_LOG" "$STUB_LOG" "$GL_LOG" \
   || fail "$L: a stub log"
 ! grep -E 'mr merge|/merge( |$)|auto_merge|merge_when_pipeline_succeeds' "$GL_LOG" || fail "$L: the glab log"
+! grep -nE '^[^#]*(/merge|/decline|--force|git push|-L |--location)' "$SRC/.claude/lib/team-pr-bitbucket.sh" \
+  || fail "$L: team-pr-bitbucket.sh"
+! grep -E '/merge|/decline' "$BB_LOG" || fail "$L: the curl log"
 
 # ================================================================================================
 # (G) the dispatcher — unknown provider, no default arm, profile root
@@ -2763,8 +3241,8 @@ git -C "$GC" add .claude/project-profile.json
 git -C "$GC" commit --quiet -m "clone profile: github" || true
 
 L="dispatch: an unknown provider exits 2 in every caller"
-UNK="teams.pr_provider=bitbucket must be none|azure-devops|github|gitlab"
-setprofile "$GH_PROFILE | .teams.pr_provider = \"bitbucket\""
+UNK="teams.pr_provider=nosuch must be none|azure-devops|bitbucket|github|gitlab"
+setprofile "$GH_PROFILE | .teams.pr_provider = \"nosuch\""
 n0="$(hostcalls)"
 run "$MAIN" $PR state 8;  expect 2 "$UNK" "$L: team-pr.sh state"
 run "$MAIN" $PR facts;    expect 2 "$UNK" "$L: team-pr.sh facts"

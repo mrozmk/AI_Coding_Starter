@@ -128,6 +128,8 @@ own .claude/lib/team-pr.sh
 own .claude/lib/team-pr-github.sh
 own .claude/lib/team-pr-azure-devops.sh
 own .claude/lib/team-pr-gitlab.sh
+own .claude/lib/team-pr-bitbucket.sh
+own .claude/lib/bitbucket-push-probe.sh
 own .claude/lib/team-pr-ado.sh
 own .claude/lib/team-record.sh
 own .claude/lib/team-roles.sh
@@ -160,6 +162,12 @@ own .claude/team/pr/azure-devops-create-ready.md
 own .claude/team/pr/azure-devops-create.md
 own .claude/team/pr/azure-devops-publish.md
 own .claude/team/pr/azure-devops-tool.md
+own .claude/team/pr/bitbucket-body-get.md
+own .claude/team/pr/bitbucket-body-set.md
+own .claude/team/pr/bitbucket-create-ready.md
+own .claude/team/pr/bitbucket-create.md
+own .claude/team/pr/bitbucket-publish.md
+own .claude/team/pr/bitbucket-tool.md
 own .claude/team/pr/github-body-get.md
 own .claude/team/pr/github-body-set.md
 own .claude/team/pr/github-create-ready.md

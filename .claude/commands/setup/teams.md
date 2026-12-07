@@ -87,7 +87,48 @@ else .teams.gitlab = $g end
 
 The result goes into Step 5's single write after the id is confirmed — and only after the candidate loads: write it to `<tmp>/.claude/project-profile.json` and run `team_profile_load <tmp>` (a typed id included); a refusal → show it, nothing written.
 
-Shapes and examples: `.claude/project-profile.json.example` (installed with the layer). Easy to get wrong: `build_check` is one shell command (a string); `test_gate` is a script path or `none`; `env_file_required` is `true|false`; `branch_types` and `required_tools` are non-empty arrays. `pr_provider: none` turns the PR layer off: setup, the channel, the operator kit and the supervision roles work, but team runs, PRs and merges refuse with a message naming the setting; only `github` needs a `github.com` `origin`; `gitlab` needs an origin (fetch and push URL) on the block's host and project.
+**Bitbucket (`pr_provider: bitbucket`).** The block `teams.bitbucket // bitbucket` (`workspace`, `repo`, `repository_uuid`) — the team layer reads the whole effective block. One write order: an existing `teams.bitbucket`, else an existing top-level `bitbucket`, else a new `teams.bitbucket`. Ask `workspace` and `repo` (defaults from origin's path, `python3 -I .claude/lib/git_origin.py resolve` → `path`). The credential: `BITBUCKET_TEAM_TOKEN` in `.env` (add `.env` to `seed_files` and set `env_file_required: true`) — recommended a **repository access token** for this one repository with pull-request write and repository read (sent as Bearer), or a personal API token together with `BITBUCKET_TEAM_EMAIL` (sent as Basic); never the /pr-comments variables (`BITBUCKET_TOKEN` / `BITBUCKET_EMAIL`). Say it plainly: team merges on Bitbucket are closed until #496 records the push experiment — a team PR stays open, and there is no hand-merge step. `teams.starter_root is not supported with pr_provider=bitbucket` — the loader refuses the pair. Then read `repository_uuid` with the block below — it checks first that the proposed `workspace` and `repo` bind to origin (fetch and every push URL, `team_bb_origin_require`) and that the team credential is there, and only then makes one GET:
+
+```bash
+# setup-teams:bitbucket-uuid
+# Run from the repo root: BB_WORKSPACE=<workspace> BB_REPO=<repo> bash <file>
+# → the repository uuid on stdout. Exit: 0 ok · 2 bad input, a failed binding or credential · 4 the read gave no usable uuid.
+set -u
+source .claude/lib/team-profile.sh || exit 2
+T="$(mktemp -d)" || exit 4
+trap 'rm -rf "$T"' EXIT
+# The proposed coordinates, checked by the loader's own field rules (dies 2, naming the field).
+jq -n --arg w "${BB_WORKSPACE:-}" --arg r "${BB_REPO:-}" '{bitbucket: {workspace: $w, repo: $r}}' > "$T/coords.json" || exit 2
+team_profile_bb_coords "$T/coords.json"
+team_bb_origin_require "$PWD"
+team_bb_cred_load "$PWD"
+code="$(team_bb_curl -o "$T/repo.json" -w '%{http_code}' "https://api.bitbucket.org/2.0/repositories/$TEAM_BB_WORKSPACE/$TEAM_BB_REPO" 2>/dev/null)" || code=000
+case "$code" in
+  200) ;;
+  401|403|404) echo "the repository read of $TEAM_BB_WORKSPACE/$TEAM_BB_REPO answered HTTP $code — the token needs repository read on it" >&2; exit 2 ;;
+  *) echo "the repository read of $TEAM_BB_WORKSPACE/$TEAM_BB_REPO failed (HTTP $code)" >&2; exit 4 ;;
+esac
+fn="$(jq -r '.full_name // "" | strings | ascii_downcase' "$T/repo.json" 2>/dev/null)"
+[ "$fn" = "$TEAM_BB_WORKSPACE/$TEAM_BB_REPO" ] || { echo "the API names the repository '$fn', not $TEAM_BB_WORKSPACE/$TEAM_BB_REPO" >&2; exit 2; }
+# Every origin URL must be the clone link the API gives for its transport — SSH port included.
+p="$(team_bb_clone_link_problem "$T/repo.json" "$PWD")" || { echo "$p" >&2; exit 2; }
+uuid="$(jq -r '.uuid // "" | strings' "$T/repo.json" 2>/dev/null)"
+[[ "$uuid" =~ ^\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}$ ]] || { echo "the repository read returned no usable uuid" >&2; exit 4; }
+echo "$uuid"
+```
+
+Show the uuid for confirmation. Exit 2 → say which binding or credential failed and stop; exit 4 → say why and stop — never a typed uuid (it would bind an unverified repository). Write the three fields with this program, applied to Step 5's **proposed** profile (`{"schema":1}` for a new file) as `jq --argjson b '<{workspace, repo, repository_uuid}>' -f <the program saved to a temp file in .claude/>`:
+
+```jq
+# setup-teams:bitbucket-write
+if (.teams.bitbucket | type) == "object" then .teams.bitbucket = $b
+elif (.bitbucket | type) == "object" then .bitbucket = (.bitbucket + $b)
+else .teams.bitbucket = $b end
+```
+
+The result goes into Step 5's single write only after the candidate loads: write it to `<tmp>/.claude/project-profile.json` and run `team_profile_load <tmp>`; a refusal → show it, nothing written.
+
+Shapes and examples: `.claude/project-profile.json.example` (installed with the layer). Easy to get wrong: `build_check` is one shell command (a string); `test_gate` is a script path or `none`; `env_file_required` is `true|false`; `branch_types` and `required_tools` are non-empty arrays. `pr_provider: none` turns the PR layer off: setup, the channel, the operator kit and the supervision roles work, but team runs, PRs and merges refuse with a message naming the setting; only `github` needs a `github.com` `origin`; `gitlab` needs an origin (fetch and push URL) on the block's host and project; `bitbucket` needs an origin (fetch and push URL) on `bitbucket.org/<workspace>/<repo>`.
 
 Write only with `jq --arg/--argjson` into `.claude/project-profile.json`: merge into the existing object, keep `schema`; a new file is `{"schema":1,"teams":{...}}`.
 

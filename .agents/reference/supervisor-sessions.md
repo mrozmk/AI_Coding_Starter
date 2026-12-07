@@ -286,6 +286,14 @@ every other verb runs first.
    land (item 3), then go on as item 5 (team-pipeline.md §6 step 4). On Azure DevOps this route does not apply — `/pr-merge <id>
    --auto <team>` rechecks against the full gate's stored result, which a refused gate never
    writes — so there a `memory overlap` refusal stays the `Merge <team>?` question of item 8.
+
+   `AUTOMERGE: no — merge-check: source tip … someone pushed after the <final role>` (wrapup, qa
+   or cli — the run's final role) after your own resolution merge (team-pipeline.md §6 → PR
+   conflicting outside memory) is not a `Merge <team>?` question: run
+   `bash .claude/lib/team-merge-check.sh <team> --resolution-reviewed` alone, record the overlap review it asks for, rerun, then go on as item 5.
+   Push merge mode only (GitHub, GitLab); not for a starter half that changes settings (the
+   gate-before-landing order — the Operator); under an enforced merge policy the integrator's
+   `source moved` refusal is the Operator's.
 8. Any other `AUTOMERGE: no — <reason>` → ask the Operator `Merge <team>?` with that reason. A `merge policy:` refusal of the lander, the integrator or the recheck is not a `Merge <team>?` question — follow item 2.
    A `settings (starter): … — refuse: …` refusal (of the gate or the lander) is the `Merge <team>?` question with that reason, never delegable; a yes → land by hand with the lander's printed recipe, rerun the lander, then the gate. `settings check failed` in either slot is no approval case.
    On Azure DevOps a plain `/pr-merge <id>` (without `--auto <team>`) on a team PR under an enforced merge policy stops before any change.
