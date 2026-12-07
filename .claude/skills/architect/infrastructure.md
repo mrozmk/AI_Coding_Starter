@@ -43,13 +43,26 @@ The names and order are those of `ITEMS` in `.claude/lib/infra-facts.mjs` so a b
   `unknown — capture with /setup:map-codebase`.
 
 `Owner` is one of `dev` (built in the repository by the team) · `client-ops` (done in an account by
-the client or their ops) · `shared` (both — the `Note` says which part is whose); `unknown` only on a
+the client or their ops) · `shared` (both — the `Note` says which part is whose,
+each part followed by its party in parentheses: "values entered and rotated in the platform's
+secret store (client-ops); `.env.example` kept current (dev)"); `unknown` only on a
 row in a brownfield form whose ownership the facts do not give. A client-owned domain's DNS move to
 the edge provider is `shared`, the `Note` naming the client-side part and the client's consent.
 
 `Note` states the item's folded-in points (the third column of §1) in one line, or why one does not
 apply ("no flow sends e-mail — no SPF / DKIM / DMARC"). On an `existing` row it names every aspect
 the facts file still holds as `unknown`, with its resolver — the row is never presented as complete.
+
+A row that adds a provider handling personal data — the edge, error tracking, e-mail — is checked
+against every quality whose target names stores or processors of personal data: its `Note` says how
+the provider meets it (region, contracting entity or signed DPA), or that quality's target is
+amended in the same run.
+
+**Plan facts.** A value the provider's plan or tier sets — the backup window and retention, the
+members who can hold delegated access, the region — names that tier in its deciding `AD-n`; the
+`## Stack` hosting or persistence row names the same tier with its own confidence tag and source
+(`stack-research.md` §5), and the rough monthly figure is that tier's. Never alternatives per
+tier ("3 days on one plan, 7 on another") left for the backlog to choose.
 
 New decisions are `AD-n` rows with `Context: all` and `Dimension: infrastructure`. The hosting
 `AD-n` keeps `Dimension: stack` and the environments `AD-n` keeps `Dimension: ops envelope`
@@ -109,8 +122,10 @@ Every row the question round does not settle is derived:
 - rollback = redeploy the previous build; schema migrations forward-compatible so the previous
   build still runs;
 - logs to standard output; an uptime check plus error tracking;
-- backup schedule, retention and a restore test from the reliability quality (`N/A — no durable
-  data` when there is none);
+- backup schedule, retention and a restore test from the reliability quality — one value each, on
+  the tier §2 → Plan facts names; a retention shorter than the window in which a loss can be
+  noticed says what covers the rest or records the loss as accepted (`N/A — no durable data` when
+  there is none);
 - local setup = one command;
 - region and data residency from the compliance lines.
 
@@ -243,7 +258,10 @@ environments `AD-n`:
   custom set with two deployed non-production environments picks one; the other's `Purpose` says
   why not;
 - `local + production` → no row is `yes`, and one line under the table records the accepted loss
-  (no regression test environment, no deployed build before a release);
+  (no regression test environment, no deployed build before a release); a `## Qualities`
+  `Measured by` that would run on a deployed build before a release names where it runs instead
+  (CI or the local stack, sized like the production instance) or measures on production after the
+  release;
 - nothing deployed → one `local` row (deploy method = the local start command, config and secrets
   = the local `.env` from `.env.example`), no production row;
 - existing system → rows from the facts; a cell the facts leave unknown reads

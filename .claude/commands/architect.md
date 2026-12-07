@@ -286,6 +286,12 @@ Apply `.claude/skills/architect/infrastructure.md`:
 Test data, test accounts and third-party sandbox modes are cells of the environments table
 (`infrastructure.md` §8), derived, not asked.
 
+Before Phase 4 writes, the decided rows go back over what Phases 1b and 3 wrote: under
+`local + production` a quality measured on a deployed build before a release names where it runs
+instead (§8); a provider of personal data a row adds meets every quality that names such
+processors (§2); a value a plan or tier sets names that tier, and the `## Stack` row carries it with
+its tag and source (§2 → Plan facts).
+
 ## Phase 4 — Write the artifacts
 
 **Stage.** Phases 4–7 read and write only `$STAGE/docs/architecture.md` and

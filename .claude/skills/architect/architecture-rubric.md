@@ -221,7 +221,9 @@ holds for that item, with their resolver; a new infrastructure `AD-n` has `Conte
 - **finding when:** a row is missing, empty or out of order; a `Decided by` outside the states; no
   `Owner`, or `unknown` on a decided row; a deferred row with a date or "later"; a cited `AD-n` that
   is not active; an `existing` row whose `Note` hides an unknown aspect; a brownfield form that
-  disagrees with the §7 table.
+  disagrees with the §7 table; a `shared` row whose `Note` does not say which part is whose; a row
+  adding a provider of personal data whose `Note` is silent on a quality that names such
+  processors (`infrastructure.md` §2).
 - **not graded** in `--stack <area>` mode (`RUN: stack <area>`).
 
 ### A13 Every environment has a deploy method and a secrets path
@@ -241,7 +243,9 @@ production or local is always a finding.
 - **finding when:** a row without a deploy method or a config-and-secrets path; a wrong production
   count; `Test target: yes` on production or local, none or two among deployed non-production
   environments; `local + production` without the accepted-loss line; a deploy path that names an
-  environment the set lacks (or skips one it has).
+  environment the set lacks (or skips one it has); with `local + production`, a `## Qualities`
+  `Measured by` that runs on a deployed build before a release without naming where
+  (`infrastructure.md` §8).
 - **not graded** in `--stack <area>` mode (`RUN: stack <area>`).
 
 ### A14 What runs can be run, rolled back and restored
@@ -252,7 +256,9 @@ a schedule, a retention and a restore test with the point it is tested at ("back
 restore). Rollback and restore are graded only for what the architecture itself decides.
 
 - **finding when:** a container with no builder or no runner for an environment; a deploy with no
-  rollback or no migration path; a durable store with no backup, no retention or no restore test.
+  rollback or no migration path; a durable store with no backup, no retention or no restore test;
+  a retention given as alternatives per plan or tier that no `AD-n` chooses, or a tier no `## Stack`
+  row names with its tag and source (`infrastructure.md` §2 → Plan facts).
 - **not a finding:** an unresolved aspect on an `existing` row, or a whole row in either `unknown`
   form (`unknown — see .agents/memory/domain/infrastructure.md`,
   `unknown — capture with /setup:map-codebase` — e.g. `operations` with backup and restore not yet
@@ -301,6 +307,7 @@ graded here.
 | A10 adjective target, missing `Measured by`, missing reason, missing provenance | `minor` (`major` when two hit one row) | `patchable` |
 | A12 missing or empty row, deferred without trigger, cited `AD-n` not active; A13 environment without deploy method or secrets path, production count wrong, test target on production | `major` | `patchable` |
 | A14 missing rollback, builder / runner or restore test on the critical flow's store | `major` (`minor` off the critical flow) | `patchable` |
+| A12 a `shared` row without its split or a personal-data provider silent on the quality; A13 a pre-release measure with no place under `local + production`; A14 a retention left per tier or a tier without its `## Stack` tag | `minor` | `patchable` |
 | A15 a credential-like value in the artifact or a secrets decision that lets one into the repository | `blocker` | `patchable` |
 | A16 contradicted constraint, default over unknown, inferred fact presented as proven | `major` | `fundamental` when the fix changes the hosting, else `patchable` |
 

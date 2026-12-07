@@ -190,20 +190,21 @@ recommendation is the wrong call (the critic adds it as an A8 finding otherwise)
 
 One row per item, in this order (`.claude/skills/architect/infrastructure.md` §1–§2): `Decided by`
 is active `AD-n`, `N/A — <reason>`, `deferred — until <trigger>` or, on an existing system, the
-item's brownfield form; `Owner` is `dev`, `client-ops` or `shared`.
+item's brownfield form; `Owner` is `dev`, `client-ops` or `shared` — a `shared` row's `Note` gives
+each part its party in parentheses.
 
 | Item | Decided by | Owner | Note |
 |---|---|---|---|
 | hosting | `AD-4` | dev | region eu-central-1; EU residency `NFR-n` |
-| edge | `AD-5` | shared | DNS move to Cloudflare — client-ops, with the client's consent; SPF/DKIM/DMARC for the order e-mails |
+| edge | `AD-5` | shared | DNS move to Cloudflare with the client's consent (client-ops); SPF/DKIM/DMARC for the order e-mails (dev); Cloudflare under its signed DPA for the EU residency `NFR-n` |
 | packaging | `AD-5` | dev | one image built by the pipeline; the scheduled jobs run in the same image |
 | local setup | `AD-5` | dev | `docker compose up`; stop with `docker compose down`; http://localhost:8080; readiness `/health` |
 | delivery pipeline | `AD-3`, `AD-5` | dev | gates = the Validation block; staging on a merge to `main`, production by promoting the same image; rollback = redeploy the previous image; migrations forward-compatible |
-| config and secrets | `AD-6` | shared | `.env.example` in the repository; values in the platform's secret store, one path per environment |
-| operations | `AD-5` | shared | logs to stdout; uptime check; Sentry alerts to the team; daily backup, 30-day retention, monthly restore test (`NFR-1`) |
+| config and secrets | `AD-6` | shared | `.env.example` kept current in the repository (dev); values entered and rotated in the platform's secret store, one path per environment (client-ops) |
+| operations | `AD-4`, `AD-5` | shared | logs to stdout, uptime check, Sentry alerts to the team and the monthly restore test (dev); daily backup with 30-day retention on the database tier `AD-4` names, paid on the client's account (client-ops) (`NFR-1`) |
 | infrastructure as code | N/A — no cloud account, the platform's config file is in the repo | dev | |
 | ownership and access | `AD-6` | client-ops | hosting, registrar / DNS, CI and Sentry accounts are the client's; production reached by two named developers |
-| environments | `AD-3` | shared | test data: one test account per role; payments in sandbox mode outside production |
+| environments | `AD-3` | shared | test data and one test account per role seeded by the team (dev); the payment provider's sandbox account opened by the client for every environment outside production (client-ops) |
 
 ## Environments
 

@@ -258,6 +258,24 @@ done
   && in_slice "$A2" 'shared — see ## Infrastructure and delivery'; }
 check $? 'rubric carries A12 to A16 and A15 is a blocker'
 
+# The #521 round-2 critic findings on the method's own output: a shared row without its split, a
+# per-tier retention with an untagged tier, an edge silent on residency, a pre-release measure
+# under local + production.
+A12="$(rule_slice A12)"; TI="$(slice_to_next "$AT" '## Infrastructure and delivery')"
+rc=0
+for lit in 'each part followed by its party in parentheses' '**Plan facts.**' 'Never alternatives per' \
+  'signed DPA' 'sized like the production instance' 'one value each, on'; do
+  has "$IF" "$lit" || rc=1
+done
+shared_rows="$(printf '%s\n' "$TI" | grep '^|' | grep -F '| shared |')"
+{ [ "$rc" -eq 0 ] && [ -n "$shared_rows" ] \
+  && ! printf '%s\n' "$shared_rows" | grep -vF '(client-ops)' | grep -q . \
+  && ! printf '%s\n' "$shared_rows" | grep -vF '(dev)' | grep -q . \
+  && in_slice "$A12" 'a `shared` row whose `Note` does not say which part is whose' \
+  && in_slice "$A13" 'without naming where' && in_slice "$A14" 'alternatives per plan or tier' \
+  && in_slice "$S3B" 'names that tier'; }
+check $? 'shared rows name their split and plan facts name their tier'
+
 { in_slice "$S5" '.agents/memory/domain/infrastructure.md' && in_slice "$S5" '.claude/skills/architect/infrastructure.md' \
   && in_slice "$S6" '.agents/memory/domain/infrastructure.md' && in_slice "$S6" '.claude/skills/architect/infrastructure.md' \
   && in_slice "$S5" 'A15 value finding'; }
