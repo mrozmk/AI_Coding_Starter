@@ -111,10 +111,11 @@ check $? 'stack phase decides hosting as an AD-n'
 
 S5="$(section "$AR" '## Phase 5 — Critic loop (max 2 rounds)')"
 S6="$(section "$AR" '## Phase 6 — Cross-model review (Codex) — once')"
+NR="$(grep -c '^### A[0-9]' "$ROOT/$RB")"  # the rubric's rule count; every A1–A<n> range in the command must equal it
 { in_slice "$S5" 'METHOD: .claude/skills/architect/decision-dimensions.md .claude/skills/architect/subdomains.md .claude/skills/discover/prd-contract.md' \
   && in_slice "$S5" 'ARTIFACT: $STAGE/docs/architecture.md $STAGE/docs/map/system.yaml' \
-  && in_slice "$S6" '.claude/skills/discover/prd-contract.md' && in_slice "$S6" '(A1–A16)' \
-  && fail_if_has "$AR" 'A1–A9' && fail_if_has "$AR" 'A1–A11'; }
+  && in_slice "$S6" '.claude/skills/discover/prd-contract.md' && in_slice "$S6" "(A1–A$NR)" \
+  && ! grep -oE 'A1–A[0-9]+' "$ROOT/$AR" | grep -qvxF "A1–A$NR"; }
 check $? 'both critic prompts name the contract and the codex prompt sweeps A1–A16'
 
 A11="$(rule_slice A11)"
