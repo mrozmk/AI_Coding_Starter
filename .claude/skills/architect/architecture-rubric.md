@@ -158,7 +158,9 @@ legacy example's `NFR-1` and `NFR-3`, are not A10 findings).
   architect's value without its reason; an id is defined in both files or skips the sequence; a
   handoff note that states a quality has no row (quote it).
 - **not a finding:** a characteristic covered only by a legacy PRD §6 row; a target the critic
-  would have set differently when it is observable and its reason is stated.
+  would have set differently when it is observable and its reason is stated; a handoff note that
+  conflicts with a legacy row whose value the user kept, quoted in that row's map `Note` cell with
+  `kept — user decision <date>`.
 - **not graded** in `--stack <area>` mode (`RUN: stack <area>`).
 
 ### A11 Hosting and environments decided

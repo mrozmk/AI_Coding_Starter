@@ -75,7 +75,8 @@ transformation, the Loader Convention's explicit exception.
 1. **Parse `$ARGUMENTS`.** Empty → project-level run (all phases). `--stack <area>` → feature-level
    stack mode: Phases 0, 3 (for `<area>` only, per `stack-research.md` §6), 4 (the
    `**Status:** draft` header and the affected `## Stack` / `## Stack research` / `## Decisions`
-   rows only), 5–10 — Phases 1b and 3b do not run; step 4 refuses it, before any research, unless
+   rows only, plus each `## NFR → decision map` row that cites a decision the run supersedes —
+   it is re-pointed to an active `AD-n` that still addresses the quality), 5–10 — Phases 1b and 3b do not run; step 4 refuses it, before any research, unless
    the stage holds a binding architecture with its map. Anything else → say the two accepted forms
    in one line and stop.
 2. **Precondition: `docs/PRD.md` with `R-n`.** Missing → stop: "run `/discover` first — `/architect`
@@ -157,7 +158,8 @@ Decisions cite `NFR-n`, so the qualities come first. Their home is `docs/archite
    a tool; `Measured by` names the check; `Source` names the origin (`BR-n`, `R-n`, `FL-n.Ak`, a
    quoted handoff note `<file>:<line> · "<quote>"`, or `default — <reason>`) and, after ` · `, the
    reason for the value when the value is the architect's, not the source's; or the row reads
-   `N/A — <reason>`. Every handoff note that states a quality lands in a row.
+   `N/A — <reason>`. Every handoff note that states a quality lands in a row (a kept legacy
+   conflict: step 5).
 3. **Ids.** The next number after the highest `NFR-n` in either file, every state counted;
    `Added` = the architecture's date; `Status` `active` · `withdrawn` · `superseded by NFR-m`.
 4. **Show, then ask only forks.** Print the whole proposed table once (a derivation printout, not
@@ -172,7 +174,8 @@ Decisions cite `NFR-n`, so the qualities come first. Their home is `docs/archite
    inapplicable reads `N/A — <reason> (supersedes PRD §6 NFR-k, pending retirement — <reason>)` —
    and whose `Source` is the actual origin. Both rows stay active and both are mapped until the
    register owner retires `NFR-k`; never write a PRD register line (the retirement proposal is a
-   Phase 10 line).
+   Phase 10 line). When the user keeps the legacy value, no row is written: the note lands in the
+   `Note` cell of `NFR-k`'s map row — quoted, with `kept — user decision <date>`.
 6. **Update mode.** Rows keep their ids; a changed target → a new `NFR-m`, the old row
    `superseded by NFR-m`.
 
@@ -204,7 +207,10 @@ Hosting is decided at the close of the stack phase: one `AD-n` (`Dimension: stac
 `N/A — nothing is hosted` and no hosting `AD-n`. A full run decides hosting (on an update run
 whose architecture has none it fills the gap); `--stack <area>` touches hosting only when the
 area is hosting or the researched choice changes it — every other hosting and environments row
-stays as it is. Paid-integration sandbox setup and test accounts are not asked here (#521).
+stays as it is. A `--stack` hosting change that turns a product with no deployed component into
+a deployed one (or back), while the environments `AD-n` says otherwise, stops: "the environment
+set changes with it — run a full `/architect`." Paid-integration sandbox setup and test accounts
+are not asked here (#521).
 
 ## Phase 3b — Environments
 

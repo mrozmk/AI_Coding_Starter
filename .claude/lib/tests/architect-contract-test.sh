@@ -59,7 +59,7 @@ for f in "$AR" "$AT" "$RB" "$SR" "$DD" "$SD" "$CT"; do
   [ -f "$ROOT/$f" ]; check $? "file present: $f"
 done
 
-# --- 2–16. text -----------------------------------------------------------------------------------
+# --- 2–17. text -----------------------------------------------------------------------------------
 P0="$(section "$AR" '## Phase 0 — Read the sources')"
 { in_slice "$P0" 'needs a PRD with `R-` ids' && in_slice "$P0" '## Handoff notes for /architect' \
   && fail_if_has "$AR" '`G-`/`R-`/`NFR-` ids'; }
@@ -165,7 +165,13 @@ S4="$(section "$AR" '## Phase 4 — Write the artifacts')"; S10="$(section "$AR"
   && in_slice "$S10" 'old-architecture.draft.md'; }
 check $? 'the stage path is written out and stack mode drafts the header'
 
-# --- 17–27. runs of the publish block -------------------------------------------------------------
+A10="$(rule_slice A10)"
+{ in_slice "$P0" 'it is re-pointed to an active `AD-n` that still addresses the quality' \
+  && in_slice "$S3" 'set changes with it — run a full `/architect`' \
+  && in_slice "$S1B" 'kept — user decision <date>' && in_slice "$A10" 'kept — user decision <date>'; }
+check $? 'stack mode keeps the map and the environments consistent and a kept legacy conflict is cited'
+
+# --- 18–28. runs of the publish block -------------------------------------------------------------
 # run_block <dir> <step> <stage> → OUT, ERR, RC
 run_block() {
   OUT="$( (cd "$1" && STEP="$2" STAGE="$3" bash "$WORK/publish.sh") 2>"$WORK/err")"; RC=$?
