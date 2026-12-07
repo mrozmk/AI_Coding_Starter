@@ -647,23 +647,35 @@ function rowState(table, row, id, problems) {
   return { state: 'active' };
 }
 
-function collectIds(md, source, ids, problems) {
+const NFR_ID = /^NFR-\d+$/;
+
+/**
+ * Ids defined by `md` into `ids` (first definition wins). A fenced line never defines (an example
+ * stays an example); an `NFR-n` defines only where `nfrDefines(lineNo)` (1-based) says so.
+ */
+function collectIds(md, source, ids, problems, { nfrDefines = () => true } = {}) {
   const define = (id, state) => {
     if (ids.has(id)) return;
     ids.set(id, { source, ...state });
   };
-  for (const line of md.split(/\r?\n/)) {
+  const lines = md.split(/\r?\n/);
+  const fenced = fenceMask(lines);
+  const excluded = (id, lineNo) => fenced[lineNo - 1] || (NFR_ID.test(id) && !nfrDefines(lineNo));
+  lines.forEach((line, i) => {
+    if (fenced[i]) return;
     const h = FLOW_HEADING.exec(line);
     if (h) define(h[1], lineState(line));
     const d = DECISION_HEADING.exec(line);
     if (d) define(d[1], { state: 'active' });
     const m = BOLD_LIST_ID.exec(line);
-    if (m && INVENTORY_ID.test(m[1])) define(m[1], lineState(line));
-  }
+    if (m && INVENTORY_ID.test(m[1]) && !excluded(m[1], i + 1)) define(m[1], lineState(line));
+  });
   for (const table of parseTables(md)) {
     for (const row of table.rows) {
       const first = cleanId(row[table.header[0]]);
       if (!INVENTORY_ID.test(first)) continue;
+      // Before rowState: an excluded row neither defines nor reports a malformed Status.
+      if (excluded(first, row._line)) continue;
       const notApplicable = /^NFR-/.test(first) && NFR_NOT_APPLICABLE.test(cleanId(row.Requirement ?? ''));
       // Without a Status column `N/A` wins over a row-wide `(withdrawn)`, as before the register.
       if (notApplicable && !table.header.includes('Status')) { define(first, { state: 'n/a' }); continue; }
@@ -677,8 +689,11 @@ function collectFlows(md) {
   const flows = [];
   const byId = new Map();
   const lines = md.split(/\r?\n/);
+  // A fenced example flow is no flow, as collectIds does not define its ids.
+  const fenced = fenceMask(lines);
   let current = null;
-  for (const line of lines) {
+  for (const [i, line] of lines.entries()) {
+    if (fenced[i]) continue;
     const h = FLOW_HEADING.exec(line);
     if (h) {
       current = { id: h[1], name: h[2].replace(/^\s*[—-]\s*/, '').trim(), critical: false, withdrawn: /\(withdrawn\)/i.test(line), activities: [] };
@@ -698,13 +713,48 @@ function collectFlows(md) {
   return flows;
 }
 
+const QUALITIES_HEADING = /^##\s+Qualities\b/i;
+const NFR_MAP_HEADING = /^##\s+NFR\s*(→|->)\s*decision map\b/i;
+
+/** Per line of `lines`: true inside the unfenced `heading` section, up to the next unfenced `## ` line. */
+function sectionMask(lines, heading) {
+  const fenced = fenceMask(lines);
+  let inside = false;
+  return lines.map((line, i) => {
+    if (fenced[i]) return false;
+    if (/^##\s/.test(line)) inside = heading.test(line);
+    return inside;
+  });
+}
+
+/** Unfenced table rows of `md` whose 1-based line `inside` accepts: `{ id, row }`, first per id. */
+function rowsWhere(md, inside) {
+  const seen = new Map();
+  for (const table of parseTables(md)) {
+    for (const row of table.rows) {
+      const id = cleanId(row[table.header[0]]);
+      if (inside(row._line) && !seen.has(id)) seen.set(id, { id, row });
+    }
+  }
+  return [...seen.values()];
+}
+
+/** The `NFR-n` table rows under `## Qualities` of an architecture text — the section the checker reads (same `sectionMask`), for BA priming. */
+export function qualitiesRows(md) {
+  const inQ = sectionMask(md.split(/\r?\n/), QUALITIES_HEADING);
+  return rowsWhere(md, (n) => inQ[n - 1]).filter((r) => NFR_ID.test(r.id));
+}
+
 /**
  * Ids defined by the PRD, `docs/discovery.md` and `docs/architecture.md` (umbrella D5 syntax),
  * with `active` / `withdrawn` / `superseded` / `n/a` states, plus the discovery flows for the story
  * map. A draft architecture (`**Status:** draft`, i.e. /architect's publication gate still holds)
- * contributes no AD ids — `architectureDraft` tells the caller to warn. `D-n` change-log headings
- * are ids too; `scopeRev` is the PRD's `**Current:**` version; `problems` lists malformed register
- * Status cells (the caller reports them as errors).
+ * contributes no ids — `architectureDraft` tells the caller to warn. An `NFR-n` is defined by the
+ * PRD or by the `## Qualities` section of a reviewed architecture (prd-contract.md §7): discovery
+ * and the `## NFR → decision map` only cite it, and one defined in both homes is a problem. A fenced
+ * line defines nothing. `D-n` change-log headings are ids too; `scopeRev` is the PRD's
+ * `**Current:**` version; `problems` lists malformed register Status cells, NFR collisions and map
+ * citations of undefined ids (the caller reports them as errors).
  */
 export function loadInventory(root, prdPath = 'docs/PRD.md') {
   const ids = new Map();
@@ -715,8 +765,25 @@ export function loadInventory(root, prdPath = 'docs/PRD.md') {
   const architecture = readIfExists(path.join(root, 'docs', 'architecture.md'));
   const architectureDraft = architecture !== null && ARCHITECTURE_DRAFT.test(architecture);
   if (prd) collectIds(prd, 'prd', ids, problems);
-  if (discovery) collectIds(discovery, 'discovery', ids, problems);
-  if (architecture && !architectureDraft) collectIds(architecture, 'architecture', ids, problems);
+  if (discovery) collectIds(discovery, 'discovery', ids, problems, { nfrDefines: () => false });
+  if (architecture && !architectureDraft) {
+    const lines = architecture.split(/\r?\n/);
+    const inQ = sectionMask(lines, QUALITIES_HEADING);
+    const arch = new Map();
+    collectIds(architecture, 'architecture', arch, problems, { nfrDefines: (n) => inQ[n - 1] });
+    for (const [id, def] of arch) {
+      if (!ids.has(id)) { ids.set(id, def); continue; }
+      if (NFR_ID.test(id) && ids.get(id).source === 'prd') {
+        problems.push(`${id}: defined in both ${prdPath} and docs/architecture.md ## Qualities — one definition per NFR-n (prd-contract.md §7); the PRD row is read`);
+      }
+    }
+    const inMap = sectionMask(lines, NFR_MAP_HEADING);
+    for (const { id } of rowsWhere(architecture, (n) => inMap[n - 1])) {
+      if (NFR_ID.test(id) && !ids.has(id)) {
+        problems.push(`${id}: cited by docs/architecture.md ## NFR → decision map but defined in neither ${prdPath} §6 nor ## Qualities`);
+      }
+    }
+  }
   return {
     ids, flows: discovery ? collectFlows(discovery) : [], prdPath, prdExists: prd !== null, architectureDraft,
     scopeRev: prd ? (PRD_CURRENT.exec(prd)?.[1] ?? null) : null, problems,
@@ -1486,9 +1553,43 @@ export function resolveTask(root, backlog, task) {
   };
 }
 
+/**
+ * Every `NFR-n` number taken in the PRD, `docs/architecture.md` (draft or not) and a held
+ * `docs/architecture.draft.md` — definitions, `superseded by` successors and any architecture table
+ * cell citing one — so `next.NFR` is one sequence across both homes (prd-contract.md §7). Quoted
+ * provenance and free text outside tables reserve nothing; reservations never define an id.
+ */
+function nfrReservations(root, prdPath) {
+  const out = [];
+  const take = (text) => { for (const m of unquoted(text).matchAll(/\bNFR-\d+\b/g)) out.push(m[0]); };
+  const read = (rel, architecture) => {
+    const md = readIfExists(path.resolve(root, rel));
+    if (md === null) return;
+    for (const table of parseTables(md)) {
+      for (const row of table.rows) {
+        const first = cleanId(row[table.header[0]]);
+        if (NFR_ID.test(first)) out.push(first);
+        const sup = STATUS_SUPERSEDED.exec(cleanId(row.Status ?? ''));
+        if (sup) out.push(sup[1].toUpperCase());
+        if (architecture) for (const h of table.header) take(row[h] ?? '');
+      }
+    }
+    for (const line of md.split(/\r?\n/)) {
+      const m = BOLD_LIST_ID.exec(line);
+      if (m && NFR_ID.test(m[1])) out.push(m[1]);
+      const s = STATE_MARKER.exec(line);
+      if (s?.[2]) out.push(s[2].toUpperCase());
+    }
+  };
+  read(prdPath, false);
+  read('docs/architecture.md', true);
+  read('docs/architecture.draft.md', true);
+  return out.filter((id) => NFR_ID.test(id));
+}
+
 /** Next free register / decision / Epic / Task ids, and every Task's resolved AC. */
 export function nextIds(root, backlog, inventory) {
-  const ids = [...inventory.ids.keys()];
+  const ids = [...inventory.ids.keys(), ...nfrReservations(root, inventory.prdPath)];
   const next = Object.fromEntries(['G', 'R', 'NFR', 'D'].map((p) => [p, `${p}-${maxNum(ids, new RegExp(`^${p}-(\\d+)$`)) + 1}`]));
   next.epic = `E${maxNum(backlog.epics.map((e) => e.id), /^E(\d+)$/) + 1}`;
   const taskNext = {};
@@ -1586,10 +1687,40 @@ export function changedMockups(repoParsed, candParsed, repoSet, candSet) {
 const protection = (t) => [t.status !== 'TODO' && `status ${t.status}`, t.ref && 'ref', t.jira && 'jira key'].filter(Boolean);
 
 /**
- * What a change to each id touches: tracing Tasks (+ protection), transitive dependents, scopes,
- * goals, Epic cut lines, and the `## Outside the dev backlog` rows tracing it (`outside`) — their
- * `Needed by` Tasks join the affected Tasks. An `X-n` id targets its own `Needed by` Tasks; a Task
- * id lists the rows that name it in `Needed by` or `Starts after`.
+ * The PRD's requirement edges (prd-contract.md §5): `R-n` → `{ active, targets: [{ id, traces }] }`
+ * from unfenced bold lines, first line per id; `Traces:` targets carry `traces: true`, the legacy
+ * `Flow:` / `Rule:` fields `traces: false`. Quoted provenance is no edge.
+ */
+function requirementEdges(prdMd) {
+  const lines = (prdMd ?? '').split(/\r?\n/);
+  const fenced = fenceMask(lines);
+  const list = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
+  const reqs = new Map();
+  lines.forEach((line, i) => {
+    const m = /^\s*[-*]\s+\*\*(R-\d+)\*\*/.exec(line);
+    if (fenced[i] || !m || reqs.has(m[1])) return;
+    const text = unquoted(line);
+    const targets = list(/Traces:\s*([^·]+)/.exec(text)?.[1] ?? '').map((id) => ({ id, traces: true }));
+    for (const f of text.matchAll(/(?:^|·)\s*(Flow|Rule):\s*([^·]+)/g)) targets.push(...list(f[2]).map((id) => ({ id, traces: false })));
+    reqs.set(m[1], { active: lineState(line).state === 'active', targets });
+  });
+  return reqs;
+}
+
+/** Does a change to `x` reach the trace target `t`: the id itself, a flow's activity, or an activity's whole-flow `Traces:`. */
+const covers = (x, t) => t.id === x
+  || (/^FL-\d+$/.test(x) && t.id.startsWith(`${x}.`))
+  || (/^FL-\d+\.A\d+$/.test(x) && t.traces && t.id === x.split('.')[0]);
+
+/**
+ * What a change to each id touches: tracing Tasks (+ protection, + `via`: the input id for a direct
+ * trace and the requirements it reaches them through), transitive dependents, scopes, goals, Epic
+ * cut lines, and the `## Outside the dev backlog` rows tracing it (`outside`) — their `Needed by`
+ * Tasks join the affected Tasks. A `BR-n` / `FL-n` / `FL-n.Ak` also reaches the Tasks of the active
+ * `R-n` that trace it (`requirements`; a flow covers its activities, an activity a whole-flow
+ * `Traces:` but never a legacy `Flow:`); an `R-n` reports its `flows` and `rules`. An `X-n` id
+ * targets its own `Needed by` Tasks; a Task id lists the rows that name it in `Needed by` or
+ * `Starts after`.
  */
 export function impactOf(ids, backlog, prdMd) {
   const byId = new Map(backlog.tasks.map((t) => [t.id, t]));
@@ -1609,24 +1740,49 @@ export function impactOf(ids, backlog, prdMd) {
   };
   const detail = (t) => ({ id: t.id, epic: t.epic, scope: t.scope, jira: t.jira, withdrawn: t.withdrawn, protected: protection(t) });
   const outsideRows = backlog.outside ?? [];
+  const reqs = requirementEdges(prdMd);
   return ids.map((id) => {
     let tasks;
     let rows = [];
+    let requirements = [];
+    const viaOf = new Map();
+    const addVia = (taskId, via) => viaOf.set(taskId, new Set([...(viaOf.get(taskId) ?? []), ...via]));
     if (TASK_ID.test(id)) {
       tasks = [byId.get(id)].filter(Boolean);
       rows = outsideRows.filter((x) => x.neededBy.includes(id) || (x.startsAfter ?? []).includes(id));
-    } else {
-      rows = OUTSIDE_ID.test(id) ? outsideRows.filter((x) => x.id === id) : outsideRows.filter((x) => x.traces.includes(id));
+      for (const t of tasks) addVia(t.id, [id]);
+    } else if (OUTSIDE_ID.test(id)) {
+      rows = outsideRows.filter((x) => x.id === id);
       const needed = new Set(rows.flatMap((x) => x.neededBy));
-      const tracing = (t) => !OUTSIDE_ID.test(id) && t.traces.includes(id);
-      tasks = backlog.tasks.filter((t) => tracing(t) || needed.has(t.id));
+      tasks = backlog.tasks.filter((t) => needed.has(t.id));
+      for (const t of tasks) addVia(t.id, [id]);
+    } else {
+      if (/^(FL|BR)-/.test(id)) {
+        requirements = [...reqs].filter(([, r]) => r.active && r.targets.some((t) => covers(id, t))).map(([r]) => r).sort(byIdAsc);
+      }
+      const reqSet = new Set(requirements);
+      const matched = (traces) => [
+        ...(traces.some((tr) => covers(id, { id: tr, traces: true })) ? [id] : []),
+        ...traces.filter((tr) => reqSet.has(tr)),
+      ];
+      rows = outsideRows.filter((x) => matched(x.traces).length);
+      for (const x of rows) for (const n of x.neededBy) addVia(n, matched(x.traces));
+      for (const t of backlog.tasks) { const v = matched(t.traces); if (v.length) addVia(t.id, v); }
+      tasks = backlog.tasks.filter((t) => viaOf.has(t.id));
     }
+    // The input id first, then the requirements by number.
+    const via = (taskId) => [...viaOf.get(taskId)].sort((a, b) => (a === id ? -1 : b === id ? 1 : byIdAsc(a, b)));
+    const own = /^R-\d+$/.test(id) ? (reqs.get(id)?.targets ?? []) : [];
+    const targetsOf = (re) => [...new Set(own.map((t) => t.id).filter((t) => re.test(t)))];
     const deps = [...new Set(tasks.flatMap((t) => dependents(t.id)))].sort(byIdAsc).map((d) => byId.get(d));
     const all = [...tasks, ...deps];
     return {
       id,
       goals: goalsOf(id),
-      tasks: tasks.map(detail),
+      flows: targetsOf(/^FL-/),
+      rules: targetsOf(/^BR-/),
+      requirements,
+      tasks: tasks.map((t) => ({ ...detail(t), via: via(t.id) })),
       dependents: deps.map(detail),
       outside: rows.map((x) => ({ id: x.id, owner: x.owner, neededBy: x.neededBy, startsAfter: x.startsAfter ?? [] })),
       scopes: SCOPES.filter((s) => all.some((t) => t.scope === s)),
@@ -1665,8 +1821,8 @@ const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] 
   --json         print { errors, warnings, notes, outsideCovered } instead of text
   --system-only  validate docs/map/system.yaml alone (used by /architect)
   --chains       print { chains: { <token>: { ids, members, problems } } } as JSON — the Depends-on order /jira sync numbers "k of n" by (read-only)
-  --next-ids     print { next, taskNext, tasks: { <id>: { current, source, nextAc, summary, missing, mockups } } } as JSON — next free ids + the AC resolver; optional Task ids as positionals filter tasks (read-only)
-  --impact       print the impact of changing the comma-separated ids (R-/G-/NFR-/AD-/Task/X-) as JSON (read-only)
+  --next-ids     print { next, taskNext, tasks: { <id>: { current, source, nextAc, summary, missing, mockups } } } as JSON — next free ids + the AC resolver; optional Task ids as positionals filter tasks (read-only); runs without a backlog (next ids only)
+  --impact       print the impact of changing the comma-separated ids (R-/G-/NFR-/AD-/BR-/FL-/Task/X-) as JSON — goals, flows, rules, requirements, tasks (with via), dependents, outside, scopes, epics, jira (read-only)
   --candidate    validate <dir>/PRD.md + <dir>/backlog.md + <dir>/backlog/E*.md instead of the repo's (also checks the storymap region and renders it in memory); with --write, renders inside <dir> only
   --fingerprint  print the review sha256 (12 hex) of .agents/backlog.md (minus its **Last check:** line, the Task table's Status/Jira/Ref and the Epic map's Jira cells) + the Epic files, then exit 0 — any backlog generation; refused with --candidate
   --review-gate <command> [--unchecked]  refuse (exit 1) a backlog whose **Last check:** is missing or stale, naming /check-backlog; fresh → exit 0; --unchecked proceeds and records " · unchecked: <date> by <who> via <command>" on that line; legacy / pre-Scope / pre-detail → their message, exit 1, never writes; <command> is one of ${REVIEW_CONSUMERS.join(', ')}; takes only --root and --unchecked
@@ -1795,10 +1951,15 @@ export function main(argv = process.argv.slice(2)) {
   const backlogPath = candidate ? path.join(candidate, 'backlog.md') : path.join(root, '.agents', 'backlog.md');
   const epicDir = candidate ? path.join(candidate, 'backlog') : path.join(root, EPIC_DIR);
   const { md, epicFiles } = readBacklogFiles(backlogPath, epicDir);
-  if (md === null || md.trim() === '') { console.error(`backlog-check: ${candidate ? `${backlogPath}` : '.agents/backlog.md'} not found under ${root}\n${USAGE}`); return 2; }
+  // Allow-list, so a mode flag added later is never "allocation only" by default.
+  const allocationOnly = args['next-ids'] && Object.keys(args).every((k) => ['_', 'root', 'prd', 'json', 'next-ids'].includes(k));
+  // A genuinely pre-backlog project (no index, no Epic file) still gets its next register ids;
+  // a blank index or Epic files without one keep the refusal, so no occupied E<n> is advertised.
+  const preBacklog = allocationOnly && md === null && !epicFiles.length;
+  if (!preBacklog && (md === null || md.trim() === '')) { console.error(`backlog-check: ${candidate ? `${backlogPath}` : '.agents/backlog.md'} not found under ${root}\n${USAGE}`); return 2; }
   if (gate !== undefined) return reviewGate(root, backlogPath, md, epicFiles, gate, args.unchecked === true);
   if (args.fingerprint) { console.log(reviewFingerprint(md, epicFiles)); return 0; }
-  const parsed = parseBacklog(md, { epicFiles });
+  const parsed = parseBacklog(md ?? '', { epicFiles });
   if (parsed.legacy && candidate) { console.error('backlog-check: --candidate: legacy WP backlog — a candidate must be a new-format backlog'); return 1; }
   if (parsed.legacy) {
     const msg = LEGACY_MESSAGE;
