@@ -240,14 +240,14 @@ export function extractRegister(root) {
   for (const [id, v] of reg) if (fromPrd(id) && !seen.has(id)) out.push(indexLine(id, v, ''));
 
   const arch = readText(root, 'docs/architecture.md');
-  // The checker's own matcher, so the rows listed are exactly the rows it reads.
+  // The checker's own section matcher, so the rows listed come from the section it reads.
   const qualities = arch ? BC.qualitiesRows(arch.text) : [];
   const archIds = [...reg].filter(([id, v]) => archNfr(id, v));
   if (archIds.length) {
     out.push('### Qualities — docs/architecture.md');
     const met = new Set();
     for (const { id, row } of qualities) {
-      if (met.has(id) || !archNfr(id, reg.get(id) ?? {})) continue;
+      if (!archNfr(id, reg.get(id) ?? {})) continue;
       met.add(id);
       out.push(indexLine(id, reg.get(id), naGist(reg.get(id), BC.cleanId(row.Requirement ?? ''))));
     }

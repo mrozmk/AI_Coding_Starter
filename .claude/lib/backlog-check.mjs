@@ -689,8 +689,11 @@ function collectFlows(md) {
   const flows = [];
   const byId = new Map();
   const lines = md.split(/\r?\n/);
+  // A fenced example flow is no flow, as collectIds does not define its ids.
+  const fenced = fenceMask(lines);
   let current = null;
-  for (const line of lines) {
+  for (const [i, line] of lines.entries()) {
+    if (fenced[i]) continue;
     const h = FLOW_HEADING.exec(line);
     if (h) {
       current = { id: h[1], name: h[2].replace(/^\s*[—-]\s*/, '').trim(), critical: false, withdrawn: /\(withdrawn\)/i.test(line), activities: [] };
@@ -736,7 +739,7 @@ function rowsWhere(md, inside) {
   return [...seen.values()];
 }
 
-/** The `NFR-n` table rows under `## Qualities` of an architecture text — the one matcher of the checker and BA priming. */
+/** The `NFR-n` table rows under `## Qualities` of an architecture text — the section the checker reads (same `sectionMask`), for BA priming. */
 export function qualitiesRows(md) {
   const inQ = sectionMask(md.split(/\r?\n/), QUALITIES_HEADING);
   return rowsWhere(md, (n) => inQ[n - 1]).filter((r) => NFR_ID.test(r.id));
@@ -1581,15 +1584,13 @@ function nfrReservations(root, prdPath) {
   read(prdPath, false);
   read('docs/architecture.md', true);
   read('docs/architecture.draft.md', true);
-  return out;
+  return out.filter((id) => NFR_ID.test(id));
 }
 
 /** Next free register / decision / Epic / Task ids, and every Task's resolved AC. */
 export function nextIds(root, backlog, inventory) {
-  const ids = [...inventory.ids.keys()];
+  const ids = [...inventory.ids.keys(), ...nfrReservations(root, inventory.prdPath)];
   const next = Object.fromEntries(['G', 'R', 'NFR', 'D'].map((p) => [p, `${p}-${maxNum(ids, new RegExp(`^${p}-(\\d+)$`)) + 1}`]));
-  const nfr = /^NFR-(\d+)$/;
-  next.NFR = `NFR-${Math.max(maxNum(ids, nfr), maxNum(nfrReservations(root, inventory.prdPath), nfr)) + 1}`;
   next.epic = `E${maxNum(backlog.epics.map((e) => e.id), /^E(\d+)$/) + 1}`;
   const taskNext = {};
   for (const e of backlog.epics) taskNext[e.id] = `${e.id}-${maxNum(backlog.tasks.filter((t) => t.epic === e.id).map((t) => t.id), /^E\d+-(\d+)$/) + 1}`;
@@ -1740,7 +1741,6 @@ export function impactOf(ids, backlog, prdMd) {
   const detail = (t) => ({ id: t.id, epic: t.epic, scope: t.scope, jira: t.jira, withdrawn: t.withdrawn, protected: protection(t) });
   const outsideRows = backlog.outside ?? [];
   const reqs = requirementEdges(prdMd);
-  const rNum = (r) => Number(r.slice(2));
   return ids.map((id) => {
     let tasks;
     let rows = [];
@@ -1758,7 +1758,7 @@ export function impactOf(ids, backlog, prdMd) {
       for (const t of tasks) addVia(t.id, [id]);
     } else {
       if (/^(FL|BR)-/.test(id)) {
-        requirements = [...reqs].filter(([, r]) => r.active && r.targets.some((t) => covers(id, t))).map(([r]) => r).sort((a, b) => rNum(a) - rNum(b));
+        requirements = [...reqs].filter(([, r]) => r.active && r.targets.some((t) => covers(id, t))).map(([r]) => r).sort(byIdAsc);
       }
       const reqSet = new Set(requirements);
       const matched = (traces) => [
@@ -1771,7 +1771,7 @@ export function impactOf(ids, backlog, prdMd) {
       tasks = backlog.tasks.filter((t) => viaOf.has(t.id));
     }
     // The input id first, then the requirements by number.
-    const via = (taskId) => [...viaOf.get(taskId)].sort((a, b) => (a === id ? -1 : b === id ? 1 : rNum(a) - rNum(b)));
+    const via = (taskId) => [...viaOf.get(taskId)].sort((a, b) => (a === id ? -1 : b === id ? 1 : byIdAsc(a, b)));
     const own = /^R-\d+$/.test(id) ? (reqs.get(id)?.targets ?? []) : [];
     const targetsOf = (re) => [...new Set(own.map((t) => t.id).filter((t) => re.test(t)))];
     const deps = [...new Set(tasks.flatMap((t) => dependents(t.id)))].sort(byIdAsc).map((d) => byId.get(d));
@@ -1951,20 +1951,15 @@ export function main(argv = process.argv.slice(2)) {
   const backlogPath = candidate ? path.join(candidate, 'backlog.md') : path.join(root, '.agents', 'backlog.md');
   const epicDir = candidate ? path.join(candidate, 'backlog') : path.join(root, EPIC_DIR);
   const { md, epicFiles } = readBacklogFiles(backlogPath, epicDir);
-  const allocationOnly = args['next-ids'] && !['fingerprint', 'chains', 'impact', 'write', 'candidate', 'review-gate', 'mockups'].some((k) => args[k] !== undefined);
+  // Allow-list, so a mode flag added later is never "allocation only" by default.
+  const allocationOnly = args['next-ids'] && Object.keys(args).every((k) => ['_', 'root', 'prd', 'json', 'next-ids'].includes(k));
   // A genuinely pre-backlog project (no index, no Epic file) still gets its next register ids;
   // a blank index or Epic files without one keep the refusal, so no occupied E<n> is advertised.
-  if (allocationOnly && md === null && !epicFiles.length) {
-    if (args.prd && !fs.existsSync(path.resolve(root, args.prd))) { console.error(`backlog-check: PRD not found at ${args.prd} (named by --prd)`); return 2; }
-    const out = nextIds(root, { epics: [], tasks: [] }, loadInventory(root, args.prd ?? 'docs/PRD.md'));
-    if (args._.length) { console.error(`backlog-check: --next-ids: unknown Task id(s) ${args._.join(', ')}`); return 2; }
-    console.log(JSON.stringify(out));
-    return 0;
-  }
-  if (md === null || md.trim() === '') { console.error(`backlog-check: ${candidate ? `${backlogPath}` : '.agents/backlog.md'} not found under ${root}\n${USAGE}`); return 2; }
+  const preBacklog = allocationOnly && md === null && !epicFiles.length;
+  if (!preBacklog && (md === null || md.trim() === '')) { console.error(`backlog-check: ${candidate ? `${backlogPath}` : '.agents/backlog.md'} not found under ${root}\n${USAGE}`); return 2; }
   if (gate !== undefined) return reviewGate(root, backlogPath, md, epicFiles, gate, args.unchecked === true);
   if (args.fingerprint) { console.log(reviewFingerprint(md, epicFiles)); return 0; }
-  const parsed = parseBacklog(md, { epicFiles });
+  const parsed = parseBacklog(md ?? '', { epicFiles });
   if (parsed.legacy && candidate) { console.error('backlog-check: --candidate: legacy WP backlog — a candidate must be a new-format backlog'); return 1; }
   if (parsed.legacy) {
     const msg = LEGACY_MESSAGE;

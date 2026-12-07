@@ -1107,6 +1107,16 @@ test('inventory: a map row citing an NFR-n defined nowhere is a problem and defi
   assert.equal(inv.ids.has('NFR-12'), false);
 });
 
+test('inventory: a fenced example flow in discovery is neither an id nor a flow', () => {
+  const discovery = `${DISCOVERY}\n\`\`\`\n### FL-9 — Example\n\n**Critical:** yes\n\n- **FL-9.A1** — example activity\n\`\`\`\n`;
+  const dir = project({ discovery });
+  const inv = loadInventory(dir);
+  assert.equal(inv.ids.has('FL-9'), false);
+  assert.deepEqual(inv.flows.map((f) => f.id), ['FL-1', 'FL-2']);
+  const res = check(dir);
+  assert.ok(!res.errors.some((e) => e.includes('FL-9')), res.errors.join('\n'));
+});
+
 test('--next-ids: next.NFR spans the PRD, the architecture, a draft, a held draft and superseded successors', () => {
   const dir = project({ architecture: QUAL_ARCH });
   const nfr = () => runJson(dir, '--next-ids').next.NFR;
