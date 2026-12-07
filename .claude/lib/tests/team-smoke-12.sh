@@ -10,7 +10,7 @@ python3 -I -c 'import sys
 for f in sys.argv[1:]:
     compile(open(f, encoding="utf-8").read(), f, "exec")' "$L/team_prompt.py" \
   "$L/team_prompt_check.py" "$L/team_prompt_classes.py" "$L/team_prompt_settings.py" \
-  "$L/team_prompt_authority.py" "$L/team_transcript.py" "$SRC/.claude/hooks/lib/guard_team_egress.py" "$SRC/.claude/hooks/lib/guard_team_egress_clear.py" \
+  "$L/team_prompt_authority.py" "$L/team_prompt_delegable.py" "$L/team_transcript.py" "$SRC/.claude/hooks/lib/guard_team_egress.py" "$SRC/.claude/hooks/lib/guard_team_egress_clear.py" \
   "$SRC/.claude/hooks/lib/guard_team_egress_read.py" "$SRC/.claude/hooks/lib/guard_team_egress_deny.py" "$SRC/.claude/hooks/lib/guard_team_egress_ask.py" \
   "$SRC/.claude/hooks/lib/guard_team_egress_glab.py" "$SRC/.claude/hooks/lib/git_address.py" "$L/team_batch.py" \
   > "$WORK/out" 2>&1 || fail "python compile"
@@ -18,7 +18,7 @@ cap() { [ "$(wc -l < "$1")" -le "$2" ] || fail "$(basename "$1") has more than $
 for f in team-run.sh team_prompt.py team_transcript.py team_prompt_check.py team_prompt_classes.py \
   team_prompt_settings.py team-anchor.sh team-answer.sh team-lib.sh \
   team-new.sh team-lead-lib.sh team-next.sh tests/team-smoke-12.sh ../hooks/lib/guard_team_egress.py ../hooks/lib/guard_team_egress_read.py ../hooks/lib/guard_team_egress_deny.py ../hooks/lib/guard_team_egress_ask.py ../hooks/lib/guard_team_egress_glab.py ../hooks/lib/git_address.py \
-  team_batch.py team-ask-batch.sh \
+  team_batch.py team-ask-batch.sh team_prompt_delegable.py \
   team-run-lead.sh team-run-asks.sh team-run-dialog.sh team-run-stop.sh team_prompt_authority.py team-answer-lead.sh team-ask.sh team-seed-lib.sh ../hooks/team-ask-hook.sh; do cap "$L/$f" 500; done
 [ "$(python3 -I "$L/team_prompt_classes.py" names | tr '\n' ' ' | sed 's/ $//')" \
   = "$(sed -n 's/^TEAM_CLASSES="\(.*\)"$/\1/p' "$L/team-lib.sh")" ] || fail "class names differ"

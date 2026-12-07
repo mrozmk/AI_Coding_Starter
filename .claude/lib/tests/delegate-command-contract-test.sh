@@ -39,8 +39,11 @@ done
 has "$CMD" 'AskUserQuestion' && ordered "$CMD" 'header `What`' 'header `How long`' 'header `Teams`'
 check $? "#437 /delegate asks what, how long and which teams in one AskUserQuestion"
 
-has "$CMD" 'delegate <questions|permissions|both>' && has "$CMD" 'never a default' && has "$CMD" 'no grant made'
+has "$CMD" 'delegate <questions|permissions|both|everything>' && has "$CMD" 'never a default' && has "$CMD" 'no grant made'
 check $? "#437 /delegate prints exactly one line and never a default scope"
+
+has "$CMD" 'Everything' && has .claude/lib/team-delegate.sh 'summary --ended'
+check $? "#517 /delegate offers Everything and the everything line"
 
 has "$CMD" 'bash .claude/lib/team-delegate.sh show' && has "$CMD" 'bash .claude/lib/team-delegate.sh pause' \
   && has "$CMD" 'revoke delegation'

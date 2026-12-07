@@ -92,7 +92,7 @@ fi
 # The Operator's mandate (team-mandate.sh grant|pause and its file), the Supervisor's delegated
 # answer and handback, and the delegation ledger: the main checkout's, never a clone's — a stage or
 # a lead must not grant itself a mandate or mint a delegated answer.
-MANDATE='team-mandate\.sh["'"'"']?[[:space:]]+["'"'"']?(grant|pause)|team-delegate\.sh["'"'"']?[[:space:]]+["'"'"']?(grant|pause)|team-lead\.sh["'"'"']?[[:space:]]+["'"'"']?decision["'"'"']?[[:space:]]+["'"'"']?handback|team-lead\.sh.*[[:space:]]--delegated([[:space:]]|$)'
+MANDATE='team-mandate\.sh["'"'"']?[[:space:]]+["'"'"']?(grant|pause)|team-delegate\.sh["'"'"']?[[:space:]]+["'"'"']?(grant|pause)|team-delegate\.sh["'"'"']?[[:space:]]+["'"'"']?summary[[:space:]]+--ended|team-lead\.sh["'"'"']?[[:space:]]+["'"'"']?decision["'"'"']?[[:space:]]+["'"'"']?handback|team-lead\.sh.*[[:space:]]--delegated([[:space:]]|$)'
 MANDATES='(^|[^[:alnum:]_.-])(\./)?(\.agents/team/|[^[:space:]]*/\.agents/team/)(delegated(/|[[:space:]]|$)|mandate\.json)'
 if [[ "$CMD" =~ $MANDATE ]] || [[ "$CMD" =~ $MANDATES ]]; then
   refuse "the Operator's mandate, the Supervisor's delegated answer and the delegation ledger (.agents/team/mandate.json, .agents/team/delegated/) belong to the main checkout — never from a team clone (refused)"

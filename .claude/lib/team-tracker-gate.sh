@@ -1,6 +1,7 @@
 # Tracker comments at the per-run TeamLead's gates (.agents/reference/tracker-comments.md §5–§6,
 # team-lead.md §11). Sourced by team-verdict.sh for `plan approve` and `acceptance accept`; uses
-# its globals (TD RD RRD RUN MAIN MODE TICKET GATE DECISION last LIB, rec, bad, fm, decision_file).
+# its globals (TD RD RRD RUN MAIN MODE TICKET GATE DECISION last LIB, rec, bad, fm, decision_file,
+# delegated_ok).
 # Opt-in: nothing runs unless workflow.tracker_comments is true in the main checkout's profile and
 # the run's tracker is not none (trk_on). Every refusal exits 10.
 # Rule B (#297): an uncertain read (compare exit 4) passes only with --decision d-<n> answered
@@ -117,7 +118,10 @@ trk_decision() {
   ca="$(fm "$df" created_at)"; ra="$(jq -r '.read_at // empty' "$FRESH")"
   [ -n "$ca" ] && ! [[ "${ca:0:19}" < "${ra:0:19}" ]] \
     || trk_fail "${TRACKER_LINE} — $DECISION was opened at ${ca:-?}, before $rel was read (${ra}) — open a decision for this read"
-  TRACKER_LINE="$TRACKER_LINE — accepted by Operator decision $DECISION"; TRK_DECISION="$df"
+  delegated_ok "$df" approve "$rel"
+  local by=Operator
+  case "$(fm "$df" answered_via)" in supervisor-delegated*) by="Supervisor (delegated)" ;; esac
+  TRACKER_LINE="$TRACKER_LINE — accepted by $by decision $DECISION"; TRK_DECISION="$df"
 }
 
 trk_gate() {

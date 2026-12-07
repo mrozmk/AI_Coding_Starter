@@ -141,7 +141,8 @@ want to answer it to you instead of in that team's TeamLead window:
 
 Every decision a TeamLead opens for the Operator (`decision open` without a mandate that covers
 it) also arrives in your inbox as `decision` (`ref` = the decision file). The Operator reads teams
-through you: one card per decision, in their language, in this exact shape —
+through you: one card per decision, in their language, in this exact shape (a decision delegated
+to you has no card — its row is in `team-delegate.sh summary`) —
 
 ```markdown
 ## 🟡 <team> · #<ticket> · decyzja d-<n>
@@ -358,9 +359,12 @@ Operator. A failed start stays in the denominator with its row and reason, on bo
   `/delegate` grant, what the lead escalated `no-rule` / `lead-unsure`: a question, a stop (text)
   ask, an acceptance open item or another decision bound to no ask, a lead-tier permission ask.
 - **Unsure** → `decision handback`: the Operator gets a decision card for it.
-- **Never yours**, under any grant: an operator-tier request, a deny rule, a human-only decision,
-  a plan gate, abandon / stop / close and every control verdict, the merge-policy question — the
-  Operator's.
+- **Never yours**, under `questions`, `permissions` or `both`: an operator-tier request, a deny
+  rule, a human-only decision, a plan gate, abandon / stop / close and every control verdict, the
+  merge-policy question — the Operator's. Under `everything` (#517) the list shrinks to the
+  merge-policy card, the `--settings-approved` confirmation, a batch decision and deny rules (with
+  blocked commands): every other decision a TeamLead opens is yours, answered with its
+  recommendation or handed back.
 
 ## Mandate
 
@@ -384,6 +388,16 @@ No mandate, standing delegation or `/delegate` line covers the merge-policy ques
   it and before its expiry. `… show` prints the grant in force (or `no delegation in force — run
   /delegate`), `… pause` removes both records (reversible); the durable end is the Operator's
   typed `revoke delegation`. The older phrases below still work.
+- **`delegate everything …` (#517).** The same line with the what `everything`: both, plus class
+  `operator` — every decision a TeamLead launched with the `Delegated human-only` rule opens with no
+  lead-tier class (an operator-tier ask the checker calls delegable, a human-only escalation, a
+  plan gate, an abandon decision, an `attention:` item, an open item with control options), never
+  a batch or an overlap decision. Under it **every reply is the decision's recommendation** (the
+  inbox message names it); anything else → `decision handback`. A control answer (`continue`,
+  `close`, `more-revise`, `approve`) is applied by the lead's verdict only after team-verdict.sh
+  re-verifies your answer in the main checkout. Each answer prints a `report: …` line — relay it to
+  the Operator in your next message; `bash .claude/lib/team-delegate.sh summary` lists every answer
+  under the grant in force, and `show` ends with them.
 - **The mandate is the Operator's typed message in your window** — the whole message, exactly:
   `mandate <class>[,<class>…] for <N>h|<N>d team <name>[,<name>…]` (any case; at most 7 days; only
   a final period may follow). A qualifier, a condition or any other word makes it no grant —
@@ -785,6 +799,11 @@ report the stale event and run no recovery command — no integration, no finali
   before Step 4.
 
 Then move the event.
+
+At each inbox pass also run `bash .claude/lib/team-delegate.sh summary --ended` (#517): it prints,
+once, the answers you gave as a delegate under a grant that no longer governs (ended, paused,
+revoked, replaced) — show that block to the Operator. Exit 4 (history unreadable, or another pass
+holds the lock) prints and marks nothing; the next pass retries.
 
 ## Environments
 

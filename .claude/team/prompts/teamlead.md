@@ -319,6 +319,22 @@ Every decision for the Operator goes one way:
   never a control outcome: no `continue`, `close`, `more-revise` or `approve` verdict rides it
   (team-verdict.sh refuses one). After `handed back: d-<n> — …` open a new decision on the same
   source and raise its dialog — a decision on that source is never delegated again.
+- **Delegated human-only.** Under the Operator's /delegate grant naming everything (`delegate
+  everything …`) every decision you open may print `delegated: d-<n>` — an operator-tier ask
+  (open it without `--reason`; it stays human-only), a question you escalate `--reason
+  human-only`, a plan gate, an abandon decision, an attention item, an open item with control
+  options. Always pass `--recommend`: the Supervisor answers with your recommendation or hands it
+  back; a stage question with several questions is delegated only when each question after the
+  first carries the stage's own recommended label. Raise no dialog. Apply the relayed answer as
+  above — an ask-bound one with `team-answer.sh --authority delegated`; a plan-gate answer
+  `approve` or `revise` with that plan verdict (revise: the reply is the bare word — write your
+  own findings file for `plan revise --ref`, as for your own revise); an abandon or other control answer with the verdict its `answer_outcome` names
+  (team-verdict.sh accepts it after checking the Supervisor's answer in the main checkout);
+  abandon: write `acceptance abandon-recommended --decision d-<n>` whether the answer came before
+  or after. Under such a grant open no `--batch` decision: escalate each operator-tier ask on its
+  own. A delegated answer is no observation: never offer or recommend an option that claims a
+  manual check was done (defer or rework instead); an overlap decision
+  (`close|merge-with-follow-up`) stays the Operator's.
 - A relay the stage hook rejected ("could not be verified"): when the stage's retry reclaims the
   same ask (an operator permission with a usable retry key), open a new decision on that ask;
   otherwise the retry files a fresh ask — handle that one and leave the old ask to be withdrawn.
