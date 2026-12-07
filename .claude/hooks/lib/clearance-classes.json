@@ -39,6 +39,7 @@
                    ".claude/lib/team_prompt_authority.py",
                    ".claude/lib/team_prompt_check.py",
                    ".claude/lib/team_prompt_classes.py",
+                   ".claude/lib/team_prompt_delegable.py",
                    ".claude/lib/team_prompt_settings.py",
                    ".claude/lib/team_transcript.py",
                    ".claude/lib/touches.py",

@@ -21,8 +21,8 @@
 #   authority teamlead whose why starts `verification-only:`);
 #   rework needs --ref runs/<run>/rework-<next round>.md and is capped by
 #   teams.teamlead.rework_budget.<mode> plus consumed Operator continue grants (quick: the first
-#   rework needs --quick-call continue); abandon-recommended needs --decision d-<n>, pending, opened
-#   with --notify abandon_decision.
+#   rework needs --quick-call continue); abandon-recommended needs --decision d-<n>, pending (or
+#   answered by the Supervisor as a delegate, unconsumed), opened with --notify abandon_decision.
 #   decision → escalate|continue|close|resolved: --for is any file under runs/<run>/ (a record, a
 #   verdict, asks/a-<n>.json) or attention:<line>; escalate needs --ref <the decision file>;
 #   continue/close need --decision d-<n> answered with that answer_outcome; resolved closes a
@@ -121,17 +121,47 @@ decision_file() {
   [[ "$1" =~ ^d-[0-9]+$ ]] && [ -f "$RD/decisions/$1.md" ] || bad "--decision $1: no runs/$RUN/decisions/$1.md"
   echo "$RD/decisions/$1.md"
 }
-# no_delegated_control <decision file> — a control verdict (continue, close, a more-revise grant, an
-# approve) never rides an answer the Supervisor gave as a delegate (#437): that needs the Operator's.
-no_delegated_control() {
+# delegated_ok <decision file> <outcome> <target> — called at each site that consumes an answered
+# decision for a control verdict (continue, close, a more-revise grant, an approve of an uncertain
+# tracker read); `resolved` (a plain answer applied) needs none. The main checkout is this script's
+# own (the lead runs the main checkout's scripts) or teamlead.json main_root, accepted only when it
+# is a main checkout whose anchor names this clone; none → refused, the ledger could not be
+# searched. Its delegation ledger holds the decision → only a class-operator answer that
+# mandate_control_verified (the main checkout's copy) confirms (#517); a file saying
+# supervisor-delegated with no ledger entry → refused (#437); no entry → a human answer, as before.
+delegated_ok() {
+  local d mr="" x phys lf src g dir n role r t="$3"
+  d="$(basename "$1" .md)"
+  phys="$(cd "${TD%/.agents/team}" && pwd -P)"
+  for x in "$(cd "$LIB/../.." 2>/dev/null && pwd -P)" "$(team_lead_json main_root)"; do
+    [ -n "$x" ] && [ -d "$x/.claude/lib" ] && [ ! -f "$x/.agents/team/team.json" ] \
+      && [ "$(jq -r '.clone // ""' "$x/.agents/team/anchors/$TEAM.json" 2>/dev/null)" = "$phys" ] || continue
+    mr="$x"; break
+  done
+  [ -n "$mr" ] || bad "$DECISION: the main checkout cannot be established — a control verdict ($VERDICT) needs the Operator's answer, checked there"
+  lf="$mr/.agents/team/delegated/$TEAM-$RUN-$d.json"
+  if [ -f "$lf" ]; then
+    # A tracker decision closed: its source is the gate's current tracker read, the verdict acts on
+    # the newest planner (plan) or qa (acceptance) record of that round.
+    src="$(fm "$1" source)"
+    if [ "$2" = close ] && [[ "$src" =~ ^(r[0-9]+/)?tracker-(plan|acceptance)-[0-9]+\.json$ ]]; then
+      dir="${BASH_REMATCH[1]}"; g="${BASH_REMATCH[2]}"; role=planner; [ "$g" = plan ] || role=qa
+      n="$(ls "$RD/$dir" 2>/dev/null | grep -E "^tracker-$g-[0-9]+\.json\$" | sort -t- -k3,3n | tail -n 1 || true)"
+      r="$(ls "$RD/$dir" 2>/dev/null | grep -E "^$role-[0-9]+-[0-9]+\.json\$" | sort -t- -k2,2n -k3,3n | tail -n 1 || true)"
+      [ -n "$n" ] && [ "$dir$n" = "$src" ] && [ -n "$r" ] && [ "$dir$r" = "$3" ] && t="$src" \
+        || bad "$DECISION is for $src, not the current tracker read of the record $3 — a control verdict ($VERDICT) needs the Operator's answer"
+    fi
+    ( . "$mr/.claude/lib/team-lib.sh" && . "$mr/.claude/lib/team-lead-lib.sh" \
+        && . "$mr/.claude/lib/team-evidence.sh" && . "$mr/.claude/lib/team-mandate.sh" \
+        && mandate_control_verified "$mr" "${TD%/.agents/team}" "$TEAM" "$RUN" "$d" "$1" "$2" "$t" ) >/dev/null 2>&1 \
+      || bad "$DECISION was answered by the Supervisor as a delegate — a control verdict ($VERDICT) needs the Operator's answer, or a class-operator answer the main checkout verifies"
+    return 0
+  fi
   case "$(fm "$1" answered_via)" in supervisor-delegated*)
     bad "$DECISION was answered by the Supervisor as a delegate — a control verdict ($VERDICT) needs the Operator's answer" ;;
   esac
+  return 0
 }
-# Every verdict that consumes an answered decision; `resolved` (a plain answer applied) stays allowed.
-if [ -n "$DECISION" ] && [ "$VERDICT" != resolved ] && [ -f "$RD/decisions/$DECISION.md" ]; then
-  no_delegated_control "$RD/decisions/$DECISION.md"
-fi
 
 if [ "$GATE" = event ]; then
   [ "$VERDICT" = collision ] && [ -n "$REF" ] || usage
@@ -169,6 +199,7 @@ if [ "$GATE" = decision ]; then
           || bad "$DECISION was answered with outcome $(fm "$df" answer_outcome), not $VERDICT" ;;
       *) bad "$DECISION is $(fm "$df" status), not answered (a control verdict uses it once)" ;;
     esac
+    [ "$VERDICT" = resolved ] || delegated_ok "$df" "$VERDICT" "$FOR"
     # A close against a run-level file (the order brief) is the close before the mode choice: once
     # a mode is chosen no gate reads it. .mode is re-read under the lock (MODE predates it).
     stage_for='^(r[0-9]+/)?((planner|coder|qa|wrapup|cli)-[0-9]+-[0-9]+|asks/a-[0-9]+|teamlead-run-[0-9]+)\.json$'
@@ -371,7 +402,11 @@ elif [ "$GATE $VERDICT" = "acceptance rework" ]; then
 elif [ "$GATE $VERDICT" = "acceptance abandon-recommended" ]; then
   [ -n "$DECISION" ] || bad "abandon-recommended needs --decision d-<n> (a pending decision opened with --notify abandon_decision)"
   df="$(decision_file "$DECISION")"
-  [ "$(fm "$df" status)" = pending ] && [ "$(fm "$df" notify)" = abandon_decision ] \
+  # Not a consumption: pending, or already answered by the Supervisor as a delegate and not yet
+  # consumed (#517 — the answer may come before the lead writes this verdict).
+  { [ "$(fm "$df" status)" = pending ] \
+      || { [ "$(fm "$df" status)" = answered ] && [ "$(fm "$df" answered_via | cut -d' ' -f1)" = supervisor-delegated ]; }; } \
+    && [ "$(fm "$df" notify)" = abandon_decision ] \
     || bad "$DECISION is not a pending decision opened with --notify abandon_decision"
 fi
 
@@ -389,6 +424,7 @@ if [ "$VERDICT" = revise ]; then
     [ "$(fm "$df" status)" = answered ] && [ "$(fm "$df" answer_outcome)" = more-revise ] \
       && [ "$(fm "$df" gate)" = "$GATE" ] \
       || bad "--decision $DECISION is not an answered, unconsumed more-revise grant for gate $GATE"
+    delegated_ok "$df" more-revise "$FOR"
     grants=$((grants + 1))
   fi
   if [ "$used" -ge $((TEAM_LEAD_REVISE_LIMIT + grants)) ]; then

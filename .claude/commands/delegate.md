@@ -16,24 +16,29 @@ result, not a typed message). Supervisor window only, from the main checkout.
 The line (the whole message, any case, at most 7 days, `all` only alone):
 
 ```
-delegate <questions|permissions|both> for <N>h|<N>d team <all|name[,name…]>
-delegate <questions|permissions|both> standing team <all|name[,name…]>
+delegate <questions|permissions|both|everything> for <N>h|<N>d team <all|name[,name…]>
+delegate <questions|permissions|both|everything> standing team <all|name[,name…]>
 ```
 
-What stays the Operator's under any grant: an operator-tier request, a deny rule, a human-only
-decision, a plan gate, abandon / stop / close and every control verdict
-(`.agents/reference/roles/supervisor.md` → Who unblocks a team).
+What stays the Operator's. Under `questions`, `permissions` or `both`: an operator-tier request,
+a deny rule, a human-only decision, a plan gate, abandon / stop / close and every control verdict.
+Under `everything` (#517) the Supervisor answers every decision a TeamLead opens — the human-only
+ones too, each with the asking model's recommendation or handed back, and reports them — so only
+the merge-policy card, the `--settings-approved` confirmation, a batch decision, deny rules and
+blocked commands stay the Operator's (`.agents/reference/roles/supervisor.md` → Who unblocks a team).
 
 ## Steps
 
 1. **`/delegate show`** — run `bash .claude/lib/team-delegate.sh show`, print its output, stop.
+   It ends with the answers given under the grant in force.
 2. **`/delegate revoke`** — run `bash .claude/lib/team-delegate.sh pause`, print its output, and
    tell the Operator: for the durable end type `revoke delegation` as a whole message. Stop.
 3. **No argument** — run `bash .claude/lib/team-delegate.sh show` and print it (what is in force
    now). Then ask **one** `AskUserQuestion` with three questions, in this order:
    - header `What` — Questions (the TeamLead's escalated questions, stops and open items) ·
      Permissions (clearance of stage permission asks and the lead's escalated lead-tier
-     permission asks) · Both.
+     permission asks) · Both · Everything (every team decision, the human-only ones too — the
+     Supervisor answers each with the asking model's recommendation and reports them).
    - header `How long` — 24h · 7d (the maximum) · Until revoked (standing); Other: `<N>h` or `<N>d`.
    - header `Teams` (multi-select) — `All teams of this machine`, then up to three names from
      `bash .claude/lib/team-delegate.sh teams`; Other: names typed, comma-separated.

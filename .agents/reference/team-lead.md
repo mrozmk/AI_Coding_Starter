@@ -856,13 +856,38 @@ decision in plain text and the Operator types the reply.
   `no-rule` / `lead-unsure` escalations — a question, a stop (text) ask, an open item or another
   decision bound to no ask, a lead-tier permission; unsure → `decision handback`, the Operator gets
   a decision card; never the Supervisor's: an operator-tier request, a deny rule, a human-only
-  decision, a plan gate, abandon / stop / close and every control verdict.
-  **The /delegate line (#437)** — `delegate <questions|permissions|both> for <N>h|<N>d|standing team
-  <all|name[,name…]>` (`grant_parse`), recorded by the Supervisor with `team-delegate.sh grant`:
-  `form: grant`, `kinds` (questions: `question, plan, text, unbound`; permissions: `permission`;
-  both: all five), `teams` (`[]` = all), `expires_at` (null when standing). It is bound like the
-  standing form, to a named team only and before its expiry; `mandate_covers` takes the decision's
-  kind (a record without `kinds` covers every kind).
+  decision, a plan gate, abandon / stop / close and every control verdict — except under
+  `everything` (#517), where only the merge-policy card, `--settings-approved`, a batch and deny
+  rules stay the Operator's.
+  **The /delegate line (#437)** — `delegate <questions|permissions|both|everything> for
+  <N>h|<N>d|standing team <all|name[,name…]>` (`grant_parse`), recorded by the Supervisor with
+  `team-delegate.sh grant`: `form: grant`, `kinds` (questions: `question, plan, text, unbound`;
+  permissions: `permission`; both and everything: all five), `teams` (`[]` = all), `expires_at`
+  (null when standing). It is bound like the standing form, to a named team only and before its
+  expiry; `mandate_covers` takes the decision's kind (a record without `kinds` covers every kind).
+  **`everything` (#517)** adds class `operator` to the record's classes. Routing
+  (`team-lead-decision.sh` `d_class`, then `d_eligible`, both run again at the answer): a batch
+  and an overlap decision (`merge-with-follow-up`) have no class; a plan gate or an abandon
+  decision is `operator`; an ask is its lead-tier reason when the checker tiers it lead, else
+  `operator` (a permission only when `team_prompt_check.py --delegable` says yes — never a deny
+  rule, destructive SQL, an egress deny or a failed checker, each command checked in full); an
+  unbound decision `d_unbound_routable` admits is its lead-tier reason, any other `operator`.
+  Class `operator` routes only for a lead launched with the `Delegated human-only` rule, never a
+  handed-back ask or source; a decision opened without `--options` records its dialog's defaults
+  (`approve|revise|close`, `continue|close`). Under `everything` every delegated reply, of every
+  class, must be the decision's `## Recommendation` (`d_reply_follows`: labels without the stage's
+  markers; several questions: the first follows the lead, each other its one stage-marked label;
+  a stop or an unbound decision the whole reply) — else exit 7, hand it back — and the grant is
+  checked again under the lock before the ledger is written. An unbound class-`operator` reply
+  equal to a control option records it as `answer_outcome`; team-verdict.sh applies such a
+  verdict only after `mandate_control_verified` (the main checkout's copy: the ledger entry,
+  `answered_via`, the request digest recomputed now, the target record, the pinned outcome, the
+  grant in force and the Supervisor's call) at each consumption — `decision continue|close`, a
+  `more-revise` grant, an uncertain tracker read's approve; `acceptance abandon-recommended` also
+  takes an abandon decision already answered as a delegate. The ledger entry adds `ticket`,
+  `kind`, `question`, `recommendation`, `stage_recommendation`, `options`, `outcome`; the answer
+  prints a `report: …` line. The binding for class `operator` is the anchor's one active run
+  (`mandate_anchor_run`: a new lead's pre-mode run supersedes an older stage run).
   The Operator may grant the Supervisor a mandate. **Threat model (the Operator's
   decision, 2026-11-25): the same-account model** — every writer runs under the Operator's macOS
   account; the checks below are aimed at the clone-side roles (the lead, the stages) and at a

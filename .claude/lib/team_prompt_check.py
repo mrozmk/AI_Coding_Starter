@@ -5,6 +5,7 @@ Usage: team_prompt_check.py <clone> --input-json <file> [--main <main checkout>]
          `batch: …`, `clearance: pass|hard|none|undecided|clearable <class id>` (#323); 2 = unreadable)
        team_prompt_check.py [<root>] [--settings <file>]... [--block | --strict [--transcript <f>]
          [--classes [--report] [--main <main checkout>]]] < pane   (display, the class tests)
+       team_prompt_check.py <clone> --input-json <f> --main <m> --delegable | --delegable-cause <c>  (#517)
 Exit 0 = may be approved (no egress, nothing in the prompt matches an ask/deny rule of <root>'s settings or
 a --settings file and the SQL guard stays quiet), exit 1 = the Operator must answer in the window,
 with the reason on stderr. Default: the newest prompt in the history is the one checked.
@@ -436,8 +437,8 @@ def run_checks(root, main, extra, pane, strict, transcript, block_only):
 
 def args(argv):
     o = {"root": os.getcwd(), "extra": [], "block": False, "strict": False, "transcript": None,
-         "classes": False, "report": False, "main": None, "input_json": None}
-    flags = {"--block": "block", "--strict": "strict", "--classes": "classes", "--report": "report"}
+         "classes": False, "report": False, "main": None, "input_json": None, "delegable": False, "delegable_cause": None}
+    flags = {"--block": "block", "--strict": "strict", "--classes": "classes", "--report": "report", "--delegable": "delegable"}
     while argv:
         a = argv.pop(0)
         if a in flags:
@@ -446,8 +447,8 @@ def args(argv):
             o["extra"].append(argv.pop(0))
         elif a == "--input-json" and argv:
             o["input_json"] = argv.pop(0)
-        elif a in ("--transcript", "--main") and argv:
-            o[a[2:]] = argv.pop(0)
+        elif a in ("--transcript", "--main", "--delegable-cause") and argv:
+            o[a[2:].replace("-", "_")] = argv.pop(0)
         elif a.startswith("-"):
             return None
         else:
@@ -459,7 +460,10 @@ def args(argv):
 
 def main(argv):
     o = args(argv)
-    if o is None or ((o["classes"] or o["report"]) and not o["strict"]):
+    if o is not None and (o["delegable_cause"] is not None or (o["delegable"] and o["input_json"])):
+        import team_prompt_delegable  # #517, only in its own modes
+        return team_prompt_delegable.cli(sys.modules[__name__], o)
+    if o is None or o["delegable"] or ((o["classes"] or o["report"]) and not o["strict"]):
         print("usage: team_prompt_check.py <clone> --input-json <file> [--main <root>]"
               " | [<root>] [--settings <file>]... [--block]"
               " [--strict [--transcript <file>] [--classes [--report] [--main <root>]]]",

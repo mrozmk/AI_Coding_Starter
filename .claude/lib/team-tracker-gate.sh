@@ -117,7 +117,10 @@ trk_decision() {
   ca="$(fm "$df" created_at)"; ra="$(jq -r '.read_at // empty' "$FRESH")"
   [ -n "$ca" ] && ! [[ "${ca:0:19}" < "${ra:0:19}" ]] \
     || trk_fail "${TRACKER_LINE} — $DECISION was opened at ${ca:-?}, before $rel was read (${ra}) — open a decision for this read"
-  TRACKER_LINE="$TRACKER_LINE — accepted by Operator decision $DECISION"; TRK_DECISION="$df"
+  delegated_ok "$df" approve "$rel"
+  local by=Operator
+  case "$(fm "$df" answered_via)" in supervisor-delegated*) by="Supervisor (delegated)" ;; esac
+  TRACKER_LINE="$TRACKER_LINE — accepted by $by decision $DECISION"; TRK_DECISION="$df"
 }
 
 trk_gate() {

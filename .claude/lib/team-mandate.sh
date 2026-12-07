@@ -24,16 +24,21 @@
 #   governing the mandate, or a new Supervisor session. Its `clearance` scope is the clearance
 #   switch's (team-clearance.sh).
 #   The /delegate line (#437) — the whole message, exactly:
-#       delegate <questions|permissions|both> for <N>h|<N>d team <all|name[,name…]>
-#       delegate <questions|permissions|both> standing team <all|name[,name…]>
+#       delegate <questions|permissions|both|everything> for <N>h|<N>d team <all|name[,name…]>
+#       delegate <questions|permissions|both|everything> standing team <all|name[,name…]>
 #   (same whole-message rule; at most 7 days; `all` only alone) governs both switches. Its mandate
 #   part covers classes no-rule and lead-unsure for the kinds its what names — questions:
 #   question, plan, text (a stop) and unbound (a decision bound to no ask: an open item);
 #   permissions: permission (a lead-tier ask); both: all five — on the active run of each team it
 #   names (all: every anchored team of this machine), runs started after it included, while the
-#   registered Supervisor session that holds it is alive and before its expiry. Its clearance
-#   part (permissions, both) is team-clearance.sh's. The Supervisor records it with
-#   team-delegate.sh grant; `grant` here refuses it (exit 7).
+#   registered Supervisor session that holds it is alive and before its expiry. everything (#517)
+#   is both plus the class operator — every decision a TeamLead opens with no lead-tier class
+#   (an operator-tier ask the checker allows a human to approve, a human-only escalation, a plan
+#   gate, an abandon decision, an attention item, control options), never a batch; only this
+#   line names that class, and under it every delegated reply is the decision's recommendation.
+#   Its active run may be the pre-mode run of a new lead session (mandate_anchor_run). Its
+#   clearance part (permissions, both, everything) is team-clearance.sh's. The Supervisor records
+#   it with team-delegate.sh grant; `grant` here refuses it (exit 7).
 #   One ordered pass over all three families (mandate, clearance, delegat) decides, per switch:
 #   the latest instruction governing the mandate wins — a later `mandate …` or `delegate standing`
 #   with a mandate class replaces an earlier one, the typed message `revoke mandate` or
@@ -56,7 +61,8 @@
 #   exactly that run of the team, else 1.
 #   answers: every answer the Supervisor gave as a delegate (<main>/.agents/team/delegated/).
 # Sourced by team-lead.sh, the runner, team-answer.sh and team-ask-hook.sh (after team-lib.sh and
-# team-lead-lib.sh) for mandate_verified, mandate_covers and mandate_ask_class.
+# team-lead-lib.sh) for mandate_verified, mandate_covers and mandate_ask_class; by team-verdict.sh
+# from the main checkout for mandate_control_verified (a control verdict on a class-operator answer).
 # Exit 0 ok · 1 no mandate / not covered · 2 usage · 4 state · 7 the Operator's binding is missing
 # Limit: the same-account model (.agents/reference/roles/supervisor.md → Mandate).
 MANDATE_CLASSES="no-rule lead-unsure"
@@ -127,7 +133,7 @@ grant_parse() {
   case "$1" in *$'\n'*) return 1 ;; esac
   lt="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
   lt="${lt#"${lt%%[![:space:]]*}"}"; lt="${lt%"${lt##*[![:space:]]}"}"
-  re='^delegate[[:space:]]+(questions|permissions|both)[[:space:]]+(for[[:space:]]+([1-9][0-9]{0,3})(h|d)|standing)[[:space:]]+team[[:space:]]+(all|[a-z0-9-]+(,[a-z0-9-]+)*)\.?$'
+  re='^delegate[[:space:]]+(questions|permissions|both|everything)[[:space:]]+(for[[:space:]]+([1-9][0-9]{0,3})(h|d)|standing)[[:space:]]+team[[:space:]]+(all|[a-z0-9-]+(,[a-z0-9-]+)*)\.?$'
   [[ "$lt" =~ $re ]] || return 1
   n="${BASH_REMATCH[3]}"; unit="${BASH_REMATCH[4]}"; teams="${BASH_REMATCH[5]}"
   hours=standing
@@ -148,6 +154,7 @@ grant_kinds() {
     questions) echo question,plan,text,unbound ;;
     permissions) echo permission ;;
     both) echo question,plan,text,unbound,permission ;;
+    everything) echo question,plan,text,unbound,permission ;;
   esac
 }
 
@@ -306,7 +313,8 @@ mandate_derive() {
     jq -cen --argjson r "$last" --arg s "$sid" --arg w "$(cut -f1 <<<"$p")" --arg h "$(cut -f2 <<<"$p")" \
       --arg t "$(cut -f3 <<<"$p")" --arg k "$(grant_kinds "$(cut -f1 <<<"$p")")" "$GRANT_JQ"'
       grant_core($r; $s; $h; $t)
-        + {id: ("m-" + $r.uuid), what: $w, classes: ["lead-unsure", "no-rule"], kinds: ($k | split(","))}' 2>/dev/null \
+        + {id: ("m-" + $r.uuid), what: $w, kinds: ($k | split(",")),
+           classes: (if $w == "everything" then ["lead-unsure", "no-rule", "operator"] else ["lead-unsure", "no-rule"] end)}' 2>/dev/null \
       || { echo "the Operator's latest mandate has expired" >&2; return 1; }
     return
   fi
@@ -340,6 +348,23 @@ mandate_supervisor_live() {
     && bash "$MANDATE_LIB/session-host.sh" alive Supervisor --main "$1" >/dev/null 2>&1
 }
 
+# mandate_anchor_run <main> <team> <run> [<clone>] → 0 when <run> is the one active run of the
+# team's anchor: its lead session's run (.lead_sessions.run) when that starts later than the stage
+# run (.run) or there is none — a new lead's pre-mode run supersedes the older stage run — else
+# .run. With <clone>, the anchor must name that clone's physical path.
+mandate_anchor_run() {
+  local a r l rs ls phys
+  a="$1/.agents/team/anchors/$2.json"
+  [ -n "$3" ] && [ -f "$a" ] || return 1
+  r="$(jq -r '.run // empty' "$a" 2>/dev/null)"; l="$(jq -r '.lead_sessions.run // empty' "$a" 2>/dev/null)"
+  if [ -n "$l" ] && { [ -z "$r" ] || { ls="$(mandate_run_start "$l")" && rs="$(mandate_run_start "$r")" && [[ "$ls" > "$rs" ]]; }; }; then
+    r="$l"
+  fi
+  [ -n "$r" ] && [ "$r" = "$3" ] || return 1
+  [ -z "${4:-}" ] && return 0
+  phys="$(cd "$4" 2>/dev/null && pwd -P)" && [ -n "$phys" ] && [ "$(jq -r '.clone // ""' "$a" 2>/dev/null)" = "$phys" ]
+}
+
 # mandate_bound <main> <team> <run> <mandate json> → 0 when that mandate names the team and is
 # bound to exactly this run: the run id `grant` showed the Operator for the team (the record's
 # runs), which is the team's active run now (the main checkout's anchor) and had started when
@@ -352,7 +377,12 @@ mandate_bound() {
   local start a clone reg
   [ -n "$2" ] && [ -n "$3" ] && start="$(mandate_run_start "$3")" || return 1
   a="$1/.agents/team/anchors/$2.json"
-  [ "$(jq -r '.run // empty' "$a" 2>/dev/null)" = "$3" ] || return 1
+  # An everything line also covers the pre-mode run of a new lead session (the order-brief close).
+  if jq -e '.form == "grant" and .what == "everything"' <<<"$4" >/dev/null 2>&1; then
+    mandate_anchor_run "$1" "$2" "$3" || return 1
+  else
+    [ "$(jq -r '.run // empty' "$a" 2>/dev/null)" = "$3" ] || return 1
+  fi
   if jq -e "$GRANT_JQ"'session_bound' <<<"$4" >/dev/null 2>&1; then
     jq -e --arg t "$2" "$GRANT_JQ"'.form != "grant" or (names_team($t)
       and (.expires_at == null or (.expires_at | fromdateiso8601) > now))' <<<"$4" >/dev/null 2>&1 || return 1
@@ -464,26 +494,48 @@ mandate_ask_check() {
   printf '%s\n' "$out"
 }
 
+# mandate_ask_delegable <main> <clone> <ask file> → the main checkout's checker, run now in its
+# --delegable mode on the filed request's payload: `delegable: yes` or `delegable: no — …`;
+# nothing on any failure.
+mandate_ask_delegable() {
+  local tmp out=""
+  tmp="$(mktemp "${TMPDIR:-/tmp}/mandate-ask.XXXXXX")" || return 0
+  jq -c .payload "$3" > "$tmp" 2>/dev/null \
+    && out="$(python3 -I "$1/.claude/lib/team_prompt_check.py" "$2" --input-json "$tmp" --main "$1" --delegable 2>/dev/null)" || out=""
+  rm -f "$tmp"
+  printf '%s\n' "$out"
+}
+
+# mandate_cause_delegable <checker cause> → 0 when a human may approve a request the checker gave
+# that operator-tier cause (team_prompt_delegable.cause_delegable, the one allow-list).
+mandate_cause_delegable() {
+  [ "$(python3 -I "$MANDATE_LIB/team_prompt_check.py" --delegable-cause "$1" 2>/dev/null)" = "delegable: yes" ]
+}
+
 # mandate_ask_class <main> <clone> <ask file> <touch reason> → the mandate class of a decision
-# bound to that ask, or nothing when no mandate can cover it. Only a lead-tier ask is delegable,
-# by the lead's escalation reason (no-rule, lead-unsure): a question, a plan or a stop (text) ask —
-# a text ask has no live input at delivery, so the stage hook verifies it by its filed request's
-# digest (#437); a permission only when the main checkout's checker, run now on the filed request,
-# says `tier: lead` (never the ask file's own tier). Every operator-tier request is never delegable.
+# bound to that ask, or nothing when no mandate can cover it. A lead-tier ask by the lead's
+# escalation reason (no-rule, lead-unsure): a question, a plan or a stop (text) ask — a text ask
+# has no live input at delivery, so the stage hook verifies it by its filed request's digest
+# (#437); a permission only when the main checkout's checker, run now on the filed request, says
+# `tier: lead` (never the ask file's own tier). Any other (#517): class operator — a question, a
+# plan or a stop, and a permission only when the checker's --delegable mode, run now, says
+# `delegable: yes` (a refusal-tier request or a failed checker never is). A reason argument
+# `operator` (the stage hook passes the ledger class) asks for exactly that class.
 mandate_ask_class() {
-  local out kind
+  local out kind c=""
   kind="$(jq -r '.kind // ""' "$3" 2>/dev/null)"
   case "$kind" in
-    question|plan|text) ;;
+    question|plan|text) c="$(mandate_unbound_class "$4")" ;;
     permission)
       out="$(mandate_ask_check "$1" "$2" "$3")"
-      case "$(sed -n 1p <<<"$out")" in
-        "tier: lead") ;;
-        *) return 0 ;;
-      esac ;;
+      [ "$(sed -n 1p <<<"$out")" != "tier: lead" ] || c="$(mandate_unbound_class "$4")" ;;
     *) return 0 ;;
   esac
-  mandate_unbound_class "$4"
+  [ -z "$c" ] || { echo "$c"; return 0; }
+  case "$kind" in
+    question|plan|text) echo operator ;;
+    permission) [ "$(mandate_ask_delegable "$1" "$2" "$3" | sed -n 1p)" != "delegable: yes" ] || echo operator ;;
+  esac
 }
 
 # mandate_unbound_class <touch reason> → the mandate class of a decision bound to no ask (an open
@@ -491,6 +543,59 @@ mandate_ask_class() {
 mandate_unbound_class() {
   case "$1" in no-rule|lead-unsure) echo "$1" ;; esac
 }
+
+# mandate_selected_option <options a|b> <reply value> → the option the reply selects: an option
+# equal to the whole reply value (both trimmed), else nothing.
+mandate_selected_option() {
+  jq -rn --arg o "$1" --arg v "$2" 'def t: sub("^\\s+"; "") | sub("\\s+$"; "");
+    ($v | t) as $v | [$o | split("|")[] | t | select(. != "" and . == $v)][0] // empty'
+}
+
+# mandate_control_outcome <option> → the option when it is a control outcome (continue, close,
+# more-revise, approve), else nothing.
+mandate_control_outcome() {
+  case "$1" in continue|close|more-revise|approve) echo "$1" ;; esac
+}
+
+# mandate_control_verified <main> <clone> <team> <run> <d-n> <decision file> <outcome> <target> →
+# 0 only when a control verdict (<outcome>, acting on <target>, the run-relative record or read)
+# may ride the Supervisor's class-operator answer to that decision bound to no ask (#517): <main>
+# is the real main checkout of <clone>, the run is the anchor's one active run, the main
+# checkout's ledger pins the team, run and decision with class operator, the decision file names
+# that ledger entry, the request digest recomputed now from its source and question is the
+# pinned one, its source is <target>, the pinned reply selects exactly the pinned control outcome,
+# which is <outcome>, the pinned mandate is in force for class operator, and the registered
+# Supervisor transcript holds the call. Sourced from the main checkout, after team-lib.sh,
+# team-lead-lib.sh and team-evidence.sh.
+mandate_control_verified() {
+  local main="$1" clone="$2" team="$3" run="$4" d="$5" f="$6" outcome="$7" target="$8"
+  local lf src q dig opt mid sid cwd cfg t floor reply
+  command -v team_evidence_tool_call >/dev/null 2>&1 && command -v team_relay_pins >/dev/null 2>&1 || return 1
+  [ -d "$main/.claude/lib" ] && [ ! -f "$main/.agents/team/team.json" ] || return 1
+  mandate_anchor_run "$main" "$team" "$run" "$clone" || return 1
+  lf="$main/.agents/team/delegated/$team-$run-$d.json"
+  [ -f "$lf" ] && [ ! -L "$lf" ] && team_relay_pins "$lf" "$team" "$run" "$d" "" || return 1
+  [ "$(jq -r '.class // ""' "$lf")" = operator ] || return 1
+  [ "$(mandate_dfm "$f" answered_via)" = "supervisor-delegated $(jq -r '.uuid // ""' "$lf")" ] || return 1
+  src="$(mandate_dfm "$f" source)"; q="$(sed -n '/^## Question$/{n;p;q;}' "$f")"
+  dig="$(jq -cnS --arg s "$src" --arg q "$q" '{source: $s, question: $q}' | team_evidence_sha)"
+  [ -n "$dig" ] && [ "$dig" = "$(jq -r '.request // ""' "$lf")" ] && [ "$src" = "$target" ] || return 1
+  reply="$(jq -r '.reply // ""' "$lf")"
+  opt="$(mandate_selected_option "$(jq -r '.options // ""' "$lf")" "${reply#"$d "}")"
+  [ -n "$opt" ] && [ "$(mandate_control_outcome "$opt")" = "$opt" ] \
+    && [ "$opt" = "$(jq -r '.outcome // ""' "$lf")" ] && [ "$opt" = "$outcome" ] || return 1
+  mid="$(jq -r '.mandate // ""' "$lf")"
+  [ -n "$mid" ] && [ "$(mandate_covers "$main" operator "$team" "$run" "$mid" unbound)" = "$mid" ] || return 1
+  sid="$(jq -r '.session_id // empty' "$main/.agents/team/registry/Supervisor.json" 2>/dev/null)"
+  cwd="$(jq -r '.cwd // empty' "$main/.agents/team/registry/Supervisor.json" 2>/dev/null)"; cwd="${cwd:-$main}"
+  [ -n "$sid" ] && cfg="$(team_supervisor_home "$main")" || return 1
+  t="$(team_role_transcript "$cwd" "$sid" "$cfg")"; [ -f "$t" ] || return 1
+  floor="$(team_run_floor "$run" "$(mandate_dfm "$f" created_at)")"; [ -n "$floor" ] || return 1
+  [ -n "$(team_evidence_tool_call "$t" "$floor" "$main" "$(team_delegate_args "$team" "$d" "$run" "" "" "" "$dig" "$reply" "$mid" operator)")" ]
+}
+
+# mandate_dfm <file> <key> → one frontmatter value of a decision file.
+mandate_dfm() { sed -n '/^---$/,/^---$/p' "$1" 2>/dev/null | sed -n "s/^$2: *//p" | head -n 1; }
 
 # mandate_record <main> <derived json> — writes <main>/.agents/team/mandate.json (mode 600) for a
 # record that binds no run (standing, the /delegate line): the derived mandate plus recorded_at.
@@ -503,7 +608,7 @@ mandate_record() {
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 set -euo pipefail
 
-usage() { sed -n '2,57p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,63p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
 [ $# -ge 1 ] || usage
 MAIN="$(git rev-parse --show-toplevel 2>/dev/null)" || die 2 "not inside a git checkout"
