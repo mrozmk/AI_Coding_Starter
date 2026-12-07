@@ -631,11 +631,17 @@ if [ "$RUNS_OK" -eq 0 ] && R="$(rfix r31)" && mkdir -p "$R/docs"; then
 - **Q-10** — basis: "the old answer was (withdrawn) later" brief.md:9 · owner product owner · blocks slice 1: no
 - **Q-5** — w · owner product owner · blocks slice 1: no → D-3
 - **Q-6** — v · decided in session 2026-12-07: yes — a full /discover run writes it
+- **Q-11** — a wrapped open one · owner product owner · blocks slice 1: yes | no · accepted as open by
+  product owner
+- **Q-12** — a wrapped closed one · owner product owner · blocks slice 1: no · basis: searched
+  brief.md → answered in session 2026-12-07
+- **Q-13** — a wrapped withdrawn one · owner product owner · blocks slice 1: no
+  (withdrawn)
 
 ## Handoff notes for /architect
 EOF
   runs "$R" STEP=delta MODE=interview SOURCES="$R/sources.txt"
-  [ "$RC" -eq 0 ] && out_has 'open: Q-1, Q-3, Q-6, Q-10' && out_has 'last-outcome: PRD not written — DoR' \
+  [ "$RC" -eq 0 ] && out_has 'open: Q-1, Q-3, Q-6, Q-10, Q-11' && out_has 'last-outcome: PRD not written — DoR' \
     && out_has 'last-review: not reviewed — DoR stop' && out_has 'last-artifacts: discovery aaaaaaaaaaaa PRD absent' \
     && rc=0
 fi
@@ -667,7 +673,7 @@ check $rc 'runs print refuses a derivation without Q0 or Questions'
 
 # delta <dir> <file> [VAR=value]… — saves a STEP=delta run of <dir> to <file>.
 delta() { local d="$1" f="$2"; shift 2; runs "$d" STEP=delta MODE=interview SOURCES="$d/sources.txt" "$@"; printf '%s\n' "$OUT" > "$f"; }
-mode_of() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 rc=1
 if [ "$RUNS_OK" -eq 0 ] && R="$(rfix r37)" && mkdir -p "$R/docs" && printf '%s' "$DHEAD" > "$R/docs/discovery.md" \
   && printf '# PRD\n' > "$R/docs/PRD.md"; then

@@ -82,14 +82,7 @@ Sources on disk (listing only — read them in step 2):
    runs before Phase 1. A bare `--import` with no path → ask for the path in one line.
    `--fault-lines` → Fault-line mode (below) instead of Phases 1–8; it takes no other argument —
    combined with an idea or `--import`, stop: "`--fault-lines` takes no other argument".
-2. **Ingest the sources** (rules carried from the retired `create-PRD`) — the **effective source set**: every `.agents/meeting-notes/*.md` note with its corrections applied (every `-correction*` note whose `**Corrects:**` names it, in suffix order — metadata corrections first), plus every raw source that no note with `**Coverage:** full` names in its `**Source:**` line (a transcript named only by `partial` notes is still read). None → skip
-   silently. Files present → read each as requirement context **on equal footing with the
-   conversation**; prefer source content over guesswork. Sources are **immutable** — never edit
-   or delete them. A source that conflicts with the conversation or with another source is
-   flagged as a `Q-n` with both quotes — never resolved silently — routed by subject first: two
-   statements of a quality or a technical constraint are both quoted under
-   `## Handoff notes for /architect`, never a `Q-n` (`coverage.md` §5). A technical constraint or
-   a quality a source states is quoted there with its location — never asked, never classified.
+2. **Ingest the sources** (rules carried from the retired `create-PRD`) — the **effective source set**: every `.agents/meeting-notes/*.md` note with its corrections applied (every `-correction*` note whose `**Corrects:**` names it, in suffix order — metadata corrections first), plus every raw source that no note with `**Coverage:** full` names in its `**Source:**` line (a transcript named only by `partial` notes is still read).
    **Run delta first.** Once the effective source set is chosen and **before any source is
    read**, write it (plus every `--import` path) one path per line to
    `$SCRATCH/discover-sources.txt`, the argument text, when given, verbatim to
@@ -98,6 +91,14 @@ Sources on disk (listing only — read them in step 2):
    its output saved to `$SCRATCH/discover-delta.txt` — a first run too (`run-delta: first run`).
    Its `last-run:` is this run's `AFTER`, its `runs-line:` number is this run's number. Hashing
    before reading lets `STEP=append` catch any source that changed after the intake.
+   No source → skip
+   silently. Files present → read each as requirement context **on equal footing with the
+   conversation**; prefer source content over guesswork. Sources are **immutable** — never edit
+   or delete them. A source that conflicts with the conversation or with another source is
+   flagged as a `Q-n` with both quotes — never resolved silently — routed by subject first: two
+   statements of a quality or a technical constraint are both quoted under
+   `## Handoff notes for /architect`, never a `Q-n` (`coverage.md` §5). A technical constraint or
+   a quality a source states is quoted there with its location — never asked, never classified.
 3. **Existing artifacts → update mode.** If `docs/PRD.md` or `docs/discovery.md` exists, read it;
    this run *updates* it. Read `$SCRATCH/discover-delta.txt`: a filled section of
    `docs/discovery.md` is *Clear by record* (`Clear — by record <section>`, printed, never written
@@ -158,7 +159,8 @@ Sources on disk (listing only — read them in step 2):
 `Derived: <Tier 0 question> → <answer> · source: <cite>` per derived Tier 0 answer (cite forms:
 `coverage.md` §6 item 4), and one `Questions:` line — `Questions: none — every answer is derived`,
 `Questions: none — no new material since run <n>; open <Q-ids> stay open (/discover --fault-lines works them)`,
-or `Questions: <n> admitted — gap <g> · conflict <c>` (only what `coverage.md` §6 admits). Run the
+or `Questions: <n> admitted — gap <g> · conflict <c>` (only what `coverage.md` §6 admits; the
+blocking `Q-n` §6 item 11 re-admits after a stopped run count, never the `none` forms). Run the
 block `STEP=print DERIVED=$SCRATCH/discover-derived.txt DELTA=$SCRATCH/discover-delta.txt` and
 let its output stand as printed; then print the coverage table. After a `pending` Q0, the first
 Tier 0 answer that types the project is followed by a second `STEP=print` with the updated file
@@ -584,9 +586,8 @@ parse() {  # the last run line of file $1 → $T/last: `n`, `outcome`, `review`,
   l="$(record "$1" | awk '$1 == "R" { l = $0 } END { if (l != "") { sub(/^R [0-9]+ /, "", l); print l } }')"
   [ -n "$l" ] || return 0
   printf '%s\n' "$l" | awk -F ' · ' '{
-    n = $1; sub(/^- run /, "", n); print "n\t" n; print "outcome\t" $4
-    i = 5; if ($5 ~ /^(reviewed|review skipped|not reviewed)/) { print "review\t" $5; i = 6 }
-    for (; i <= NF; i++) {
+    n = $1; sub(/^- run /, "", n); print "n\t" n; print "outcome\t" $4; print "review\t" $5
+    for (i = 6; i <= NF; i++) {
       k = $i; v = ""; j = match(k, /@[^@]*$/)
       if (j) { v = substr(k, j + 1); k = substr(k, 1, j - 1) }
       if (k == "argument") print "arg\t" v
@@ -606,16 +607,26 @@ current() {  # $T/cur: `<path>\t<sha12>` per listed source
     printf '%s\t%s\n' "$p" "$(sha "$p")" >> "$T/cur"
   done < "$SOURCES"
 }
-open_q() {  # the open Q-n of the `## Open questions` section, by number
-  [ -f "$F" ] || { echo none; return; }
+runline() {  # $rl: `- run <$1> · <date> · <mode> · <$2> · <$3> · <path>@<sha12> … [· argument@<sha12>]`
+  rl="- run $1 · $(date +%F) · $MODE · $2 · $3"
+  while IFS="$TAB" read -r p s; do rl="$rl · $p@$s"; done < "$T/cur"
+  [ -z "$ARGSHA" ] || rl="$rl · argument@$ARGSHA"
+}
+open_q() {  # the open Q-n of the `## Open questions` section, by number; an entry is its line plus its indented
+  [ -f "$F" ] || { echo none; return; }  # continuation lines (a closing tail often lands on the wrapped line)
   awk "$AWK_FENCE"'
-    fenced($0) { next }
-    /^#/ { s = ($0 == "## Open questions"); next }
-    s && /^- \*\*Q-[0-9]+\*\* — / {
-      l = $0; gsub(/"[^"]*"/, "", l)
-      if (index(l, " → D-") || index(l, " → answered in session ") || index(l, " → resolved by ") || index(l, "(withdrawn)")) next
-      id = $0; sub(/^- \*\*Q-/, "", id); sub(/\*\*.*/, "", id); print id
-    }' "$F" | sort -n | awk '{ printf "%sQ-%s", (NR > 1 ? ", " : ""), $0 } END { if (!NR) printf "none"; print "" }'
+    function flush(   l) {
+      if (id == "") return
+      l = e; gsub(/"[^"]*"/, "", l)
+      if (!(index(l, " → D-") || index(l, " → answered in session ") || index(l, " → resolved by ") || index(l, "(withdrawn)"))) print id
+      id = ""
+    }
+    fenced($0) { flush(); next }
+    /^#/ { flush(); s = ($0 == "## Open questions"); next }
+    id != "" && /^[ \t]+[^ \t]/ { x = $0; sub(/^[ \t]+/, "", x); e = e " " x; next }
+    { flush() }
+    s && /^- \*\*Q-[0-9]+\*\* — / { e = $0; id = $0; sub(/^- \*\*Q-/, "", id); sub(/\*\*.*/, "", id) }
+    END { flush() }' "$F" | sort -n | awk '{ printf "%sQ-%s", (NR > 1 ? ", " : ""), $0 } END { if (!NR) printf "none"; print "" }'
 }
 fingerprints() {  # `discovery <fp> PRD <fp|absent>` of the live artifacts
   command -v node >/dev/null 2>&1 || return 1
@@ -650,9 +661,7 @@ delta)
   r="$(get review)"; echo "last-review: ${r:-none}"
   ad="$(get artd)"; ap="$(get artp)"
   if [ -n "$ad$ap" ]; then echo "last-artifacts: discovery ${ad:-absent} PRD ${ap:-absent}"; else echo "last-artifacts: none"; fi
-  rl="- run $(( ${n:-0} + 1 )) · $(date +%F) · $MODE · <outcome> · <review>"
-  while IFS="$TAB" read -r p s; do rl="$rl · $p@$s"; done < "$T/cur"
-  [ -z "$ARGSHA" ] || rl="$rl · argument@$ARGSHA"
+  runline "$(( ${n:-0} + 1 ))" '<outcome>' '<review>'
   echo "runs-line: $rl" ;;
 print)
   need_delta
@@ -701,10 +710,8 @@ append)
   fp="$(fingerprints)" || die "cannot fingerprint the artifacts — node and $PBA are required"
   set -- $fp
   if [ "$n" = none ]; then next=1; else next=$((n + 1)); fi
-  line="- run $next · $(date +%F) · $MODE · $OUTCOME · $REVIEW"
-  while IFS="$TAB" read -r p s; do line="$line · $p@$s"; done < "$T/cur"
-  [ -z "$ARGSHA" ] || line="$line · argument@$ARGSHA"
-  line="$line · artifact:$F@$2 · artifact:$P@$4"
+  runline "$next" "$OUTCOME" "$REVIEW"
+  line="$rl · artifact:$F@$2 · artifact:$P@$4"
   at="$(record "$T/disc" | awk '{ l = $2 } END { print l }')"; ins="$line"
   if [ -z "$at" ]; then
     ins="**Runs:**

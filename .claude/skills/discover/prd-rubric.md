@@ -173,7 +173,8 @@ owner's original wording and is never a B-finding.
   review (`### Session YYYY-MM-DD (run <n>)` in `docs/discovery.md` → `## Clarifications`; `<n>` is
   the run number you are given — the run's own `**Runs:**` line is appended after the reviews, so
   it is not there yet; no such block → nothing to grade) whose answer a `SOURCES` file states, or
-  the opening idea states (given verbatim as a labelled input, `opening idea`), and whose basis is
+  the opening idea states (the `OPENING IDEA` input — a file holding the argument verbatim, or
+  `(none)`), and whose basis is
   not a conflict naming that statement. Fix: append ` · source states it: <cite>` to the line, and
   when the answer given differs from the stated one, a `Q-n` quoting both. A line already carrying
   ` · source states it:` is the recorded disposition, never a finding again. Lines of earlier runs'
