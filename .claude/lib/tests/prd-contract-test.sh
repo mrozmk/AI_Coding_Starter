@@ -6,7 +6,8 @@
 # under ## Qualities of a reviewed architecture and its stories pair each critical activity with the
 # R-n that traces it; two negative copies make the checker fail. Cases 17–23 run the checker and BA
 # priming on scratch copies for the qualities half (one definition per NFR-n, the citing map, one
-# NFR sequence, --next-ids without a backlog) and the typed --impact edges. Text checks and checker
+# NFR sequence, --next-ids without a backlog) and the typed --impact edges. The §9 enforcement rows
+# name existing checker and priming functions, never a checker line number. Text checks and checker
 # runs only; slices fail closed. Prints `ok: <label>` per case.
 #
 # Usage: bash .claude/lib/tests/prd-contract-test.sh [root]   (default: this checkout)
@@ -18,6 +19,7 @@ CT=.claude/skills/discover/prd-contract.md
 PT=.claude/skills/discover/prd-template.md
 AT=.claude/skills/architect/architecture-template.md
 BC=.claude/lib/backlog-check.mjs
+PB=.claude/lib/prime-ba.mjs
 FX=.claude/lib/tests/fixtures/prd-contract
 L=$FX/legacy
 N=$FX/new
@@ -43,6 +45,7 @@ slice_to_next() {
 }
 in_slice() { printf '%s' "$1" | grep -qF -- "$2"; }
 in_slice_i() { printf '%s' "$1" | grep -qiF -- "$2"; }
+count_lines() { printf '%s\n' "$1" | grep -cF -- "$2"; }
 # One scratch root for every negative copy, removed on exit.
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/prd-contract.XXXXXX")" && [ -n "$WORK" ] && [ -d "$WORK" ] || exit 2
 trap 'rm -rf "$WORK"' EXIT
@@ -98,8 +101,11 @@ check $? 'contract describes both PRD shapes'
   && in_slice_i "$C5" 'legacy lines stay valid' && in_slice_i "$C5" 'reverse rule, new shape only'; }
 check $? 'contract states the trace rule, the legacy exception and the reverse rule'
 
-{ in_slice "$C6" 'backlog-check.mjs:1105-1109' && in_slice "$C6" 'backlog-check.mjs:1100-1104' \
-  && in_slice "$C6" 'Traces —' && in_slice_i "$C6" 'same-story pair'; }
+{ in_slice "$C6" '`checkBacklog` in `backlog-check.mjs`' && in_slice "$C6" 'when the register holds at least one `R-n`' \
+  && in_slice "$C6" 'Traces —' && in_slice_i "$C6" 'same-story pair' \
+  && in_slice "$C7" '(`ARCHITECTURE_DRAFT` and `loadInventory` in `backlog-check.mjs`)' \
+  && in_slice "$C7" '`checkBacklog` in `backlog-check.mjs`, once the register holds an `R-n`' \
+  && ! grep -qE 'backlog-check\.mjs:[0-9]' "$ROOT/$CT"; }
 check $? 'contract states the direct story trace and its checker lines'
 
 { in_slice "$C7" '## Qualities' && in_slice_i "$C7" 'one definition' && in_slice_i "$C7" 'one sequence' \
@@ -109,6 +115,33 @@ check $? 'contract states one definition per NFR, one sequence, the citing map'
 
 in_slice "$C8" '## Handoff notes for /architect'
 check $? 'contract states the handoff section'
+
+# --- 6a. the enforcement table names the code ------------------------------------------------------
+C9="$(slice "$ROOT/$CT" '## 9. Enforcement' '## 10. Example projects' 2>/dev/null)"
+# row9_names <row prefix> <text>... — exactly one row, not "nobody", carrying every text.
+row9_names() {
+  local row n
+  [ "$(count_lines "$C9" "$1")" -eq 1 ] || return 1
+  row="$(printf '%s\n' "$C9" | grep -F -- "$1")"; shift
+  case "$row" in *nobody*) return 1 ;; esac
+  for n in "$@"; do in_slice "$row" "$n" || return 1; done
+}
+rc=0
+row9_names '| §5 typed `R-n` → flow / rule edges' '`requirementEdges`' '`impactOf`' || rc=1
+row9_names '| §6 aggregate: every critical activity' '`checkBacklog`' || rc=1
+row9_names '| §6 aggregate: every active `R-n` ' '`checkBacklog`' 'holds an' || rc=1
+row9_names '| §7 one definition' '`loadInventory`' '`extractRegister`' || rc=1
+row9_names '| §7 one sequence' '`nfrReservations`' '`nextIds`' '`architecture-rubric.md` A10' || rc=1
+row9_names '| §7 the map cites' '`loadInventory`' '`architecture-rubric.md` A4' || rc=1
+row9_names '| §7 BA priming' '`extractRegister`' || rc=1
+row9_names '| §7 draft architecture' '`ARCHITECTURE_DRAFT`' '`loadInventory`' || rc=1
+grep -qE 'backlog-check\.mjs:[0-9]' "$ROOT/$CT" && rc=1
+for fn in checkBacklog loadInventory nfrReservations nextIds requirementEdges impactOf; do
+  grep -qE "^(export )?function $fn\(" "$ROOT/$BC" || rc=1
+done
+grep -qE '^const ARCHITECTURE_DRAFT = ' "$ROOT/$BC" || rc=1
+grep -qE '^export function extractRegister\(' "$ROOT/$PB" || rc=1
+check $rc 'contract §9 names what enforces each checked rule'
 
 # --- 7. template pointers -------------------------------------------------------------------------
 rc=0
@@ -297,7 +330,6 @@ fi
 check $rc 'a draft architecture leaves the new example without its qualities'
 
 # --- 17–23. qualities in the checker and BA priming, typed --impact edges ---------------------------
-PB=.claude/lib/prime-ba.mjs
 # insert_at <before|after> <file> <whole line> <text> — <text> (awk escapes: \n) goes before or after
 # the first line equal to <whole line>; non-zero when the line is missing.
 insert_at() {
@@ -312,7 +344,6 @@ jtrue() {
       process.exit(Function("j", "return (" + process.argv[1] + ");")(j) ? 0 : 1);
     });' "$2"
 }
-count_lines() { printf '%s\n' "$1" | grep -cF -- "$2"; }
 QROW_HEAD='| ID | ISO 25010 characteristic | Requirement | Target | Measured by | Source | Added | Status |\n|---|---|---|---|---|---|---|---|'
 
 rc=1
