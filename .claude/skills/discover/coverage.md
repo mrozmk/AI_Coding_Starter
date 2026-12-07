@@ -280,7 +280,8 @@ before §2's ranking. §2 is unchanged; `/architect` keeps §2 alone.
    for a conflict between a source and a recorded answer.
 10. **No new material** (`run-delta: no new material`) and no new contradiction (item 7): the gate
     admits nothing — no Phase 1–4 round, no DoR round (except item 11's re-admission after a
-    stopped run), no Phase 6–7 fix question; other open `Q-n` stay
+    stopped run), no Phase 6–7 fix question; `--fault-lines` still admits an open `Q-n` never
+    shown, with its stored basis (item 8); other open `Q-n` stay
     open and the printout and the report name them (`open — no new material since run <n>`).
 11. **After a stopped run** (`last-outcome: PRD not written — DoR`): the DoR round re-admits the
     blocking `Q-n` that stopped it, once per run, each quoting its earlier presentation — the PRD
