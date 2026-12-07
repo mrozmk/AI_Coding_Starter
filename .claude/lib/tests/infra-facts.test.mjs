@@ -308,6 +308,20 @@ test('render: stated facts need who and date', () => {
   assert.ok(srs.includes('| delivery pipeline | unknown | migration on deploy — not visible in the repository | ask the development team |'));
 });
 
+test('render: a value of a CRLF env template is withheld', () => {
+  const repo = copyRepo();
+  fs.writeFileSync(path.join(repo, '.env.example'), 'DATABASE_URL=postgres://SENTINEL@db/x\r\nSENTRY_DSN=\r\n');
+  const an = jsonFile({ readerStatus: 'ok', facts: [
+    { item: 'config and secrets', status: 'found', fact: 'database at postgres://SENTINEL@db/x', evidence: '.env.example:1', resolveBy: '' },
+    { item: 'config and secrets', status: 'found', fact: 'env key DATABASE_URL', evidence: '.env.example:1', resolveBy: '' },
+  ] });
+  const r = out(cli(renderArgs(repo, { analysis: an })));
+  assert.deepEqual(r.dropped.map((d) => d.reason), ['quotes an env value']);
+  const text = read(path.join(repo, CANON));
+  assert.ok(!text.includes('SENTINEL'));
+  assert.ok(text.includes('env key DATABASE_URL'));
+});
+
 test('render: never overwrites — reconstructed draft, collision refusal, stale update refusal', () => {
   const repo = copyRepo();
   const canon = path.join(repo, CANON);

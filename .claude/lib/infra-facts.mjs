@@ -69,18 +69,6 @@ export function classify(p) {
   return null;
 }
 
-// True when any component of `rel` under `root` is a symlink.
-export function hasLink(root, rel) {
-  let cur = root;
-  for (const seg of rel.split('/')) {
-    cur = path.join(cur, seg);
-    const st = lstat(cur);
-    if (!st) return false;
-    if (st.isSymbolicLink()) return true;
-  }
-  return false;
-}
-
 function notAFile(repo, realRepo, rel) {
   if (path.isAbsolute(rel) || rel.split('/').includes('..')) return 'outside the repository';
   let cur = repo;
@@ -195,7 +183,8 @@ export function render({ analysis, infraFiles, repo, outRoot = repo, stated = []
   const routed = new Set(manifest.map((f) => f.path));
   const kindOf = new Map(manifest.map((f) => [f.path, f.kind]));
   const realRepo = fs.realpathSync(repo);
-  const redirect = realRepo !== fs.realpathSync(outRoot);
+  const realOut = fs.realpathSync(outRoot);
+  const redirect = realRepo !== realOut;
   const fileLines = (root, rel) => {
     try {
       const real = fs.realpathSync(path.join(root, rel));
@@ -206,7 +195,7 @@ export function render({ analysis, infraFiles, repo, outRoot = repo, stated = []
     const r = parseRef(ref);
     if (!r) return 'no path:line';
     if (!routed.has(r.path)) return 'not in the routed files';
-    if (redirect && hasLink(outRoot, r.path)) return 'symlink';
+    if (redirect && notAFile(outRoot, realOut, r.path) === 'symlink') return 'symlink';
     const why = notAFile(repo, realRepo, r.path);
     if (why) return why;
     const lines = linesOf(fs.readFileSync(path.join(repo, r.path), 'utf8'));
@@ -223,7 +212,7 @@ export function render({ analysis, infraFiles, repo, outRoot = repo, stated = []
     if (kindOf.get(ref.path) !== 'env-template' && !ENV_TEMPLATES.has(ref.path.split('/').pop())) return false;
     const lines = linesOf(fs.readFileSync(path.join(repo, ref.path), 'utf8')).slice(ref.from - 1, ref.to);
     return lines.some((l) => {
-      const m = /^\s*(?:export\s+)?[A-Za-z_][\w.]*\s*=\s*(.*)$/.exec(l);
+      const m = /^\s*(?:export\s+)?[A-Za-z_][\w.]*\s*=\s*(.*)$/.exec(l.replace(/\r$/, ''));
       // A quoted value ends at its closing quote; an unquoted one at an inline ` #` comment.
       const raw = m ? m[1].trim() : '';
       const q = /^(['"])(.*?)\1/.exec(raw);
