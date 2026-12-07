@@ -16,6 +16,8 @@ section is present; a section that does not apply says so in one line rather tha
 Successor of the section list in the retired `/setup:create-PRD`; the delivery timeline that used
 to live here belongs to `.agents/backlog.md`.
 
+**Shape contract.** [.claude/skills/discover/prd-contract.md](prd-contract.md) states the legacy and the new PRD shape, what an `R-n` traces (`FL-n.Ak`, `FL-n` or `BR-n`) and where an `NFR-n` is defined. The skeleton below is still the legacy shape; it moves to the new shape with the `/discover` change (#512), and a PRD written in it stays valid.
+
 The skeleton — copy from the first `---` to the end into `docs/PRD.md`:
 
 ---
