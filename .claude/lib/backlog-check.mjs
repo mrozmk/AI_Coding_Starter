@@ -2129,7 +2129,7 @@ function parseArgs(argv) {
 const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--chains] [--next-ids] [--impact <ids>] [--candidate <dir>] [--fingerprint] [--review-gate <command> [--unchecked]] [--mockups [--dir <path>]] [--mapped]
        backlog-check.mjs [--root <dir>] --review-snapshot [--dir <path>] --out <file>
        backlog-check.mjs [--root <dir>] --record-review --mode structure|detail --scope all|E<n>|"since D-<k>" --verdict ship|revise|rethink --design skipped|ran:<n> [--tasks <ids>] [--dir <path>] --snapshot <file> --by <command>
-  --root        project root (default: cwd); reads .agents/backlog.md, .agents/backlog/E*.md, docs/PRD.md, docs/discovery.md, docs/architecture.md, docs/map/system.yaml, .claude/regression.json (existence) and .claude/project-profile.json (app_surface)
+  --root         project root (default: cwd); reads .agents/backlog.md, .agents/backlog/E*.md, docs/PRD.md, docs/discovery.md, docs/architecture.md, docs/map/system.yaml, .claude/regression.json (existence) and .claude/project-profile.json (app_surface)
   --prd          PRD path override (default: the backlog header's **Source PRD:**, else docs/PRD.md)
   --write        regenerate the storymap marker region in .agents/backlog.md and the \`>\` meta line under every Task heading of the Epic files (only when there are no errors)
   --json         print { errors, warnings, notes, outsideCovered } instead of text
@@ -2236,7 +2236,7 @@ export function main(argv = process.argv.slice(2)) {
   if (!args || args.help || (args._.length && !args['next-ids'])) { console.error(USAGE); return 2; }
   const gate = args['review-gate'];
   if (args.unchecked && gate === undefined) { console.error(`backlog-check: --unchecked needs --review-gate\n${USAGE}`); return 2; }
-  const review = args['record-review'] ? 'record-review' : args['review-snapshot'] ? 'review-snapshot' : null;
+  const review = args['record-review'] || args['review-snapshot'];
   if (args.dir !== undefined && !args.mockups && !review) { console.error(`backlog-check: --dir needs --mockups, --review-snapshot or --record-review\n${USAGE}`); return 2; }
   const orphan = [...RECORD_FLAGS, 'out'].filter((k) => args[k] !== undefined);
   if (orphan.length && !review) { console.error(`backlog-check: --${orphan.join(', --')} needs --record-review or --review-snapshot\n${USAGE}`); return 2; }
