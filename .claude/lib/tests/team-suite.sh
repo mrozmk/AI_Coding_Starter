@@ -4,13 +4,19 @@
 # Starter repo only: the tests are not distributed (manifest), so downstreams never run this.
 #
 # Usage: HOME=<scratch>/home TMPDIR=<scratch>/tmp/ bash .claude/lib/tests/team-suite.sh \
-#          [--parallel] [--keep-going] [--out <dir>] [--list-steps]
+#          [--parallel] [--keep-going] [--out <dir>] [--list-steps] [--standalone "<names>"]
+#        bash .claude/lib/tests/team-suite.sh --steps-naming [--standalone "<names>"] <path>…
 #   --parallel    smoke parts concurrently (TEAM_SMOKE_PARALLEL=1); serial parts still run alone
 #   --keep-going  run every step even after a failure (the exit code still reports it)
 #   --out <dir>   where suite-<utc>.log and the per-step outputs go (default $TMPDIR/team-suite);
 #                 a relative dir is resolved against the caller's cwd
 #   --list-steps  print the step names this invocation would report, one per line, in report order
 #                 (TEAM_SUITE_ONLY applied, TEAM_SUITE_SKIP not subtracted); runs nothing, exit 0
+#   --steps-naming <path>…  print the steps whose test sources name each path's basename (the
+#                 per-task gate rule), report order; runs nothing, exit 0; needs no scratch HOME;
+#                 no other flag but --standalone
+#   --standalone "<names>"  replaces the built-in standalone list (the listing considers only these
+#                 and the smoke parts); the merge check passes the names it read from the revisions
 #
 # TEAM_SUITE_JOBS=<n> (opt-in; unset or 1 = the serial run, unchanged): self-test first and alone,
 # then up to n steps at once, each with its own HOME/TMPDIR under ${TMPDIR}team-suite-jobs.*, then
@@ -44,17 +50,30 @@ set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 TESTS="${TEAM_SUITE_TESTS:-$HERE}"
-PARALLEL="" KEEP="" OUT="" LIST=""
+PARALLEL="" KEEP="" OUT="" LIST="" NAMING="" SA_SET="" SA_NAMES=""
+NPATHS=()
+suite_usage() {
+  echo "usage: team-suite.sh [--parallel] [--keep-going] [--out <dir>] [--list-steps] [--standalone \"<names>\"]" >&2
+  echo "       team-suite.sh --steps-naming [--standalone \"<names>\"] <path>…" >&2
+  exit 2
+}
 while [ $# -gt 0 ]; do
   case "$1" in
-    --parallel) PARALLEL=1 ;;
-    --keep-going) KEEP=1 ;;
-    --out) OUT="${2:-}"; [ -n "$OUT" ] || { echo "team-suite: --out needs a dir" >&2; exit 2; }; shift ;;
-    --list-steps) LIST=1 ;;
-    *) echo "usage: team-suite.sh [--parallel] [--keep-going] [--out <dir>] [--list-steps]" >&2; exit 2 ;;
+    --standalone) [ $# -ge 2 ] && [ -n "$2" ] || suite_usage; SA_SET=1; SA_NAMES="$2"; shift ;;
+    --steps-naming) NAMING=1 ;;
+    -*) [ -z "$NAMING" ] || suite_usage
+        case "$1" in
+          --parallel) PARALLEL=1 ;;
+          --keep-going) KEEP=1 ;;
+          --out) OUT="${2:-}"; [ -n "$OUT" ] || { echo "team-suite: --out needs a dir" >&2; exit 2; }; shift ;;
+          --list-steps) LIST=1 ;;
+          *) suite_usage ;;
+        esac ;;
+    *) [ -n "$NAMING" ] || suite_usage; NPATHS+=("$1") ;;
   esac
   shift
 done
+[ -z "$NAMING" ] || { [ -z "$PARALLEL$KEEP$OUT$LIST" ] && [ "${#NPATHS[@]}" -gt 0 ]; } || suite_usage
 # Absolute now, created later: a refused run must leave no --out directory behind.
 case "$OUT" in ''|/*) ;; *) OUT="$PWD/$OUT" ;; esac
 . "$HERE/suite-case-time.sh"
@@ -64,10 +83,12 @@ STANDALONE=(team-setup-smoke team-profile-smoke team-tracker-smoke team-tracker-
   gate-lock-smoke env-pool-test rm-in-project-smoke rm-in-scratchpad-smoke
   finder-model-test codex-bg-model-test subagent-policy-test check-impl-contract-test qa-ledger-test qa-batch-test runtime-walk-test runtime-walk-contract-test executable-proof-contract-test coding-standards-contract-test coding-standards-gen-test infra-facts-test qa-verify-contract-test refresh-brief-contract-test check-backlog-upkeep-contract-test backlog-review-gate-contract-test check-backlog-design-contract-test prd-contract-test architect-contract-test start-claim-contract-test setup-team-merge-contract-test backlog-source-test delegate-command-contract-test team-scope-test create-task-contract-test brainstorm-ba-contract-test jira-ba-create-test team-inbox-test team-card-test team-ask-test team-batch-test team-clearance-test herdr-dock-test herdr-kit-test herdr-kit-sync-test herdr-rate-limits-test notify-resolve-test touches-test prompt-replay-test
   prime-probes-test prime-ba-test arch-assess-test upkeep-test checks-verification-test batch-gate-test
-  starter-fork-commit-test team-starter-land-test team-overlap-test team-merge-policy-test branch-model-test guard-push-protected-test
+  starter-fork-commit-test team-starter-land-test team-overlap-test team-merge-policy-test team-merge-resolution-test branch-model-test guard-push-protected-test
   guard-jira-transition-test tracker-snapshot-test jira-search-read-test tracker-pointers-test pr-create-open-test pr-merge-github-test tracker-merged-test git-origin-test pr-api-coords-test git-host-contract-test pr-gitlab-test
   guarded-writes-az-test guarded-writes-ops-sql-test local-env-test trunk-trust-test remote-build-test
   portable-userland-test wcag-audit-test browser-close-test design-gate-live-test seo-geo-audit-test regression-test regression-backlog-contract-test regression-delivery-contract-test)
+# --standalone: the caller's list (the merge check's names read from the revisions under test).
+[ -z "$SA_SET" ] || read -r -a STANDALONE <<<"$SA_NAMES"
 ALL=()
 [ ! -f "$TESTS/team-smoke.sh" ] \
   || read -r -a ALL <<<"$(sed -n 's/^ *all) parts=(\(.*\)) ;;$/\1/p' "$TESTS/team-smoke.sh")"
@@ -98,6 +119,41 @@ if [ -n "$LIST" ]; then
   lst wcag-audit-browser-test
   lst agent-mail-unittest
   if [ -f "$ROOT/.claude/lib/session_profile_check.py" ] || ! skipped session-profiles; then lst session-profiles; fi
+  exit 0
+fi
+
+# --steps-naming: the per-task gate rule as a listing — a step whose test sources name a path's
+# basename (or are that file). Smoke part <p>: team-smoke-<p>.sh; any other step <s>: every file
+# whose name starts with <s> or its stem (<s> minus -test/-smoke) followed by `.` or `-`.
+if [ -n "$NAMING" ]; then
+  names=()
+  [ -n "$SA_SET" ] || names+=(self-test purity)
+  if [ -f "$TESTS/team-smoke.sh" ]; then
+    for p in ${ALL[@]+"${ALL[@]}"}; do [ "$p" != purity ] && ! serial "$p" && names+=("smoke-$p"); done
+    for p in ${ALL[@]+"${ALL[@]}"}; do serial "$p" && names+=("smoke-$p"); done
+  fi
+  names+=(${STANDALONE[@]+"${STANDALONE[@]}"})
+  [ -n "$SA_SET" ] || names+=(wcag-audit-browser-test agent-mail-unittest session-profiles)
+  printed=" "
+  for s in "${names[@]}"; do
+    srcs=()
+    case "$s" in
+      smoke-*) [ ! -f "$TESTS/team-smoke-${s#smoke-}.sh" ] || srcs=("$TESTS/team-smoke-${s#smoke-}.sh") ;;
+      *) stem="${s%-test}"; stem="${stem%-smoke}"
+         for f in "$TESTS/$s".* "$TESTS/$s"-* "$TESTS/$stem".* "$TESTS/$stem"-*; do
+           [ -f "$f" ] && srcs+=("$f")
+         done ;;
+    esac
+    for p in "${NPATHS[@]}"; do
+      b="$(basename -- "$p")"
+      for f in ${srcs[@]+"${srcs[@]}"}; do
+        if [ "$(basename -- "$f")" = "$b" ] || grep -q -F -- "$b" "$f" 2>/dev/null; then
+          [[ "$printed" == *" $s "* ]] || { echo "$s"; printed="$printed$s "; }
+          break 2
+        fi
+      done
+    done
+  done
   exit 0
 fi
 JOBS="${TEAM_SUITE_JOBS:-1}"
@@ -425,6 +481,7 @@ self_test() {
   [ "$rc" = 2 ] && grep -q 'refused: TMPDIR must be an absolute path' "$t/r8" && [ ! -e "$t/rel/team-suite" ] \
     || { echo "FAIL: a relative TMPDIR was not refused before any output (rc $rc)"; rm -rf "$t"; return 1; }
   self_test_list "$t" || { rm -rf "$t"; return 1; }
+  self_test_naming "$t" || { rm -rf "$t"; return 1; }
   self_test_jobs "$t" || { rm -rf "$t"; return 1; }
   rm -rf "$t"
   echo "self-test: failing step OK"; echo "self-test: 0-check step OK"; echo "self-test: real HOME OK"
@@ -435,6 +492,54 @@ self_test() {
   echo "self-test: jobs second signal OK"; echo "self-test: jobs ctrl-c OK"; echo "self-test: jobs noresult drain OK"
   echo "self-test: jobs skip order OK"; echo "self-test: jobs zero checks OK"
   echo "self-test: jobs isolation OK"; echo "self-test: jobs refusals OK"
+  echo "self-test: steps-naming: basename, wrapper test, own file, no match OK"
+  echo "self-test: standalone run OK"
+}
+
+# self_test_naming <dir> — steps-naming: basename, wrapper test, own file, no match; report order, no
+# duplicates, usage; --standalone replaces the standalone list for the listing and for a run.
+self_test_naming() {
+  local t="$1" d="$1/sn" rc
+  mkdir -p "$d"
+  printf '  all) parts=(7) ;;\n' > "$d/team-smoke.sh"
+  printf '# covers foo-lib.sh\n' > "$d/team-smoke-7.sh"
+  printf '# wrapper: runs the node test\n' > "$d/infra-facts-test.sh"
+  printf '// reads docs/bar.md and zz.md\n' > "$d/infra-facts.test.mjs"
+  printf '# names nothing\n' > "$d/env-pool-test.sh"
+  printf '# covers zz.md\necho "PASS zz"\n' > "$d/zz-new-test.sh"
+  sn() {  # sn <tag> <suite args…> → $t/sn-<tag>, rc
+    local tag="$1"; shift
+    env TEAM_SUITE_TESTS="$d" TEAM_SUITE_ONLY=env-pool-test TEAM_SUITE_SKIP= TEAM_SUITE_SELFTEST=0 \
+      bash "$HERE/team-suite.sh" "$@" > "$t/sn-$tag" 2> "$t/sn-$tag.err"
+  }
+  sn a --steps-naming x/foo-lib.sh; rc=$?
+  [ "$rc" = 0 ] && [ "$(cat "$t/sn-a")" = smoke-7 ] \
+    || { echo "FAIL: steps-naming: basename (rc $rc, $(tr '\n' ' ' < "$t/sn-a"))"; return 1; }
+  sn b --steps-naming docs/bar.md; rc=$?
+  [ "$rc" = 0 ] && [ "$(cat "$t/sn-b")" = infra-facts-test ] \
+    || { echo "FAIL: steps-naming: wrapper test (rc $rc, $(tr '\n' ' ' < "$t/sn-b"))"; return 1; }
+  sn c --steps-naming .claude/lib/tests/env-pool-test.sh; rc=$?
+  [ "$rc" = 0 ] && [ "$(cat "$t/sn-c")" = env-pool-test ] \
+    || { echo "FAIL: steps-naming: own file (rc $rc, $(tr '\n' ' ' < "$t/sn-c"))"; return 1; }
+  sn d --steps-naming no/such.xyz; rc=$?
+  [ "$rc" = 0 ] && [ ! -s "$t/sn-d" ] \
+    || { echo "FAIL: steps-naming: no match (rc $rc, $(tr '\n' ' ' < "$t/sn-d"))"; return 1; }
+  sn e --steps-naming; rc=$?
+  [ "$rc" = 2 ] && grep -q usage "$t/sn-e.err" \
+    || { echo "FAIL: steps-naming without a path (rc $rc)"; return 1; }
+  sn f --steps-naming docs/bar.md x/foo-lib.sh docs/bar.md; rc=$?
+  [ "$rc" = 0 ] && [ "$(tr '\n' ' ' < "$t/sn-f")" = "smoke-7 infra-facts-test " ] \
+    || { echo "FAIL: steps-naming: report order (rc $rc, $(tr '\n' ' ' < "$t/sn-f"))"; return 1; }
+  sn g --steps-naming --standalone "env-pool-test zz-new-test" docs/zz.md; rc=$?
+  [ "$rc" = 0 ] && [ "$(cat "$t/sn-g")" = zz-new-test ] \
+    || { echo "FAIL: steps-naming --standalone (rc $rc, $(tr '\n' ' ' < "$t/sn-g"))"; return 1; }
+  sn h --list-steps --steps-naming x/foo-lib.sh; rc=$?
+  [ "$rc" = 2 ] || { echo "FAIL: steps-naming with another flag (rc $rc)"; return 1; }
+  env TEAM_SUITE_TESTS="$d" TEAM_SUITE_ONLY=zz-new-test TEAM_SUITE_SKIP= TEAM_SUITE_SELFTEST=0 \
+    TEAM_SUITE_CASE_TIMES= TEAM_SUITE_JOBS= bash "$HERE/team-suite.sh" --standalone zz-new-test \
+    --out "$t/sn-o" > "$t/sn-r" 2>&1; rc=$?
+  [ "$rc" = 0 ] && grep -q '^ok zz-new-test ' "$t/sn-r" \
+    || { echo "FAIL: a run with --standalone (rc $rc, $(tr '\n' ' ' < "$t/sn-r"))"; return 1; }
 }
 
 # self_test_list <dir> — --list-steps applies ONLY, drops an unknown ONLY name, runs nothing, and in a
