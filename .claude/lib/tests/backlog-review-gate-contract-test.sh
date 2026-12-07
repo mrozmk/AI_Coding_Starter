@@ -3,7 +3,8 @@
 # with a `Next step: /check-backlog` line and ask nothing; the consumers (/setup:delivery-plan,
 # /jira sync, /jira send incl. --ops-only, /github-sync) run `backlog-check.mjs --review-gate` and
 # pass --unchecked through; /check-backlog step 10 replaces its line whole and records nothing after
-# a failed critic. Text checks only; slices fail closed. Prints `ok: <label>` per passing case.
+# a failed critic; both writers record through `--record-review`; a partial review is refused.
+# Text checks only; slices fail closed. Prints `ok: <label>` per passing case.
 #
 # Usage: bash .claude/lib/tests/backlog-review-gate-contract-test.sh [root]   (default: this checkout)
 set -u
@@ -92,6 +93,25 @@ check $? "delivery-plan's hard gate names the skip write"
 
 has "$SE" "the review gate's skip field stays"
 check $? 'jira recovery decline keeps the skip field'
+
+CB2=$(slice "$ROOT/$CB" '## 2. Current view' '## 2a. Design set')
+CB10=$(slice "$ROOT/$CB" '## 10. Record' '## Notes')
+{ [ -n "$CB2" ] && in_slice "$CB2" '--review-snapshot' && [ -n "$CB10" ] && in_slice "$CB10" '--record-review' \
+  && in_slice "$CB10" '--by /check-backlog' && has "$CB" 'review-baseline.json'; }
+check $? 'check-backlog records the review baseline through the recorder'
+
+DP0=$(slice "$ROOT/$DP" '## 0. Preconditions' '## 1. Team mode')
+DP28=$(slice "$ROOT/$DP" '### 2.8 Close' '## 3. Plan')
+{ [ -n "$DP0" ] && in_slice "$DP0" '--review-snapshot' && [ -n "$DP28" ] && in_slice "$DP28" '--record-review' \
+  && in_slice "$DP28" '--by /setup:delivery-plan' && ! has "$DP" 'say so in one line and continue — no question'; }
+check $? 'delivery-plan refuses a partial review and records through the recorder'
+
+{ has "$CB" 'maintained the baseline leaves it fresh' && has "$DP" 'maintained an existing baseline leaves it fresh' \
+  && has "$CB" 'the step 2 snapshot stays'; }
+check $? 'a maintained baseline stays fresh and the snapshot is taken once'
+
+{ has "$BC" 'export function recordReview' && has "$BC" "REVIEW_BASELINE = '.agents/backlog/review-baseline.json'"; }
+check $? 'the checker owns the review baseline'
 
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done
 [ "${#FAILS[@]}" -eq 0 ] || exit 1

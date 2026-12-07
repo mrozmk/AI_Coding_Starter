@@ -13,8 +13,8 @@ All the work — and every GitHub call, through `.claude/lib/team-tracker.sh` �
 `.claude/lib/github-sync.mjs`; this command previews, asks, and runs it.
 
 Argument: **$ARGUMENTS** — an Epic id limits the run to that group; `--preview` stops after the
-preview; `--unchecked` proceeds past a missing or stale backlog review and records the skip on the
-`**Last check:**` line (at the first apply).
+preview; `--unchecked` proceeds past a backlog without a fresh review baseline and records the skip
+on the `**Last check:**` line (at the first apply).
 
 ## What it does
 
@@ -49,8 +49,8 @@ preview; `--unchecked` proceeds past a missing or stale backlog review and recor
    create**. It writes nothing. A non-zero exit → show its message and stop:
    1 = refused (fix the backlog or the conflict it names) · 3 = the tracker is not `github` ·
    4 = GitHub failed partway through a read (retry later).
-   The script also refuses a backlog whose `**Last check:**` line is missing or stale
-   (`backlog review: none | stale — run /check-backlog before /github-sync, …`, exit 1) unless
+   The script also refuses a backlog without a fresh review baseline
+   (`backlog review: none | stale — <reason>`, then `… run /check-backlog before /github-sync, …`, exit 1) unless
    `--unchecked` is passed. When the argument has it, pass `--unchecked` to the preview and to every
    group's apply: `--preview` writes nothing, and the first `--apply` records the skip.
 2. **Show the preview** to the user in full — the bodies are what will be published. `--preview`

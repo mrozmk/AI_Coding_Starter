@@ -18,7 +18,7 @@ mkdir -p "$GH_DIR"
 . "$(dirname "${BASH_SOURCE[0]}")/gh-stub.sh"
 gh_stub_install
 cp "$SRC/.claude/lib/github-sync.mjs" "$SRC/.claude/lib/backlog-check.mjs" "$SRC/.claude/lib/yaml-subset.mjs" \
-  "$MAIN/.claude/lib/"
+  "$SRC/.claude/lib/prime-ba.mjs" "$MAIN/.claude/lib/"
 
 TOP_GH='{repo: "owner/repo", project_owner: "owner", project_number: 2, project_id: "PVT_x",
   status_field_id: "PVTSSF_x", status_options: {started: "opt-started", delivered: "opt-delivered"}}'
@@ -91,14 +91,14 @@ $e02
 EOF
   stamp
 }
-stamp() {  # stamp — a fresh **Last check:** line under **Date:**, as /check-backlog writes it
-  local fp
+stamp() {  # stamp — a whole ship review recorded as /check-backlog records it (line + review baseline)
+  local mode=detail
+  grep -q '\*\*Detail:\*\* structure' "$B" && mode=structure
   # Relative to the cwd, as the other cases call it: through the /var → /private/var symlink of a
   # mktemp path the checker's entry guard does not match and it prints nothing.
-  fp="$(cd "$MAIN" && node .claude/lib/backlog-check.mjs --fingerprint)"
-  [ -n "$fp" ] || fail "stamp: no review fingerprint"
-  awk -v l="**Last check:** 2026-10-10 · mode: detail · scope: all · verdict: ship · backlog sha256: $fp" \
-    '{ print } /^\*\*Date:\*\*/ { print l }' "$B" > "$B.t" && mv "$B.t" "$B"
+  (cd "$MAIN" && node .claude/lib/backlog-check.mjs --review-snapshot --out "$WORK/snap.json" \
+    && node .claude/lib/backlog-check.mjs --record-review --mode "$mode" --scope all --verdict ship --design skipped \
+      --snapshot "$WORK/snap.json" --by /check-backlog) >/dev/null || fail "stamp: record-review"
 }
 cell() {  # cell <row id> — that row's Jira cell (Epic: last column; Task: second to last)
   awk -F'|' -v id="$1" '{ k = $2; gsub(/ /, "", k) }
@@ -271,6 +271,7 @@ expect 3 "needs tracker=github" "tracker=jira is refused"
 # ================================================================================================
 solo; fx_reset; backlog
 sed -i.bak '/^\*\*Last check:\*\*/d' "$B" && rm -f "$B.bak"; cp "$B" "$WORK/backlog.nr"
+rm -f "$MAIN/.agents/backlog/review-baseline.json"
 run "$MAIN" $SYNC --preview
 expect 1 "backlog review: none — run /check-backlog before /github-sync" "a backlog with no review is refused"
 cmp -s "$B" "$WORK/backlog.nr" || fail "a refused preview changed the backlog"
@@ -313,16 +314,109 @@ jq -e --argjson t "$(cell E1-1 | tr -d '#')" '[.[].number] | index($t) != null' 
 echo "PASS: the second group applies without --unchecked after the first wrote cells"
 
 # ================================================================================================
+# (5d) the review baseline: partial, rethink, a changed input, a structure baseline
+# ================================================================================================
+solo; fx_reset; backlog
+record_e0() {  # record_e0 <verdict> — a scoped E0 review run, as /check-backlog --epic E0 records it → $WORK/rec
+  (cd "$MAIN" && node .claude/lib/backlog-check.mjs --review-snapshot --out "$WORK/snap.json" \
+    && node .claude/lib/backlog-check.mjs --record-review --mode detail --scope E0 --verdict "$1" --design skipped \
+      --snapshot "$WORK/snap.json" --by /check-backlog) > "$WORK/rec" 2>&1 || fail "record_e0 $1: $(cat "$WORK/rec")"
+}
+SPEC="$MAIN/.agents/specs/2026-10-10-auth.md"
+record_e0 rethink
+run "$MAIN" $SYNC --preview
+expect 1 "backlog review: none — the last review ended rethink" "a rethink review is refused"
+[ "$(writes)" = 0 ] || fail "a refused preview wrote to GitHub"
+echo "PASS: a rethink review is refused"
+
+rm -f "$MAIN/.agents/backlog/review-baseline.json"
+record_e0 ship
+run "$MAIN" $SYNC --preview
+expect 1 "backlog review: none — no review baseline" "a partial review is refused"
+[ "$(writes)" = 0 ] || fail "a refused preview wrote to GitHub"
+echo "PASS: a partial review is refused"
+
+stamp
+printf '# Architecture\n' > "$MAIN/docs/architecture.md"
+run "$MAIN" $SYNC --preview
+expect 1 "backlog review: stale — changed since the baseline:" "a changed architecture is refused"
+has "docs/architecture.md" "$WORK/out" || fail "a changed architecture is refused — the input is not named"
+[ "$(writes)" = 0 ] || fail "a refused preview wrote to GitHub"
+echo "PASS: a changed architecture is refused"
+
+rm "$MAIN/docs/architecture.md"
+mkdir -p "$MAIN/.agents/specs"
+printf '# Design: auth\n\n**Date:** 2026-10-10\n**Status:** Approved\n\n## Acceptance Criteria\n\n- **E0-2.AC1** — Given no session, when a protected route is hit, then 401.\n' > "$SPEC"
+sed -i.bak '/^| E0-2 | /s/| TODO | — | — |$/| WIP | — | .agents\/specs\/2026-10-10-auth.md |/' "$B" && rm -f "$B.bak"
+stamp
+run "$MAIN" $SYNC --preview
+expect 0 "backlog review: fresh — baseline " "a fresh review with an approved spec in Ref previews"
+sed -i.bak 's/then 401\./then 401 with a reason./' "$SPEC" && rm -f "$SPEC.bak"
+run "$MAIN" $SYNC --preview
+expect 1 "backlog review: stale — changed since the baseline:" "a changed referenced spec is refused"
+has "E0-2" "$WORK/out" || fail "a changed referenced spec is refused — the Task is not named"
+[ "$(writes)" = 0 ] || fail "a refused preview wrote to GitHub"
+echo "PASS: a changed referenced spec is refused"
+
+sed -i.bak 's/then 401 with a reason\./then 401./' "$SPEC" && rm -f "$SPEC.bak"
+stamp
+mkdir -p "$MAIN/.agents/specs/design/Ready"
+printf '<html></html>\n' > "$MAIN/.agents/specs/design/Ready/login.html"
+run "$MAIN" $SYNC --preview
+expect 1 "backlog review: stale — changed since the baseline:" "a changed design is refused"
+has ".agents/specs/design/Ready/login.html" "$WORK/out" || fail "a changed design is refused — the mockup is not named"
+[ "$(writes)" = 0 ] || fail "a refused preview wrote to GitHub"
+echo "PASS: a changed design is refused"
+rm -r "$MAIN/.agents/specs"
+sed -i.bak '/^| E0-2 | /s/| WIP | — | .agents\/specs\/2026-10-10-auth.md |$/| TODO | — | — |/' "$B" && rm -f "$B.bak"
+
+stamp
+sed -i.bak 's/^| E0-2 | E0 | Auth skeleton |/| E0-2 | E0 | Auth skeleton v2 |/' "$B" && rm -f "$B.bak"
+record_e0 ship
+has "Baseline: maintained" "$WORK/rec" || fail "a scoped E0 review did not maintain the baseline: $(cat "$WORK/rec")"
+run "$MAIN" node .claude/lib/backlog-check.mjs --review-gate /github-sync
+expect 0 "maintained" "the gate reads a maintained baseline as fresh"
+G="$(head -1 "$WORK/out")"
+[ -n "$G" ] || fail "the gate printed no state line"
+run "$MAIN" $SYNC --preview
+expect 0 "" "the sync previews on a maintained baseline"
+has "$G" "$WORK/out" || fail "the sync does not report the gate's state '$G'"
+run "$MAIN" node .claude/lib/prime-ba.mjs extract backlog
+expect 0 "" "prime-ba extracts the backlog"
+has "${G#backlog review: }" "$WORK/out" || fail "prime-ba does not report the gate's state '$G'"
+printf '\nA note outside any criterion.\n' >> "$E0F"
+run "$MAIN" node .claude/lib/backlog-check.mjs --review-gate /github-sync
+expect 1 "" "the gate refuses an edit after the maintained baseline"
+G="$(head -1 "$WORK/out")"
+run "$MAIN" $SYNC --preview
+expect 1 "" "the sync refuses an edit after the maintained baseline"
+has "$G" "$WORK/out" || fail "the sync does not report the gate's state '$G'"
+run "$MAIN" node .claude/lib/prime-ba.mjs extract backlog
+has "${G#backlog review: }" "$WORK/out" || fail "prime-ba does not report the gate's state '$G'"
+[ "$(writes)" = 0 ] || fail "a preview wrote to GitHub"
+echo "PASS: the gate, the sync and prime-ba report one review state"
+
+fx_reset; backlog '' structure
+run "$MAIN" $SYNC --preview
+expect 1 "the baseline is a structure review; /github-sync needs a detail review" "a structure baseline is refused"
+[ "$(writes)" = 0 ] || fail "a refused preview wrote to GitHub"
+echo "PASS: a structure baseline is refused"
+
+# ================================================================================================
 # (6) Detail: structure — a Task with only its Summary line stops the sync before any create
 # ================================================================================================
 solo; fx_reset; backlog '' structure
 run "$MAIN" node .claude/lib/backlog-check.mjs
 expect 0 "" "the checker accepts a structure backlog with a Summary-only Task"
 cp "$B" "$WORK/backlog.before"
+# A structure baseline never authorizes the sync; past the gate the criteria guard still stops it.
 run "$MAIN" $SYNC --preview
-expect 1 "Task(s) E0-2 have no acceptance criteria yet — run /setup:delivery-plan" "preview of a criterion-less Task is refused"
+expect 1 "needs a detail review" "preview on a structure baseline is refused"
 run "$MAIN" $SYNC --epic E0 --apply --yes
-expect 1 "the sync is create-only: an issue created now would never get them" "apply of a criterion-less Task is refused"
+expect 1 "needs a detail review" "apply on a structure baseline is refused"
+run "$MAIN" $SYNC --preview --unchecked
+expect 1 "Task(s) E0-2 have no acceptance criteria yet — run /setup:delivery-plan" "preview of a criterion-less Task is refused"
+has "the sync is create-only: an issue created now would never get them" "$WORK/out" || fail "the criteria guard does not say why"
 [ "$(creates)" = 0 ] || fail "a criterion-less Task still created an issue"
 [ "$(writes)" = 0 ] || { sed 's/^/  | /' "$GH_LOG"; fail "the criteria guard still wrote to GitHub"; }
 cmp -s "$B" "$WORK/backlog.before" || fail "the criteria guard changed the backlog"

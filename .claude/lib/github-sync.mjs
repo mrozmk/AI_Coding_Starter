@@ -7,8 +7,9 @@
 //   node .claude/lib/github-sync.mjs [--root <dir>] [--epic E<n>] --preview [--unchecked]
 //   node .claude/lib/github-sync.mjs [--root <dir>] --epic E<n> --apply --yes [--unchecked]
 //
-// A backlog whose `**Last check:**` review is missing or stale is refused unless `--unchecked` is
-// passed; then the first `--apply` records the skip on that line (`--preview` writes nothing).
+// A backlog without a fresh review baseline (`.agents/backlog/review-baseline.json`, the checker's
+// `reviewState`) is refused unless `--unchecked` is passed; then the first `--apply` records the
+// skip on the `**Last check:**` line (`--preview` writes nothing).
 //
 // Reads `.agents/backlog.md` and its Epic files (`.agents/backlog/E<n>-….md`, the criteria). A
 // selected Task with no acceptance criterion yet (Epic file and approved spec both empty) stops the
@@ -31,7 +32,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   PRE_DETAIL_MESSAGE, PRE_SCOPE_MESSAGE, cleanId, loadInventory, parseBacklog, parseTables, readBacklogFiles, resolveTask,
-  reviewFingerprint, reviewGateMessage, reviewSkipMessage, reviewState, skipReview,
+  reviewFingerprint, reviewGateMessage, reviewSkipMessage, reviewState, reviewStateMessage, skipReview,
 } from './backlog-check.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -210,8 +211,10 @@ function run(a) {
     }
   }
   let { epics, tasks } = loadRows(a.root, md, epicFiles);
-  const review = reviewState(md, epicFiles);
-  if (review.state !== 'fresh' && !a.unchecked) throw new Stop(1, reviewGateMessage(review.state, '/github-sync'));
+  const review = reviewState(md, epicFiles, { root: a.root, command: '/github-sync' });
+  const reason = reviewStateMessage(review);
+  if (review.state !== 'fresh' && !a.unchecked) throw new Stop(1, `${reason}\n${reviewGateMessage(review.state, '/github-sync')}`);
+  say(reason);
   if (review.state !== 'fresh' && a.apply) {
     const r = skipReview(a.root, file, '/github-sync');
     if (!r.ok) throw new Stop(1, r.message);

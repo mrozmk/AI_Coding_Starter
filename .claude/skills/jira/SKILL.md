@@ -87,8 +87,8 @@ Inspect `$0` (first word of `$ARGUMENTS`). Route to the matching flow below:
 | `create` | Single-issue create (see Flow A); `create --ba-spec <spec> [--task <id>]` — the ready Tasks of an approved `/brainstorm-ba` spec, one by one (Flow A → `references/ba-create-pattern.md`) |
 | `update` | Single-issue edit (Flow B) |
 | `bulk` | Bulk create under parent (Flow C → `references/bulk-pattern.md`) |
-| `sync [E<n>] [--unchecked]` | `draft` (silent for already-drafted rows) then `send` — one confirm per Epic group (Flow H1 + Flow H2) — refused while the backlog's `**Last check:**` is missing or stale (`--unchecked` records the skip) |
-| `send [E<n> \| --all] [--ops-only] [--unchecked]` | Publish draft files: validate, recover, confirm the exact outgoing text, create sequentially, then each recorded post-create operation (Flow H2 → `references/send-pattern.md`) — refused while the backlog's `**Last check:**` is missing or stale (`--unchecked` records the skip) |
+| `sync [E<n>] [--unchecked]` | `draft` (silent for already-drafted rows) then `send` — one confirm per Epic group (Flow H1 + Flow H2) — refused while the backlog has no fresh review baseline (`--unchecked` records the skip) |
+| `send [E<n> \| --all] [--ops-only] [--unchecked]` | Publish draft files: validate, recover, confirm the exact outgoing text, create sequentially, then each recorded post-create operation (Flow H2 → `references/send-pattern.md`) — refused while the backlog has no fresh review baseline (`--unchecked` records the skip) |
 | `draft [E<n>]` — and `sync draft [E<n>]`, which is matched **before** plain `sync` | Backlog rows without a key → local draft files under `.agents/jira/inprogress/` — no MCP call (Flow H1 → `references/draft-pattern.md`) |
 | `drafts` | List and validate draft files (AC vs the resolver, scope revision, duplicates) — local |
 | `edit <path>` | Edit a draft file under `inprogress/` — local |
