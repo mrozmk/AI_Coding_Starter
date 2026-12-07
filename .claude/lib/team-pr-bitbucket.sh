@@ -188,7 +188,7 @@ bbreq() {
   esac
 }
 
-# bbq <BBQL> → the query, URL-encoded.
+# bbq <text> → URL-encoded (a BBQL query, a repository uuid).
 bbq() { jq -rn --arg q "$1" '$q | @uri'; }
 # bbs <value> → a BBQL string literal: double-quoted, `\` and `"` escaped.
 bbs() { jq -rn --arg v "$1" '"\"" + ($v | gsub("\\\\"; "\\\\") | gsub("\""; "\\\"")) + "\""'; }
@@ -228,7 +228,7 @@ bb_list() {
 # ---- bind: origin, the credential, the repository — before any PR request -----------------------
 
 bind() {
-  local u k fam link urls
+  local u p
   team_bb_origin_require
   team_bb_cred_load "$root"
   bbreq GET "$BB_BASE" "$TMP/repo.json"
@@ -239,15 +239,7 @@ bind() {
     || die 2 "repository $WS/$REPO has uuid $u, not teams.bitbucket.repository_uuid — run /setup:teams"
   [ "$(jq -r '.full_name | ascii_downcase' "$TMP/repo.json")" = "$WS/$REPO" ] \
     || die 2 "repository $UUID is $(jq -r '.full_name' "$TMP/repo.json"), not $WS/$REPO — run /setup:teams"
-  urls="$(git remote get-url origin 2>/dev/null)"$'\n'"$(git remote get-url --push --all origin 2>/dev/null)"
-  while IFS= read -r u; do
-    [ -n "$u" ] || continue
-    k="$(team_bb_addr_key "$u")"; fam="${k%% *}"
-    link="$(jq -r --arg f "$fam" 'first(.links.clone[]? | select(.name == $f) | .href | strings) // ""' \
-      "$TMP/repo.json" 2>/dev/null || true)"
-    [ -n "$k" ] && [ -n "$link" ] && [ "$k" = "$(team_bb_addr_key "$link")" ] \
-      || die 2 "origin ${k:-?} is not the $fam clone link of $WS/$REPO (${link:+$(team_bb_addr_key "$link")}) — run /setup:teams"
-  done <<<"$urls"
+  p="$(team_bb_clone_link_problem "$TMP/repo.json")" || die 2 "$p — run /setup:teams"
 }
 
 # ---- reads ----------------------------------------------------------------------------------------
@@ -304,7 +296,8 @@ head_sha() {
   [ "$(jq -r '.source.repository.uuid // ""' "$TMP/pr.json")" = "$UUID" ] || return 0
   if [ "$(jq -r '.state' "$TMP/pr.json")" = OPEN ]; then
     [[ "$h" =~ ^[0-9a-f]{7,40}$ ]] || return 0
-    live="$(ls_remote "refs/heads/$(jq -r '.source.branch.name' "$TMP/pr.json")")"
+    # head_sha runs inside `$(…)`, where bash drops errexit: pass a failed ls-remote on by hand.
+    live="$(ls_remote "refs/heads/$(jq -r '.source.branch.name' "$TMP/pr.json")")" || exit $?
     case "$live" in "$h"*) printf '%s' "$live" ;; esac
   else
     bb_expand "$h"
@@ -471,7 +464,7 @@ op_by_branch() {  # op_by_branch <branch>
     pws="${pfn%%/*}"
     [[ "$pws" =~ ^[A-Za-z0-9_.-]+$ ]] && [[ "$puuid" =~ ^\{[0-9a-fA-F-]{36}\}$ ]] \
       || die 4 "the parent of $WS/$REPO is not readable — recoverable"
-    BB_ALL4=1 bb_list "$TMP/bbp.json" "$PR_ROW" "$API/$pws/$(jq -rn --arg u "$puuid" '$u | @uri')/pullrequests?state=OPEN&pagelen=50&q=$(bbq \
+    BB_ALL4=1 bb_list "$TMP/bbp.json" "$PR_ROW" "$API/$pws/$(bbq "$puuid")/pullrequests?state=OPEN&pagelen=50&q=$(bbq \
       "source.repository.uuid = $(bbs "$UUID") AND source.branch.name = $(bbs "$b")")"
     foreign="$(jq -r --arg u "$UUID" --arg b "$b" 'first(.[] | select(.source.repository.uuid == $u
       and .source.branch.name == $b and .state == "OPEN") | "#\(.id)") // ""' "$TMP/bbp.json")" \
@@ -518,6 +511,7 @@ op_prs() {  # op_prs <KEY>
 }
 
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+pfx() { [[ "$1" == "$2"* ]] || [[ "$2" == "$1"* ]]; }  # one hash run is a prefix of the other
 
 # files: the diffstat answers 302; its Location is checked here and the request REBUILT under the
 # uuid base (never followed as given). The revspec must be <hex>(%0D|..)<hex>, each optionally
@@ -548,7 +542,6 @@ op_files() {  # op_files <id>
   dh="$(jq -r '.destination.commit.hash // "" | tostring' "$TMP/f-before.json")"
   if [[ "$left" =~ ^[0-9a-f]{7,40}$ ]] && [[ "$right" =~ ^[0-9a-f]{7,40}$ ]] \
     && [[ "$sh" =~ ^[0-9a-f]{7,40}$ ]] && [[ "$dh" =~ ^[0-9a-f]{7,40}$ ]]; then
-    pfx() { [[ "$1" == "$2"* ]] || [[ "$2" == "$1"* ]]; }
     if { pfx "$left" "$sh" && pfx "$right" "$dh"; } || { pfx "$left" "$dh" && pfx "$right" "$sh"; }; then ok=1; fi
   fi
   [ -n "$ok" ] || die 4 "the diffstat of PR #$n compares other commits — refusing"
@@ -619,7 +612,7 @@ case "$op" in
     pr_get "$1"
     if [ -n "$IDENT" ]; then check_identity "$1" "$IDENT_S" "$IDENT_T"; fi
     # The live head only after the checks: a failing ls-remote must not mask a fork refusal.
-    sha="$(head_sha)"
+    sha="$(head_sha)" || exit $?
     state_json "$1" "$sha"
     cat "$TMP/state.json" ;;
   identity)  pr_get "$1"; check_identity "$1" "$2" "$3" ;;

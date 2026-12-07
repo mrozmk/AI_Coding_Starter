@@ -111,16 +111,7 @@ esac
 fn="$(jq -r '.full_name // "" | strings | ascii_downcase' "$T/repo.json" 2>/dev/null)"
 [ "$fn" = "$TEAM_BB_WORKSPACE/$TEAM_BB_REPO" ] || { echo "the API names the repository '$fn', not $TEAM_BB_WORKSPACE/$TEAM_BB_REPO" >&2; exit 2; }
 # Every origin URL must be the clone link the API gives for its transport — SSH port included.
-{ git remote get-url origin && git remote get-url --push --all origin; } > "$T/urls" 2>/dev/null || { echo "origin has no readable fetch and push URL" >&2; exit 2; }
-while IFS= read -r u; do
-  [ -n "$u" ] || continue
-  k="$(team_bb_addr_key "$u")"
-  a="$(jq -r --arg f "${k%% *}" 'first(.links.clone[]? | select(.name == $f) | .href | strings) // ""' "$T/repo.json" 2>/dev/null)"
-  if [ -z "$k" ] || [ -z "$a" ] || [ "$(team_bb_addr_key "$a")" != "$k" ]; then
-    echo "origin $k is not the clone link the API gives for $TEAM_BB_WORKSPACE/$TEAM_BB_REPO (${a:+$(team_bb_addr_key "$a")})" >&2
-    exit 2
-  fi
-done < "$T/urls"
+p="$(team_bb_clone_link_problem "$T/repo.json" "$PWD")" || { echo "$p" >&2; exit 2; }
 uuid="$(jq -r '.uuid // "" | strings' "$T/repo.json" 2>/dev/null)"
 [[ "$uuid" =~ ^\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}$ ]] || { echo "the repository read returned no usable uuid" >&2; exit 4; }
 echo "$uuid"

@@ -568,11 +568,6 @@ unset SMOKE_ORIGIN
 # ---- (20) pr_provider=bitbucket: the block (teams.bitbucket // bitbucket) -----------------------
 BB_BLOCK='{workspace: "acme", repo: "widgets", repository_uuid: "{11111111-2222-3333-4444-555555555555}"}'
 BB=".teams.tracker = \"jira\" | .teams.pr_provider = \"bitbucket\" | .bitbucket = $BB_BLOCK"
-bb_adapter() {  # a marked stub adapter, only while the real one (#494) is absent
-  [ -f "$MAIN/.claude/lib/team-pr-bitbucket.sh" ] || printf '%s\n' '#!/usr/bin/env bash' \
-    '# team-pr-adapter: bitbucket' 'exit 0' > "$MAIN/.claude/lib/team-pr-bitbucket.sh"
-}
-bb_adapter
 L="bitbucket: a valid block loads and exports TEAM_BB_*"
 peek "$BB | .bitbucket.workspace = \"ACME\" | .bitbucket.repo = \"Widgets\"" \
   'printf "%s\n" "$TEAM_BB_WORKSPACE|$TEAM_BB_REPO|$TEAM_BB_UUID"'

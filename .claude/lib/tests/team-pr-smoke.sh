@@ -2969,6 +2969,8 @@ STUB_GIT_LSREMOTE_FAIL=1 run "$MAIN" $PR state 954 --identity feature/BB-s "$TRU
 expect 3 "is from a fork" "$L: a fork before a failing ls-remote"
 STUB_GIT_LSREMOTE_FAIL=1 run "$MAIN" $PR identity 952 feature/BB-s "$TRUNK"
 expect 0 "" "$L: identity needs no ls-remote"
+STUB_GIT_LSREMOTE_FAIL=1 run "$MAIN" $PR state 952
+expect 4 "git ls-remote origin 'refs/heads/feature/BB-s' failed — recoverable" "$L: a failing ls-remote on our open PR"
 
 L="bitbucket: readiness prints the live tips for a local merge"
 bbset 952 ".source.commit.hash = \"${full:0:12}\""

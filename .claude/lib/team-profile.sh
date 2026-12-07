@@ -481,6 +481,30 @@ team_bb_addr_key() {
       | join(" ")' 2>/dev/null || true
 }
 
+# Usage: team_bb_clone_link_problem <repository json> [root] → nothing and rc 0 when origin's fetch
+# URL and every push URL have the address key of the API's clone link of their family; else one
+# line naming the first that differs (address keys only, never a raw URL) and rc 1.
+team_bb_clone_link_problem() {
+  local j="$1" u k link
+  local -a g=(git)
+  [ -z "${2:-}" ] || g=(git -C "$2")
+  while IFS= read -r u; do
+    [ -n "$u" ] || continue
+    k="$(team_bb_addr_key "$u")"
+    link="$(jq -r --arg f "${k%% *}" 'first(.links.clone[]? | select(.name == $f) | .href | strings) // ""' \
+      "$j" 2>/dev/null || true)"
+    if [ -z "$k" ] || [ -z "$link" ] || [ "$k" != "$(team_bb_addr_key "$link")" ]; then
+      printf 'origin %s is not the %s clone link of %s/%s (%s)\n' "${k:-?}" "${k%% *}" \
+        "$TEAM_BB_WORKSPACE" "$TEAM_BB_REPO" "${link:+$(team_bb_addr_key "$link")}"
+      return 1
+    fi
+  done <<EOF
+$("${g[@]}" remote get-url origin 2>/dev/null)
+$("${g[@]}" remote get-url --push --all origin 2>/dev/null)
+EOF
+  return 0
+}
+
 # Usage: team_bb_origin_require [root] → "bitbucket.org/<ws>/<repo>" in $TEAM_BB_ORIGIN. The fetch
 # URL and EVERY push URL must be https on bitbucket.org (port 443) or ssh on ssh.bitbucket.org (port
 # 22) with the block's path, case-insensitive. URLs are printed only redacted.
