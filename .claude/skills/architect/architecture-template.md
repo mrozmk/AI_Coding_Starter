@@ -19,7 +19,7 @@ Depth follows the product: a single-context CLI tool gets a two-row subdomain ta
 decisions; a multi-tenant platform gets the full set. A section that does not apply says so in one
 line rather than disappearing.
 
-**Qualities contract.** [.claude/skills/discover/prd-contract.md](../discover/prd-contract.md) §7 states where an `NFR-n` is defined: new ones under `## Qualities` in this file, before `## Decisions`; one definition per id; one id sequence across this file and PRD §6; `## NFR → decision map` cites and never defines. The skeleton below gains `## Qualities` with the `/architect` change (#511); until then it maps the PRD §6 rows as before.
+**Qualities contract.** [.claude/skills/discover/prd-contract.md](../discover/prd-contract.md) §7 states where an `NFR-n` is defined: new ones under `## Qualities` in this file, before `## Decisions`; one definition per id; one id sequence across this file and PRD §6; `## NFR → decision map` cites and never defines. The skeleton's `## Qualities` holds the qualities `/architect` Phase 1b derives; legacy PRD §6 rows stay in the PRD and are cited, never copied.
 
 The skeleton — copy from the first `---` to the end into `docs/architecture.md`:
 
@@ -27,8 +27,8 @@ The skeleton — copy from the first `---` to the end into `docs/architecture.md
 
 # Architecture — <Product name>
 
-**Date:** YYYY-MM-DD · **Scope:** first product slice · **Source:** `docs/PRD.md` (G/R/NFR ids) ·
-`docs/discovery.md` (FL/BR ids) · **Machine form:** `docs/map/system.yaml`
+**Date:** YYYY-MM-DD · **Scope:** first product slice · **Source:** `docs/PRD.md` (R ids; legacy G / §6 NFR ids) ·
+`docs/discovery.md` (FL/BR ids, handoff notes) · **Machine form:** `docs/map/system.yaml`
 **Status:** draft | reviewed (critic: ship | revise | rethink | not-reviewed — <reason> · codex: ship | revise | rethink | skipped — <reason>)
 
 ## Subdomains
@@ -38,9 +38,9 @@ cites an id or quotes a discovery line — the critic (A1) checks the citation, 
 
 | Context | Type (core/supporting/generic) | Why (evidence id/quote) |
 |---|---|---|
-| <context> | core | `G-1`, `FL-1` critical passes through it; "<quoted discovery answer>" |
+| <context> | core | `FL-1` critical passes through it; "<quoted discovery or source line>" |
 | <context> | supporting | `BR-3` — no product satisfies it as written |
-| <context> | generic | no differentiating `G-n`; constrained by `NFR-4` (data residency) |
+| <context> | generic | no differentiator in the flows; constrained by `NFR-4` (data residency) |
 
 ## Context map
 
@@ -86,6 +86,24 @@ flowchart TB
   app --> saas[Container: <bought service> — SaaS]
 ```
 
+## Qualities
+
+The qualities `/architect` Phase 1b derives. Every ISO/IEC 25010 characteristic is covered by at
+least one row across both homes — this table and the legacy rows of `docs/PRD.md` §6. A
+characteristic an active PRD §6 row covers is not repeated here unless a source states a distinct,
+separately measurable obligation; when the legacy rows cover all nine and no such obligation
+exists, this section says so in one line. `Target` is observable (a threshold or a pass/fail
+condition); `Source` names the origin, then ` · ` and the reason when the value is the
+architect's. A successor of a legacy row ends its `Requirement` with
+`(supersedes PRD §6 NFR-k, pending retirement — <reason>)`, the cell start staying free for
+`N/A — `.
+
+| ID | ISO 25010 characteristic | Requirement | Target | Measured by | Source | Added | Status |
+|---|---|---|---|---|---|---|---|
+| NFR-1 | Reliability | no paid order is lost | 0 lost paid orders | monthly restore drill | `BR-1` · daily backup is enough at this volume | YYYY-MM-DD | active |
+| NFR-2 | Performance efficiency | the order list loads fast for staff | p95 < 1 s for 500 orders | load test in CI | default — staff work through the list during the morning peak | YYYY-MM-DD | active |
+| NFR-3 | Safety | N/A — no physical or health effect | — | — | default — no stated need | YYYY-MM-DD | active |
+
 ## Decisions
 
 One row per decision; fields per `.claude/skills/architect/decision-dimensions.md` §3. **Header
@@ -93,8 +111,10 @@ verbatim** — `backlog-check.mjs` parses it.
 
 | AD | Context | Dimension | Decision | Binds | Prevents | Rule | Status | Evidence |
 |---|---|---|---|---|---|---|---|---|
-| AD-1 | all | deployment unit | modular monolith, one deployable | every context ships as a module in the one application | per-service ops cost before the product has users | A context ships as a separate deployable only with an `AD-n` naming an independent-scaling NFR, a separate team, compliance isolation or a differing release cadence. | active | `NFR-2`, `G-1` appetite |
+| AD-1 | all | deployment unit | modular monolith, one deployable | every context ships as a module in the one application | per-service ops cost before the product has users | A context ships as a separate deployable only with an `AD-n` naming an independent-scaling NFR, a separate team, compliance isolation or a differing release cadence. | active | `NFR-2` |
 | AD-2 | <context> | data ownership | own schema | … | … | … | active | `BR-n` |
+| AD-3 | all | ops envelope | environments: local + staging + production | every deploy path | an untested build reaching production | Every release reaches production through staging. | active | user decision 2026-01-06 |
+| AD-4 | all | stack | hosting: <provider / service, region> | every deployed container | a second hosting platform per container | Every deployed container runs on <provider / service> in <region>; another host needs a new `AD-n`. | active | `NFR-n` (data residency); "<quoted handoff note>" |
 
 ## Deferred
 
@@ -116,7 +136,10 @@ The chosen stack, one line per layer, each with a confidence tag (`verified` · 
 | language / runtime | … | verified | `AD-n` |
 | web framework | … | likely | `AD-n` |
 | persistence | … | verified | `AD-n` |
-| hosting | … | assumption | `AD-n` |
+| hosting | … | assumption | `AD-n` (the hosting decision) |
+
+`N/A — nothing is hosted` when nothing is deployed — the one row that carries no binding `AD-n`
+(A8).
 
 ## Stack research
 
@@ -126,8 +149,10 @@ recommendation is wrong, as a finding, if the recommendation does not already na
 
 ### Problem & constraints
 
-Restated from `docs/PRD.md` / `docs/discovery.md`: goal (`G-n`), hard constraints (team, budget,
-hosting, compliance — cite `PRD §9`, `NFR-n`), scale (`NFR-n` numbers), already-decided tech.
+Restated from `docs/PRD.md` / `docs/discovery.md`: the critical flow (`FL-n`), hard constraints
+(the handoff notes, team, hosting, compliance `BR-n` — legacy `PRD §9`), scale (`## Qualities`
+targets), already-decided tech; every handoff note that is not a quality is listed here or
+dismissed with a reason.
 
 ### Landscape
 
@@ -158,7 +183,8 @@ recommendation is the wrong call (the critic adds it as an A8 finding otherwise)
 
 ## NFR → decision map
 
-Every **active** `NFR-n` from `docs/PRD.md` §6 maps to at least one `AD-n`, or says `N/A — <reason>` (A4).
+Every **active** `NFR-n` of both homes — `## Qualities` above and legacy rows of `docs/PRD.md` §6 —
+maps to at least one `AD-n`, or says `N/A — <reason>` (A4). The map cites; it defines nothing.
 
 | NFR | Decided by | Note |
 |---|---|---|

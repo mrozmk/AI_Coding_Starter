@@ -1,8 +1,8 @@
 # Subdomains, bounded contexts, context map — the `/architect` Phase 1 decision aids
 
 Three decision aids, each with the evidence rule it needs. `/architect` applies them to
-`docs/PRD.md` + `docs/discovery.md` (ids per umbrella D5: `G-n`, `R-n`, `NFR-n`, `BR-n`, `FL-n` /
-`FL-n.Ak`, `A-n`, `Q-n`) and writes the result into `docs/architecture.md` → `## Subdomains` and
+`docs/PRD.md` + `docs/discovery.md` (ids per umbrella D5: `R-n`, `NFR-n`, `BR-n`, `FL-n` /
+`FL-n.Ak`, `A-n`, `Q-n` (legacy `G-n`)) and writes the result into `docs/architecture.md` → `## Subdomains` and
 `## Context map`, mirrored as `nodes[]` / `links[]` in `docs/map/system.yaml`. A classification or
 a boundary that cites nothing is a guess; the critic (`architecture-rubric.md` A1) rejects it.
 
@@ -17,9 +17,9 @@ deserves (`decision-dimensions.md` → `style`, `build/buy`).
 
 | Type | Test (all must hold) | Evidence the row must cite | Consequence |
 |---|---|---|---|
-| **core** | it is *why the product wins* — the owner would not buy it; the goals measure it; it changes often as the business learns | a `G-n`, or a quoted `docs/discovery.md` answer to "what makes us win / why not a competitor" (Clarifications log or Executive Summary), **and** the `FL-n` with `**Critical:** yes` passes through it | built in-house, built deep (rich domain model when the rules justify it), owned by the strongest people, decided first |
+| **core** | it is *why the product wins* — the owner would not buy it; the product's statement (PRD §1) or its goals (legacy `G-n`) name it as what the product is for; it changes often as the business learns | a legacy `G-n`, a quoted `docs/discovery.md` answer to "what makes us win / why not a competitor" (Clarifications log or Executive Summary), or the PRD §1 statement of the product — **and** the critical `FL-n` (`**Critical:** yes`) passes through it | built in-house, built deep (rich domain model when the rules justify it), owned by the strongest people, decided first |
 | **supporting** | needed for the product to work, specific to this business (no off-the-shelf fit), but a competitor doing it better would not change the outcome | an `R-n` / `BR-n` that no generic product satisfies as written (quote the rule that makes it specific) | built in-house but **simple** — transaction script / CRUD, minimal abstraction, no speculative extension points |
-| **generic** | everyone has it and nobody wins by it — authentication, e-mail/SMS delivery, payments, file storage, search indexing, feature flags, audit logging | the absence of a differentiating `G-n`/`BR-n` for it **plus** the `NFR-n` / compliance line (`PRD §9`) that constrains the choice (data residency, retention) | buy / SaaS / library; the only design work is the integration seam and the `acl` that keeps its model out of the core |
+| **generic** | everyone has it and nobody wins by it — authentication, e-mail/SMS delivery, payments, file storage, search indexing, feature flags, audit logging | no differentiating `BR-n` or flow for it (legacy `G-n`) **plus** the `NFR-n` / compliance `BR-n` (legacy `PRD §9`) that constrains the choice (data residency, retention) | buy / SaaS / library; the only design work is the integration seam and the `acl` that keeps its model out of the core |
 
 Rules:
 
