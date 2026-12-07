@@ -21,15 +21,28 @@ option first, one round at most here) — not "one question at a time".
 ## 1. Certainty checklist — answered from the artifacts first
 
 Before researching, the author must know these five; each is **derived** from `docs/PRD.md` /
-`docs/discovery.md` and cited, and only a real gap becomes a question:
+`docs/discovery.md` / the Phase 1b qualities and cited, and only a real gap becomes a question:
 
 | Need | Where it already is | Ask only if |
 |---|---|---|
-| **Goal** — the technical problem the stack must solve | PRD §1, `G-n`; the critical `FL-n` | the critical flow has no `FL-n.Ak` the stack decision hinges on |
-| **Constraints** — team skills, budget, timeline, hosting, compliance | PRD §4 appetite, §9 compliance, `docs/discovery.md` Stakeholders / Constraints; `A-n` | team skill profile or hosting preference is in neither file (the usual gap) |
-| **Scale** — load, data volume, geography, growth | `NFR-n` rows with numbers | the NFR table has an adjective where the decision needs a number — then the question is for `/discover` update mode, not a guess |
+| **Goal** — the technical problem the stack must solve | PRD §1 and the critical `FL-n` (legacy `G-n`) | the critical flow has no `FL-n.Ak` the stack decision hinges on |
+| **Constraints** — team skills, timeline, hosting, compliance | the `## Handoff notes for /architect`, the `BR-n` duties (legacy `PRD §9`), `A-n`, repo signals | team skills or hosting are in none of them (the usual gap) |
+| **Scale** — load, data volume, geography, growth | the Phase 1b `## Qualities` targets (and legacy PRD §6 rows) | never sent back to `/discover`: a missing number is proposed by the qualities step (Phase 1b) |
 | **Existing stack** — what is locked in | repo signals (`git log`, manifests), `CLAUDE.md` tech stack, `A-n` | the repo is greenfield and the PRD names nothing |
-| **Success criteria** — rank speed-to-market / performance / maintainability / cost | PRD §4 appetite + cut order, `G-n` dates | the ranking cannot be read from appetite + goals |
+| **Success criteria** — rank speed-to-market / performance / maintainability / cost | derived from the qualities and the handoff notes | the ranking changes the candidate and cannot be read from them |
+
+**Technical pool.** What left `/discover` lands here: platform / language, hosting and region,
+team skills, volumes and growth, the integration protocol, authentication, the limits and retries
+the stack needs, migration, rollout and rollback. Each is derived first and asked only on a real
+gap that changes cost or architecture. Running cost is never asked — §3 shows a rough monthly
+figure per candidate. Paid-integration sandbox setup and test accounts are not in the pool
+(#521).
+
+**Hosting.** Hosting is decided at the close of the stack phase: one `AD-n` (`Dimension: stack`)
+bound by the `## Stack` hosting row; a product with no deployed component writes the row
+`N/A — nothing is hosted` and no `AD-n`. A full run decides it; §6 feature-level mode touches it
+only when the area is hosting or the researched choice changes it — every other hosting and
+environments row stays untouched.
 
 Rule: a question whose answer is on disk is a defect of this phase, not diligence. List the gaps
 in one round (≤5, each with a Recommended answer and the artifact it moves); the user's "yes"
@@ -58,7 +71,7 @@ Per-candidate checklist (one line each in the comparison, "unknown" is an allowe
 value):
 
 - current version, release cadence, EOL / LTS status
-- license (OSS? commercial? copyleft? — against `PRD §9` compliance)
+- license (OSS? commercial? copyleft? — against the `BR-n` compliance duties (legacy `PRD §9`))
 - known limitations for **this** use case (the `R-n` / `NFR-n` it would struggle with)
 - ecosystem fit — integrations with the already-decided tech, hosting support, library maturity
 - community health — activity trend, issue resolution, hiring pool for this team
@@ -94,7 +107,8 @@ Sections of `## Stack research` (headers in `architecture-template.md`):
    scenario is missing or generic, the critic writes it as an A8 finding
 5. **Risks** — top risks with likelihood, impact, mitigation, owner
 
-Then `## Stack` — one row per layer with the choice, a confidence tag and the `AD-n` that binds it;
+Then `## Stack` — one row per layer, the hosting row included, with the choice, a confidence tag
+and the `AD-n` that binds it;
 and one `AD-n` row per stack decision in `## Decisions` (`Dimension: stack`, Rule checkable:
 "Persistence is PostgreSQL ≥ 16 through the ORM layer; a second database engine needs a new
 `AD-n`").
@@ -117,5 +131,6 @@ architecture: §1 reads the constraints from the current `docs/architecture.md` 
 for that area only, and the result is one new `## Stack research` sub-block (`### <area>`), the
 affected `## Stack` rows, and a new `AD-n` (superseding the old one if a layer changes — the old row
 flips to `superseded by AD-m`, per `decision-dimensions.md` §3). No subdomain or context-map
-changes in this mode; if the research shows a boundary is wrong, say so and stop — that is a full
-`/architect` run.
+changes in this mode, and Phases 1b (qualities) and 3b (environments) do not run — the existing
+qualities are read as constraints; if the research shows a boundary is wrong, say so and stop —
+that is a full `/architect` run.
