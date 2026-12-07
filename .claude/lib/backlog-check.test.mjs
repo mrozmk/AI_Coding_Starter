@@ -1047,6 +1047,181 @@ test('--impact: outside rows join the impact of a requirement, and an X-n id is 
   assert.deepEqual(impactOf(['E1-2', 'E1-3', 'E2-2'], both, '').map((i) => i.outside.map((x) => x.id)), [['X-1', 'X-2'], ['X-2'], []]);
 });
 
+// --- qualities in the architecture (prd-contract.md §7)
+
+const QUALITY_HEAD = '| ID | ISO 25010 characteristic | Requirement | Target | Measured by | Source | Added | Status |\n|---|---|---|---|---|---|---|---|';
+const qualityRow = (id, req = 'orders survive a restart') => `| ${id} | Reliability | ${req} | 0 lost | restore drill | conversation | 2026-01-06 | active |`;
+const DECISIONS = ARCHITECTURE.slice(ARCHITECTURE.indexOf('## Decisions'));
+const qualArch = ({ status = 'reviewed', rows = [qualityRow('NFR-2'), qualityRow('NFR-3', 'N/A — no physical hazard')], before = '', map = ['NFR-1', 'NFR-2'], extra = '' } = {}) => `# Architecture — Shop
+
+**Status:** ${status}
+
+${extra}## Qualities
+
+${before}${QUALITY_HEAD}
+${rows.join('\n')}
+
+${DECISIONS}
+## NFR → decision map
+
+| NFR | Decided by | Note |
+|---|---|---|
+${map.map((id) => `| \`${id}\` | \`AD-1\` | |`).join('\n')}
+`;
+const QUAL_ARCH = qualArch();
+const collision = (id, prd) => `${id}: defined in both ${prd} and docs/architecture.md ## Qualities — one definition per NFR-n (prd-contract.md §7); the PRD row is read`;
+
+test('inventory: a Qualities-section row defines an NFR-n; a map row, a discovery citation and a fenced example do not', () => {
+  const inv = loadInventory(project({ architecture: QUAL_ARCH }));
+  assert.equal(inv.ids.get('NFR-2').source, 'architecture');
+  assert.equal(inv.ids.get('NFR-3').state, 'n/a');
+  assert.deepEqual(inv.problems, []);
+  const cited = loadInventory(project({ architecture: QUAL_ARCH, discovery: `${DISCOVERY}\n| ID | Note |\n|---|---|\n| NFR-2 | cited |\n` }));
+  assert.equal(cited.ids.get('NFR-2').source, 'architecture', 'a discovery citation does not shadow the Qualities row');
+  const fence = '```\n| ID | Requirement |\n|---|---|\n| NFR-2 | N/A — fenced example |\n| NFR-7 | example |\n```\n\n';
+  const fenced = loadInventory(project({ architecture: qualArch({ before: fence }) }));
+  assert.deepEqual([fenced.ids.get('NFR-2').source, fenced.ids.get('NFR-2').state], ['architecture', 'active']);
+  assert.equal(fenced.ids.has('NFR-7'), false);
+  const prdFence = loadInventory(project({ prd: `${PRD}\n\`\`\`\n| ID | Requirement |\n|---|---|\n| NFR-2 | fenced |\n\`\`\`\n`, architecture: QUAL_ARCH }));
+  assert.equal(prdFence.ids.get('NFR-2').source, 'architecture');
+  assert.ok(!prdFence.problems.some((p) => p.includes('defined in both')), prdFence.problems.join('\n'));
+  const proposed = loadInventory(project({ architecture: QUAL_ARCH, discovery: `${DISCOVERY}\n| ID | Status |\n|---|---|\n| NFR-2 | proposed |\n` }));
+  assert.equal(proposed.ids.get('NFR-2').source, 'architecture');
+  assert.ok(!proposed.problems.some((p) => p.includes('malformed Status')), proposed.problems.join('\n'));
+});
+
+test('inventory: an NFR-n in both the PRD and the Qualities section is a problem naming the selected PRD; none for a draft architecture', () => {
+  const both = qualArch({ rows: [qualityRow('NFR-1'), qualityRow('NFR-2')] });
+  const inv = loadInventory(project({ architecture: both }));
+  assert.ok(inv.problems.includes(collision('NFR-1', 'docs/PRD.md')), inv.problems.join('\n'));
+  assert.equal(inv.ids.get('NFR-1').source, 'prd', 'the PRD row is read');
+  const named = run(project({ prdName: 'docs/product.md', architecture: both }), '--prd', 'docs/product.md');
+  assert.ok(named.out.includes(collision('NFR-1', 'docs/product.md')), named.out);
+  const draft = loadInventory(project({ architecture: qualArch({ status: 'draft', rows: [qualityRow('NFR-1'), qualityRow('NFR-2')] }) }));
+  assert.ok(!draft.problems.some((p) => p.includes('defined in both')), draft.problems.join('\n'));
+});
+
+test('inventory: a map row citing an NFR-n defined nowhere is a problem and defines nothing', () => {
+  const inv = loadInventory(project({ architecture: qualArch({ map: ['NFR-1', 'NFR-2', 'NFR-12'] }) }));
+  assert.ok(inv.problems.includes('NFR-12: cited by docs/architecture.md ## NFR → decision map but defined in neither docs/PRD.md §6 nor ## Qualities'), inv.problems.join('\n'));
+  assert.equal(inv.ids.has('NFR-12'), false);
+});
+
+test('inventory: a fenced example flow in discovery is neither an id nor a flow', () => {
+  const discovery = `${DISCOVERY}\n\`\`\`\n### FL-9 — Example\n\n**Critical:** yes\n\n- **FL-9.A1** — example activity\n\`\`\`\n`;
+  const dir = project({ discovery });
+  const inv = loadInventory(dir);
+  assert.equal(inv.ids.has('FL-9'), false);
+  assert.deepEqual(inv.flows.map((f) => f.id), ['FL-1', 'FL-2']);
+  const res = check(dir);
+  assert.ok(!res.errors.some((e) => e.includes('FL-9')), res.errors.join('\n'));
+});
+
+test('--next-ids: next.NFR spans the PRD, the architecture, a draft, a held draft and superseded successors', () => {
+  const dir = project({ architecture: QUAL_ARCH });
+  const nfr = () => runJson(dir, '--next-ids').next.NFR;
+  const arch = path.join(dir, 'docs', 'architecture.md');
+  assert.equal(nfr(), 'NFR-4');
+  fs.writeFileSync(arch, qualArch({ status: 'draft', rows: [qualityRow('NFR-2'), qualityRow('NFR-3'), qualityRow('NFR-5')] }));
+  assert.equal(nfr(), 'NFR-6');
+  fs.writeFileSync(path.join(dir, 'docs', 'architecture.draft.md'), qualArch({ status: 'draft', rows: [qualityRow('NFR-8')] }));
+  assert.equal(nfr(), 'NFR-9');
+  const prd = path.join(dir, 'docs', 'PRD.md');
+  fs.writeFileSync(prd, `${PRD}\n${QUALITY_HEAD}\n| NFR-4 | Reliability | old | 99% | probe | conversation | v1.0 | superseded by NFR-11 per D-1 |\n`);
+  assert.equal(nfr(), 'NFR-12');
+  fs.writeFileSync(prd, `${fs.readFileSync(prd, 'utf8')}\n- **R-9** — WHEN x, the system shall y. Traces: G-1 · Quote: "the old rule was superseded by NFR-80 later"\n`);
+  assert.equal(nfr(), 'NFR-12', 'a quoted provenance reserves nothing');
+  const cites = DECISIONS.replace('| AD-5 |', '| AD-6 | orders | audit | log | … | … | … | active | `NFR-20` |\n| AD-5 |');
+  fs.writeFileSync(arch, qualArch({ rows: [qualityRow('NFR-2'), qualityRow('NFR-3'), qualityRow('NFR-5')] }).replace(DECISIONS, cites));
+  assert.equal(nfr(), 'NFR-21');
+  assert.equal(loadInventory(dir).ids.has('NFR-20'), false);
+  const subdomains = '## Subdomains\n\n| Context | Type (core/supporting/generic) | Why (evidence id/quote) |\n|---|---|---|\n| Orders | core | constrained by `NFR-24` (data residency) |\n\n';
+  fs.writeFileSync(arch, qualArch({ rows: [qualityRow('NFR-2'), qualityRow('NFR-3'), qualityRow('NFR-5')], extra: subdomains }).replace(DECISIONS, cites));
+  assert.equal(nfr(), 'NFR-25');
+  assert.equal(loadInventory(dir).ids.has('NFR-24'), false);
+});
+
+test('--next-ids: runs without .agents/backlog.md and still refuses a positional Task id', () => {
+  const dir = project({ backlog: null });
+  const out = runJson(dir, '--next-ids');
+  assert.deepEqual([out.taskNext, out.tasks, out.next.epic], [{}, {}, 'E1']);
+  assert.equal(run(dir, '--next-ids', 'E1-1').code, 2);
+  const plain = run(dir);
+  assert.equal(plain.code, 2);
+  assert.ok(plain.out.includes('.agents/backlog.md not found'), plain.out);
+  for (const flag of ['--fingerprint', '--chains']) {
+    const r = run(dir, '--next-ids', flag);
+    assert.equal(r.code, 2, flag);
+    assert.ok(r.out.includes('.agents/backlog.md not found'), r.out);
+  }
+  const epicsOnly = project({ backlog: null, epicFiles: epicFiles() });
+  assert.ok(fs.readdirSync(path.join(epicsOnly, EPIC_DIR)).length > 0);
+  const e = run(epicsOnly, '--next-ids');
+  assert.equal(e.code, 2);
+  assert.ok(e.out.includes('.agents/backlog.md not found'), e.out);
+  const blank = project({ backlog: '\n', epicFiles: [] });
+  const b = run(blank, '--next-ids');
+  assert.equal(b.code, 2);
+  assert.ok(b.out.includes('.agents/backlog.md not found'), b.out);
+});
+
+// --- typed requirement edges in --impact (prd-contract.md §5)
+
+const EDGE_PRD = `# PRD — Shop
+
+## 3. Goals
+- **G-1** — first order placed within 2 minutes by 2026-12-01
+
+## 5. Requirements
+- **R-1** — WHEN a user signs in, the system shall issue a session. Traces: FL-1.A1, BR-1
+- **R-2** — WHILE an order is open, the system shall keep it. Traces: FL-1
+- **R-6** — (withdrawn) WHEN a user signs out, the system shall end the session. Traces: FL-1.A1, BR-1
+- **R-8** — The system shall show prices with VAT. Traces: G-1 · Rule: BR-2
+- **R-9** — WHEN a report opens, the system shall show totals. Traces: G-1 · Flow: FL-2
+`;
+const EDGE_ROWS = TASK_ROWS.map((r) => {
+  const traces = { 'E1-1': 'R-1', 'E1-2': 'R-2, AD-5', 'E1-3': 'R-8', 'E2-1': 'R-9' }[/^\| (E\d+-\d+) /.exec(r)[1]];
+  return traces ? r.replace(/\| [^|]+ \| TODO \|/, `| ${traces} | TODO |`) : r;
+});
+const edgeProject = (prd = EDGE_PRD, outside = ['| X-1 | DevOps | Session store | E2-2 | — | R-1 | — |']) => project({ prd, backlog: backlogMd({ rows: EDGE_ROWS, outside }) });
+const impactFor = (dir, id) => runJson(dir, '--impact', id).impact[0];
+const via = (entry) => Object.fromEntries(entry.tasks.map((t) => [t.id, t.via]));
+
+test('--impact: a changed BR-n names the Tasks of the active requirements that trace it, with via', () => {
+  const dir = edgeProject();
+  const br1 = impactFor(dir, 'BR-1');
+  assert.deepEqual(br1.requirements, ['R-1']);
+  assert.deepEqual(via(br1), { 'E1-1': ['R-1'], 'E2-2': ['R-1'] });
+  assert.deepEqual(br1.outside.map((x) => x.id), ['X-1']);
+  const br2 = impactFor(dir, 'BR-2');
+  assert.deepEqual([br2.requirements, via(br2)], [['R-8'], { 'E1-3': ['R-8'] }]);
+  const fl1 = impactFor(dir, 'FL-1');
+  assert.deepEqual(fl1.requirements, ['R-1', 'R-2']);
+  assert.deepEqual(via(fl1), { 'E1-1': ['R-1'], 'E1-2': ['R-2'], 'E2-2': ['R-1'] });
+});
+
+test('--impact: a flow covers its activities; an activity reaches a whole-flow Traces but never a legacy Flow:', () => {
+  const dir = edgeProject();
+  assert.deepEqual(impactFor(dir, 'FL-1.A1').requirements, ['R-1', 'R-2']);
+  assert.deepEqual(impactFor(dir, 'FL-2.A1').requirements, []);
+  const fl2 = impactFor(dir, 'FL-2');
+  assert.deepEqual(fl2.requirements, ['R-9']);
+  assert.deepEqual(via(fl2), { 'E2-1': ['R-9'], 'E2-2': ['FL-2'] });
+});
+
+test('--impact: an R-n reports its flows and rules; goals stay as before for a superseded R-n', () => {
+  const r1 = impactFor(edgeProject(), 'R-1');
+  assert.deepEqual([r1.flows, r1.rules, r1.requirements], [['FL-1.A1'], ['BR-1'], []]);
+  assert.deepEqual(via(r1), { 'E1-1': ['R-1'], 'E2-2': ['R-1'] }, 'E2-2 joins through the outside row X-1');
+  assert.deepEqual(Object.keys(r1), ['id', 'goals', 'flows', 'rules', 'requirements', 'tasks', 'dependents', 'outside', 'scopes', 'epics', 'jira']);
+  assert.deepEqual(impactFor(project({ prd: REGISTER_PRD }), 'R-4').goals, ['G-1']);
+});
+
+test('--impact: a fenced example requirement is no edge', () => {
+  const dir = edgeProject(`${EDGE_PRD}\n\`\`\`\n- **R-30** — Example. Traces: BR-1\n\`\`\`\n`);
+  assert.deepEqual(impactFor(dir, 'BR-1').requirements, ['R-1']);
+});
+
 test('pre-Scope backlog: parsed as preScope; every CLI mode exits 1 with the migration message', () => {
   assert.equal(parseBacklog(PRE_SCOPE_BACKLOG).preScope, true);
   assert.deepEqual(check(project({ backlog: PRE_SCOPE_BACKLOG })).errors, [PRE_SCOPE_MESSAGE]);

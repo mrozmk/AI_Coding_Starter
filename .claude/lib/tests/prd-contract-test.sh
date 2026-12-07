@@ -4,8 +4,10 @@
 # projects under fixtures/prd-contract/ — both pass backlog-check.mjs; the new one carries no goal,
 # stakeholder map or PRD quality row, its R-n trace discovery flows and rules, its qualities live
 # under ## Qualities of a reviewed architecture and its stories pair each critical activity with the
-# R-n that traces it; two negative copies make the checker fail. Text checks and checker runs only;
-# slices fail closed. Prints `ok: <label>` per case.
+# R-n that traces it; two negative copies make the checker fail. Cases 17–23 run the checker and BA
+# priming on scratch copies for the qualities half (one definition per NFR-n, the citing map, one
+# NFR sequence, --next-ids without a backlog) and the typed --impact edges. Text checks and checker
+# runs only; slices fail closed. Prints `ok: <label>` per case.
 #
 # Usage: bash .claude/lib/tests/prd-contract-test.sh [root]   (default: this checkout)
 set -u
@@ -293,6 +295,107 @@ if S="$(scratch_copy "$ROOT/$N" draft)"; then
     && in_slice "$OUT" 'unknown trace NFR-1' && rc=0
 fi
 check $rc 'a draft architecture leaves the new example without its qualities'
+
+# --- 17–23. qualities in the checker and BA priming, typed --impact edges ---------------------------
+PB=.claude/lib/prime-ba.mjs
+# insert_at <before|after> <file> <whole line> <text> — <text> (awk escapes: \n) goes before or after
+# the first line equal to <whole line>; non-zero when the line is missing.
+insert_at() {
+  awk -v w="$1" -v h="$3" -v t="$4" '!d && $0 == h { if (w == "before") print t; print; if (w == "after") print t; d = 1; next }
+    { print } END { exit d ? 0 : 1 }' "$2" > "$2.tmp" && mv "$2.tmp" "$2"
+}
+# jtrue <json> <js expression over j> — exit 0 when the expression holds for the parsed JSON.
+jtrue() {
+  printf '%s' "$1" | node -e '
+    let s = ""; process.stdin.on("data", (c) => (s += c)).on("end", () => {
+      let j; try { j = JSON.parse(s); } catch { process.exit(1); }
+      process.exit(Function("j", "return (" + process.argv[1] + ");")(j) ? 0 : 1);
+    });' "$2"
+}
+count_lines() { printf '%s\n' "$1" | grep -cF -- "$2"; }
+QROW_HEAD='| ID | ISO 25010 characteristic | Requirement | Target | Measured by | Source | Added | Status |\n|---|---|---|---|---|---|---|---|'
+
+rc=1
+if S="$(scratch_copy "$ROOT/$N" collision)"; then
+  insert_at after "$S/docs/PRD.md" '> Defined by `/architect` in `docs/architecture.md` → `## Qualities`.' \
+    "\n$QROW_HEAD\n| NFR-1 | Reliability | no paid order is lost | 0 lost paid orders | monthly restore drill | conversation | v1.0 | active |" \
+    && { OUT="$(node "$ROOT/$BC" --root "$S" 2>&1)"; [ $? -eq 1 ]; } \
+    && in_slice "$OUT" 'NFR-1: defined in both docs/PRD.md and docs/architecture.md ## Qualities' \
+    && { REG="$(node "$ROOT/$PB" extract register --root "$S" 2>&1)"; [ $? -eq 0 ]; } \
+    && in_slice "$REG" 'problem: NFR-1: defined in both' && rc=0
+fi
+check $rc 'an NFR-n defined in both the PRD and ## Qualities fails the checker and is a priming problem'
+
+rc=1
+OUT="$(node "$ROOT/$BC" --root "$ROOT/$L" --json 2>&1)" \
+  && ! in_slice "$OUT" 'defined in both' && ! in_slice "$OUT" 'cited by docs/architecture.md' && rc=0
+check $rc "the legacy example's map cites its PRD rows without a collision"
+
+rc=1
+if S="$(scratch_copy "$ROOT/$N" undefined-map)"; then
+  printf '%s\n' '| `NFR-12` | `AD-1` | |' >> "$S/docs/architecture.md" \
+    && { OUT="$(node "$ROOT/$BC" --root "$S" 2>&1)"; [ $? -eq 1 ]; } \
+    && in_slice "$OUT" 'NFR-12: cited by docs/architecture.md ## NFR → decision map but defined in neither' \
+    && replace_in "$S/.agents/backlog.md" 's/| NFR-3, AD-1 |/| NFR-3, NFR-12, AD-1 |/' \
+    && grep -qF '| NFR-3, NFR-12, AD-1 |' "$S/.agents/backlog.md" \
+    && { OUT="$(node "$ROOT/$BC" --root "$S" 2>&1)"; [ $? -eq 1 ]; } \
+    && in_slice "$OUT" 'NFR-12: cited by docs/architecture.md ## NFR → decision map but defined in neither' \
+    && in_slice "$OUT" 'unknown trace NFR-12' && rc=0
+fi
+check $rc 'a map row citing an undefined NFR-n fails the checker and defines nothing'
+
+rc=1
+if S="$(scratch_copy "$ROOT/$L" mixed)"; then
+  insert_at before "$S/docs/architecture.md" '## Decisions' \
+    "## Qualities\n\n$QROW_HEAD\n| NFR-10 | Interaction capability | the order list is readable on a phone | readable at 360 px width | design review | default — staff use phones | 2026-01-06 | active |\n" \
+    && printf '%s\n' '| `NFR-10` | `AD-1` | |' >> "$S/docs/architecture.md" \
+    && replace_in "$S/.agents/backlog.md" 's/| NFR-3, AD-1 |/| NFR-3, NFR-10, AD-1 |/' \
+    && grep -qF '| NFR-3, NFR-10, AD-1 |' "$S/.agents/backlog.md" \
+    && node "$ROOT/$BC" --root "$S" >/dev/null 2>&1 \
+    && { REG="$(node "$ROOT/$PB" extract register --root "$S" 2>&1)"; [ $? -eq 0 ]; } \
+    && in_slice "$REG" '### Qualities — docs/architecture.md' \
+    && [ "$(count_lines "$REG" 'NFR-10 · active ·')" -eq 1 ] && [ "$(count_lines "$REG" 'NFR-1 · active ·')" -eq 1 ] \
+    && in_slice "$REG" 'NFR active=4 superseded=0 withdrawn=0 n/a=6' \
+    && { OUT="$(node "$ROOT/$BC" --root "$S" --next-ids 2>&1)"; [ $? -eq 0 ]; } \
+    && jtrue "$OUT" 'j.next.NFR === "NFR-11"' && rc=0
+fi
+check $rc 'an architecture-only NFR-n on a legacy PRD is traced, primed and counted by the allocator'
+
+rc=1
+{ REG="$(node "$ROOT/$PB" extract register --root "$ROOT/$N" 2>&1)"; [ $? -eq 0 ]; } \
+  && in_slice "$REG" '### Qualities — docs/architecture.md' && in_slice "$REG" 'NFR-1 · active ·' \
+  && in_slice "$REG" 'NFR active=3 superseded=0 withdrawn=0 n/a=6' && rc=0
+check $rc "the new example's architecture qualities are primed"
+
+impact() {  # impact <root> <id> — the --impact JSON of one id, non-zero on a failed run
+  node "$ROOT/$BC" --root "$1" --impact "$2" 2>/dev/null
+}
+TASK_VIA='(id, via) => j.impact[0].tasks.some((t) => t.id === id && JSON.stringify(t.via) === JSON.stringify(via))'
+HAS_TASK='(id) => j.impact[0].tasks.some((t) => t.id === id)'
+REQS='JSON.stringify(j.impact[0].requirements)'
+rc=1
+{ J="$(impact "$ROOT/$N" BR-2)" && jtrue "$J" "$REQS"' === "[\"R-2\"]" && ('"$TASK_VIA"')("E1-2", ["R-2"])'; } \
+  && { J="$(impact "$ROOT/$N" R-2)" && jtrue "$J" 'JSON.stringify(j.impact[0].flows) === "[\"FL-1.A2\"]" && JSON.stringify(j.impact[0].rules) === "[\"BR-2\"]"'; } \
+  && { J="$(impact "$ROOT/$L" BR-3)" && jtrue "$J" "$REQS"' === "[\"R-8\"]" && ('"$TASK_VIA"')("E1-7", ["R-8"])'; } \
+  && { J="$(impact "$ROOT/$L" FL-1.A2)" && jtrue "$J" '('"$HAS_TASK"')("E1-2") && !('"$HAS_TASK"')("E1-3") && !('"$HAS_TASK"')("E1-4")'; } \
+  && { J="$(impact "$ROOT/$N" FL-1)" && jtrue "$J" "$REQS"' === "[\"R-1\",\"R-2\",\"R-3\",\"R-4\",\"R-5\"]" && ('"$HAS_TASK"')("E1-2")'; } \
+  && S="$(scratch_copy "$ROOT/$N" fenced-r)" \
+  && printf '\n```\n- **R-30** — Example. Traces: BR-2\n```\n' >> "$S/docs/PRD.md" \
+  && { J="$(impact "$S" BR-2)" && jtrue "$J" "$REQS"' === "[\"R-2\"]"'; } \
+  && node "$ROOT/$BC" --root "$S" >/dev/null 2>&1 \
+  && { REG="$(node "$ROOT/$PB" extract register --root "$S" 2>&1)"; [ $? -eq 0 ]; } \
+  && ! in_slice "$REG" 'R-30' && rc=0
+check $rc '--impact follows a changed rule or activity through its requirements to their Tasks'
+
+rc=1
+if S="$(scratch_copy "$ROOT/$N" pre-backlog)" && T2="$(scratch_copy "$ROOT/$N" index-gone)"; then
+  rm "$S/.agents/backlog.md" && rm -r "$S/.agents/backlog" && rm "$T2/.agents/backlog.md" \
+    && { OUT="$(node "$ROOT/$BC" --root "$S" --next-ids 2>&1)"; [ $? -eq 0 ]; } \
+    && jtrue "$OUT" 'j.next.NFR === "NFR-10" && j.next.epic === "E1" && JSON.stringify(j.tasks) === "{}"' \
+    && { OUT="$(node "$ROOT/$BC" --root "$T2" --next-ids 2>&1)"; [ $? -eq 2 ]; } \
+    && in_slice "$OUT" '.agents/backlog.md not found' && rc=0
+fi
+check $rc '--next-ids allocates across both files and runs without a backlog'
 
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done
 [ "${#FAILS[@]}" -eq 0 ] || exit 1
