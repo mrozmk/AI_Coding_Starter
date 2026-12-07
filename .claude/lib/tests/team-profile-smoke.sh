@@ -125,8 +125,8 @@ peek "$TOPDTS | .github.repo = \"acme/top\" | $GH_BLOCK" 'echo "$TEAM_GH_REPO"'
 expect 0 "owner/repo" "teams.github wins over the top-level github block"
 peek "$TOPDTS | del(.github.project_id)" 'echo reached'
 expect 2 "teams.github.project_id is required" "teams still requires the Project, from either block"
-peek '.teams.pr_provider = "bitbucket"' 'echo reached'
-expect 2 "teams.pr_provider=bitbucket must be" "bad pr_provider enum"
+peek '.teams.pr_provider = "nosuch"' 'echo reached'
+expect 2 "teams.pr_provider=nosuch must be" "bad pr_provider enum"
 peek '.teams.gates = "sometimes"' 'echo reached'
 expect 2 "teams.gates=sometimes must be auto|manual-mql5" "bad gates enum"
 peek '.teams.branch_types = []' 'echo reached'
@@ -564,5 +564,119 @@ expect 3 "glab is not logged in to gitlab.example.com" "$L (problem line)"
 PF_SNIPPET="$STB" pfc "$GL | del(.gitlab)"
 expect 2 "teams.gitlab.web.scheme is required" "$L (profile refusal)"
 unset SMOKE_ORIGIN
+
+# ---- (20) pr_provider=bitbucket: the block (teams.bitbucket // bitbucket) -----------------------
+BB_BLOCK='{workspace: "acme", repo: "widgets", repository_uuid: "{11111111-2222-3333-4444-555555555555}"}'
+BB=".teams.tracker = \"jira\" | .teams.pr_provider = \"bitbucket\" | .bitbucket = $BB_BLOCK"
+L="bitbucket: a valid block loads and exports TEAM_BB_*"
+peek "$BB | .bitbucket.workspace = \"ACME\" | .bitbucket.repo = \"Widgets\"" \
+  'printf "%s\n" "$TEAM_BB_WORKSPACE|$TEAM_BB_REPO|$TEAM_BB_UUID"'
+expect 0 'acme|widgets|{11111111-2222-3333-4444-555555555555}' "$L"
+L="bitbucket: teams.bitbucket wins whole over the top-level block"
+peek "$BB | .teams.bitbucket = ($BB_BLOCK | .repo = \"other\")" 'printf "%s\n" "$TEAM_BB_REPO"'
+expect 0 "other" "$L"
+peek "$BB | .teams.bitbucket = ($BB_BLOCK | del(.repository_uuid))" 'echo reached'
+expect 2 "teams.bitbucket.repository_uuid is required for pr_provider=bitbucket" "$L"
+! has reached "$WORK/out" || fail "$L"
+L="bitbucket: each missing or malformed block field is refused, naming it"
+bb_bad() {  # bb_bad <jq edit> <field>
+  peek "$BB | $1" 'echo reached'
+  expect 2 "teams.bitbucket.$2 is required for pr_provider=bitbucket" "$L ($1)"
+  ! has reached "$WORK/out" || fail "$L ($1)"
+}
+bb_bad 'del(.bitbucket)' workspace
+for v in '""' '"a/b"' '"x y"' null; do bb_bad ".bitbucket.workspace = $v" workspace; done
+for v in '"w.git"' '""' '"a/b"'; do bb_bad ".bitbucket.repo = $v" repo; done
+for v in null '"11111111-2222-3333-4444-555555555555"' '"{11111111-2222-3333-4444-55555555555A}"' \
+  '"{1111-2222-3333-4444-555555555555}"' '"{11111111-2222-3333-4444-555555555555}x"'; do
+  bb_bad ".bitbucket.repository_uuid = $v" repository_uuid
+done
+L="bitbucket: starter_root with bitbucket is refused at load"
+peek "$BB | .teams.starter_root = \"../starter\"" 'echo reached'
+expect 2 "teams.starter_root is not supported with pr_provider=bitbucket" "$L"
+! has reached "$WORK/out" || fail "$L"
+peek ".teams.starter_root = \"../starter\"" 'echo reached'
+expect 0 "reached" "$L (another provider keeps starter_root)"
+
+# ---- (21) bitbucket: origin's fetch and every push URL bind to the block ------------------------
+export SMOKE_ORIGIN=bitbucket
+BREQ='team_profile_require_supported; printf "%s|reached\n" "$TEAM_BB_ORIGIN"'
+peek "$BB" "$BREQ"
+expect 0 "bitbucket.org/acme/widgets|reached" "bitbucket: an SSH origin on ssh.bitbucket.org binds to the block"
+L="bitbucket: a mismatched origin host, path, https port or push URL is refused"
+bb_origin() {  # bb_origin <rc> <text> <VAR=value>… — one origin case; the variables are unset after
+  local kv rc="$1" text="$2"
+  shift 2
+  for kv in "$@"; do export "$kv"; done
+  peek "$BB" "$BREQ"
+  expect "$rc" "$text" "$L ($*)"
+  [ "$rc" = 0 ] || ! has reached "$WORK/out" || fail "$L ($*)"
+  for kv in "$@"; do unset "${kv%%=*}"; done
+}
+BNOT="is not teams.bitbucket bitbucket.org/acme/widgets"
+bb_origin 2 "$BNOT" SMOKE_BB_URL=git@ssh.bitbucket.org:acme/other.git
+bb_origin 2 "$BNOT" SMOKE_BB_URL=git@gitlab.com:acme/widgets.git
+bb_origin 2 "$BNOT" SMOKE_BB_URL=https://bitbucket.org:8443/acme/widgets.git
+bb_origin 2 "$BNOT" SMOKE_BB_URL=http://bitbucket.org/acme/widgets.git
+bb_origin 2 "$BNOT" SMOKE_BB_URL=https://ssh.bitbucket.org/acme/widgets.git
+bb_origin 2 "origin push URL git@ssh.bitbucket.org:evil/widgets.git $BNOT" \
+  "SMOKE_BB_PUSH=$BB_URL|git@ssh.bitbucket.org:evil/widgets.git"
+bb_origin 2 "origin has no readable push URL" SMOKE_BB_PUSH_FAIL=1
+bb_origin 2 "serves SSH only on ssh.bitbucket.org" SMOKE_BB_URL=git@bitbucket.org:acme/widgets.git
+bb_origin 0 "reached" SMOKE_BB_URL=https://user@bitbucket.org/ACME/widgets.git
+bb_origin 0 "reached" SMOKE_BB_URL=ssh://git@ssh.bitbucket.org/acme/widgets
+bb_origin 2 "$BNOT" SMOKE_BB_URL=https://user:tok3n@bitbucket.org/acme/other.git
+! has tok3n "$WORK/out" || fail "bitbucket: a refusal prints no URL user info"
+unset SMOKE_ORIGIN
+
+# ---- (22) bitbucket: team-new refuses a mismatched origin before any side effect ----------------
+export SMOKE_ORIGIN=bitbucket SMOKE_BB_URL=git@ssh.bitbucket.org:acme/other.git
+setprofile "$BB"
+: > "$STUB_LOG"
+L="bitbucket: team-new refuses a mismatched origin before the clone"
+run "$MAIN" $NEW theta AB-801 feature/AB-801-x origin/develop brainstorm
+expect 2 "is not teams.bitbucket" "$L"
+[ ! -e "$WORK/main-theta" ] || fail "$L (clone left)"
+! grep -q tmux "$STUB_LOG" || fail "$L (tmux reached)"
+unset SMOKE_BB_URL SMOKE_ORIGIN
+
+# ---- (23) bitbucket: the base must carry the bitbucket PR layer and the same block --------------
+bbbase() {  # bbbase <ref> <profile jq filter> [omitted path] — a commit on HEAD, work tree untouched
+  local idx="$WORK/bb.idx" sha p tree c
+  rm -f "$idx"
+  GIT_INDEX_FILE="$idx" git -C "$MAIN" read-tree HEAD
+  sha="$(smoke_profile "$2" | git -C "$MAIN" hash-object -w --stdin)"
+  GIT_INDEX_FILE="$idx" git -C "$MAIN" update-index --add --cacheinfo "100644,$sha,.claude/project-profile.json"
+  sha="$(printf '%s\n' '#!/usr/bin/env bash' "${BB_MARK:-# team-pr-adapter: bitbucket}" 'exit 0' \
+    | git -C "$MAIN" hash-object -w --stdin)"
+  GIT_INDEX_FILE="$idx" git -C "$MAIN" update-index --add --cacheinfo "100644,$sha,.claude/lib/team-pr-bitbucket.sh"
+  for p in $GL_PROMPTS; do
+    sha="$(printf 'bitbucket %s block\n' "$p" | git -C "$MAIN" hash-object -w --stdin)"
+    GIT_INDEX_FILE="$idx" git -C "$MAIN" update-index --add --cacheinfo "100644,$sha,.claude/team/pr/bitbucket-$p.md"
+  done
+  [ -z "${3:-}" ] || GIT_INDEX_FILE="$idx" git -C "$MAIN" update-index --force-remove "$3"
+  tree="$(GIT_INDEX_FILE="$idx" git -C "$MAIN" write-tree)"
+  c="$(git -C "$MAIN" commit-tree -p HEAD -m bb-base "$tree")"
+  [ -z "${3:-}" ] || ! git -C "$MAIN" cat-file -e "$c:$3" 2>/dev/null \
+    || fail "bitbucket base: fixture still holds $3"
+  git -C "$MAIN" update-ref "refs/heads/$1" "$c"
+}
+setprofile "$BB"
+bbbase bb-ok "$BB"
+glcheck bb-ok
+expect 0 "none" "bitbucket base: a matching base passes"
+L="bitbucket base: the base must carry the bitbucket PR layer and the same block"
+i=0
+for p in .claude/lib/team-pr-bitbucket.sh $(for q in $GL_PROMPTS; do printf '.claude/team/pr/bitbucket-%s.md ' "$q"; done); do
+  i=$((i + 1)); bbbase "bb-miss-$i" "$BB" "$p"; glcheck "bb-miss-$i"
+  expect 0 "base bb-miss-$i cannot run pr_provider=bitbucket" "$L (no $p)"
+done
+BB_MARK='# team-pr-adapter: bitbucketx' bbbase bb-mark "$BB"; glcheck bb-mark
+expect 0 "base bb-mark cannot run pr_provider=bitbucket" "$L (an unmarked adapter)"
+bbbase bb-other "$BB | .bitbucket.repo = \"other\""; glcheck bb-other
+expect 0 "base bb-other cannot run pr_provider=bitbucket" "$L (another block)"
+bbbase bb-gh "$BB | .teams.pr_provider = \"github\""; glcheck bb-gh
+expect 0 "base bb-gh cannot run pr_provider=bitbucket" "$L (another pr_provider)"
+setprofile
 
 echo "team-profile-smoke: OK"

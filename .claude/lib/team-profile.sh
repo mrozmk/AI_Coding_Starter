@@ -5,7 +5,7 @@
 #
 # The profile carries VALUES (tracker, trunk, tools, gates, clone parent, provider blocks) and the
 # refusals that must come before any side effect: `team_profile_require_supported` refuses what has
-# no merge path at all and binds origin to the provider block (github, gitlab), and
+# no merge path at all and binds origin to the provider block (github, gitlab, bitbucket), and
 # `team_profile_preflight` names gitlab's host-tool problems (glab, its endpoint and login, the
 # certificate) — both before the first clone, tmux or team.json. Provider BEHAVIOUR lives
 # elsewhere: tracker behaviour is `team-tracker.sh` (github/none; jira stays on the session's MCP),
@@ -27,6 +27,10 @@ TEAM_GL_BLOCK='(.teams.gitlab // .gitlab // {})'
 TEAM_GL_WEB_NORM='def gl_web_norm: if type == "object" then {scheme: .scheme, host: (.host | if type == "string" then ascii_downcase else . end), port: (if .port == null or (.scheme == "https" and .port == 443) or (.scheme == "http" and .port == 80) then null else .port end)} else {not_an_address: .} end;'
 # True unless a GitLab platform's recorded git_web names another address than the block's web.
 TEAM_GL_WEB_CHECK="$TEAM_GL_WEB_NORM"' if .git_host == "gitlab" and .git_web != null then ((.git_web | gl_web_norm) == ('"$TEAM_GL_BLOCK"'.web | gl_web_norm)) else true end'
+
+# The effective bitbucket block, the same rule: `teams.bitbucket` when present, else the top-level
+# `bitbucket` — the whole block wins, never a per-field merge.
+TEAM_BB_BLOCK='(.teams.bitbucket // .bitbucket // {})'
 
 # Usage: team_profile_gh_req <file> <jq path> <field> [regex] [why] [block] → value in
 # $TEAM_PROFILE_GH_V. `block` is the name the refusal shows (default `teams.github`).
@@ -139,6 +143,31 @@ team_profile_gl_load() {
   esac
   jq -e "$TEAM_GL_WEB_CHECK" "$f" >/dev/null 2>&1 \
     || team_profile_die "$blk.web differs from git_web — the solo commands and the team layer would use two addresses"
+}
+
+# Usage: team_profile_bb_coords <file> — the block's workspace and repo into TEAM_BB_WORKSPACE /
+# TEAM_BB_REPO, lower-cased (Bitbucket slugs compare case-insensitively); the loader's field rules,
+# also run by /setup:teams' uuid block on its proposed values.
+team_profile_bb_coords() {
+  local f="$1" k why='pr_provider=bitbucket' blk=teams.bitbucket
+  for k in workspace repo; do
+    team_profile_gh_req "$f" "$TEAM_BB_BLOCK.$k" "$k" '^[A-Za-z0-9_.-]+$' "$why" "$blk"
+    case "$TEAM_PROFILE_GH_V" in *.git) team_profile_die "$blk.$k is required for $why" ;; esac
+    TEAM_PROFILE_GH_V="$(printf '%s' "$TEAM_PROFILE_GH_V" | tr '[:upper:]' '[:lower:]')"
+    if [ "$k" = workspace ]; then TEAM_BB_WORKSPACE="$TEAM_PROFILE_GH_V"; else TEAM_BB_REPO="$TEAM_PROFILE_GH_V"; fi
+  done
+}
+
+# Usage: team_profile_bb_load <file> — the effective bitbucket block into TEAM_BB_* (pr_provider=
+# bitbucket). The recorded repository uuid guards a slug reused by another repository.
+team_profile_bb_load() {
+  local f="$1" v
+  team_profile_bb_coords "$f"
+  team_profile_gh_req "$f" "$TEAM_BB_BLOCK.repository_uuid" repository_uuid \
+    '^\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}$' pr_provider=bitbucket teams.bitbucket
+  TEAM_BB_UUID="$TEAM_PROFILE_GH_V"
+  v="$(jq -r '.teams.starter_root // "" | tostring' "$f" 2>/dev/null || true)"
+  [ -z "$v" ] || team_profile_die "teams.starter_root is not supported with pr_provider=bitbucket — team merges on Bitbucket are closed (#496) and the starter lander has no closed-merge gate"
 }
 
 # Usage: team_profile_load [root] — parse + validate the `teams` block once per process.
@@ -294,6 +323,10 @@ team_profile_load() {
   TEAM_GL_PROJECT_ID=""; TEAM_GL_MERGE_MODE=""; TEAM_GL_ORIGIN=""
   [ "$TEAM_PR_PROVIDER" != gitlab ] || team_profile_gl_load "$f"
 
+  # The bitbucket block, the same way.
+  TEAM_BB_WORKSPACE=""; TEAM_BB_REPO=""; TEAM_BB_UUID=""; TEAM_BB_ORIGIN=""
+  [ "$TEAM_PR_PROVIDER" != bitbucket ] || team_profile_bb_load "$f"
+
   TEAM_PROFILE_LOADED=1
 }
 
@@ -433,6 +466,119 @@ team_gl_origin_one() {
   fi
 }
 
+# Usage: team_bb_addr_key <url> → "<family> <host> <port> <path>" on stdout, empty when unreadable:
+# the one address key the adapter's bind, /setup:teams' uuid block and the probe compare. An SSH
+# host bitbucket.org reads as ssh.bitbucket.org (the API's clone link may still name the old host);
+# a missing port is the family's default; the path lower-cased without `/`, `~/` or `.git`.
+team_bb_addr_key() {
+  local d
+  d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  python3 -I "$d/git_origin.py" parse "$1" 2>/dev/null \
+    | jq -r '(.host // "" | ascii_downcase) as $h
+      | [.family, (if .family == "ssh" and $h == "bitbucket.org" then "ssh.bitbucket.org" else $h end),
+         (.port // (if .family == "ssh" then 22 elif .family == "https" then 443 else "" end) | tostring),
+         (.path // "" | ascii_downcase | sub("^/"; "") | sub("^~/"; "") | sub("\\.git$"; ""))]
+      | join(" ")' 2>/dev/null || true
+}
+
+# Usage: team_bb_clone_link_problem <repository json> [root] → nothing and rc 0 when origin's fetch
+# URL and every push URL have the address key of the API's clone link of their family; else one
+# line naming the first that differs (address keys only, never a raw URL) and rc 1.
+team_bb_clone_link_problem() {
+  local j="$1" u k link
+  local -a g=(git)
+  [ -z "${2:-}" ] || g=(git -C "$2")
+  while IFS= read -r u; do
+    [ -n "$u" ] || continue
+    k="$(team_bb_addr_key "$u")"
+    link="$(jq -r --arg f "${k%% *}" 'first(.links.clone[]? | select(.name == $f) | .href | strings) // ""' \
+      "$j" 2>/dev/null || true)"
+    if [ -z "$k" ] || [ -z "$link" ] || [ "$k" != "$(team_bb_addr_key "$link")" ]; then
+      printf 'origin %s is not the %s clone link of %s/%s (%s)\n' "${k:-?}" "${k%% *}" \
+        "$TEAM_BB_WORKSPACE" "$TEAM_BB_REPO" "${link:+$(team_bb_addr_key "$link")}"
+      return 1
+    fi
+  done <<EOF
+$("${g[@]}" remote get-url origin 2>/dev/null)
+$("${g[@]}" remote get-url --push --all origin 2>/dev/null)
+EOF
+  return 0
+}
+
+# Usage: team_bb_origin_require [root] → "bitbucket.org/<ws>/<repo>" in $TEAM_BB_ORIGIN. The fetch
+# URL and EVERY push URL must be https on bitbucket.org (port 443) or ssh on ssh.bitbucket.org (port
+# 22) with the block's path, case-insensitive. URLs are printed only redacted.
+team_bb_origin_require() {
+  local root="${1:-}" d url urls u rc=0
+  local -a g=(git)
+  [ -z "$root" ] || g=(git -C "$root")
+  d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  url="$("${g[@]}" remote get-url origin 2>/dev/null || true)"
+  [ -n "$url" ] || team_profile_die "origin is not a readable git address"
+  urls="$("${g[@]}" remote get-url --push --all origin 2>/dev/null)" || rc=$?
+  [ "$rc" = 0 ] && [ -n "$urls" ] || team_profile_die "origin has no readable push URL"
+  team_bb_origin_one origin "$url" "$d"
+  while IFS= read -r u; do
+    [ -z "$u" ] || team_bb_origin_one "origin push URL" "$u" "$d"
+  done <<<"$urls"
+  TEAM_BB_ORIGIN="bitbucket.org/$TEAM_BB_WORKSPACE/$TEAM_BB_REPO"
+}
+
+# Usage: team_bb_origin_one <label> <url> <lib dir> — one URL against the block (dies 2 on a mismatch).
+team_bb_origin_one() {
+  local j fam host port path disp ok=""
+  j="$(python3 -I "$3/git_origin.py" parse "$2" 2>/dev/null)" \
+    || team_profile_die "origin is not a readable git address"
+  fam="$(jq -r '.family // ""' <<<"$j")"
+  host="$(jq -r '.host // ""' <<<"$j" | tr '[:upper:]' '[:lower:]')"
+  port="$(jq -r '.port // "" | tostring' <<<"$j")"
+  path="$(jq -r '.path // ""' <<<"$j" | tr '[:upper:]' '[:lower:]')"
+  disp="$(jq -r '.display // ""' <<<"$j")"
+  path="${path#/}"; path="${path#\~/}"; path="${path%.git}"
+  if [ "$path" = "$TEAM_BB_WORKSPACE/$TEAM_BB_REPO" ]; then
+    case "$fam/$host/${port:-default}" in
+      https/bitbucket.org/443|https/bitbucket.org/default) ok=1 ;;
+      ssh/ssh.bitbucket.org/22|ssh/ssh.bitbucket.org/default) ok=1 ;;
+      ssh/bitbucket.org/*) team_profile_die "$1 $disp is not teams.bitbucket bitbucket.org/$TEAM_BB_WORKSPACE/$TEAM_BB_REPO — Bitbucket Cloud serves SSH only on ssh.bitbucket.org since 2026-12-10" ;;
+    esac
+  fi
+  [ -n "$ok" ] || team_profile_die "$1 $disp is not teams.bitbucket bitbucket.org/$TEAM_BB_WORKSPACE/$TEAM_BB_REPO"
+}
+
+# Usage: team_bb_cred_load <root> → TEAM_BB_TOKEN / TEAM_BB_EMAIL, never echoed. The team's own
+# credential only — never the /pr-comments variables BITBUCKET_TOKEN / BITBUCKET_EMAIL: from the
+# environment when BITBUCKET_TEAM_TOKEN is set there, else both from <root>/.env (the last
+# occurrence wins, quotes stripped — pr-api.sh's rule, restated; the file is never sourced).
+team_bb_cred_load() {
+  local env="$1/.env"
+  if [ -n "${BITBUCKET_TEAM_TOKEN:-}" ]; then
+    TEAM_BB_TOKEN="$BITBUCKET_TEAM_TOKEN"; TEAM_BB_EMAIL="${BITBUCKET_TEAM_EMAIL:-}"
+  else
+    TEAM_BB_TOKEN=""; TEAM_BB_EMAIL=""
+    if [ -f "$env" ]; then
+      TEAM_BB_TOKEN="$(grep -E '^BITBUCKET_TEAM_TOKEN=' "$env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'"'" || true)"
+      TEAM_BB_EMAIL="$(grep -E '^BITBUCKET_TEAM_EMAIL=' "$env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'"'" || true)"
+    fi
+  fi
+  case "$TEAM_BB_TOKEN$TEAM_BB_EMAIL" in
+    *$'\r'*|*$'\n'*) TEAM_BB_TOKEN=""; TEAM_BB_EMAIL=""
+      team_profile_die "BITBUCKET_TEAM_TOKEN or BITBUCKET_TEAM_EMAIL holds a line break (a CRLF .env?)" ;;
+  esac
+  [ -n "$TEAM_BB_TOKEN" ] \
+    || team_profile_die "BITBUCKET_TEAM_TOKEN not found (environment or .env) — pr_provider=bitbucket needs the team's token"
+}
+
+# The curl config for TEAM_BB_TOKEN / TEAM_BB_EMAIL, on stdout: Basic with an email, else Bearer (a
+# repository access token). Builtins only — the token never reaches a process argument or a file.
+team_bb_curl_cfg() {
+  local t="${TEAM_BB_TOKEN//\\/\\\\}" e="${TEAM_BB_EMAIL//\\/\\\\}"
+  t="${t//\"/\\\"}"; e="${e//\"/\\\"}"
+  if [ -n "$e" ]; then printf 'user = "%s:%s"\n' "$e" "$t"
+  else printf 'header = "Authorization: Bearer %s"\n' "$t"; fi
+}
+# Every Bitbucket request: -q first (no .curlrc), https only, no redirect, the config on stdin.
+team_bb_curl() { team_bb_curl_cfg | curl -q -sS --proto =https --max-redirs 0 --connect-timeout 10 --max-time 30 -K - "$@"; }
+
 # A copy of team-lib.sh's pr_timebox: this core file may not source the team-only team-lib.sh.
 team_profile_timebox() {  # <secs> <cmd...> → exit 124 on timeout, 128+n when killed by signal n
   perl -e '$t = shift; $p = fork // exit 1;
@@ -541,7 +687,8 @@ team_profile_require_supported() {
     # somewhere else, and finding that out after the clone/tmux/team.json is already a mess.
     github) team_gh_origin_require ;;
     gitlab) team_gl_origin_require ;;
-    none) team_profile_die "teams.pr_provider=none: the PR layer is off — team runs, PRs and merges need github, gitlab or azure-devops" ;;
+    bitbucket) team_bb_origin_require ;;
+    none) team_profile_die "teams.pr_provider=none: the PR layer is off — team runs, PRs and merges need github, gitlab, bitbucket or azure-devops" ;;
   esac
 }
 

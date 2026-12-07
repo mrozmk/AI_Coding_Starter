@@ -433,8 +433,8 @@ team_base_tracker_check() {
 }
 
 # The PR layer, same reasoning: the base carries the adapter, its prompt blocks and the same
-# `pr_provider` and provider block (github: the repo; gitlab: the whole effective block, a git_web
-# that agrees). `team-pr-render.sh` is NOT required — the runner loads it from `$root`.
+# `pr_provider` and provider block (github: the repo; gitlab, bitbucket: the whole effective block,
+# gitlab's git_web agreeing). `team-pr-render.sh` is NOT required — the runner loads it from `$root`.
 team_base_pr_check() {
   local root="$1" base="$2" bad="" p prof paths=""
   prof="$(git -C "$root" show "$base:.claude/project-profile.json" 2>/dev/null || true)"
@@ -451,6 +451,10 @@ team_base_pr_check() {
       [ "$(printf '%s' "$prof" | jq -S -c "$TEAM_GL_BLOCK" 2>/dev/null || true)" \
         = "$(jq -S -c "$TEAM_GL_BLOCK" "$root/.claude/project-profile.json")" ] || bad=1
       printf '%s' "$prof" | jq -e "$TEAM_GL_WEB_CHECK" >/dev/null 2>&1 || bad=1 ;;
+    bitbucket) paths=".claude/lib/team-pr.sh .claude/lib/team-pr-bitbucket.sh $(printf '.claude/team/pr/bitbucket-%s.md ' create create-ready body-get body-set publish tool)"
+      [ "$(git -C "$root" show "$base:.claude/lib/team-pr-bitbucket.sh" 2>/dev/null | sed -n 2p)" = "# team-pr-adapter: bitbucket" ] || bad=1
+      [ "$(printf '%s' "$prof" | jq -S -c "$TEAM_BB_BLOCK" 2>/dev/null || true)" \
+        = "$(jq -S -c "$TEAM_BB_BLOCK" "$root/.claude/project-profile.json")" ] || bad=1 ;;
     *) return 0 ;;  # azure-devops: no PR-layer base check
   esac
   for p in $paths; do git -C "$root" cat-file -e "$base:$p" 2>/dev/null || bad=1; done

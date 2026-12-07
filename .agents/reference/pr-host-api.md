@@ -179,6 +179,49 @@ x-accepted-oauth-scopes: account                  # LEGACY OAuth name — not se
 Trust `error.detail.required`; the header uses the old OAuth-app naming. `x-oauth-scopes` is the
 quickest way to confirm a replacement token really carries the scopes you clicked.
 
+### Pull requests (team adapter — team-pr-bitbucket.sh)
+
+The team PR layer's Bitbucket Cloud adapter (#494), reached through `.claude/lib/team-pr.sh` with
+`teams.pr_provider: bitbucket`. Coordinates: the profile root's block `teams.bitbucket // bitbucket`
+(`workspace`, `repo`, `repository_uuid`), validated by the profile loader. Not validated live — ⏳ (§5).
+
+**Credential.** The team's own, never the /pr-comments variables: `BITBUCKET_TEAM_TOKEN` (+
+`BITBUCKET_TEAM_EMAIL`) from the environment, else the profile root's `.env` (last value wins). With an
+email it is sent as Basic (a personal Atlassian API token), without one as Bearer (a repository access
+token — recommended: this one repository, pull-request write and repository read). It reaches `curl`
+only as a config on stdin (`-K -`) — never an argument, a file or a log. Scopes for an API token:
+`read:repository:bitbucket`, `read:pullrequest:bitbucket`, `write:pullrequest:bitbucket`.
+
+**Binding, per call, before any PR request:** `team_bb_origin_require` (origin's fetch and every push
+URL on `bitbucket.org/<workspace>/<repo>` — https port 443, or SSH on `ssh.bitbucket.org` port 22;
+Bitbucket Cloud serves SSH only there since 2026-12-10), the credential, then one read of the
+repository **by uuid** (`/repositories/<ws>/%7B<uuid>%7D`): `uuid` equal to the block's, `full_name`
+equal to `<ws>/<repo>`, and the clone link of each origin URL's family with the same address key.
+Every later request is addressed by the uuid, never the slug. A mismatch is exit 2; a failed read exit
+4. 401 and 403 are exit 2 (the 403 names `error.detail.required` and `granted`), 429 and 5xx exit 4.
+
+| Verb | Request | Notes |
+| --- | --- | --- |
+| `state` / `identity` / `readiness` / `body-get` | `GET …/pullrequests/<id>` | the answer must be one PR of that id targeting the repository uuid; fork = `source.repository.uuid` ≠ ours (null = a deleted fork); `source.commit.hash` is 12 characters — `source_sha` is the live `git ls-remote` head only when it extends it (a merged PR: the hash expanded locally, else `""`) |
+| `readiness` | the PR read + `git ls-remote` of both branches | `local`, `no-merge-ref`, both tips — the integrator builds the merge; `pending` `source-moved` / `no-target`, exit 4 |
+| `create` | the open-PR list (`state=OPEN&q=source.branch.name = "…" AND destination.branch.name = "…"`), `POST …/pullrequests` `title, description, source, destination, close_source_branch: false, draft`, the list again | a lost answer falls through to the second lookup |
+| `publish` | PR read, a re-read right before the PUT, `PUT …/pullrequests/<id>` `{"draft": false}` alone, re-read | title, effective description and reviewers must be unchanged; a 400 → exit 4 (#496 records the live shape) |
+| `body-set` | PR read, a re-read, `PUT …/pullrequests/<id>` `{"description": …}` alone, re-read | the same comparison |
+| `by-branch` | the four states with `q=source.branch.name = "…"`, then the parent's `state=OPEN` list by our uuid and branch | an open request into the parent → exit 4; accepted limit: a surviving PR into a detached former parent is not seen |
+| `prs <KEY>` | the four states with `q=title ~ … OR description ~ … OR source.branch.name ~ …` | the boundary-safe match here; a number → exit 2 (the Bitbucket tracker is Jira) |
+| `files` | PR read, `GET …/pullrequests/<id>/diffstat` (302), the Location checked and **rebuilt** under the uuid base, PR read | the revspec must be the PR's own two hashes; a `path` filter is refused; `truncated: false` only when both reads agree |
+| `merged` | `state=MERGED&q=destination.branch.name = "…" AND updated_on >= <ISO>` | `merged_at` = `updated_on` (Bitbucket keeps no merge time); `merge_commit` expanded locally or `null` |
+
+Every list follows `next` only when its path is the first request's; more than 50 pages, an unusable
+page or row is a failed read (exit 4). **Merges are closed:** `facts.merge_mode` is `closed` — the
+merge check and the integrator refuse it before any push, `team-validate.sh` judges a run's PR records
+as push mode, and a team PR stays open with no hand-merge step. Why: whether Bitbucket accepts a
+locally built merge commit pushed to a restricted branch, and marks the PR MERGED, was not run in
+#494. The Operator's probe `.claude/lib/bitbucket-push-probe.sh` (a disposable private repository)
+records it for #496: is the push accepted, does the PR read MERGED and after how long, is the source
+branch kept, is a draft listed by `state=OPEN`, are the one-field PUTs accepted and the other fields
+kept.
+
 ---
 
 ## 4. GitLab (gitlab.com and self-hosted)
@@ -337,6 +380,7 @@ once a path is exercised, and paste the response shape if it diverges.
 | glab per-host keys `api_host` / `api_protocol` (gitlab-mr.sh) | n/a | n/a | ⏳ #481 probes them |
 | MR create / publish / merge (gitlab-mr.sh) | n/a | n/a | ⏳ #481 probes them |
 | team adapter (team-pr-gitlab.sh) | n/a | n/a | ⏳ offline against the `glab` stub only |
+| team adapter (team-pr-bitbucket.sh) | n/a | ⏳ offline against the `curl` stub only | n/a |
 
 ---
 

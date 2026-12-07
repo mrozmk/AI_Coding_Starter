@@ -153,8 +153,10 @@ smoke_init() {
   ADO_URL=https://dev.azure.com/fixture/_git/fixture
   GH_URL=https://github.com/acme/widgets
   GL_URL=ssh://git@gitlab.example.com:2222/group/sub/widgets.git
+  # Bitbucket Cloud serves Git over SSH only on ssh.bitbucket.org after 2026-12-10.
+  BB_URL=git@ssh.bitbucket.org:acme/widgets.git
   GH_BARE="$WORK/origin.git"
-  export STUB_LOG="$WORK/log" STUB_PR="$WORK/pr.json" REAL_GIT ADO_URL GH_URL GL_URL GH_BARE
+  export STUB_LOG="$WORK/log" STUB_PR="$WORK/pr.json" REAL_GIT ADO_URL GH_URL GL_URL BB_URL GH_BARE
   export GIT_CONFIG_GLOBAL="$WORK/gitconfig" GIT_CONFIG_NOSYSTEM=1
   # The runner resolves .claude/codex-profile against HOME; keep it hermetic.
   export HOME="$WORK/home"
@@ -208,6 +210,7 @@ smoke_gitconfig() {
   insteadOf = $ADO_URL
   insteadOf = $GH_URL
   insteadOf = $GL_URL
+  insteadOf = $BB_URL
 EOF
 
 }
@@ -425,6 +428,8 @@ smoke_git_stub() {
   # prints `SMOKE_GL_PUSH` split on `|` (default: the fetch URL), or fails empty with
   # `SMOKE_GL_PUSH_FAIL=1`; for any other origin it reaches the real git (the egress guard and the
   # starter lander read every push URL and their tests depend on the real value).
+  # `SMOKE_ORIGIN=bitbucket` the same way: `${SMOKE_BB_URL:-$BB_URL}`, push URLs from `SMOKE_BB_PUSH`
+  # split on `|` (default: the fetch URL), or a silent exit 2 with `SMOKE_BB_PUSH_FAIL=1`.
   #
   # The integration switches below only fire on a push to an explicit `…:refs/heads/…` refspec —
   # the shape the integrator uses — so the fixtures' own `git push origin <branch>` calls stay
@@ -454,10 +459,17 @@ if [ "${SMOKE_ORIGIN:-}" = gitlab ] \
   printf '%s\n' "${SMOKE_GL_PUSH:-${SMOKE_GL_URL:-$GL_URL}}" | tr '|' '\n'
   exit 0
 fi
+if [ "${SMOKE_ORIGIN:-}" = bitbucket ] \
+  && [ "${1:-} ${2:-} ${3:-} ${4:-} ${5:-}" = "remote get-url --push --all origin" ]; then
+  [ "${SMOKE_BB_PUSH_FAIL:-0}" != 1 ] || exit 2
+  printf '%s\n' "${SMOKE_BB_PUSH:-${SMOKE_BB_URL:-$BB_URL}}" | tr '|' '\n'
+  exit 0
+fi
 if [ "${1:-} ${2:-} ${3:-}" = "remote get-url origin" ]; then
   case "${SMOKE_ORIGIN:-ado}" in
     github) echo "$GH_URL" ;;
     gitlab) echo "${SMOKE_GL_URL:-$GL_URL}" ;;
+    bitbucket) echo "${SMOKE_BB_URL:-$BB_URL}" ;;
     *) echo "$ADO_URL" ;;
   esac
   exit 0
@@ -835,6 +847,212 @@ STUB
   chmod +x "$WORK/bin/glab"
 }
 
+# The `curl` stub for the Bitbucket PR adapter: REST 2.0 answers from documented response shapes.
+# Each PR is $BB_DIR/pr-<id>.json (a `pr-<id>.seq` names files of $BB_DIR served in order, the last
+# repeating — the az stub's rule). The slug base `…/repositories/acme/widgets` answers only the
+# repository read; every PR request (GET, list, POST, PUT, diffstat) answers only under the uuid base
+# `…/repositories/acme/%7B<uuid>%7D`, so an adapter that reads or writes by slug fails. Any URL not
+# under https://api.bitbucket.org/2.0/ is refused (exit 6). The curl config arrives on stdin and is
+# never written anywhere: the log gets `curl <METHOD> <URL> <basic|bearer|none>` (+ `keys=<sorted body
+# keys>` for a body, `mt=<--max-time>`, `q=<decoded q>`), BB_ARGV (optional) the stub's own argv.
+#   BB_WANT_TOKEN=<t>      401 unless the config's token is <t> (compared in memory, never logged)
+#   BB_CODE=<n> [BB_BODY]  force every answer (with BB_FAIL_AT=<k> only the k-th call); BB_EXIT=<n>
+#                          exits <n> with no answer instead (28: a timeout)
+#   BB_NEXT_URL            replaces `next` on page 1 of a list
+#   BB_LOSE_ANSWER=1       a create writes the PR, then exits 28 with no output
+#   BB_PUT_CODE=<n>        a PUT answers <n> and changes nothing; BB_PUT_ALSO=<jq> one more edit
+#   BB_DIFF_LOCATION       the diffstat redirect's Location
+#   BB_PARENT_CODE=<n>     the parent's PR list answers <n> ($BB_DIR/parent-prs.json, default [])
+#   BB_SCAN_DIRS="<d> …"   during each call, every file under those dirs holding BB_WANT_TOKEN is
+#                          listed into $BB_DIR/scan.hits (the in-flight leak check)
+# $BB_DIR/repo.json replaces the repository read; $BB_DIR/parent.json adds its `parent`;
+# $BB_DIR/diffstat-<id>.json is the PR's diffstat (`{values: […]}`).
+smoke_curl_stub() {
+  : "${BB_DIR:?smoke_curl_stub needs BB_DIR}"
+  : "${BB_LOG:?smoke_curl_stub needs BB_LOG}"
+  mkdir -p "$BB_DIR"
+  cat > "$WORK/bin/bbstub_list.py" <<'PY'
+import datetime, json, os, re, sys, urllib.parse as up
+url, kind, srcs = sys.argv[1], sys.argv[2], sys.argv[3:]
+parts = up.urlsplit(url)
+qs = up.parse_qs(parts.query, keep_blank_values=True)
+rows = []
+for f in srcs:
+    try:
+        d = json.load(open(f))
+    except Exception:
+        continue
+    if kind == "diffstat":
+        rows.extend(d.get("values", []))
+    elif isinstance(d, list):
+        rows.extend(d)
+    else:
+        rows.append(d)
+def g(r, *ks):
+    for k in ks:
+        r = r.get(k) if isinstance(r, dict) else None
+    return r
+def ep(s):
+    try:
+        return datetime.datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return None
+if kind == "pr":
+    states = qs.get("state", [])
+    q = qs.get("q", [""])[0]
+    def term(field):
+        m = re.search(re.escape(field) + r' = "((?:[^"\\]|\\.)*)"', q)
+        return None if m is None else re.sub(r"\\(.)", r"\1", m.group(1))
+    want = {("source", "branch", "name"): term("source.branch.name"),
+            ("destination", "branch", "name"): term("destination.branch.name"),
+            ("source", "repository", "uuid"): term("source.repository.uuid")}
+    m = re.search(r"updated_on >= (\S+)", q)
+    since = ep(m.group(1)) if m else None
+    def ok(r):
+        if not isinstance(r, dict) or not isinstance(r.get("id"), int):
+            return False
+        if states and r.get("state") not in states:
+            return False
+        for path, v in want.items():
+            if v is not None and g(r, *path) != v:
+                return False
+        if since is not None and not ((ep(r.get("updated_on")) or 0) >= since):
+            return False
+        return True
+    rows = sorted([r for r in rows if ok(r)], key=lambda r: r["id"])
+pagelen = int(qs.get("pagelen", ["10"])[0]); page = int(qs.get("page", ["1"])[0])
+doc = {"values": rows[(page - 1) * pagelen: page * pagelen], "pagelen": pagelen, "page": page}
+if page * pagelen < len(rows):
+    q2 = [(k, v) for k, v in up.parse_qsl(parts.query, keep_blank_values=True) if k != "page"]
+    doc["next"] = up.urlunsplit((parts.scheme, parts.netloc, parts.path,
+                                 up.urlencode(q2 + [("page", str(page + 1))], quote_via=up.quote), ""))
+if os.environ.get("BB_NEXT_URL") and page == 1:
+    doc["next"] = os.environ["BB_NEXT_URL"]
+print(json.dumps(doc))
+PY
+  cat > "$WORK/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+[ -z "${BB_ARGV:-}" ] || printf '%s\n' "$*" >> "$BB_ARGV"
+method=GET; out=""; hdr=""; wfmt=""; data=""; url=""; cfg=""; mt=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -q|-sS) shift ;;
+    --proto|--max-redirs|--connect-timeout|-H) shift 2 ;;
+    --max-time) mt="$2"; shift 2 ;;
+    -K) [ "${2:-}" = - ] || { echo "stub: curl -K ${2:-}" >&2; exit 2; }; cfg="$(cat)"; shift 2 ;;
+    -X) method="$2"; shift 2 ;;
+    -o) out="$2"; shift 2 ;;
+    -D) hdr="$2"; shift 2 ;;
+    -w) wfmt="$2"; shift 2 ;;
+    --data-binary) data="${2#@}"; shift 2 ;;
+    -*) echo "stub: curl option $1" >&2; exit 2 ;;
+    *) url="$1"; shift ;;
+  esac
+done
+auth=none; tok=""
+case "$cfg" in
+  'user = "'*) auth=basic; tok="${cfg#*:}"; tok="${tok%\"*}" ;;
+  'header = "Authorization: Bearer '*) auth=bearer; tok="${cfg#*Bearer }"; tok="${tok%\"*}" ;;
+esac
+cfg=""
+n=$(( $(cat "$BB_DIR/calls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$BB_DIR/calls"
+if [ -n "${BB_SCAN_DIRS:-}" ] && [ -n "${BB_WANT_TOKEN:-}" ]; then
+  for d in $BB_SCAN_DIRS; do grep -rlF -- "$BB_WANT_TOKEN" "$d" 2>/dev/null; done >> "$BB_DIR/scan.hits"
+fi
+keys=""; [ -z "$data" ] || keys=" keys=$(jq -r 'keys | join(",")' "$data" 2>/dev/null)"
+qd=""
+case "$url" in *\?*q=*) qd="$(python3 -I -c 'import sys, urllib.parse as u
+print(u.parse_qs(u.urlsplit(sys.argv[1]).query).get("q", [""])[0])' "$url")" ;; esac
+echo "curl $method $url $auth$keys${mt:+ mt=$mt}${qd:+ q=$qd}" >> "$BB_LOG"
+case "$url" in https://api.bitbucket.org/2.0/*) ;; *) echo "stub: wrong destination" >&2; exit 6 ;; esac
+R="$BB_DIR/resp.$$"
+respond() {  # respond <code> [<body file>] [<location>]
+  if [ -n "$hdr" ]; then
+    { printf 'HTTP/1.1 %s\r\n' "$1"; [ -z "${3:-}" ] || printf 'Location: %s\r\n' "$3"; printf '\r\n'; } > "$hdr"
+  fi
+  if [ -n "$out" ]; then if [ -n "${2:-}" ]; then cat "$2" > "$out"; else : > "$out"; fi
+  elif [ -n "${2:-}" ]; then cat "$2"; fi
+  case "$wfmt" in *http_code*) printf '%s' "$1" ;; esac
+  rm -f "$R"; exit 0
+}
+err() { printf '{"type":"error","error":{"message":"%s"}}\n' "$2" > "$R"; respond "$1" "$R"; }
+if { [ -n "${BB_CODE:-}" ] || [ -n "${BB_EXIT:-}" ]; } && { [ -z "${BB_FAIL_AT:-}" ] || [ "$BB_FAIL_AT" = "$n" ]; }; then
+  [ -z "${BB_EXIT:-}" ] || exit "$BB_EXIT"
+  printf '%s\n' "${BB_BODY:-{\}}" > "$R"; respond "$BB_CODE" "$R"
+fi
+if [ -n "${BB_WANT_TOKEN:-}" ] && [ "$tok" != "$BB_WANT_TOKEN" ]; then err 401 Unauthorized; fi
+tok=""
+A=https://api.bitbucket.org/2.0/repositories
+UID_='{11111111-2222-3333-4444-555555555555}'
+SL="$A/acme/widgets"; UB="$A/acme/%7B11111111-2222-3333-4444-555555555555%7D"
+path="${url%%\?*}"
+ours="{uuid: \"$UID_\", full_name: \"acme/widgets\"}"
+prfile() {  # prfile <id> → the file the next read of <id> serves (pops its .seq)
+  local f="$BB_DIR/pr-$1.json" q="$BB_DIR/pr-$1.seq"
+  if [ -f "$q" ]; then
+    f="$BB_DIR/$(head -n 1 "$q")"
+    [ "$(wc -l < "$q" | tr -d ' ')" -le 1 ] || { tail -n +2 "$q" > "$q.t" && mv "$q.t" "$q"; }
+  fi
+  printf '%s' "$f"
+}
+case "$method $path" in
+  "GET $SL"|"GET $UB")
+    if [ -f "$BB_DIR/repo.json" ]; then cp "$BB_DIR/repo.json" "$R"; else
+      jq -n --arg u "$UID_" '{uuid: $u, full_name: "acme/widgets", is_private: true,
+        links: {clone: [{name: "ssh", href: "git@ssh.bitbucket.org:acme/widgets.git"},
+                        {name: "https", href: "https://bitbucket.org/acme/widgets.git"}]}}' > "$R"
+    fi
+    if [ -f "$BB_DIR/parent.json" ]; then jq --slurpfile p "$BB_DIR/parent.json" '.parent = $p[0]' "$R" > "$R.t" && mv "$R.t" "$R"; fi
+    respond 200 "$R" ;;
+  "GET $UB/pullrequests")
+    python3 -I "$(dirname "$0")/bbstub_list.py" "$url" pr "$BB_DIR"/pr-*.json > "$R"; respond 200 "$R" ;;
+  "POST $UB/pullrequests")
+    id=$(( $(cat "$BB_DIR/seq" 2>/dev/null || echo 1000) + 1 )); echo "$id" > "$BB_DIR/seq"
+    b="$(jq -r '.source.branch.name' "$data")"
+    h="$("$REAL_GIT" --git-dir "$GH_BARE" rev-parse -q --verify "refs/heads/$b" 2>/dev/null | cut -c1-12)"
+    jq --argjson n "$id" --arg h "$h" --arg now "$(date -u +%Y-%m-%dT%H:%M:%S.000000+00:00)" \
+      "{id: \$n, state: \"OPEN\", title: .title, description: .description, draft: (.draft // false),
+        close_source_branch: .close_source_branch,
+        source: {branch: {name: .source.branch.name}, commit: {hash: \$h}, repository: $ours},
+        destination: {branch: {name: .destination.branch.name}, commit: {hash: \"0123456789ab\"},
+          repository: $ours}, reviewers: [], updated_on: \$now,
+        links: {html: {href: (\"https://bitbucket.org/acme/widgets/pull-requests/\" + (\$n | tostring))}}}" \
+      "$data" > "$BB_DIR/pr-$id.json"
+    [ -z "${BB_LOSE_ANSWER:-}" ] || { rm -f "$R"; exit 28; }
+    respond 201 "$BB_DIR/pr-$id.json" ;;
+  "GET $UB/pullrequests/"*/diffstat)
+    id="${path#"$UB/pullrequests/"}"; id="${id%/diffstat}"
+    f="$BB_DIR/pr-$id.json"; [ -f "$f" ] || f="$BB_DIR/$(head -n 1 "$BB_DIR/pr-$id.seq" 2>/dev/null)"
+    [ -f "$f" ] || err 404 "Not found"
+    loc="${BB_DIFF_LOCATION:-$A/acme/widgets/diffstat/acme/widgets:$(jq -r '.source.commit.hash' "$f")%0D$(jq -r '.destination.commit.hash' "$f")?from_pullrequest_id=$id}"
+    respond 302 "" "$loc" ;;
+  "GET $UB/pullrequests/"*)
+    id="${path#"$UB/pullrequests/"}"
+    [[ "$id" =~ ^[0-9]+$ ]] || err 404 "Not found"
+    f="$(prfile "$id")"; [ -f "$f" ] || err 404 "Not found"
+    respond 200 "$f" ;;
+  "PUT $UB/pullrequests/"*)
+    id="${path#"$UB/pullrequests/"}"; f="$BB_DIR/pr-$id.json"
+    [[ "$id" =~ ^[0-9]+$ ]] && [ -f "$f" ] || err 404 "Not found"
+    [ -z "${BB_PUT_CODE:-}" ] || err "$BB_PUT_CODE" "refused"
+    jq -s '.[0] + .[1]' "$f" "$data" > "$f.t" && mv "$f.t" "$f"
+    [ -z "${BB_PUT_ALSO:-}" ] || { jq "$BB_PUT_ALSO" "$f" > "$f.t" && mv "$f.t" "$f"; }
+    respond 200 "$f" ;;
+  "GET $UB/diffstat/"*)
+    id="$(python3 -I -c 'import sys, urllib.parse as u
+print(u.parse_qs(u.urlsplit(sys.argv[1]).query).get("from_pullrequest_id", [""])[0])' "$url")"
+    python3 -I "$(dirname "$0")/bbstub_list.py" "$url" diffstat "$BB_DIR/diffstat-$id.json" > "$R"
+    respond 200 "$R" ;;
+  "GET $A/upstream/"*/pullrequests)
+    [ -z "${BB_PARENT_CODE:-}" ] || err "$BB_PARENT_CODE" "denied"
+    [ -f "$BB_DIR/parent-prs.json" ] || echo '[]' > "$BB_DIR/parent-prs.json"
+    python3 -I "$(dirname "$0")/bbstub_list.py" "$url" pr "$BB_DIR/parent-prs.json" > "$R"; respond 200 "$R" ;;
+  *) err 404 "Not found" ;;
+esac
+STUB
+  chmod +x "$WORK/bin/curl"
+}
+
 # Fixture-only ref surgery in the bare origin, through a throwaway clone (a bare repo takes
 # `refs/pull/*` without hooks, and no working tree is needed by the harness).
 smoke_gh_wc() {  # smoke_gh_wc <tag> → a fresh clone of the bare origin in $SGW
@@ -1010,6 +1228,7 @@ smoke_repos() {
   git -C "$MAIN" config --add "url.$WORK/origin.git.insteadOf" "$ADO_URL"
   git -C "$MAIN" config --add "url.$WORK/origin.git.insteadOf" "$GH_URL"
   git -C "$MAIN" config --add "url.$WORK/origin.git.insteadOf" "$GL_URL"
+  git -C "$MAIN" config --add "url.$WORK/origin.git.insteadOf" "$BB_URL"
   env -u GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM=1 git -C "$MAIN" ls-remote origin HEAD >/dev/null 2>&1 \
     || fail "fixture: the main checkout does not reach the bare origin on its own config"
   echo "SECRET=x" > "$MAIN/.env"
