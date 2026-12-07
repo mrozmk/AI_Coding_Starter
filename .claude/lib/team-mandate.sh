@@ -153,8 +153,7 @@ grant_kinds() {
   case "$1" in
     questions) echo question,plan,text,unbound ;;
     permissions) echo permission ;;
-    both) echo question,plan,text,unbound,permission ;;
-    everything) echo question,plan,text,unbound,permission ;;
+    both|everything) echo question,plan,text,unbound,permission ;;
   esac
 }
 
@@ -378,7 +377,7 @@ mandate_bound() {
   [ -n "$2" ] && [ -n "$3" ] && start="$(mandate_run_start "$3")" || return 1
   a="$1/.agents/team/anchors/$2.json"
   # An everything line also covers the pre-mode run of a new lead session (the order-brief close).
-  if jq -e '.form == "grant" and .what == "everything"' <<<"$4" >/dev/null 2>&1; then
+  if mandate_everything "$4"; then
     mandate_anchor_run "$1" "$2" "$3" || return 1
   else
     [ "$(jq -r '.run // empty' "$a" 2>/dev/null)" = "$3" ] || return 1
@@ -406,11 +405,24 @@ mandate_bound() {
 # rc 1 otherwise.
 mandate_covers() {
   local m
+  m="$(mandate_covering "$@")" && jq -er .id <<<"$m" 2>/dev/null
+}
+
+# mandate_covering <main> <class> <team> <run> [<mandate id>] [<kind>] → the covering mandate's
+# JSON (the very derivation mandate_covers judged), so a caller reads its id and its fields from
+# one read of the Operator's message (#517). rc 1 when it does not cover.
+mandate_covering() {
+  local m
   [ -n "$2" ] || return 1
   m="$(mandate_verified "$1" 2>/dev/null)" && mandate_bound "$1" "$3" "$4" "$m" || return 1
-  jq -er --arg c "$2" --arg i "${5:-}" --arg k "${6:-}" '
+  jq -ec --arg c "$2" --arg i "${5:-}" --arg k "${6:-}" '
     select(($i == "" or .id == $i) and (.classes | index($c) != null)
-      and ($k == "" or .kinds == null or (.kinds | index($k) != null))) | .id' <<<"$m" 2>/dev/null || return 1
+      and ($k == "" or .kinds == null or (.kinds | index($k) != null)))' <<<"$m" 2>/dev/null || return 1
+}
+
+# mandate_everything <mandate json> → 0 for a /delegate line naming everything (#517).
+mandate_everything() {
+  jq -e '.form == "grant" and .what == "everything"' <<<"$1" >/dev/null 2>&1
 }
 
 # mandate_run_capable <main> <team> <run> → 0 when the mandate in force is bound to that team's
@@ -483,25 +495,14 @@ mandate_run_ever() {
   return 1
 }
 
-# mandate_ask_check <main> <clone> <ask file> → the main checkout's checker lines
-# (team_prompt_check.py) for the filed request's payload, run now; nothing on any failure.
+# mandate_ask_check <main> <clone> <ask file> [--delegable] → the main checkout's checker lines
+# (team_prompt_check.py) for the filed request's payload, run now; nothing on any failure. With
+# --delegable (#517) its one line: `delegable: yes` or `delegable: no — …`.
 mandate_ask_check() {
   local tmp out=""
   tmp="$(mktemp "${TMPDIR:-/tmp}/mandate-ask.XXXXXX")" || return 0
   jq -c .payload "$3" > "$tmp" 2>/dev/null \
-    && out="$(python3 -I "$1/.claude/lib/team_prompt_check.py" "$2" --input-json "$tmp" --main "$1" 2>/dev/null)" || out=""
-  rm -f "$tmp"
-  printf '%s\n' "$out"
-}
-
-# mandate_ask_delegable <main> <clone> <ask file> → the main checkout's checker, run now in its
-# --delegable mode on the filed request's payload: `delegable: yes` or `delegable: no — …`;
-# nothing on any failure.
-mandate_ask_delegable() {
-  local tmp out=""
-  tmp="$(mktemp "${TMPDIR:-/tmp}/mandate-ask.XXXXXX")" || return 0
-  jq -c .payload "$3" > "$tmp" 2>/dev/null \
-    && out="$(python3 -I "$1/.claude/lib/team_prompt_check.py" "$2" --input-json "$tmp" --main "$1" --delegable 2>/dev/null)" || out=""
+    && out="$(python3 -I "$1/.claude/lib/team_prompt_check.py" "$2" --input-json "$tmp" --main "$1" ${4:+"$4"} 2>/dev/null)" || out=""
   rm -f "$tmp"
   printf '%s\n' "$out"
 }
@@ -522,19 +523,14 @@ mandate_cause_delegable() {
 # `delegable: yes` (a refusal-tier request or a failed checker never is). A reason argument
 # `operator` (the stage hook passes the ledger class) asks for exactly that class.
 mandate_ask_class() {
-  local out kind c=""
-  kind="$(jq -r '.kind // ""' "$3" 2>/dev/null)"
-  case "$kind" in
-    question|plan|text) c="$(mandate_unbound_class "$4")" ;;
+  local c
+  c="$(mandate_unbound_class "$4")"
+  case "$(jq -r '.kind // ""' "$3" 2>/dev/null)" in
+    question|plan|text) echo "${c:-operator}" ;;
     permission)
-      out="$(mandate_ask_check "$1" "$2" "$3")"
-      [ "$(sed -n 1p <<<"$out")" != "tier: lead" ] || c="$(mandate_unbound_class "$4")" ;;
-    *) return 0 ;;
-  esac
-  [ -z "$c" ] || { echo "$c"; return 0; }
-  case "$kind" in
-    question|plan|text) echo operator ;;
-    permission) [ "$(mandate_ask_delegable "$1" "$2" "$3" | sed -n 1p)" != "delegable: yes" ] || echo operator ;;
+      if [ -n "$c" ] && [ "$(mandate_ask_check "$1" "$2" "$3" | sed -n 1p)" = "tier: lead" ]; then echo "$c"
+      elif [ "$(mandate_ask_check "$1" "$2" "$3" --delegable | sed -n 1p)" = "delegable: yes" ]; then echo operator
+      fi ;;
   esac
 }
 
@@ -578,7 +574,7 @@ mandate_control_verified() {
   [ "$(jq -r '.class // ""' "$lf")" = operator ] || return 1
   [ "$(mandate_dfm "$f" answered_via)" = "supervisor-delegated $(jq -r '.uuid // ""' "$lf")" ] || return 1
   src="$(mandate_dfm "$f" source)"; q="$(sed -n '/^## Question$/{n;p;q;}' "$f")"
-  dig="$(jq -cnS --arg s "$src" --arg q "$q" '{source: $s, question: $q}' | team_evidence_sha)"
+  dig="$(mandate_unbound_digest "$src" "$q")"
   [ -n "$dig" ] && [ "$dig" = "$(jq -r '.request // ""' "$lf")" ] && [ "$src" = "$target" ] || return 1
   reply="$(jq -r '.reply // ""' "$lf")"
   opt="$(mandate_selected_option "$(jq -r '.options // ""' "$lf")" "${reply#"$d "}")"
@@ -592,6 +588,15 @@ mandate_control_verified() {
   t="$(team_role_transcript "$cwd" "$sid" "$cfg")"; [ -f "$t" ] || return 1
   floor="$(team_run_floor "$run" "$(mandate_dfm "$f" created_at)")"; [ -n "$floor" ] || return 1
   [ -n "$(team_evidence_tool_call "$t" "$floor" "$main" "$(team_delegate_args "$team" "$d" "$run" "" "" "" "$dig" "$reply" "$mid" operator)")" ]
+}
+
+# mandate_unbound_digest <source> <question> → the request digest of a decision bound to no ask,
+# canonical: sha256 of the sorted compact JSON {question, source} (team_evidence_sha) — the one
+# spelling the delegated answer's --request and its verification share (#437, #517).
+mandate_unbound_digest() {
+  local out
+  out="$(jq -cnS --arg s "$1" --arg q "$2" '{source: $s, question: $q}' | team_evidence_sha)"
+  [ -n "$out" ] && echo "$out"
 }
 
 # mandate_dfm <file> <key> → one frontmatter value of a decision file.

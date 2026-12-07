@@ -1,6 +1,7 @@
 # Tracker comments at the per-run TeamLead's gates (.agents/reference/tracker-comments.md §5–§6,
 # team-lead.md §11). Sourced by team-verdict.sh for `plan approve` and `acceptance accept`; uses
-# its globals (TD RD RRD RUN MAIN MODE TICKET GATE DECISION last LIB, rec, bad, fm, decision_file).
+# its globals (TD RD RRD RUN MAIN MODE TICKET GATE DECISION last LIB, rec, bad, fm, decision_file,
+# delegated_ok).
 # Opt-in: nothing runs unless workflow.tracker_comments is true in the main checkout's profile and
 # the run's tracker is not none (trk_on). Every refusal exits 10.
 # Rule B (#297): an uncertain read (compare exit 4) passes only with --decision d-<n> answered

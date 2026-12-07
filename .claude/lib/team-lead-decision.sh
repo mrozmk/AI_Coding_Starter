@@ -209,6 +209,9 @@ D_RECFIRST='def recfirst($r): (map(select(.label == $r)) | map(.description = ("
 D_REC_SUFFIX=' (Recommended)'
 D_RECQ='def recq($r; $s): (map(select(.label == $r)) | map(.label += $s)) + map(select(.label != $r));
   def marked: test("[\\[(]\\s*recommended\\s*[\\])]"; "i");'
+# The labels a stage marked recommended in one question (after ASK_LABEL_JQ): what the everything
+# grant's eligibility, its reply check and the ledger's stage_recommendation read (#517).
+D_MARKED='def stage_marked: [(.options // [])[].label | select(unrec != .)];'
 
 # d_default_options <gate> <notify> → the Operator's choices of a decision opened without
 # --options: an abandon decision continue|close, a plan gate approve|revise|close (past the revise
@@ -324,11 +327,8 @@ d_canon_source() {
 # sorted compact JSON {question, source} of its `source:` and its ## Question line — what the
 # Supervisor's delegated answer names in --request (#437).
 d_unbound_digest() {
-  local out
   . "$LIB/team-evidence.sh" 2>/dev/null || return 1
-  out="$(jq -cnS --arg s "$(dfm "$1" source)" --arg q "$(sed -n '/^## Question$/{n;p;q;}' "$1")" \
-    '{source: $s, question: $q}' | team_evidence_sha)"
-  [ -n "$out" ] && echo "$out"
+  mandate_unbound_digest "$(dfm "$1" source)" "$(sed -n '/^## Question$/{n;p;q;}' "$1")"
 }
 
 # The control outcomes — the Operator's alone, never a delegated answer to a decision bound to no ask.
@@ -342,18 +342,25 @@ D_CONTROL_RE='continue|close|more-revise|approve'
 # open (options as given) and again at the answer (options from the file's ## Options); a gate or
 # abandon decision is refused by both callers before.
 d_unbound_routable() {
-  local x o
+  local o
   d_lead_knows 'Delegated beyond the ask' || return 1
   case "$2" in ''|attention:*|batch|decisions/*|/*|*..*) return 1 ;; esac
   [ -f "$TD/runs/$RUN/$2" ] || return 1
   [ "$1" = - ] || [ "$(dfm "$1" kind)" != batch ] || return 1
-  if [ "$1" = - ]; then o="$(tr '|' '\n' <<<"${4:-}")"; else o="$(sed -n '/^## Options$/,/^## /s/^- //p' "$1")"; fi
-  ! grep -qixE "[[:space:]]*($D_CONTROL_RE)[[:space:]]*" <<<"$o" || return 1
+  if [ "$1" = - ]; then o="${4:-}"; else o="$(d_options "$1")"; fi
+  ! tr '|' '\n' <<<"$o" | grep -qixE "[[:space:]]*($D_CONTROL_RE)[[:space:]]*" || return 1
   [ -n "$(mandate_unbound_class "$3")" ] || return 1
+  ! d_source_handed_back "$2"
+}
+
+# d_source_handed_back <source> → 0 when a decision on that source was handed back by the
+# Supervisor (the source is the Operator's for good).
+d_source_handed_back() {
+  local x
   for x in "$DD"/d-*.md; do
-    [ -f "$x" ] && [ "$(dfm "$x" delegate)" = handed-back ] && [ "$(dfm "$x" source)" = "$2" ] && return 1
+    [ -f "$x" ] && [ "$(dfm "$x" delegate)" = handed-back ] && [ "$(dfm "$x" source)" = "$1" ] && return 0
   done
-  return 0
+  return 1
 }
 
 # d_is_batch <decision file|-> <source> [<kind>] → 0 for a batch decision, whatever its source spelling.
@@ -379,7 +386,7 @@ d_class() {
   if d_unbound_routable "$1" "$6" "$3" "$7"; then mandate_unbound_class "$3"; else echo operator; fi
 }
 
-# d_eligible <class> <decision file|-> <a-n|""> <source> <options a|b> <recommendation> <mandate json>
+# d_eligible <class> <decision file|-> <a-n|""> <source> <recommendation> <mandate json>
 # → 0 when a decision of that class may go to the Supervisor. Class operator: a lead launched with
 # the `Delegated human-only` rule, no batch, an ask never handed back, a permission the main
 # checkout's checker calls delegable now (a gate flag never routes a refused one), an unbound source
@@ -388,7 +395,7 @@ d_class() {
 # class: a recommendation, and a stage question with several questions marks exactly one label of
 # each question after the first (the reply must follow it).
 d_eligible() {
-  local cls="$1" f="$2" ask="$3" src="$4" kind="" x
+  local cls="$1" f="$2" ask="$3" src="$4" kind=""
   if [ -n "$ask" ]; then
     # An ask the Supervisor handed back is the Operator's for good.
     [ -z "$(ask_get "$ask" no_delegate)" ] || return 1
@@ -400,21 +407,17 @@ d_eligible() {
     if [ "$kind" = permission ]; then
       [ "$(mandate_ask_class "$MAIN" "${TD%/.agents/team}" "$ASK_D/$ask.json" operator)" = operator ] || return 1
     fi
-    if [ -z "$ask" ]; then
-      for x in "$DD"/d-*.md; do
-        [ -f "$x" ] && [ "$(dfm "$x" delegate)" = handed-back ] && [ "$(dfm "$x" source)" = "$src" ] && return 1
-      done
-    fi
+    [ -n "$ask" ] || ! d_source_handed_back "$src" || return 1
   elif [ -n "$ask" ]; then
     d_lead_knows 'Delegated to the Supervisor' || return 1
     # A stop (text) ask is answered by the lead with --text: a rule a lead learns with #437.
     [ "$kind" != text ] || d_lead_knows 'Delegated beyond the ask' || return 1
   fi
-  [ "$(jq -r '.what // ""' <<<"$7" 2>/dev/null)" = everything ] || return 0
-  [ -n "$6" ] || return 1
+  mandate_everything "$6" || return 0
+  [ -n "$5" ] || return 1
   if [ "$kind" = question ]; then
-    jq -e "$ASK_LABEL_JQ"'(.payload.tool_input.questions // [])[1:]
-      | all(.[]; [(.options // [])[].label | select(unrec != .)] | length == 1)' "$ASK_D/$ask.json" >/dev/null 2>&1 || return 1
+    jq -e "$ASK_LABEL_JQ$D_MARKED"'(.payload.tool_input.questions // [])[1:]
+      | all(.[]; stage_marked | length == 1)' "$ASK_D/$ask.json" >/dev/null 2>&1 || return 1
   fi
   return 0
 }
@@ -430,9 +433,8 @@ d_route() {
   c="$(d_class - "$1" "$2" "$5" "$6" "$3" "$4" "${8:-}")"
   [ -n "$c" ] || return 1
   [ -z "$1" ] || kind="$(ask_get "$1" kind)"
-  m="$(mandate_covers "$MAIN" "$c" "$team" "$RUN" "" "$kind")" && [ -n "$m" ] || return 1
-  mj="$(mandate_verified "$MAIN" 2>/dev/null)" || return 1
-  d_eligible "$c" - "$1" "$3" "$4" "$7" "$mj" || return 1
+  mj="$(mandate_covering "$MAIN" "$c" "$team" "$RUN" "" "$kind")" && m="$(jq -er .id <<<"$mj")" || return 1
+  d_eligible "$c" - "$1" "$3" "$7" "$mj" || return 1
   printf '%s\t%s\n' "$c" "$m"
 }
 
@@ -454,11 +456,11 @@ d_reply_follows() {
     permission|plan) [ "$(jq -r '.outcome // ""' <<<"$4" 2>/dev/null)" = "$rec" ] ;;
     text) [ "$val" = "$rec" ] ;;
     question)
-      jq -e --arg r "$rec" --argjson p "${4:-null}" "$ASK_LABEL_JQ"'(.payload.tool_input.questions // []) as $qs
+      jq -e --arg r "$rec" --argjson p "${4:-null}" "$ASK_LABEL_JQ$D_MARKED"'(.payload.tool_input.questions // []) as $qs
         | if ($qs | length) <= 1 then (($p.value // "") | unrec) == ($r | unrec)
           else (($p.map // {})[$qs[0].question] // "" | unrec) == ($r | unrec)
             and all(range(1; $qs | length); . as $i
-              | [($qs[$i].options // [])[].label | select(unrec != .)] as $mk
+              | ($qs[$i] | stage_marked) as $mk
               | ($mk | length) == 1 and ((($p.map // {})[$qs[$i].question] // "") | unrec) == ($mk[0] | unrec))
           end' "$ASK_D/$ask.json" >/dev/null 2>&1 ;;
     *) return 1 ;;
@@ -983,8 +985,10 @@ decision_delegated() {
   team="$(jq -r .team "$TD/team.json")"
   case "$text" in "$id "*) ;; *) d_bad 7 "reply must start with \"$id \"" ;; esac
   ask_init "$TD" && [ "$ASK_RUN" = "$RUN" ] || d_bad 4 "team $team's session is not on run $RUN"
-  # Class operator: the anchor's one active run, a new lead's pre-mode run included (#517).
-  if [ "$(dfm "$f" delegate_class)" = operator ]; then
+  # Class operator, or any class under the everything line: the anchor's one active run, a new
+  # lead's pre-mode run included (#517) — the run predicate mandate_bound routed it by.
+  if [ "$(dfm "$f" delegate_class)" = operator ] \
+    || mandate_everything "$(mandate_verified "$MAIN" 2>/dev/null || true)"; then
     mandate_anchor_run "$MAIN" "$team" "$RUN" "${TD%/.agents/team}" || d_bad 4 "team $team is not on run $RUN"
   else
     x="$(team_anchor_team "$MAIN" "${TD%/.agents/team}")" && [ "$x" = "$team"$'\t'"$RUN" ] \
@@ -1046,11 +1050,11 @@ decision_delegated() {
     || d_bad 7 "no mandate can cover $id — it was routed as class $(dfm "$f" delegate_class) but now reads $cls; hand it back to the Operator"
   # The mandate: the very one the decision was routed under, derived again from the Operator's
   # message, naming the class, the kind, the team and this run.
-  m="$(mandate_covers "$MAIN" "$cls" "$team" "$RUN" "$(dfm "$f" delegate_mandate)" "$kind")" && [ -n "$m" ] \
+  mj="$(mandate_covering "$MAIN" "$cls" "$team" "$RUN" "$(dfm "$f" delegate_mandate)" "$kind")" && m="$(jq -er .id <<<"$mj")" \
     || d_bad 7 "the mandate $id was routed under ($(dfm "$f" delegate_mandate)) is no longer in force for class $cls, kind $kind, team $team, run $RUN (bash .claude/lib/team-mandate.sh show) — hand $id back"
-  mj="$(mandate_verified "$MAIN" 2>/dev/null)" && d_eligible "$cls" "$f" "$ask" "$(dfm "$f" source)" "$opts" "$rec" "$mj" \
+  d_eligible "$cls" "$f" "$ask" "$(dfm "$f" source)" "$rec" "$mj" \
     || d_bad 7 "no mandate can cover $id — it is no delegable decision; hand it back to the Operator"
-  everything=""; [ "$(jq -r '.what // ""' <<<"$mj")" != everything ] || everything=1
+  everything=""; ! mandate_everything "$mj" || everything=1
   # The mandate and the class the call itself names: the Supervisor's own argv attests which
   # grant it answers under, and it is the governing one.
   [ "$aman" = "$m" ] && [ "$acls" = "$cls" ] \
@@ -1111,9 +1115,9 @@ decision_delegated() {
     || { ask_unlock; d_bad 4 "$id is $(dfm "$f" status), no longer delegated — nothing applied"; }
   # The grant again, under the lock: a revoke or a narrower line typed during the evidence wait
   # leaves nothing written (#517).
-  x="$(mandate_covers "$MAIN" "$cls" "$team" "$RUN" "$m" "$kind")" && [ "$x" = "$m" ] && mj="$(mandate_verified "$MAIN" 2>/dev/null)" \
+  mj="$(mandate_covering "$MAIN" "$cls" "$team" "$RUN" "$m" "$kind")" && [ "$(jq -r .id <<<"$mj")" = "$m" ] \
     || { ask_unlock; d_bad 7 "the mandate $m is no longer in force for $id — nothing applied"; }
-  if [ "$(jq -r '.what // ""' <<<"$mj")" = everything ] && ! d_reply_follows "$f" "$ask" "$text" "$p"; then
+  if mandate_everything "$mj" && ! d_reply_follows "$f" "$ask" "$text" "$p"; then
     ask_unlock; d_bad 7 "$id: under the everything grant the reply is the recommendation (${rec:-none}) — nothing applied"
   fi
   if [ -n "$ask" ]; then
@@ -1138,8 +1142,8 @@ decision_delegated() {
     tk="$(jq -r '.ticket // ""' "$TD/team.json" 2>/dev/null)"
     q="$(sed -n '/^## Question$/{n;p;q;}' "$f")"; q="${q:0:120}"; sq=""
     if [ "$kind" = question ]; then
-      sq="$(jq -r --arg r "$rec" "$ASK_LABEL_JQ"'[(.payload.tool_input.questions // [])[] | (.options // [])[].label
-        | select(unrec != .) | unrec] | if . == [] or . == [$r] then "" else join("; ") end' "$ASK_D/$ask.json" 2>/dev/null)"
+      sq="$(jq -r --arg r "$rec" "$ASK_LABEL_JQ$D_MARKED"'[(.payload.tool_input.questions // [])[] | stage_marked[]
+        | unrec] | if . == [] or . == [$r] then "" else join("; ") end' "$ASK_D/$ask.json" 2>/dev/null)"
     fi
     ( umask 077
       jq -n --arg t "$team" --arg r "$RUN" --arg d "$id" --arg a "$ask" --arg at "$aatt" --arg as "$asess" \

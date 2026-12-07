@@ -886,7 +886,7 @@ decision in plain text and the Operator types the reply.
   `more-revise` grant, an uncertain tracker read's approve; `acceptance abandon-recommended` also
   takes an abandon decision already answered as a delegate. The ledger entry adds `ticket`,
   `kind`, `question`, `recommendation`, `stage_recommendation`, `options`, `outcome`; the answer
-  prints a `report: …` line. The binding for class `operator` is the anchor's one active run
+  prints a `report: …` line. The binding under `everything` (every class) is the anchor's one active run
   (`mandate_anchor_run`: a new lead's pre-mode run supersedes an older stage run).
   The Operator may grant the Supervisor a mandate. **Threat model (the Operator's
   decision, 2026-11-25): the same-account model** — every writer runs under the Operator's macOS
@@ -934,7 +934,8 @@ decision in plain text and the Operator types the reply.
   session changed since `mandate_verified` read it (one snapshot). No `runs`, no markers.
   **Class** (`mandate_ask_class`): only a lead-tier ask, by the decision's `touch_reason`
   (`no-rule`, `lead-unsure`): a question, a plan, or a permission the main checkout's checker, run
-  then on the request, tiers `lead`. An operator-tier permission is never delegable (#323 T3; its
+  then on the request, tiers `lead` (under `everything` any other ask is class `operator`, see
+  #517 above). An operator-tier permission is never delegable under the older words (#323 T3; its
   egress exception went with #382 / #387 — every egress verdict is now a row of the guard's table):
   the lead's `decision open … --reason no-rule|lead-unsure` on one is refused (exit 2: "an
   operator-tier ask stays human-only"); without a reason an operator-tier ask keeps `human-only`,

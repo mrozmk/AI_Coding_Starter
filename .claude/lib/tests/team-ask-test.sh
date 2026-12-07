@@ -2313,6 +2313,9 @@ TL decision open beta --source order-brief.md --question "close before the mode 
 OA "$DPM" "$DPM close"; R1="$SDRC"; VD decision close --for order-brief.md --decision "$DPM" --message "close"
 sub 'routed "$DPM" "$O1" && [ "$R1" = 0 ] && [ "$VR" = 0 ] && [ "$(dst "$DPM")" = consumed ]' "the order-brief close routes, is answered and its verdict accepted ($O1 / $(cat "$T/sd.out") / $(cat "$T/v.out"))"
 LCOV operator beta beta-20990101-000001 unbound; sub '[ "$LCRC" = 1 ]' "the superseded run is not covered"
+TL decision open beta --source order-brief.md --question "narrow the order brief before the mode choice?" --options "keep|narrow" --recommend keep --reason no-rule; DPN="$(did)"; O1="$(cat "$T/tl.out")"
+OA "$DPN" "$DPN keep" no-rule
+sub 'routed "$DPN" "$O1" no-rule && [ "$SDRC" = 0 ]' "a no-rule decision of the pre-mode run routes and its answer is accepted ($O1 / $(cat "$T/sd.out"))"
 GL "delegate both for 7d team all"
 TL decision open beta --source order-brief.md --question "close before the mode choice, again?" --options "close|continue" --recommend close; d="$(did)"
 sub 'kept "$d" "$(cat "$T/tl.out")"' "under both it stays the Operator's"

@@ -83,7 +83,7 @@ summary_rows() {
 
 # summary_ended — the writer: the answers of every grant that no longer governs, reported once.
 summary_ended() {
-  local sid rep="$DD_L/reported" i=0 rc=0 gid="" all out
+  local sid rep="$DD_L/reported" i=0 rc=0 gid="" all sel
   SUMMARY_LOCK="$DD_L/.summary.lock"
   sid="$(jq -r '.session_id // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null || true)"
   [ "${TEAM_SESSION_ROLE:-}" = Supervisor ] && [ -n "$sid" ] && [ "${CLAUDE_CODE_SESSION_ID:-}" = "$sid" ] \
@@ -99,14 +99,13 @@ summary_ended() {
   [ "$rc" = 0 ] || die 4 "the Supervisor session's history cannot be read whole — nothing printed or marked; the next pass retries"
   gid="$(mandate_verified "$MAIN" 2>/dev/null | jq -r '.id // empty' 2>/dev/null || true)"
   all="$(ledger_all)"
-  out="$(jq -r --arg g "$gid" --rawfile r <(cat "$rep" 2>/dev/null || true) "$SUMMARY_JQ"'
+  sel="$(jq -c --arg g "$gid" --rawfile r <(cat "$rep" 2>/dev/null || true) '
     ($r | split("\n") | map(select(. != ""))) as $done
-    | [.[] | select(.mandate != $g and (.file as $f | $done | index($f) | not))] | sort_by(.answered_at)
-    | group_by(.mandate) | sort_by(.[0].answered_at) | .[]
-    | "delegation \(.[0].mandate) ended — answers given under it:", (.[] | row), "files: \(map(.file) | join(" "))"' <<<"$all")"
-  [ -n "$out" ] || return 0
-  grep -v '^files: ' <<<"$out"
-  ( umask 077; sed -n 's/^files: //p' <<<"$out" | tr ' ' '\n' >> "$rep" )
+    | [.[] | select(.mandate != $g and (.file as $f | $done | index($f) | not))] | sort_by(.answered_at)' <<<"$all")"
+  [ -n "$sel" ] && [ "$sel" != "[]" ] || return 0
+  jq -r "$SUMMARY_JQ"'group_by(.mandate) | sort_by(.[0].answered_at) | .[]
+    | "delegation \(.[0].mandate) ended — answers given under it:", (.[] | row)' <<<"$sel"
+  ( umask 077; jq -r '.[].file' <<<"$sel" >> "$rep" )
 }
 
 # show_grant — the grant in force, or why there is none.
@@ -116,7 +115,7 @@ show_grant() {
     jq -r "$GRANT_JQ"'"delegation \(.id): \(.what) \(term) team \(team_names)"
       + "\nquestions: " + ([.kinds[] | select(. != "permission")] | if length == 0 then "off" else "covered — " + join(", ") end)
       + "\npermissions: " + (if (.kinds | index("permission")) != null then "lead-tier asks covered" else "off" end)
-      + "\nhuman-only: " + (if .what == "everything" then "covered — every decision a TeamLead opens (except a batch), answered with its recommendation" else "off" end)' <<<"$m"
+      + "\n" + (if .what == "everything" then "human-only: covered — every decision a TeamLead opens (except a batch), answered with its recommendation" else "human-only: off" end)' <<<"$m"
     if c="$(clearance_verified "$MAIN" 2> "$WHY")"; then
       if [ "$(jq -r .uuid <<<"$c")" = "$(jq -r .uuid <<<"$m")" ]; then
         jq -r "$GRANT_JQ$CLEARANCE_GRANT_LINE"'grant_line' <<<"$c"

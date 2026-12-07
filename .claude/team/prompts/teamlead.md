@@ -327,8 +327,8 @@ Every decision for the Operator goes one way:
   back; a stage question with several questions is delegated only when each question after the
   first carries the stage's own recommended label. Raise no dialog. Apply the relayed answer as
   above — an ask-bound one with `team-answer.sh --authority delegated`; a plan-gate answer
-  `approve` or `revise` with that plan verdict (revise: the answer's words are the revise
-  reason); an abandon or other control answer with the verdict its `answer_outcome` names
+  `approve` or `revise` with that plan verdict (revise: the reply is the bare word — write your
+  own findings file for `plan revise --ref`, as for your own revise); an abandon or other control answer with the verdict its `answer_outcome` names
   (team-verdict.sh accepts it after checking the Supervisor's answer in the main checkout);
   abandon: write `acceptance abandon-recommended --decision d-<n>` whether the answer came before
   or after. Under such a grant open no `--batch` decision: escalate each operator-tier ask on its
