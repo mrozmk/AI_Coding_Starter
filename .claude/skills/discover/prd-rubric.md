@@ -8,7 +8,7 @@ cited as B3).
 
 Dimensions P1–P7 are the BMAD PRD rubric in our own words, P8 is approval honesty for the scope
 register; B1–B5 are the Kiro / spec-kit requirement-bug classes; I1–I4 are id hygiene for the
-umbrella D5 scheme and the register's change log.
+umbrella D5 scheme and the register's change log; C1 checks the round record.
 
 Every rule reads the PRD per element (`.claude/skills/discover/prd-contract.md` §2): a legacy
 element (`G-n` line, `Traces: G-n`, `Flow:` / `Rule:`, a §6 `NFR-n` row, a stakeholder map, an
@@ -167,6 +167,20 @@ owner's original wording and is never a B-finding.
 
 ---
 
+## C — clarification checks
+
+- **C1 Asked though the material states it** — a `- Q:` line in the session block of the run under
+  review (`### Session YYYY-MM-DD (run <n>)` in `docs/discovery.md` → `## Clarifications`; `<n>` is
+  the run number you are given — the run's own `**Runs:**` line is appended after the reviews, so
+  it is not there yet; no such block → nothing to grade) whose answer a `SOURCES` file states, or
+  the opening idea states (given verbatim as a labelled input, `opening idea`), and whose basis is
+  not a conflict naming that statement. Fix: append ` · source states it: <cite>` to the line, and
+  when the answer given differs from the stated one, a `Q-n` quoting both. A line already carrying
+  ` · source states it:` is the recorded disposition, never a finding again. Lines of earlier runs'
+  blocks are not graded.
+
+---
+
 ## Severity mapping
 
 | Condition | severity | kind |
@@ -178,6 +192,7 @@ owner's original wording and is never a B-finding.
 | a B-finding elsewhere, any I-finding | `minor` (I1/I2 `major` — they break `backlog-check`) | `patchable` |
 | I3 undefined or self successor, I4 `Affects` naming an unknown id | `major` | `patchable` |
 | P5 missing provenance on an import-mode id | `minor` (`major` on the critical flow) | `patchable` |
+| C1 — a logged question the material answers | `minor` | `patchable` (append ` · source states it: <cite>`; a differing answer → a `Q-n` quoting both) |
 
 Verdict: `ship` = no blocker and no major; `revise` = at least one patchable blocker/major;
 `rethink` = any `fundamental` finding — `rethink` wins over `revise`. A clean PRD gets `ship` with

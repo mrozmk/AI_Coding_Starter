@@ -18,6 +18,12 @@ Id syntax is umbrella D5 exactly:
 
 Ids are never renumbered; a retired id keeps its line with `(withdrawn)` appended.
 
+The `**Runs:**` record in the header is written only by `/discover`'s `# discover:runs` block — one
+line per full run, at its end (`--fault-lines` writes none). Phase 5 never copies the skeleton's
+two `**Runs:**` lines (they show the shape); an existing record keeps its bytes. `prime-ba.mjs` and `/update-backlog`
+fingerprint this file without that block, so a run that only adds its line leaves a processed
+discovery processed.
+
 The skeleton — copy from the first `---` to the end into `docs/discovery.md`:
 
 ---
@@ -27,6 +33,8 @@ The skeleton — copy from the first `---` to the end into `docs/discovery.md`:
 **Date:** YYYY-MM-DD · **Mode:** interview | import | fault-lines · **Project type:** greenfield
 product | internal tool | integration | data / AI | existing codebase extension
 **Sources:** <`.agents/sources/<file>`, imported `<path>` (rows n), or "conversation only">
+**Runs:**
+- run 1 · YYYY-MM-DD · interview | import · PRD written | PRD not written — DoR · reviewed | review skipped — unchanged since run <m> | not reviewed — <reason> · <path>@<sha12> · … · argument@<sha12> · artifact:docs/discovery.md@<sha12> · artifact:docs/PRD.md@<sha12|absent>
 
 ## Coverage
 
@@ -43,10 +51,19 @@ product | internal tool | integration | data / AI | existing codebase extension
 
 ## Clarifications
 
-### Session YYYY-MM-DD
+### Session YYYY-MM-DD (run <n>)
 
-- Q: <question as asked> → A: <answer as given; "Recommended accepted" when the user said yes>
+- Q: <question as asked> → A: <answer as given> · basis: gap — searched <path>@<sha12>, <path>@<sha12>
+- Q: <question as asked> → A: <answer as given> · basis: conflict — "<quote>" <loc>@<sha12> vs "<quote>" <loc>@<sha12>
+- Q: <question as asked> → A: not answered — Q-n · basis: <gap — … | conflict — …>
+- Derived: <Q0 | Tier 0 question> → <answer> · source: <file:line | opening idea: "…" | session YYYY-MM-DD (run <n>): "…">
 - …
+
+One block per full run that shows a question or logs a new derivation, numbered as the run line it
+records (`--fault-lines` heads its block `### Session YYYY-MM-DD (fault-lines)`); a run with no shown
+question and no new derivation writes no session block. A conversation location carries no sha. A
+`Derived:` line is written the first time an answer is derived or when it changes. A line the critic
+found answered by the material carries ` · source states it: <cite>` (`prd-rubric.md` C1).
 
 ## Flows
 

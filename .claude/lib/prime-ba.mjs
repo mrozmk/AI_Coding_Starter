@@ -91,6 +91,22 @@ export function listMd(root, dir) {
 
 const sha12 = (buf) => crypto.createHash('sha256').update(buf).digest('hex').slice(0, 12);
 
+/**
+ * `text` without its run record: the first line that is exactly `**Runs:**` outside a fence and the
+ * contiguous `- run ` lines after it (`/discover` writes one per run). Unchanged when no such line or
+ * when backlog-check.mjs (the fence rule) is not loaded.
+ */
+export function stripRunRecord(text) {
+  if (!BC) return text;
+  const lines = text.split('\n');
+  const scan = BC.fenceScanner();
+  const at = lines.findIndex((l) => !scan(l) && l === '**Runs:**');
+  if (at < 0) return text;
+  let end = at + 1;
+  while (end < lines.length && lines[end].startsWith('- run ')) end += 1;
+  return [...lines.slice(0, at), ...lines.slice(end)].join('\n');
+}
+
 /** Quote each argument for a POSIX shell unless it is plainly safe. */
 export function shellQuote(argv) {
   return argv.map((a) => (/^[A-Za-z0-9_./:=@%+-]+$/.test(a) ? a : `'${String(a).replace(/'/g, `'\\''`)}'`)).join(' ');
@@ -429,6 +445,12 @@ export function extractCodemap(root, roots) {
 
 const normPath = (p) => p.replace(/`/g, '').trim().replace(/^\.\//, '');
 
+/** The sha12 a `D-n` records for `rel`: `docs/discovery.md` without its run record, any other path as is. */
+export function sourceHash(rel, buf) {
+  if (normPath(rel) !== 'docs/discovery.md') return sha12(buf);
+  return sha12(Buffer.from(stripRunRecord(buf.toString('utf8')), 'utf8'));
+}
+
 /** Processed sources from every `D-n` with a filled `**Tasks:**` line. */
 function processedSources(prdText) {
   const hashes = new Set();
@@ -463,7 +485,7 @@ export function pendingSources(root) {
   for (const c of cands) {
     const f = readText(root, c.path);
     if (!f) continue;
-    const hash = sha12(f.buf);
+    const hash = sourceHash(c.path, f.buf);
     const item = { ...c, size: f.size, hash, pending: true, changed: null, waiting: null };
     if (proc) {
       if (proc.hashes.has(hash)) item.pending = false;
@@ -1057,11 +1079,36 @@ function planRows(root) {
 // ---------------------------------------------------------------------------------------------
 
 const USAGE = `usage: ${SCRIPT_CMD} plan [--mode default|full] [--root <dir>] [--page <n>]
-       ${SCRIPT_CMD} extract <${PARTS.join('|')}> [--summary] [--root <dir>] [--page <n>]`;
+       ${SCRIPT_CMD} extract <${PARTS.join('|')}> [--summary] [--root <dir>] [--page <n>]
+       ${SCRIPT_CMD} hash [--root <dir>] <path>…`;
 
 function usage(msg) {
   process.stderr.write(`prime-ba: ${msg}\n${USAGE}\n`);
   return 2;
+}
+
+/** `hash`: one `<sha12>  <path>` (sourceHash) or `absent  <path>` line per path. */
+function hashCmd(args) {
+  let root = process.cwd();
+  const paths = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (a === '--root') {
+      if (args[i + 1] === undefined) return usage('--root needs a value');
+      root = path.resolve(args[i + 1]);
+      i += 1;
+    } else if (a.startsWith('--')) return usage(`unknown flag "${a}"`);
+    else paths.push(a);
+  }
+  if (!paths.length) return usage('hash needs a path');
+  // Without the fence rule the run record cannot be stripped the way /discover writes it.
+  if (!BC) { process.stderr.write(bcMissing('hash')); return 1; }
+  const out = paths.map((p) => {
+    const f = readText(root, p);
+    return f ? `${sourceHash(p, f.buf)}  ${p}` : `absent  ${p}`;
+  });
+  process.stdout.write(`${out.join('\n')}\n`);
+  return 0;
 }
 
 function printPage(pages, n) {
@@ -1072,6 +1119,7 @@ function printPage(pages, n) {
 export async function main(argv = process.argv.slice(2)) {
   await loadChecker();
   const [sub, ...rest] = argv;
+  if (sub === 'hash') return hashCmd(rest);
   if (sub !== 'plan' && sub !== 'extract') return usage(sub ? `unknown subcommand "${sub}"` : 'missing subcommand');
   let mode = 'default';
   let rootArg = null;

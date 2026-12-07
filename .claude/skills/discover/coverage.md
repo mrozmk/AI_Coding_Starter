@@ -188,7 +188,8 @@ deciding record, or writes it as a `Q-n`. The check names live in
    open `Q-n`, separate from choosing what to ask.
 6. **Who is asked.** The open `Q-n` — the new ones and the earlier ones still open — are asked in
    the session's question rounds under §2 (≤5 per round, `/discover` Phase 3 and the mode's
-   step 4 say which), ranked with the other questions; none when the user has said done (§2
+   step 4 say which), ranked with the other questions; on an update run only those
+   `coverage.md` §6 admits; none when the user has said done (§2
    item 8). Leftovers stay open. The Phase 5 DoR round may ask a blocking one. First every earlier
    `Q-n` still open — a legacy `Fault line (<lens>)` one too — is rechecked against the current
    deciding records (item 3) and closed by item 8 when one decides it. Never put into a round:
@@ -197,7 +198,9 @@ deciding record, or writes it as a `Q-n`. The check names live in
    - a legacy `Q-n` whose subject is no longer discovery's (source precedence, a goal or metric, a
      stakeholder, a quality, hosting) — it stays open, re-owned per item 5 and otherwise
      untouched, does not count against the DoR's last item (§4), and is listed in the report as
-     `not asked — outside discovery`.
+     `not asked — outside discovery`;
+   - an open `Q-n` §6 does not admit on this run — it stays open and is named in the printout and
+     the report (`open — no new material since run <n>`).
 7. **`blocks slice 1`.** `yes` only when, without a decision, the slice 1 already agreed cannot
    be defined, delivered or verified. An optional extension is `no` even when one of its answers
    would touch the critical flow.
@@ -218,3 +221,68 @@ deciding record, or writes it as a `Q-n`. The check names live in
    with a backlog reconciles a closed decision with `/update-backlog`, as that run's report says.
    PRD §13 follows `docs/discovery.md` by id for every `Q-n` a run touches: a closed one leaves
    it, an open one's row carries its current owner and `blocks slice 1`.
+
+---
+
+## 6. Question eligibility
+
+One gate in front of every question `/discover` can show, applied after §2's derive-first rule and
+before §2's ranking. §2 is unchanged; `/architect` keeps §2 alone.
+
+1. **Scope.** Every question `/discover` can show: the Phase 1–2 rounds, the Phase 3–4 rounds
+   (walkthrough `Q-n` and the clarify loop), the Phase 5 DoR round, the Phase 6 critic-fix
+   question and the rethink stop, the Phase 7 Codex-fix question, Import mode and
+   `--fault-lines` step 4.
+2. **Search space.** Everything `/discover` already treats as material: the effective source set
+   (`/discover` Phase 0 step 2), every `--import` path, the deciding records of §5 item 3, and this
+   session's conversation — the opening idea and every answer, on equal footing with files.
+3. **Basis.** A candidate question is shown only with a basis:
+   - **gap** — nothing in the search space answers it; the basis names what was searched;
+   - **conflict** — two statements disagree; the basis quotes both with their locations (a
+     quality or technical conflict stays routed to `## Handoff notes for /architect`, §5
+     item 2.4 — never a question);
+   - on an **update run** the gap or conflict must also be new: it comes from a source the run
+     delta lists as added or changed, or it is a contradiction — between such a source and a
+     record, or between two active deciding records (§5 item 3, e.g. a newly published `AD-n`
+     against a recorded answer) — that no existing `Q-n` (open or closed, same decision and scope,
+     §5 item 3) and no round-record line already carries. The question quotes the recorded answer
+     it touches.
+4. **Without a basis** a candidate is not shown: something in the search space answers it → the
+   answer is written as a fact with its source — `<file>:<line|row>`, `opening idea: "<verbatim>"`
+   or `session <YYYY-MM-DD> (run <n>): "<verbatim answer>"` (never the argument's hash); both
+   plausible answers give the same artifact → an `A-n` (§2 item 2). A Recommended option is the
+   asker's best guess for a gap, never a value the search space states.
+5. **Q0 is printed, never asked.** The derived project type is printed with its evidence (the
+   `/discover` Phase 0 printout); evidence that splits between two types opens both packs,
+   dominant first. With no material at all the printout says `Q0: pending — no material yet` and
+   the type is printed once the first Tier 0 answer allows it, citing that answer.
+6. **Which records count as existing.** The `Q-n` and round-record lines present at intake
+   (`/discover` Phase 0, before any write of this run). A contradiction first detected in this run
+   (by Phases 0–3 — e.g. a new `AD-n` against a recorded answer with every source sha unchanged) is
+   admitted once, under the single `Q-n` Phase 3 writes for it; on the next identical run that
+   `Q-n` is an existing record and is not shown again.
+7. **A new record against a recorded answer.** The newness test is on the pair of statements: a
+   new deciding record (e.g. an `AD-n` published since the last run) that contradicts an answer
+   recorded by a `- Q:` line, a `Derived:` line or a section is admitted once when no `Q-n` and no
+   round-record line already quotes that pair, quoting both, whatever the source shas. Item 8
+   governs only source-driven re-asks, never this case.
+8. **Re-showing a recorded question** (any mode, `--fault-lines` included): only an **answered**
+   one, and only when, against the shas its line records, a source was added or changed **and** the
+   new content contradicts the recorded answer (a conflict quoting both). An edit elsewhere in the
+   same file, or a new source on another subject, never re-opens it; a new source that contradicts
+   the answer may, though the first search could not name it. An unanswered one is
+   never re-shown by a source change: a changed or added source that now answers it → the answer is
+   written as a fact with its source and its `Q-n` closes ` → resolved by <file:line>`; otherwise
+   it stays open (`--fault-lines` still admits a `Q-n` never shown, with its stored basis).
+9. **No run record** (`run-delta: no run record` — a discovery written before the run record, or a
+   project with only `docs/PRD.md`): the artifacts are the record — filled sections are *Clear by
+   record*, and a missing sha baseline is never read as new material: a question only for a gap or
+   for a conflict between a source and a recorded answer.
+10. **No new material** (`run-delta: no new material`) and no new contradiction (item 7): the gate
+    admits nothing — no Phase 1–4 round, no DoR round, no Phase 6–7 fix question; open `Q-n` stay
+    open and the printout and the report name them (`open — no new material since run <n>`).
+11. **After a stopped run** (`last-outcome: PRD not written — DoR`): the DoR round re-admits the
+    blocking `Q-n` that stopped it, once per run, each quoting its earlier presentation — the PRD
+    can be written no other way (`--fault-lines` needs a PRD); nothing else is re-admitted.
+12. **Round record.** Every shown question and every new derivation is logged in the run's session
+    block; the line shapes are `.claude/skills/discover/discovery-template.md` → Clarifications.

@@ -39,7 +39,9 @@ ships the defects the sweep lists, which is why this judge exists.
 4. **Sweep every rubric rule in `RULES`** (default: every rubric rule) against the artifact, inside
    `SCOPE` (default: everything) — every rule, not the ones that come to mind.
    For a PRD that means P1–P8 rated strong/thin/broken, then B1–B5 over every active id'd line,
-   then I1–I4 across both files.
+   then I1–I4 across both files, then C1 over the last run's session block in `docs/discovery.md`
+   — the block of the run number you are given (against the sources and the opening-idea file you
+   are given).
 5. **Round 2:** first confirm each `PRIOR` finding is resolved (still present → report it again,
    same rule, `evidence` starting `unresolved:`), then look for regressions the fixes introduced.
    Do not re-litigate settled taste.
