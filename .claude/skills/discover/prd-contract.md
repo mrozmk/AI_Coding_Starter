@@ -11,10 +11,10 @@ This contract governs: the shape of `docs/PRD.md`; the trace lines of `docs/disc
 `/architect` and the PRD read (flows `FL-n`, activities `FL-n.Ak`, rules `BR-n`, the handoff
 notes); the qualities in `docs/architecture.md`; and the trace rule of `.agents/backlog.md`.
 
-Status: the templates still write the legacy shape until #511 (`/architect`) and #512
-(`/discover`) land; #511 merges first, so there is never a window in which nobody states
-qualities. This file is the reference those tickets implement; what it states is the target, and
-§9 says who checks each rule today.
+Status: the `/architect` half landed with #511: it writes `## Qualities` and reads the handoff
+notes; the PRD template still writes the legacy shape until #512 (`/discover`). This file is the
+reference those tickets implement; what it states is the target, and §9 says who checks each rule
+today.
 
 ## 2. Reading a PRD
 
@@ -166,11 +166,11 @@ change (`discover.md:89-99`, a `D-n`), since `/update-backlog` needs `.agents/ba
 
 **Draft defines nothing.** A draft architecture (`**Status:** draft`) defines nothing — its
 `NFR-n` and `AD-n` are not binding until it is reviewed (`backlog-check.mjs:166`, `:719`).
-Re-run hazard: `/architect` updates `docs/architecture.md` in place and leaves it `draft` while a
-review holds, so a later run whose review fails would drop every published `NFR-n` and `AD-n`
-(backlog traces turn into `unknown trace`). Rule: the last reviewed definitions stay binding until
-their successor is published; the mechanism (a candidate file, or keeping the reviewed text in
-place) is #511's (§9).
+Re-run hazard: updating `docs/architecture.md` in place and leaving it `draft` while a review
+holds would drop every published `NFR-n` and `AD-n` (backlog traces turn into `unknown trace`). Rule: the last reviewed definitions stay binding until
+their successor is published; mechanism: `/architect` authors into a staging root and promotes it
+only on publication; a held update run writes `docs/architecture.draft.md` and leaves the reviewed
+pair in place (the `# architect:publish` block in `.claude/commands/architect.md`).
 
 **Backlog handoff.** A quality added, superseded or withdrawn in a reviewed architecture after a
 backlog exists needs a Task (the checker reports an untraced active `NFR-n` at once —
@@ -209,11 +209,11 @@ nothing). Business promises and legal duties stay `BR-n` with their source and n
 | §7 one sequence across both files | nobody | #510 (cross-file allocator) |
 | §7 the map cites, never defines | nobody — a map row is read as a definition | #510 |
 | §7 BA priming reads qualities from both homes | nobody — `source === 'prd'` filter | #510 |
-| §7 the `## Qualities` section and its writer, the re-run hazard, the reported `NFR-n` ids | nobody | #511 (qualities step, template sections) |
-| §7 legacy-row retirement hand-off | nobody | #511 (producer), #515 (consumer) |
+| §7 the `## Qualities` section and its writer, the re-run hazard, the reported `NFR-n` ids | `architecture-rubric.md` A10 · `architect.md` Phase 1b / 4 / 7 / 10 | #511 (qualities step, template sections) |
+| §7 legacy-row retirement hand-off | `architect.md` Phase 1b and Phase 10 (producer) | #511 (producer), #515 (consumer) |
 | §7 draft architecture defines nothing | `backlog-check.mjs:166`, `:719` | — |
 | §4 new PRD template sections | nobody — the template is still legacy | #512 |
-| §8 handoff section written by `/discover`, read by `/architect` | nobody | #512 (writer), #511 (reader) |
+| §8 handoff section written by `/discover`, read by `/architect` | `architect.md` Phase 0, `architecture-rubric.md` A8 / A10 (reader) | #512 (writer), #511 (reader) |
 | the split of the PRD and architecture rules, offline | nobody | #516 (offline split test) |
 
 ## 10. Example projects
