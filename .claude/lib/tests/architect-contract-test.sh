@@ -411,9 +411,12 @@ check $rc "status lines follow the checker's grammar and the lock"
 # --- runs of the prd-section block ----------------------------------------------------------------
 OWN='Source of truth: docs/architecture.md'
 # run_sec <dir> <VAR=value>… → OUT, ERR, RC (stdin closed: a read-only target never prompts in mv)
+# TMPDIR under $WORK: the block keeps its write snapshots there, and the trap removes them
+mkdir -p "$WORK/tmp"
 run_sec() {
   local d="$1"; shift
-  OUT="$( (cd "$d" && env -u STEP -u SECTION -u OUT -u BODY -u BODY_SUM -u EXPECT -u ADOPT "$@" \
+  OUT="$( (cd "$d" && env -u STEP -u SECTION -u OUT -u BODY -u BODY_SUM -u EXPECT -u ADOPT \
+    TMPDIR="$WORK/tmp" "$@" \
     bash "$WORK/prd-section.sh" < /dev/null) 2>"$WORK/err")"; RC=$?
   ERR="$(cat "$WORK/err")"
 }

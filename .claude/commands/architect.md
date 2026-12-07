@@ -762,8 +762,8 @@ directory under `$TMPDIR`. The lock is the publish block's `docs/.architect.lock
 Phase 7.
 
 The §7/§8 `Edit` calls do not take the lock, so they all run before the first §9/§10 `show` (the
-Order above), never between a `show` / `prepare` and its `write`. The block compares the live PRD with its snapshot right before the rename, and refuses
-if they differ.
+Order above), never between a `show` / `prepare` and its `write`. The block compares the live PRD
+with its snapshot right before the rename, and refuses if they differ.
 
 ## Phase 9 — Decision pointers
 
@@ -808,8 +808,9 @@ unresolved blocker needs its evidence quoted, which is never compressed:
 1. **Files written** — where the staged pair went (the block's line: `published` /
    `held: draft pair` / `held: live draft`), `docs/architecture.md`, `docs/map/system.yaml`
    (created / updated) or the draft pair, `docs/PRD.md` §7–§10 (applied / declined / kept per
-   section; for §9/§10 also `kept — legacy content`, word for word, `adopted`, `not written — <refusal>`), and
-   every `Legacy, no … yet` line §9/§10 still carry, as "reconcile through `/discover`",
+   section; for §9/§10 also `kept — legacy content`, word for word, `adopted`,
+   `not written — <refusal>`, `written — cites inactive <id>`, `declined — cites superseded <id>`),
+   and every `Legacy, no … yet` line §9/§10 still carry, as "reconcile through `/discover`",
    `.agents/memory/decisions.md` (+N entries) — or "drafts only — <reason>". On
    `published` or `held: draft pair`, an earlier held draft pair the block moved aside is named
    at its new path (`<stage path>/old-architecture.draft.md`, `<stage path>/old-system.draft.yaml`
