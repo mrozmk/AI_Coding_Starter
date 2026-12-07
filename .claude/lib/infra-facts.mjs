@@ -221,7 +221,10 @@ export function render({ analysis, infraFiles, repo, outRoot = repo, stated = []
     const lines = linesOf(fs.readFileSync(path.join(repo, ref.path), 'utf8')).slice(ref.from - 1, ref.to);
     return lines.some((l) => {
       const m = /^\s*(?:export\s+)?[A-Za-z_][\w.]*\s*=\s*(.*)$/.exec(l);
-      const v = m ? m[1].trim().replace(/^(['"])(.*)\1$/, '$2') : '';
+      // A quoted value ends at its closing quote; an unquoted one at an inline ` #` comment.
+      const raw = m ? m[1].trim() : '';
+      const q = /^(['"])(.*?)\1/.exec(raw);
+      const v = q ? q[2] : raw.replace(/\s+#.*$/, '');
       return v !== '' && String(fact).includes(v);
     });
   };

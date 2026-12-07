@@ -268,6 +268,17 @@ test('render: stated facts need who and date', () => {
   const envText = read(path.join(env, CANON));
   assert.ok(!envText.includes('SENTINEL'));
   assert.ok(envText.includes('env key DATABASE_URL'));
+  // an inline comment is not part of the value: quoting the bare value is still caught
+  const cmt = copyRepo();
+  fs.writeFileSync(path.join(cmt, '.env.example'), 'DATABASE_URL=postgres://SENTINEL@db/x # dev only\nSENTRY_DSN="https://QUOTED@x/1" # prod\n');
+  const cmtAn = jsonFile({ readerStatus: 'ok', facts: [
+    { item: 'config and secrets', status: 'found', fact: 'database at postgres://SENTINEL@db/x', evidence: '.env.example:1', resolveBy: '' },
+    { item: 'config and secrets', status: 'found', fact: 'sentry DSN https://QUOTED@x/1', evidence: '.env.example:2', resolveBy: '' },
+  ] });
+  const cs = out(cli(renderArgs(cmt, { analysis: cmtAn })));
+  assert.deepEqual(cs.dropped.map((d) => d.reason), ['quotes an env value', 'quotes an env value']);
+  const cmtText = read(path.join(cmt, CANON));
+  assert.ok(!cmtText.includes('SENTINEL') && !cmtText.includes('QUOTED'));
   // id stability: ids come from the input, not from what survives the disk check
   const st = copyRepo();
   const f1 = out(cli(renderArgs(st)));
