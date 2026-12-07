@@ -96,7 +96,7 @@ any item is open. An item that cannot be satisfied gets either another question 
 count as satisfied for slice 1.
 
 A run after the PRD exists (`/discover --fault-lines`) that leaves an open blocking `Q-n` not
-accepted by the product owner unticks the last item and adds under it, once per `Q-n`,
+accepted by the product owner (a `not asked — outside discovery` one excepted, §5 item 6) unticks the last item and adds under it, once per `Q-n`,
 `reopened by Q-n (fault-line run YYYY-MM-DD) — needs the product owner's decision`; an existing
 line for that `Q-n` stays, its owner set to the product owner. Every run that writes
 this list — a full run's Phase 5 too — removes a `reopened by` line once its `Q-n` is closed,
@@ -117,7 +117,8 @@ item again only when its predicate holds and no such line remains.
       `## Handoff notes for /architect` (category 6).
 - [ ] No critical category (★) is *Missing*.
 - [ ] Every open question is an owned `Q-n` (owner product owner), and none blocks slice 1 unless
-      `accepted as open by product owner`.
+      `accepted as open by product owner` — a legacy `Q-n` reported `not asked — outside
+      discovery` (§5 item 6) does not count here.
 
 The ticked copy of this list lives at the end of `docs/discovery.md` (`## Definition of Ready`);
 `prd-rubric.md` treats an unticked item as a `blocker`.
@@ -151,7 +152,8 @@ deciding record, or writes it as a `Q-n`. The check names live in
       `## Handoff notes for /architect`; a `Q-n` is written only for a distinct business
       consequence the sources raise. The same routing applies in Phase 0 intake and Import mode.
 3. **Settle from a source or a deciding record.** A finding a source or a deciding record settles
-   is written from it, citing it (file + id, or `file:line`). Records: an explicit in/out
+   is written from it, citing it (file + id, or `file:line`) — in a full run; under
+   `--fault-lines` it is listed in the report only. Records: an explicit in/out
    statement anywhere in `docs/PRD.md` (§4 scope lines, an active register id, a `D-n`, or a
    plain sentence elsewhere, cited by line); in `docs/discovery.md` active `BR-n`,
    `## Clarifications` lines and closed `Q-n`; the active `AD-n` of a published
@@ -167,7 +169,8 @@ deciding record, or writes it as a `Q-n`. The check names live in
    Superseded or withdrawn ids, a draft architecture and any other spec content decide nothing;
    an inferred statement — hedged ("appears to", "likely") or describing what the code does, as
    a reconstructed PRD does — can raise a finding, never settle one. Two records that
-   disagree decide nothing — keep one `Q-n` quoting both. An open `Q-n` of any kind asking the
+   disagree decide nothing — keep one `Q-n` quoting both (a quality or technical disagreement is
+   routed per item 2.4). An open `Q-n` of any kind asking the
    same decision for the same scope and horizon is not a new finding: no second id, its id and
    provenance stay. Settled findings are reported, never written as `Q-n`.
 4. **A `Q-n` quotes its basis.** Every finding nothing settles becomes a `Q-n` (line shape:
@@ -190,7 +193,8 @@ deciding record, or writes it as a `Q-n`. The check names live in
    - a `Q-n` carrying ` · decided in session …` — it is already answered: a full run writes the
      parked answer to its target and then closes it ` → answered in session <the parked date>`;
    - a legacy `Q-n` whose subject is no longer discovery's (source precedence, a goal or metric, a
-     stakeholder, a quality, hosting) — it stays open, untouched, and is listed in the report as
+     stakeholder, a quality, hosting) — it stays open, re-owned per item 5 and otherwise
+     untouched, does not count against the DoR's last item (§4), and is listed in the report as
      `not asked — outside discovery`.
 7. **`blocks slice 1`.** `yes` only when, without a decision, the slice 1 already agreed cannot
    be defined, delivered or verified. An optional extension is `no` even when one of its answers

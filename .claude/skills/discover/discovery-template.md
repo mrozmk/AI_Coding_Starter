@@ -177,4 +177,5 @@ by an owner accepting an open question names that `Q-n`.
       `## Handoff notes for /architect`.
 - [ ] No critical category (★) is Missing.
 - [ ] Every open question is an owned `Q-n` (owner product owner), and none blocks slice 1 unless
-      `accepted as open by product owner`.
+      `accepted as open by product owner` — a legacy `Q-n` reported `not asked — outside
+      discovery` does not count here.

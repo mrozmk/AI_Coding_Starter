@@ -455,13 +455,6 @@ run_sec() {
 # the block's bounds() imports fenceScanner from the project root
 prd_lib() { mkdir -p "$1/.claude/lib" && cp "$ROOT/.claude/lib/backlog-check.mjs" "$ROOT/.claude/lib/yaml-subset.mjs" "$1/.claude/lib/"; }
 showed() { case "$OUT" in "section $1: $2 sum="*) return 0 ;; esac; return 1; }
-# norm <file> — a body joined the block's way: `> ` stripped, `*` `_` backticks dropped, one space.
-norm() {
-  awk '{ t = $0; if (t !~ /[^[:space:]]/) next; sub(/^[[:space:]]*>[[:space:]]?/, "", t)
-    gsub(/[*_`]/, "", t); gsub(/[[:space:]]+/, " ", t); sub(/^ /, "", t); sub(/ $/, "", t)
-    s = (s == "" ? t : s " " t) } END { print s }' "$1"
-}
-
 PS="$(skeleton "$ROOT/$PT" 2>/dev/null)"
 rc=0
 [ -n "$PS" ] || rc=1
@@ -480,18 +473,21 @@ check $rc 'PRD template skeleton is the v2 shape'
 rc=1
 if extract "$AR" '# architect:prd-section' "$WORK/prd-section.sh" && mkdir -p "$WORK/tpl/docs" \
   && prd_lib "$WORK/tpl" && printf '%s\n' "$PS" > "$WORK/tpl/docs/PRD.md"; then
-  want='Written by /architect as a digest of docs/architecture.md. Until then: pending /architect.'
   ok=0
   for n in 9 10; do
     run_sec "$WORK/tpl" STEP=show SECTION="$n" OUT="$WORK/t$n"
-    { [ "$RC" -eq 0 ] && showed "$n" placeholder && [ "$(norm "$WORK/t$n")" = "$want" ]; } || ok=1
+    # with this quoted line in the body, `placeholder` can only come from the block's exact-string
+    # branch (architect.md `state()`), never from the lone `pending /architect` line
+    { [ "$RC" -eq 0 ] && showed "$n" placeholder \
+      && grep -qxF -- '> Written by `/architect` as a digest of `docs/architecture.md`.' "$WORK/t$n"; } || ok=1
   done
   [ "$ok" -eq 0 ] && rc=0
 fi
 check $rc 'PRD template §9 and §10 classify placeholder for /architect'
 
 DS="$(skeleton "$ROOT/$DT" 2>/dev/null)"
-HN="$(printf '%s\n' "$DS" > "$WORK/dskel" && slice_to_next "$WORK/dskel" '## Handoff notes for /architect')"
+printf '%s\n' "$DS" > "$WORK/dskel"
+HN="$(slice_to_next "$WORK/dskel" '## Handoff notes for /architect')"
 rc=0
 { [ -n "$DS" ] && grep -qxF '## Handoff notes for /architect' "$WORK/dskel" \
   && printf '%s\n' "$HN" | grep -F '" — <file>:' | grep -q '^- "' \

@@ -22,7 +22,7 @@ file lives in `commands/`, so relative paths would resolve wrong for sub-agents)
 | [`.claude/skills/discover/discovery-template.md`](../skills/discover/discovery-template.md) | `docs/discovery.md` skeleton |
 | [`.claude/skills/discover/prd-template.md`](../skills/discover/prd-template.md) | `docs/PRD.md` skeleton with ids |
 | [`.claude/skills/discover/prd-contract.md`](../skills/discover/prd-contract.md) | the PRD shape and trace contract — read by the templates, the rubric and both reviewers |
-| [`.claude/skills/discover/prd-rubric.md`](../skills/discover/prd-rubric.md) | what the critics grade against (P1–P7, B1–B5, I1–I3) |
+| [`.claude/skills/discover/prd-rubric.md`](../skills/discover/prd-rubric.md) | what the critics grade against (P1–P8, B1–B5, I1–I4) |
 | [`.claude/agents/start-critic.md`](../agents/start-critic.md) | the read-only critic — `fable` (latest Fable), effort `high`, JSON findings |
 | [`.claude/lib/codex-bg.sh`](../lib/codex-bg.sh) | the Codex spawn wrapper (Phase 7) |
 
@@ -195,12 +195,8 @@ conflicts it leaves become owned `Q-n` without a new interview.
    `coverage.md` §5 item 6 never puts into a round; those left over stay open. Never a second
    round.
 5. **Write `docs/discovery.md`** — append the new `Q-n` (next free id); close each answered one
-   — new or earlier — and log it under `## Clarifications` / `### Session YYYY-MM-DD`, per
-   `coverage.md` §5 item 8: an answer that would change a section beyond `Q-n`,
-   `## Clarifications` and PRD §13 parks on its `Q-n`
-   (` · decided in session YYYY-MM-DD: <answer> — a full /discover run writes it`), and
-   ` → resolved by` closes an earlier one only when its target section already records the
-   outcome. File absent and the run writes at least one `Q-n` → create it
+   — new or earlier — and log it under `## Clarifications` / `### Session YYYY-MM-DD`; closing,
+   parking and ` → resolved by` follow `coverage.md` §5 item 8. File absent and the run writes at least one `Q-n` → create it
    with the template header
    (`**Mode:** fault-lines`, the project type read from the PRD and the repo, not asked),
    `## Clarifications` and `## Open questions` only, plus the line
@@ -309,7 +305,7 @@ say so and fall back to assumptions.
    First write: header `Baseline: v1.0 (<today>) · Approved by: proposed · Current: v1.0`, every
    register id `Added: v1.0`, `## Change log` with only its placeholder line. Update mode:
    preserve every id, append new ones (`Added: <new Current>`), apply the register states and the
-   one `D-n` per Phase 0 step 3, and never rewrites an existing §6–§10 body (Phase 0 step 3); the
+   one `D-n` per Phase 0 step 3, and never rewrite an existing §6–§10 body (Phase 0 step 3); the
    one exception is a requested retirement of a legacy §6 `NFR-n` before a backlog exists
    (contract §7) — that row's `Status` cell and its `D-n` only.
 
