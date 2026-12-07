@@ -102,7 +102,10 @@ check $? 'contract describes both PRD shapes'
 check $? 'contract states the trace rule, the legacy exception and the reverse rule'
 
 { in_slice "$C6" '`checkBacklog` in `backlog-check.mjs`' && in_slice "$C6" 'when the register holds at least one `R-n`' \
-  && in_slice "$C6" 'Traces —' && in_slice_i "$C6" 'same-story pair'; }
+  && in_slice "$C6" 'Traces —' && in_slice_i "$C6" 'same-story pair' \
+  && in_slice "$C7" '(`ARCHITECTURE_DRAFT` and `loadInventory` in `backlog-check.mjs`)' \
+  && in_slice "$C7" '`checkBacklog` in `backlog-check.mjs`, once the register holds an `R-n`' \
+  && ! grep -qE 'backlog-check\.mjs:[0-9]' "$ROOT/$CT"; }
 check $? 'contract states the direct story trace and its checker lines'
 
 { in_slice "$C7" '## Qualities' && in_slice_i "$C7" 'one definition' && in_slice_i "$C7" 'one sequence' \
