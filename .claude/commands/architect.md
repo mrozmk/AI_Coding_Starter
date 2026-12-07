@@ -249,8 +249,7 @@ Apply `.claude/skills/architect/infrastructure.md`:
 2. **One question round** (§6) — at most three questions in one `AskUserQuestion` call, in this
    order, each only when it is a real fork; nothing is a fork → no round. Nothing deployed (the
    environments derivation below gives `local only — nothing is deployed`) → no ownership and no
-   path question. Existing system: no question in this round for the items the facts or the
-   repository answer (`infrastructure.md` §7). Re-run: an active ownership, path or environments
+   path question. Existing system: no question in this round (`infrastructure.md` §7). Re-run: an active ownership, path or environments
    `AD-n` is reused, not re-asked.
    - **Account ownership** — §6 item 1; the answer is the `ownership and access` `AD-n`.
    - **The path question** — §6 item 2: both paths with this project's concrete list and rough
@@ -380,8 +379,8 @@ leak_gate() {  # A15 gate: the commit hooks' patterns, in artifact mode — no a
   [ -r "$LP" ] || die "secret scan cannot run — $LP is missing" 4
   . "./$LP" || die "secret scan cannot run — $LP cannot be sourced" 4
   grep -E -- "$LEAK_HIGH_RE" </dev/null; [ $? -eq 1 ] || die "secret scan cannot run — the patterns do not compile" 4
-  sa="$(label docs/architecture.md "$SA")" || die "secret scan cannot run — cannot read $SA" 4
-  sm="$(label docs/map/system.yaml "$SM")" || die "secret scan cannot run — cannot read $SM" 4
+  sa="$(label "$A" "$SA")" || die "secret scan cannot run — cannot read $SA" 4
+  sm="$(label "$M" "$SM")" || die "secret scan cannot run — cannot read $SM" 4
   stream="$(printf '%s\n%s\n' "$sa" "$sm")"
   marks="$(printf '%s\n' "$stream" | grep -iE -- "$LEAK_ALLOW_MARK" | cut -f1 | sort -u)"
   leak_scan "$stream"

@@ -204,7 +204,7 @@ a root `.env.example`).
 
 **The decision table** — applied once by Phase 0 (`architect.md` points here, never restates it):
 
-*Mode.* Existing-system mode (no path question, no environments question) when the facts file
+*Mode.* Existing-system mode (no ownership, path or environments question) when the facts file
 exists — whatever its statuses, ten `unknown` from a failed reader included: the codebase exists,
 its infrastructure is merely not captured — or a tracked file establishes hosting or a deploying
 pipeline. Otherwise greenfield; a file establishing another item does not switch the mode.
@@ -223,7 +223,7 @@ pipeline. Otherwise greenfield; a file establishing another item does not switch
 Row 4 is never `existing` — a file is evidence the item exists, not a captured fact.
 
 These three spellings are the brownfield forms. Every consumer — the `## Stack` hosting row, the
-checklist, the `## Environments` table, the PRD §8 line, rubric A4 / A8 / A11 / A13 — takes the
+checklist, the `## Environments` table, the PRD §8 line, the rubric rules that accept a brownfield form — takes the
 item's form verbatim, so a cited facts file always exists.
 
 Rules:

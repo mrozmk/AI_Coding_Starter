@@ -23,8 +23,7 @@ accepts the item's form from the `infrastructure.md` §7 decision table — any 
 `existing — see .agents/memory/domain/infrastructure.md`,
 `unknown — see .agents/memory/domain/infrastructure.md`, `unknown — capture with /setup:map-codebase`
 — and finds a form that disagrees with that table (a `see` form while the facts file is absent, an
-`existing` row for an item the facts hold only as `unknown`). A4, A8, A11, A12 and A13 cite this
-paragraph.
+`existing` row for an item the facts hold only as `unknown`).
 
 ---
 

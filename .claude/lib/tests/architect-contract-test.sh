@@ -59,12 +59,12 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/architect-contract.XXXXXX")" && [ -n "$WORK" 
 trap 'rm -rf "$WORK"' EXIT
 replace_in() { sed "$2" "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
 
-# --- 1. files -------------------------------------------------------------------------------------
+# --- files ----------------------------------------------------------------------------------------
 for f in "$AR" "$AT" "$RB" "$SR" "$DD" "$SD" "$CT" "$IF" "$SS"; do
   [ -f "$ROOT/$f" ]; check $? "file present: $f"
 done
 
-# --- 2–17. text -----------------------------------------------------------------------------------
+# --- text -----------------------------------------------------------------------------------------
 P0="$(section "$AR" '## Phase 0 — Read the sources')"
 { in_slice "$P0" 'needs a PRD with `R-` ids' && in_slice "$P0" '## Handoff notes for /architect' \
   && fail_if_has "$AR" '`G-`/`R-`/`NFR-` ids'; }
@@ -223,7 +223,7 @@ check $rc 'the checklist names the ten items of infra-facts in order'
 rc=1
 if [ -n "$D" ]; then
   SRH="$(after '## Stack research')"; ID="$(after '## Infrastructure and delivery')"
-  EN="$(after '## Environments')"; MP="$(after '## NFR → decision map')"
+  EN="$(after '## Environments')"
   lt "$SRH" "$ID" && lt "$ID" "$EN" && lt "$EN" "$MP" \
     && has "$AT" '| Item | Decided by | Owner | Note |' \
     && has "$AT" '| Environment | Purpose | Address | Deploys from | Deploy method | Config and secrets | Data | Third-party mode | Test target |' \
@@ -285,12 +285,13 @@ rc=0
 for lit in 'existing — see .agents/memory/domain/infrastructure.md' 'unknown — see .agents/memory/domain/infrastructure.md' \
   'unknown — capture with /setup:map-codebase' 'no baseline `AD-n`' 'never asked as a choice' 'never a default' \
   'outside `.claude/` and `.agents/`' 'establishes only its own item' 'a test-only CI workflow' 'whatever its statuses' \
-  'never `existing` — a file is evidence the item exists, not a captured fact'; do
+  'never `existing` — a file is evidence the item exists, not a captured fact' \
+  'no ownership, path or environments question'; do
   has "$IF" "$lit" || rc=1
 done
 { [ "$rc" -eq 0 ] && in_slice "$P0" '.agents/memory/domain/infrastructure.md' && in_slice "$P0" 'the decision table of' \
   && in_slice "$HG" 'never writes' && in_slice "$HG" '.agents/memory/domain/infrastructure.md' \
-  && in_slice "$S10" 'unknown'; }
+  && in_slice "$S10" 'unknown' && in_slice "$S3B" 'Existing system: no question in this round'; }
 check $? 'an existing system is never re-chosen and gets no baseline AD-n'
 
 rc=1
@@ -326,7 +327,7 @@ check $? 'stack mode re-points the checklist and stops when infrastructure chang
 in_slice "$S8" 'Hosting and environments:'
 check $? 'prd section 8 carries one hosting and environments line'
 
-# --- 18–28. runs of the publish block -------------------------------------------------------------
+# --- runs of the publish block --------------------------------------------------------------------
 # run_block <dir> <step> <stage> → OUT, ERR, RC
 run_block() {
   OUT="$( (cd "$1" && STEP="$2" STAGE="$3" bash "$WORK/publish.sh") 2>"$WORK/err")"; RC=$?
@@ -577,7 +578,7 @@ if [ -s "$WORK/publish.sh" ] && [ -s "$CASES" ]; then
     for step in publish hold; do
       scan_refused "$step" docs/architecture.md "$line" "$value" || ok=1
     done
-    case "$line" in Server=*) scan_refused publish docs/map/system.yaml "$line" "$value" || ok=1 ;; esac
+    scan_refused publish docs/map/system.yaml "$line" "$value" || ok=1
   done 3< "$CASES"
   [ "$n" -ge 4 ] || ok=1
   # an allow marker in the architecture is refused, never honoured
