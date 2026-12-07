@@ -94,7 +94,7 @@ printf '%s\n' '# fixture registry: only the STANDALONE line is read, as data' \
 cat > "$FX/.claude/lib/tests/w-step-test.sh" <<'STEP'
 # fixture step: covers w-conflict.txt and the registry team-suite.sh
 d="$(cd "$(dirname "$0")" && pwd)"
-echo "w-step-test $(git -C "$d" rev-parse HEAD) $HOME" >> "$STEP_LOG"
+echo "w-step-test $(git -C "$d" rev-parse HEAD) cwd=$(pwd -P) $HOME" >> "$STEP_LOG"
 case " ${STEP_FAIL:-} " in *" w-step-test "*) echo "w-step-test: failing on purpose"; exit 1 ;; esac
 echo "PASS w-step-test"
 STEP
@@ -264,6 +264,8 @@ has "resolution starter: w-conflict.txt = $SM" "$WORK/out" || fail "1: no starte
 MS="$(jq -r .merge_sha "$RDC/merge-check.json")"
 grep -q "^w-step-test $MS " "$STEP_LOG" || fail "1: the named step did not run on the tested merge: $(cat "$STEP_LOG")"
 grep "^w-step-test $MS " "$STEP_LOG" | grep -qv " $HOME\$" || fail "1: the named step ran with the fixture HOME"
+grep "^w-step-test $MS " "$STEP_LOG" | grep -qF " cwd=$(cd "$CL" && pwd -P) " \
+  || fail "1: the named step did not run from the clone: $(cat "$STEP_LOG")"
 has "resolution steps: w-step-test — ok" "$WORK/out" || fail "1: no steps line (export-ignore must not hide a step)"
 run "$MAIN" $IT alpha
 expect 0 "integrated: PR #71 into $TRUNK" "1: integrate"

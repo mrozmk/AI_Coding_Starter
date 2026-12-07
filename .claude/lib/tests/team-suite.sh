@@ -44,11 +44,14 @@
 # (smoke-parallel with --parallel), each standalone suite, agent-mail-unittest, session-profiles.
 # An unknown SKIP name is a usage error (exit 2) — a typo must not silently skip nothing.
 # Test hooks: TEAM_SUITE_TESTS (tests dir), TEAM_SUITE_SELFTEST=0 (skip the self-test step).
+# TEAM_SUITE_ROOT: the steps' working directory (default the checkout this runner sits in) — the
+# merge check runs a resolution's steps from the clone on the tested merge with the main runner.
 # TEAM_SUITE_CASE_TIMES=1: each step writes <out>/<step>.cases (suite-case-time.sh records) and the log
 # gets one `  slowest: <case> <s>s · …` line per step (off with --parallel: one aggregate step).
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
+RUN_ROOT="${TEAM_SUITE_ROOT:-$ROOT}"
 TESTS="${TEAM_SUITE_TESTS:-$HERE}"
 PARALLEL="" KEEP="" OUT="" LIST="" NAMING="" SA_SET="" SA_NAMES=""
 NPATHS=()
@@ -178,7 +181,7 @@ SYS_TMP=""; [ "$(uname)" != Darwin ] || SYS_TMP="$(getconf DARWIN_USER_TEMP_DIR 
 if [ -z "${TMPDIR:-}" ] || { [ -n "$SYS_TMP" ] && [ "$(canon "$TMPDIR")" = "$(canon "$SYS_TMP")" ]; }; then
   echo "team-suite: refused: run with a scratch TMPDIR (unset or the system default)" >&2; exit 2
 fi
-# Before OUT is derived: the steps cd "$ROOT", so a relative TMPDIR would point somewhere else.
+# Before OUT is derived: the steps cd "$RUN_ROOT", so a relative TMPDIR would point somewhere else.
 case "$TMPDIR" in
   /*) ;;
   *) echo "team-suite: refused: TMPDIR must be an absolute path (got $TMPDIR)" >&2; exit 2 ;;
@@ -280,7 +283,7 @@ step() {
   t0=$(date +%s)
   if [ -n "$CASES_ON" ]; then cases="$OUT/$name.cases"; printf '%s\tstart\n' "$(case_now)" > "$cases"; fi
   # Exported inside the subshell, never through `env`: a step command may be a shell function.
-  ( cd "$ROOT" && export TEAM_CASE_TIMES="$cases" && "$@" ) > "$OUT/$name.out" 2>&1; rc=$?
+  ( cd "$RUN_ROOT" && export TEAM_CASE_TIMES="$cases" && "$@" ) > "$OUT/$name.out" 2>&1; rc=$?
   [ -z "$cases" ] || printf '%s\tend\n' "$(case_now)" >> "$cases"
   step_report "$name" "$rc" "$(( $(date +%s) - t0 ))" && return 0
   [ -n "$KEEP" ] || finish
@@ -310,7 +313,7 @@ jobs_launch() {
   JT0[i]=$(date +%s)
   # Job control only around the fork: the job leads its own group (for the group kill) while the
   # poll's sleep stays in the suite's group, the terminal's foreground one, so a Ctrl-C reaches bash.
-  set -m; { ( cd "$ROOT" && export HOME="$JR/$name/home" TMPDIR="$JR/$name/tmp/" TEAM_CASE_TIMES="$cases" || exit 1
+  set -m; { ( cd "$RUN_ROOT" && export HOME="$JR/$name/home" TMPDIR="$JR/$name/tmp/" TEAM_CASE_TIMES="$cases" || exit 1
       eval "${QC[$i]}"; rc=$?
       [ -z "$cases" ] || printf '%s\tend\n' "$(case_now)" >> "$cases"
       exit "$rc" ) > "$OUT/$name.out" 2>&1

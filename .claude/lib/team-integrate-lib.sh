@@ -205,9 +205,12 @@ team_lm_build() {  # <clone> <pr> <line> <branch> <T> <S> — team_local_merge's
 # the team branch at the final revision W. Every read that decides runs in a scratch ref-less
 # repository whose objects are the clone's (team_ie_scratch, #487): clone config, attributes,
 # replace refs and grafts are role-writable. The binding mirrors team-starter-land.sh --resolved.
-RES_L=""; RES_DIR=""; RES_PATHS_FILE=""; RES_CHANGED_FILE=""; RES_COMPARED_FILE=""; RES_UNION=""
+RES_L=""; RES_DIR=""; RES_SDIR=""; RES_PATHS_FILE=""; RES_COMPARED_FILE=""; RES_UNION=""
 RES_STARTER_TREE=""; RES_STARTER_LINES=""; RES_STEPS=""
-team_resolution_cleanup() { [ -z "$RES_DIR" ] || rm -rf "$RES_DIR"; RES_DIR=""; }
+team_resolution_cleanup() {
+  [ -z "$RES_DIR" ] || rm -rf "$RES_DIR"; [ -z "$RES_SDIR" ] || rm -rf "$RES_SDIR"
+  RES_DIR=""; RES_SDIR=""
+}
 team_res_git() { team_ie_hgit_env -C "$RES_DIR/r.git" "$@"; }
 # team_res_entry <git fn> <rev> <path> → `<type> <object>` of <path> at <rev>, or `absent`; rc 1 on a
 #   failed read. The mode is not compared: a resolution binds bytes and presence.
@@ -223,22 +226,22 @@ team_res_entry() {
 #   change only the paths git's own replay of W + L leaves conflicted (none on a clean replay), never
 #   take the line's version of a path the run changed, and must carry the landed starter half's
 #   bytes on every conflicted path that half carries. Sets RES_L, RES_DIR (team_resolution_cleanup
-#   removes it), RES_PATHS_FILE (NUL list: the resolved set), RES_CHANGED_FILE, RES_COMPARED_FILE
+#   removes it), RES_PATHS_FILE (NUL list: the resolved set), RES_COMPARED_FILE
 #   (NUL pairs <path> <landed entry>), RES_UNION (union-merged logs both parents changed, or a rename
 #   brought into one), RES_STARTER_TREE, RES_STARTER_LINES (`resolution starter: …` lines).
 team_resolution_check() {
   local clone="$1" w="$2" r="$3" t="$4" sroot="$5" rcpt="$6" team="$7" ticket="$8" run="$9" prb="${10}"
-  local d p n p1 rc conflict rt mb dw dl both amp cand attrs msg e er el ew
+  local d p n p1 rc conflict rt mb dw dl both amp cand attrs er el ew
   RES_L=""; RES_UNION=""; RES_STARTER_TREE=""; RES_STARTER_LINES=""
   team_resolution_cleanup
   d="$(team_ie_scratch "$clone")" || { team_ie_no "cannot create the isolated resolution repository"; return 3; }
-  RES_DIR="$d"; RES_PATHS_FILE="$d/resolved"; RES_CHANGED_FILE="$d/changed"; RES_COMPARED_FILE="$d/compared"
+  RES_DIR="$d"; RES_PATHS_FILE="$d/resolved"; RES_COMPARED_FILE="$d/compared"
   : > "$RES_PATHS_FILE"; : > "$RES_COMPARED_FILE"
   # 1. Shape: exactly two parents, W first, the second on the line.
   p="$(team_ie_parents "$clone" "$r")" || return 3
   n="$(awk '{ print NF }' <<<"$p")"; p1="$(awk '{ print $2 }' <<<"$p")"
   [ "$n" = 3 ] && [ "$p1" = "$w" ] \
-    || { team_ie_no "the source $r is not a merge on the final revision $w"; return 3; }
+    || { team_ie_no "the source $r is not one merge on the final revision $w — --resolution-reviewed accepts only that"; return 3; }
   RES_L="$(awk '{ print $3 }' <<<"$p")"
   rc=0; team_res_git merge-base --is-ancestor "$RES_L" "$t" 2>/dev/null || rc=$?
   case "$rc" in
@@ -257,12 +260,12 @@ team_resolution_check() {
   esac
   rt=""; IFS= read -r -d '' rt < "$d/replay.out" || true
   [[ "$rt" =~ ^[0-9a-f]{40,64}$ ]] || { team_ie_no "the conflict replay of $w and $RES_L printed no tree"; return 3; }
-  team_res_git diff-tree -r --no-renames --name-only -z "$rt" "$r^{tree}" > "$RES_CHANGED_FILE" 2>/dev/null \
+  team_res_git diff-tree -r --no-renames --name-only -z "$rt" "$r^{tree}" > "$d/changed" 2>/dev/null \
     || { team_ie_no "cannot diff $r against the replayed merge"; return 3; }
   # 3. The binding — byte strings, NUL-delimited: a path may hold a newline. (A file, never a here-doc
   #    inside $(…): bash 3.2 misparses one holding parentheses.)
   rc=0
-  python3 -I - "$conflict" "$d/replay.out" "$RES_CHANGED_FILE" "$RES_PATHS_FILE" "$w" "$RES_L" "$r" \
+  python3 -I - "$conflict" "$d/replay.out" "$d/changed" "$RES_PATHS_FILE" "$w" "$RES_L" "$r" \
     > "$d/msg" 2>/dev/null <<'PY' || rc=$?
 import sys
 conflict, replay, changed_f, out, w, l, r = sys.argv[1:8]
@@ -339,8 +342,8 @@ PY
 # team_res_starter <starter root> <receipt> <team> <ticket> <run> <pr branch> <R> — step 6 above.
 team_res_starter() {
   local sroot="$1" rcpt="$2" team="$3" ticket="$4" run="$5" prb="$6" r="$7" d="$RES_DIR"
-  local rrun base tip m at landed so p er es wl target hit c
-  sg() { team_ie_hgit_env -C "$d/s.git" "$@"; }
+  local rrun base tip m at landed p er es wl target hit c
+  sg() { team_ie_hgit_env -C "$RES_SDIR/r.git" "$@"; }
   if [ -z "$rcpt" ] || [ ! -f "$rcpt" ]; then
     # No receipt: a starter half still in a worktree (by the lander's name or on the PR's branch), or
     # on a local branch of that name the published main does not contain, is not landed.
@@ -363,10 +366,7 @@ team_res_starter() {
   base="$(jq -r '.base // ""' "$rcpt")"; tip="$(jq -r '.tip // ""' "$rcpt")"
   m="$(jq -r '.M // ""' "$rcpt")"; at="$(jq -r '.main_at // ""' "$rcpt")"
   landed="${m:-$tip}"
-  so="$(git -C "$sroot" rev-parse --path-format=absolute --git-path objects 2>/dev/null)" \
-    && team_ie_hgit_env init --bare -q --template= "$d/s.git" >/dev/null 2>&1 \
-    && mkdir -p "$d/s.git/objects/info" && printf '%s\n' "$so" > "$d/s.git/objects/info/alternates" \
-    || { team_ie_no "cannot create the isolated starter repository"; return 3; }
+  RES_SDIR="$(team_ie_scratch "$sroot")" || { team_ie_no "cannot create the isolated starter repository"; return 3; }
   for c in "$landed" "$base" "$tip" ${m:+"$m"}; do
     [ -n "$c" ] && sg cat-file -e "$c^{commit}" 2>/dev/null \
       || { team_ie_no "cannot read the landed starter merge ${c:-<none>} (receipt $rcpt)"; return 3; }
@@ -468,8 +468,8 @@ PY
 }
 
 # Usage: team_resolution_steps <main root> <clone> <W> <L> <M> → rc 0 ok · 1 a named step failed or
-#   never reported ok · 3 refusal (`error: …` on stderr). Prints `resolution steps: …` lines; run
-#   detached on M under the merge check's locks. The trusted selector and runner are the main
+#   never reported ok · 3 refusal (`error: …` on stderr). Prints `resolution steps: …` lines and
+#   sets RES_STEPS (the steps it ran); run detached on M under the merge check's locks, from the clone. The trusted selector and runner are the main
 #   checkout's team-suite.sh; the registrations are read from the four trees as data, and the steps
 #   it runs are M's. No inherited selection, the session's identity or the real HOME reaches them.
 team_resolution_steps() {
@@ -542,10 +542,8 @@ PY
   while IFS= read -r -d '' e; do paths+=("$e"); done < "$RES_PATHS_FILE"
   ENVU=()
   for v in $(compgen -v); do case "$v" in TEAM_*) ENVU+=(-u "$v") ;; esac; done
-  SH="$(mktemp -d "${TMPDIR:-/tmp}/res-home.XXXXXX")" && STT="$(mktemp -d "${TMPDIR:-/tmp}/res-tmp.XXXXXX")" \
-    || { team_ie_no "cannot create the steps' scratch HOME/TMPDIR"; return 3; }
-  mv "$SH" "$d/home" && mv "$STT" "$d/tmp" || { team_ie_no "cannot place the steps' scratch HOME/TMPDIR"; return 3; }
   SH="$d/home"; STT="$d/tmp"
+  mkdir "$SH" "$STT" || { team_ie_no "cannot create the steps' scratch HOME/TMPDIR"; return 3; }
   exp=""
   for tag in W L M; do
     rc=0
@@ -567,7 +565,7 @@ PY
   fi
   rc=0
   ( cd "$clone" && env ${ENVU[@]+"${ENVU[@]}"} HOME="$SH" TMPDIR="$STT/" TEAM_SUITE_ONLY="$exp" \
-      TEAM_SUITE_TESTS="$clone/.claude/lib/tests" bash "$root/.claude/lib/tests/team-suite.sh" \
+      TEAM_SUITE_ROOT="$clone" TEAM_SUITE_TESTS="$clone/.claude/lib/tests" bash "$root/.claude/lib/tests/team-suite.sh" \
       --standalone "$un" --out "$STT/out" ) > "$d/steps.out" 2>&1 || rc=$?
   for s in $exp; do
     cat "$STT"/out/suite-*.log 2>/dev/null | grep -q "^ok $s " || rc=1

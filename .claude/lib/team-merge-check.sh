@@ -189,10 +189,8 @@ res_hint() {
 }
 RES=0
 if [ "$SRC" != "$want" ] && [ "$RESOLVE" = 1 ]; then
-  # No fallback to the memory-only route: the flag accepts exactly one resolution merge on W.
-  rp="$(team_ie_parents "$CLONE" "$SRC")" || ov_refuse "cannot read the parents of $SRC"
-  [ "$(awk '{ print NF }' <<<"$rp")" = 3 ] && [ "$(awk '{ print $2 }' <<<"$rp")" = "$want" ] \
-    || ov_refuse "the source $SRC is not one merge on the $LAST revision $want — --resolution-reviewed accepts only that"
+  # No fallback to the memory-only route: the flag accepts exactly one resolution merge on W (the
+  # check's step 1 refuses any other shape).
   team_resolution_check "$CLONE" "$want" "$SRC" "$TGT" "$OSR" \
     "$root/.agents/team/overlap/$TEAM-$RUN.starter.json" "$TEAM" "$(team_json ticket)" "$RUN" "$BRANCH" \
     || ov_refuse "resolution: refused — the reason is above"
