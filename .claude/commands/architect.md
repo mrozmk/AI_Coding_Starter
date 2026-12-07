@@ -11,7 +11,8 @@ Turn `docs/PRD.md` (`R-n`; in a legacy PRD also `G-n` and the §6 quality rows) 
 deferred cells, stack + research, NFR map) and `docs/map/system.yaml` (nodes / links / flows — the
 machine form `backlog-check.mjs` validates and the backlog's `Node` cells point at). The author
 never grades its own work: `@start-critic` judges against `architecture-rubric.md`, the author
-fixes, Codex reviews once. The PRD's §7–§8 digests summarise the result;
+fixes, Codex reviews once. The PRD's §7–§10 digests summarise the result (§9/§10 only where
+`/architect` owns them);
 `.agents/memory/decisions.md` gets one pointer per active `AD-n`.
 
 Resource files live under `.claude/skills/architect/` — reference them by **full repo path** (this
@@ -54,8 +55,10 @@ command **defines** `AD-n` (decision-table row, first cell `AD-n`, `Status` `act
 **HARD GATE — no code, no scaffolding, no project files.** This command writes exactly:
 `docs/architecture.md`, `docs/map/system.yaml` (creating `docs/map/` if missing), on a held update
 run `docs/architecture.draft.md` and `docs/map/system.draft.yaml` instead (the lock directory
-`docs/.architect.lock` exists only while the publish block runs), the PRD's `## 7. Core
-Architecture & Patterns` and `## 8. Technology Stack` sections (Phase 8), appended entries in
+`docs/.architect.lock` exists only while the publish or the prd-section block runs), the PRD's
+`## 7. Core Architecture & Patterns` and `## 8. Technology Stack` sections (Phase 8), its
+`## 9. Security & Configuration` and `## 10. API` sections where `/architect` owns them or the
+user adopts them (Phase 8, through the `# architect:prd-section` block), appended entries in
 `.agents/memory/decisions.md`, and the one key `app_surface` of `.claude/project-profile.json`
 (Phase 9b). Never `.agents/memory/architecture.md` (the directory map
 `/setup:create-CLAUDE_MD` regenerates), never `CLAUDE.md`, never a manifest or a dependency.
@@ -502,8 +505,8 @@ with the same stage — it prints `resuming an install whose map is already in`.
 
 ## Phase 8 — PRD digest
 
-Rewrite two sections of `docs/PRD.md` as digests of `docs/architecture.md` (carried from the
-retired `stack-research` PRD update flow):
+Rewrite §7 and §8 of `docs/PRD.md`, and propose §9 and §10, as digests of `docs/architecture.md`
+(carried from the retired `stack-research` PRD update flow):
 
 - `## 7. Core Architecture & Patterns` — the contexts with their subdomain type, the deployment
   shape, the binding `AD-n` ids with their Rules in one clause each.
@@ -514,8 +517,11 @@ Every other PRD section stays as it is:
 
 - `## 6. Non-functional requirements` stays untouched — legacy `NFR-n` rows stay where they are,
   and the new-shape pointer is `/discover`'s to write (`prd-contract.md` §4); `/architect` writes
-  no PRD line outside §7–§8.
-- §9 and §10 stay untouched too.
+  no PRD line outside §7–§10.
+- §9 and §10 are written only as the sub-section below allows.
+
+**Order:** §7, then §8 — preview, answer and `Edit` each — and only then §9, then §10 through the
+section block. No §7/§8 `Edit` runs after the first block call.
 
 Each digest is **≤10 lines** — unless the slice has more binding `AD-n` than fit, in which case
 every binding id is listed and the lines are shortened, never the ids dropped — and ends with
@@ -536,10 +542,240 @@ PROPOSED:
 Apply this update? (yes / no / edit)
 ```
 
+Print this block in full for every section before its write — also when the answer is already
+known (given up front or by a lead): a known answer skips the wait, never the preview.
 Apply each section on its own approval, CURRENT and PROPOSED shown (one `Edit` per section). `edit` → take the adjustments,
 re-show. Never write both sections on one answer — the PRD may carry prose the user wrote by hand
 in those sections. Then run the A9 check yourself: every `AD-n` and context named in the digests
 exists in `docs/architecture.md` and vice versa for the binding ones.
+
+### §9 and §10 — owned sections only
+
+`## 9. Security & Configuration` and `## 10. API` are `/architect` digests (`prd-contract.md` §4
+rows 9–10), but a PRD may carry text there that `/architect` never wrote. Each section is handled
+on its own, through the `# architect:prd-section` block below — never with an `Edit`.
+
+**(a) Ownership** — the state the block's `show` line prints:
+
+- `empty` — nothing under the heading;
+- `placeholder` — either a lone `pending /architect` line, or the template blockquote whose text,
+  with markup and line breaks ignored, is exactly `Written by /architect as a digest of
+  docs/architecture.md. Until then: pending /architect.`. Any other wording, even a clause inside
+  that sentence, is `other`;
+- `owned` — the last non-blank line is `Source of truth: docs/architecture.md`;
+- `other` — anything else: legacy `/discover` prose, a digest without that line, hand-written text.
+  A citation does not prove ownership: an unmarked §10 citing `AD-3` is `other`.
+
+**(b) Digest content** — restates `docs/architecture.md` and `docs/discovery.md`, never decides:
+
+- **§9** — the authentication and authorisation approach with the `AD-n` that decides it; the
+  configuration surface (settings, environments, secrets handling) with its `AD-n`; who may see or
+  do what — the access `BR-n` by id; compliance duties — the compliance `BR-n` by id, or
+  `none in docs/discovery.md` (only when the file exists; without it
+  `not stated — no docs/discovery.md`). An item no active `AD-n` decides is written
+  `not decided in docs/architecture.md`, never invented.
+- **§10** — one line per external exchange: the system, the integration `AD-n`, and the `R-n` that
+  holds its business half when one exists — an exchange whose integration no active `AD-n` decides
+  carries `not decided in docs/architecture.md` in place of the id; no external exchange →
+  `No external API in slice 1.`
+- **Adopted content keeps its evidence.** Every access restriction or compliance duty in CURRENT
+  §9, and every external exchange in CURRENT §10, appears in PROPOSED: by the active `BR-n` /
+  `AD-n` / `R-n` that states it, or, when none does, as a verbatim line
+  `Legacy, no <BR-n|AD-n|R-n> yet: "<quote>"`. A quote restates the source and decides nothing.
+
+Each digest is **≤10 lines** — unless its binding ids and `Legacy, no … yet` lines need more, in
+which case every one of them is kept and only the other lines are shortened — and ends with
+`Source of truth: docs/architecture.md`.
+
+**On every refresh of an owned section**, each `Legacy, no … yet` line in CURRENT stays in
+PROPOSED, verbatim, until an active `BR-n` / `AD-n` / `R-n` states it — then that id replaces it.
+Phase 10 lists every remaining such line on every run, not only the adopting one. Otherwise a duty
+whose only record is the legacy quote disappears on the second refresh, before `/discover` has
+reconciled it.
+
+The candidate file has no blank first or last line and ends with a newline, because `prepare`
+refuses anything else; PROPOSED shows exactly those bytes.
+
+**(c) Flow per section.** First, `STEP=show` with a fresh `OUT` in `$SCRATCH`.
+
+- `empty` / `placeholder` / `owned`: write the candidate to a new `$SCRATCH` file and run
+  `STEP=prepare` — the preview step: the block itself prints the preview block —
+  `PRD section: ## 9. Security & Configuration`, `CURRENT:` (the section's body now), `PROPOSED:`
+  (the candidate file as is), `Apply this update? (yes / no / edit)` — so the run's output carries
+  it before the section's `write`, also when the answer is already known; relay it in full where
+  the user reads it. `yes` → `STEP=write` with `BODY_SUM` from `prepare` and
+  `EXPECT` from `show`. `no` → `declined`. `edit` → a new candidate file, then `prepare` and the
+  preview again.
+- `other`: `show` itself prints the offer line `§<n> holds content /architect does not own: Keep
+  (Recommended) / Replace with an /architect digest`. Before any preview, one `AskUserQuestion`,
+  once per section per run, with both sections
+  in one call when both are `other`. Options: **Keep (Recommended)** — the section stays
+  byte-identical, reported `kept — legacy content`; **Replace with an /architect digest** — the
+  section takes the `empty` / `placeholder` / `owned` path with `ADOPT=yes` on `write`, and its
+  candidate carries every legacy duty or exchange per (b). The offer never writes; only the
+  preview's `yes` does. When the answer is already known or no question can be asked, print the
+  answer taken under the offer line before the section is reported. A kept section is
+  reported with the literal `kept — legacy content`, never in other words.
+- Never two sections on one answer.
+- A refusal (exit 3) is reported verbatim as `not written — <stderr line>`. After a
+  `§<n> changed since show`, run `show` and the preview again.
+
+**(d) Check before the preview and after the write.** Every `AD-n`, `BR-n` and `R-n` the digest
+*asserts* must exist and be active; an id inside the quoted text of a `Legacy, no … yet: "<quote>"`
+line is historical evidence and is not checked. Check it before the preview against the published
+`docs/architecture.md` and the live `docs/discovery.md` / `docs/PRD.md` (Phase 8 runs after
+publication, so no stage exists), and again after the write on every §9/§10 written this run. A
+post-write failure means a source changed during the approval: report it as
+`written — cites inactive <id>`, then offer a fresh candidate through `show` / `prepare` and a new
+preview. Never patch the section by hand. An owned §9/§10 whose refresh was declined while it
+cites an id this run superseded or withdrew is reported `declined — cites superseded <id>`.
+
+**(e) Rubric A9 does not grade §9/§10.** The critics of Phases 5–6 grade the staged architecture
+before Phase 8 refreshes the digests, so a §9/§10 rule would flag a digest that is correctly stale
+— an owned §10 citing an `AD-3` the candidate supersedes — and could hold publication, skipping
+the very phase that refreshes it.
+
+**Section block.** Save it once to `$SCRATCH/architect-prd-section.sh` and run it from the project
+root as `STEP=<step> SECTION=<9|10> … bash <scratch path>/architect-prd-section.sh`. It is the only
+writer of PRD §9 and §10.
+
+```bash
+# architect:prd-section
+# STEP=show SECTION=<9|10> OUT=<new file> (Phase 8) → writes the section's current body to OUT (the CURRENT of the
+#   preview); prints `section <n>: <empty|placeholder|owned|other> sum=<cksum>`, and for `other` the offer line
+#   `§<n> holds content /architect does not own: Keep (Recommended) / Replace with an /architect digest`
+# STEP=prepare SECTION=<n> BODY=<candidate> → checks the candidate; prints `candidate §<n> sum=<cksum>`, then the preview:
+#   `PRD section: <heading>`, `CURRENT:` (the section's body now), `PROPOSED:` (the candidate's bytes, which write
+#   installs) and `Apply this update? (yes / no / edit)`
+# STEP=write SECTION=<n> BODY=<candidate> BODY_SUM=<sum> EXPECT=<sum> [ADOPT=yes] → under docs/.architect.lock, from one
+#   snapshot of docs/PRD.md, replaces the section body with the candidate's bytes, every other byte and the file mode
+#   unchanged; prints `written: §<n>`
+# Refuses (exit 3): a symlinked or non-regular docs / docs/PRD.md, an existing OUT, no or several `## <n>.` headings
+#   outside a fence, a body changed since show, a candidate changed since prepare, `other` content without ADOPT=yes,
+#   a candidate that is not a digest (blank first or last line, no final newline, no closing ownership line, a heading
+#   or fence line), a write already running, docs/PRD.md changed during the write. Exit 1: node or the fence scanner
+#   missing, a body that cannot be read or classified, a failed write — docs/PRD.md untouched in every case.
+set -u
+P=docs/PRD.md; L=docs/.architect.lock; OWN='Source of truth: docs/architecture.md'
+die() { echo "architect:prd-section: $1" >&2; exit "${2:-1}"; }
+case "${SECTION:-}" in 9|10) ;; *) die "SECTION must be 9 or 10" 2 ;; esac
+safe() {
+  for p in docs "$P"; do [ ! -L "$p" ] || die "$p is a symlink" 3; done
+  [ -d docs ] || die "docs is not a directory" 3
+  [ -f "$P" ] || die "$P is not a regular file" 3
+}
+bounds() {  # of file $F: "<heading line> <last body line> <last line>"; exit 3 unless exactly one heading outside a fence
+  # fences: fenceScanner of .claude/lib/backlog-check.mjs (the one CommonMark scanner); a CR is stripped for the scan only
+  node --input-type=module -e '
+    const [, sec, file] = process.argv;
+    const { readFileSync } = await import("node:fs");
+    const { pathToFileURL } = await import("node:url");
+    const { fenceScanner } = await import(pathToFileURL(".claude/lib/backlog-check.mjs").href);
+    const lines = readFileSync(file, "utf8").split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    const scan = fenceScanner(), re = new RegExp("^##[ \\t]+" + sec + "\\.([ \\t]|$)");
+    let h = 0, s = 0, nx = 0;
+    lines.forEach((raw, i) => {
+      const l = raw.replace(/\r$/, "");
+      if (scan(l)) return;
+      if (re.test(l)) { h += 1; if (h === 1) s = i + 1; return; }
+      if (s && !nx && /^##?([ \t]|$)/.test(l)) nx = i + 1;
+    });
+    if (h !== 1) process.exit(3);
+    console.log(s, nx ? nx - 1 : lines.length, lines.length);' "$SECTION" "$F"
+}
+nobounds() {
+  [ "$1" = 3 ] || die "cannot scan $P — node and .claude/lib/backlog-check.mjs are required"
+  die "$P has no single '## $SECTION.' heading outside a fence" 3
+}
+body() { if [ "$E" -gt "$S" ]; then sed -n "$((S + 1)),${E}p" "$F"; fi; }
+state() {  # the ownership state of a body on stdin
+  awk -v own="$OWN" '
+    { l[NR] = $0 }
+    END {
+      for (i = 1; i <= NR; i++) {
+        t = l[i]; if (t !~ /[^[:space:]]/) continue
+        n++; last = t
+        if (t ~ /^[[:space:]]*>/) sub(/^[[:space:]]*>[[:space:]]?/, "", t); else unq++
+        gsub(/[*_`]/, "", t); gsub(/[[:space:]]+/, " ", t); sub(/^ /, "", t); sub(/ $/, "", t)
+        txt = (txt == "" ? t : txt " " t)
+      }
+      if (!n) { print "empty"; exit }
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", last)
+      if (last == own) { print "owned"; exit }
+      if (n == 1 && (txt == "pending /architect" || txt == "pending /architect.")) { print "placeholder"; exit }
+      if (!unq && txt == "Written by /architect as a digest of docs/architecture.md. Until then: pending /architect.") { print "placeholder"; exit }
+      print "other"
+    }'
+}
+classify() {  # state of file $1, refusing anything but the four known answers
+  st="$(state < "$1")" || die "cannot classify §$SECTION"
+  case "$st" in empty|placeholder|owned|other) ;; *) die "cannot classify §$SECTION" ;; esac
+}
+candidate() {  # refuses a candidate that is not a digest; prints its checksum
+  [ -f "${BODY:-}" ] && [ ! -L "$BODY" ] || die "BODY is not a regular file" 2
+  head -n 1 "$BODY" | grep -q '[^[:space:]]' || die "the candidate starts with a blank line" 3
+  [ "$(tail -c 1 "$BODY" | wc -l | tr -d ' ')" = 1 ] || die "the candidate does not end with a newline" 3
+  [ "$(tail -n 1 "$BODY")" = "$OWN" ] || die "the candidate's last line is not: $OWN" 3
+  ! grep -Eq '^#{1,6}([[:space:]]|$)' "$BODY" || die "the candidate holds a heading line" 3
+  ! grep -Eq '^ {0,3}(```|~~~)' "$BODY" || die "the candidate holds a fence line" 3
+  cksum < "$BODY"
+}
+case "${STEP:-}" in
+show)
+  [ -n "${OUT:-}" ] && [ ! -e "$OUT" ] && [ ! -L "$OUT" ] || die "OUT must be a new file" 3
+  safe; F="$P"; b="$(bounds)" || nobounds $?
+  set -- $b; S=$1; E=$2
+  ( set -C; body > "$OUT" ) || die "cannot write $OUT" 3
+  classify "$OUT"
+  echo "section $SECTION: $st sum=$(cksum < "$OUT")"
+  [ "$st" != other ] \
+    || echo "§$SECTION holds content /architect does not own: Keep (Recommended) / Replace with an /architect digest" ;;
+prepare)
+  c="$(candidate)" || exit $?
+  safe; F="$P"; b="$(bounds)" || nobounds $?
+  set -- $b; S=$1; E=$2
+  echo "candidate §$SECTION sum=$c"
+  printf 'PRD section: %s\n\nCURRENT:\n' "$(sed -n "${S}p" "$F" | tr -d '\r')"
+  if body | grep -q '[^[:space:]]'; then body; else echo "(empty)"; fi
+  printf '\nPROPOSED:\n'; cat "$BODY"
+  printf '\nApply this update? (yes / no / edit)\n' ;;
+write)
+  [ -n "${EXPECT:-}" ] && [ -n "${BODY_SUM:-}" ] || die "EXPECT and BODY_SUM are required" 2
+  safe
+  mkdir "$L" 2>/dev/null || die "another write is running ($L) — if no /architect run is active, remove that empty directory and retry" 3
+  trap 'rmdir "$L"' EXIT
+  [ -f "${BODY:-}" ] && [ ! -L "$BODY" ] || die "BODY is not a regular file" 2
+  D="$(mktemp -d "${TMPDIR:-/tmp}/architect-prd.XXXXXX")" || die "cannot create a private temp directory"
+  cp "$BODY" "$D/body" && cp "$P" "$D/prd" || die "cannot snapshot the candidate and $P"
+  BODY="$D/body"; F="$D/prd"   # every later read is a snapshot: the checked bytes are the installed bytes
+  c="$(candidate)" || exit $?
+  [ "$c" = "$BODY_SUM" ] || die "the candidate changed since prepare" 3
+  b="$(bounds)" || nobounds $?
+  set -- $b; S=$1; E=$2; N=$3
+  body > "$D/cur" || die "cannot read §$SECTION"
+  [ "$(cksum < "$D/cur")" = "$EXPECT" ] || die "§$SECTION changed since show" 3
+  classify "$D/cur"
+  [ "$st" != other ] || [ "${ADOPT:-}" = yes ] \
+    || die "§$SECTION holds content /architect does not own — keep it, or adopt it (ADOPT=yes)" 3
+  t="$(mktemp docs/.PRD.md.XXXXXX)" || die "cannot create a temp file next to $P"
+  { head -n "$S" "$F" && echo && cat "$BODY" && { [ "$E" -ge "$N" ] || { echo && tail -n "+$((E + 1))" "$F"; }; }; } > "$t" \
+    && node -e 'const fs = require("fs"); fs.chmodSync(process.argv[1], fs.statSync(process.argv[2]).mode & 0o7777)' "$t" "$P" \
+    || { mv "$t" "$D/" 2>/dev/null; die "cannot write $P"; }
+  cmp -s "$P" "$F" || { mv "$t" "$D/"; die "$P changed during the write — run show again" 3; }
+  mv "$t" "$P" || { mv "$t" "$D/" 2>/dev/null; die "cannot write $P"; }
+  echo "written: §$SECTION" ;;
+*) die "STEP must be show, prepare or write" 2 ;;
+esac
+```
+
+The block writes no `rm`. Its snapshots and a failed temp file stay in a private `mktemp -d`
+directory under `$TMPDIR`. The lock is the publish block's `docs/.architect.lock`, free again after
+Phase 7.
+
+The §7/§8 `Edit` calls do not take the lock, so they all run before the first §9/§10 `show` (the
+Order above), never between a `show` / `prepare` and its `write`. The block compares the live PRD
+with its snapshot right before the rename, and refuses if they differ.
 
 ## Phase 9 — Decision pointers
 
@@ -583,8 +819,11 @@ unresolved blocker needs its evidence quoted, which is never compressed:
 
 1. **Files written** — where the staged pair went (the block's line: `published` /
    `held: draft pair` / `held: live draft`), `docs/architecture.md`, `docs/map/system.yaml`
-   (created / updated) or the draft pair, `docs/PRD.md` §7–§8 (applied / declined / kept per
-   section), `.agents/memory/decisions.md` (+N entries) — or "drafts only — <reason>". On
+   (created / updated) or the draft pair, `docs/PRD.md` §7–§10 (applied / declined / kept per
+   section; for §9/§10 also `kept — legacy content`, word for word, `adopted`,
+   `not written — <refusal>`, `written — cites inactive <id>`, `declined — cites superseded <id>`),
+   and every `Legacy, no … yet` line §9/§10 still carry, as "reconcile through `/discover`",
+   `.agents/memory/decisions.md` (+N entries) — or "drafts only — <reason>". On
    `published` or `held: draft pair`, an earlier held draft pair the block moved aside is named
    at its new path (`<stage path>/old-architecture.draft.md`, `<stage path>/old-system.draft.yaml`
    — the session scratchpad, which a reboot can clear).
@@ -603,7 +842,7 @@ unresolved blocker needs its evidence quoted, which is never compressed:
 6. **Map** — nodes / links / flows counts; `--system-only` exit status (or the not-validated line).
 7. **Review** — critic verdict per round and the kept/dropped tally; every dropped blocker/major
    with its evidence; Codex verdict or the skip reason; any 🔶 rethink signal.
-8. **Next steps**, in order: `/maintain:refresh-brief` (the PRD's §7–§8 changed) → `/prime` →
+8. **Next steps**, in order: `/maintain:refresh-brief` (the PRD's §7–§10 changed) → `/prime` →
    for `app_surface` `web`, `/setup:regression` (catalog stage — before the backlog, so it plans
    the regression Tasks and the delivery plan tags the criteria) →
    `/setup:create-backlog` (Tasks get `Node` and `AD-n` traces from these files). For a UI-heavy
