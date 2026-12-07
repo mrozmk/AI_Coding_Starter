@@ -502,9 +502,9 @@ op_prs() {  # op_prs <KEY>
     | sort -u > "$TMP/mc.txt"
   expand_map "$TMP/mc.txt" > "$TMP/mc.json" || die 4 "merge commits for $k cannot be expanded"
   jq --arg k "$k" --arg u "$UUID" --slurpfile mc "$TMP/mc.json" "$PR_OUT"' map(select(.destination.repository.uuid == $u))
-    | unique_by(.id) | map(select([.title, .description, .source.branch.name] | map(. // "")
+    | unique_by(.id) | map(select([.title, (.description // .summary.raw), .source.branch.name] | map(. // "")
         | any(test("(^|[^A-Za-z0-9-])" + $k + "([^0-9]|$)")))
-      | row(if (.description // "" | test("(^|[^A-Za-z0-9])(close[sd]?|fix(e[sd])?|resolve[sd]?):? +" + $k
+      | row(if (.description // .summary.raw // "" | test("(^|[^A-Za-z0-9])(close[sd]?|fix(e[sd])?|resolve[sd]?):? +" + $k
               + "([^0-9]|$)"; "i")) then "closes" elif is_branch($k) then "branch" else "mentions" end;
             $mc[0]))
     | sort_by(.number)' "$TMP/prs.json" || die 4 "the PR list for $k is not parseable"

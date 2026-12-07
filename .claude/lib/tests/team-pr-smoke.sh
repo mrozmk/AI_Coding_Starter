@@ -3049,10 +3049,11 @@ bbpr 960 feature/X-1 "$TRUNK" false; bbset 960 '.title = "ABC-17: a title"'
 bbpr 961 feature/X-2 "$TRUNK" false; bbset 961 '.description = "Closes ABC-17\n"'
 bbpr 962 feature/ABC-17-x "$TRUNK" false
 bbpr 963 feature/X-3 "$TRUNK" false; bbset 963 '.title = "ABC-175 only"'
+bbpr 964 feature/X-4 "$TRUNK" false; bbset 964 'del(.description) | .summary.raw = "Fixes ABC-17\n"'
 bbmark
 bbrun prs ABC-17
 [ "$RC" = 0 ] && [ "$(jq -c '[.[] | [.number, .relation]]' "$WORK/stdout")" \
-  = '[[960,"mentions"],[961,"closes"],[962,"branch"]]' ] || fail "$L: exit $RC $(cat "$WORK/stdout")"
+  = '[[960,"mentions"],[961,"closes"],[962,"branch"],[964,"closes"]]' ] || fail "$L: exit $RC $(cat "$WORK/stdout")"
 bbsince | grep -qF 'q=title ~ "ABC-17" OR description ~ "ABC-17" OR source.branch.name ~ "ABC-17"' \
   || fail "$L: the query"
 run "$MAIN" $PR prs 12

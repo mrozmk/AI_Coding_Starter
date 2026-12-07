@@ -58,7 +58,9 @@ api() {  # api <METHOD> <path> <out> [json body file] → the HTTP code on stdou
     ${d[@]+"${d[@]}"} "$API$p" 2>/dev/null)" || code=000
   printf '%s' "$code"
 }
-pr_facts() { jq -c '{id, state, draft, title, source: .source.commit.hash, dest: .destination.commit.hash,
+# description and reviewers too: the created record is the baseline the two PUTs are read against.
+pr_facts() { jq -c '{id, state, draft, title, description: (.description // .summary.raw),
+  reviewers: [.reviewers[]?.uuid], source: .source.commit.hash, dest: .destination.commit.hash,
   merge_commit: .merge_commit.hash, close_source_branch, updated_on}' "$1" 2>/dev/null || echo '"unreadable"'; }
 
 say "probe $STAMP repo=$BB_REPO target=$BB_TARGET family=$FAMILY"
