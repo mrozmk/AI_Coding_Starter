@@ -3,8 +3,9 @@
 # needs R-n only and reads the handoff notes, no appetite anywhere, Phase 1b (qualities) and Phase 3b
 # (environments) sit where the run needs them, the stack phase decides hosting, both critic prompts
 # name the PRD contract and sweep A1–A11, the template carries ## Qualities, the rubric carries A10
-# and A11, the PRD digest leaves §6/§9/§10 alone. Text checks and runs of the extracted
-# `# architect:publish` block on scratch copies; prints `ok: <label>` per case.
+# and A11, the PRD digest leaves §6 alone and writes §9/§10 through the extracted
+# `# architect:prd-section` block. Text checks and runs of the extracted `# architect:publish` and
+# `# architect:prd-section` blocks on scratch copies; prints `ok: <label>` per case.
 #
 # Usage: bash .claude/lib/tests/architect-contract-test.sh [root]   (default: this checkout)
 set -u
@@ -137,10 +138,16 @@ check $? 'compliance reads cite BR-n with legacy PRD §9'
 
 S8="$(section "$AR" '## Phase 8 — PRD digest')"
 HG="$(awk 'index($0, "**HARD GATE") == 1 { a = 1 } a && $0 == "" { exit } a { print }' "$ROOT/$AR" 2>/dev/null)"
-{ in_slice "$S8" '## 6. Non-functional requirements' && in_slice "$S8" 'untouched' \
-  && ! in_slice "$S8" '## 9. Security' && ! in_slice "$S8" '## 10. API' \
-  && in_slice "$HG" 'docs/architecture.draft.md' && ! in_slice "$HG" '## 6.'; }
-check $? 'prd digest leaves §6, §9 and §10 untouched'
+rc=1
+for lit in '## 6. Non-functional requirements' 'untouched' '## 9. Security & Configuration' '## 10. API' \
+  '# architect:prd-section' 'STEP=prepare' 'CURRENT:' 'PROPOSED:' 'Keep (Recommended)' 'kept — legacy content' \
+  'Legacy, no' 'Source of truth: docs/architecture.md'; do
+  in_slice "$S8" "$lit" || { rc=2; break; }
+done
+[ "$rc" -eq 1 ] && ! printf '%s\n' "$S8" | grep -qxF -- '- §9 and §10 stay untouched too.' \
+  && in_slice "$HG" 'docs/architecture.draft.md' && in_slice "$HG" '## 9. Security & Configuration' \
+  && ! in_slice "$HG" '## 6.' && rc=0
+check $rc 'prd digest leaves §6 untouched and writes §9 and §10 through the block'
 
 C1="$(slice_to_next "$CT" '## 1. Scope and status')"
 { has "$CT" 'architect:publish' && has "$CT" 'architecture-rubric.md` A10' && [ -n "$C1" ] \
@@ -156,6 +163,11 @@ extract "$AR" '# architect:publish' "$WORK/publish.sh" && bash -n "$WORK/publish
   && has "$AR" '/^\*\*Status:\*\*\s*draft\b/im' \
   && has .claude/lib/backlog-check.mjs 'ARCHITECTURE_DRAFT = /^\*\*Status:\*\*\s*draft\b/im' && rc=0
 check $rc 'architect.md carries the publish block'
+
+rc=1
+extract "$AR" '# architect:prd-section' "$WORK/prd-section.sh" && bash -n "$WORK/prd-section.sh" \
+  && has "$AR" '$SCRATCH/architect-prd-section.sh' && rc=0
+check $rc 'architect.md carries the prd-section block'
 
 S4="$(section "$AR" '## Phase 4 — Write the artifacts')"; S10="$(section "$AR" '## Phase 10 — Report')"
 { in_slice "$P0" 'shell variables do not survive between Bash calls' \
@@ -395,6 +407,287 @@ if [ -s "$WORK/publish.sh" ] && P="$(project reviewed)" && S="$(newdir stage)"; 
   [ "$ok" -eq 0 ] && rc=0
 fi
 check $rc "status lines follow the checker's grammar and the lock"
+
+# --- runs of the prd-section block ----------------------------------------------------------------
+OWN='Source of truth: docs/architecture.md'
+# run_sec <dir> <VAR=value>… → OUT, ERR, RC (stdin closed: a read-only target never prompts in mv)
+run_sec() {
+  local d="$1"; shift
+  OUT="$( (cd "$d" && env -u STEP -u SECTION -u OUT -u BODY -u BODY_SUM -u EXPECT -u ADOPT "$@" \
+    bash "$WORK/prd-section.sh" < /dev/null) 2>"$WORK/err")"; RC=$?
+  ERR="$(cat "$WORK/err")"
+}
+# the block's bounds() imports fenceScanner from the project root
+prd_lib() { mkdir -p "$1/.claude/lib" && cp "$ROOT/.claude/lib/backlog-check.mjs" "$ROOT/.claude/lib/yaml-subset.mjs" "$1/.claude/lib/"; }
+prd_copy() {  # prd_copy <legacy|new> → a scratch copy of the example, with the scanner
+  local p; p="$(newdir prd)" || return 1
+  cp -R "$ROOT/.claude/lib/tests/fixtures/prd-contract/$1/." "$p/" && prd_lib "$p" && printf '%s' "$p"
+}
+prd_hand() {  # prd_hand <printf format> → a project whose docs/PRD.md is that format's output
+  local p; p="$(newdir prd)" || return 1
+  mkdir -p "$p/docs" && prd_lib "$p" && printf "$1" > "$p/docs/PRD.md" && printf '%s' "$p"
+}
+# expect_after <prd> <n> <candidate> <out> — the file one write of §<n> must produce (examples only: no fences)
+expect_after() {
+  awk -v n="$2" -v cand="$3" '
+    BEGIN { re = "^## " n "\\." }
+    st == 0 { print; if ($0 ~ re) { st = 1; print ""; while ((getline l < cand) > 0) print l }; next }
+    st == 1 { if ($0 ~ /^##?([ \t]|$)/) { st = 2; print ""; print }; next }
+    { print }' "$1" > "$4"
+}
+cand() { printf '%s\n\n%s\n' "$2" "$OWN" > "$1"; }
+placeholders() {  # §9 = the template blockquote, §10 = a lone pending line
+  awk '
+    /^## / { skip = 0 }
+    /^## 9\./ { print; print ""; print "> Written by `/architect` as a digest of `docs/architecture.md`."
+      print "> Until then: *pending `/architect`*."; print ""; skip = 1; next }
+    /^## 10\./ { print; print ""; print "*pending `/architect`*"; print ""; skip = 1; next }
+    !skip { print }' "$1/docs/PRD.md" > "$1/docs/PRD.md.tmp" && mv "$1/docs/PRD.md.tmp" "$1/docs/PRD.md"
+}
+sum_of() { cksum < "$1"; }
+# write_cmp <dir> <n> <candidate> <body sum> <expect sum> [VAR=value…] — written, and exactly expect_after's file
+write_cmp() {
+  local d="$1" n="$2" c="$3" bs="$4" ex="$5"; shift 5
+  expect_after "$d/docs/PRD.md" "$n" "$c" "$WORK/want" || return 1
+  run_sec "$d" STEP=write SECTION="$n" BODY="$c" BODY_SUM="$bs" EXPECT="$ex" "$@"
+  [ "$RC" -eq 0 ] && [ "$OUT" = "written: §$n" ] && cmp -s "$WORK/want" "$d/docs/PRD.md"
+}
+no_leftovers() { [ -z "$(find "$1/docs" -name '.PRD.md.*')" ] && [ ! -e "$1/docs/.architect.lock" ]; }
+showed() { case "$OUT" in "section $1: $2 sum="*) return 0 ;; esac; return 1; }
+
+rc=1; PH=
+if [ -s "$WORK/prd-section.sh" ] && P="$(prd_copy new)"; then
+  placeholders "$P"; ok=0
+  run_sec "$P" STEP=show SECTION=9 OUT="$WORK/n9"; showed 9 placeholder || ok=1
+  run_sec "$P" STEP=show SECTION=10 OUT="$WORK/n10"; showed 10 placeholder || ok=1
+  cand "$WORK/c9" 'Access: `BR-4` · payment data: `AD-3` · compliance: `BR-3`.'
+  cand "$WORK/c10" 'No external API in slice 1; the card-provider exchange is `R-3`, its integration `AD-3`.'
+  for n in 9 10; do
+    run_sec "$P" STEP=prepare SECTION=$n BODY="$WORK/c$n"
+    { [ "$RC" -eq 0 ] && [ "$OUT" = "candidate §$n sum=$(sum_of "$WORK/c$n")" ]; } || ok=1
+  done
+  b9="$(sum_of "$WORK/c9")"; e9="$(sum_of "$WORK/n9")"; b10="$(sum_of "$WORK/c10")"; e10="$(sum_of "$WORK/n10")"
+  write_cmp "$P" 9 "$WORK/c9" "$b9" "$e9" || ok=1
+  write_cmp "$P" 10 "$WORK/c10" "$b10" "$e10" || ok=1
+  run_sec "$P" STEP=show SECTION=9 OUT="$WORK/n9o"; showed 9 owned || ok=1
+  run_sec "$P" STEP=show SECTION=10 OUT="$WORK/n10o"; showed 10 owned || ok=1
+  grep -qF 'AD-3' "$P/docs/PRD.md" && no_leftovers "$P" || ok=1
+  [ "$ok" -eq 0 ] && rc=0 && PH="$P"
+fi
+check $rc 'a placeholder §9 and §10 are proposed and written with the ownership line'
+
+rc=1
+if [ -s "$WORK/prd-section.sh" ] && [ -n "$PH" ]; then
+  run_sec "$PH" STEP=show SECTION=9 OUT="$WORK/n9r"
+  if showed 9 owned; then
+    cand "$WORK/c9b" 'Access: `BR-4`.'
+    run_sec "$PH" STEP=prepare SECTION=9 BODY="$WORK/c9b"
+    [ "$RC" -eq 0 ] && write_cmp "$PH" 9 "$WORK/c9b" "$(sum_of "$WORK/c9b")" "$(sum_of "$WORK/n9r")" \
+      && grep -qF 'Access: `BR-4`.' "$PH/docs/PRD.md" && ! grep -qF 'compliance: `BR-3`.' "$PH/docs/PRD.md" && rc=0
+  fi
+fi
+check $rc 'an owned section is rewritten'
+
+rc=1
+if [ -s "$WORK/prd-section.sh" ] && P="$(prd_copy legacy)" && Q="$(prd_copy new)"; then
+  ok=0; LX="$ROOT/.claude/lib/tests/fixtures/prd-contract/legacy/docs/PRD.md"
+  run_sec "$P" STEP=show SECTION=9 OUT="$WORK/l9"; in_slice "$OUT" ': other ' || ok=1
+  run_sec "$P" STEP=show SECTION=10 OUT="$WORK/l10"; in_slice "$OUT" ': other ' || ok=1
+  cand "$WORK/cl9" 'Access: `BR-4` · Legacy, no BR-n yet: "card data never reaches the product (`NFR-2`)".'
+  run_sec "$P" STEP=prepare SECTION=9 BODY="$WORK/cl9"; [ "$RC" -eq 0 ] || ok=1
+  run_sec "$P" STEP=write SECTION=9 BODY="$WORK/cl9" BODY_SUM="$(sum_of "$WORK/cl9")" EXPECT="$(sum_of "$WORK/l9")"
+  { [ "$RC" -eq 3 ] && in_slice "$ERR" 'architect:prd-section: §9 holds content /architect does not own' \
+    && cmp -s "$P/docs/PRD.md" "$LX"; } || ok=1
+  run_sec "$Q" STEP=show SECTION=10 OUT="$WORK/q10"; in_slice "$OUT" ': other ' || ok=1
+  write_cmp "$P" 9 "$WORK/cl9" "$(sum_of "$WORK/cl9")" "$(sum_of "$WORK/l9")" ADOPT=yes || ok=1
+  expect_after "$LX" 9 "$WORK/cl9" "$WORK/want-lx"; cmp -s "$WORK/want-lx" "$P/docs/PRD.md" || ok=1
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'unmarked content is kept unless adopted'
+
+rc=1
+if [ -s "$WORK/prd-section.sh" ] \
+  && P="$(prd_hand '## 9. Security & Configuration\n\n> Written by `/architect` as a digest of `docs/architecture.md`. Until then: *pending `/architect`*.\n> Only staff see orders.\n\n## 10. API\n\nx\n')" \
+  && Q="$(prd_hand '## 9. Security & Configuration\n\n> Written by `/architect` as a digest of `docs/architecture.md` — only staff see orders. Until then: *pending `/architect`*.\n\n## 10. API\n')"; then
+  ok=0
+  run_sec "$P" STEP=show SECTION=9 OUT="$WORK/a9"; in_slice "$OUT" ': other ' || ok=1
+  cand "$WORK/ca9" 'Access: `BR-4`.'; cp "$P/docs/PRD.md" "$WORK/a9-before"
+  run_sec "$P" STEP=write SECTION=9 BODY="$WORK/ca9" BODY_SUM="$(sum_of "$WORK/ca9")" EXPECT="$(sum_of "$WORK/a9")"
+  { [ "$RC" -eq 3 ] && cmp -s "$WORK/a9-before" "$P/docs/PRD.md"; } || ok=1
+  run_sec "$Q" STEP=show SECTION=9 OUT="$WORK/b9"; in_slice "$OUT" ': other ' || ok=1
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'the template placeholder with an appended line is other'
+
+rc=1
+if [ -s "$WORK/prd-section.sh" ] && P="$(prd_copy new)"; then
+  placeholders "$P"; ok=0
+  run_sec "$P" STEP=show SECTION=9 OUT="$WORK/s9"; e="$(sum_of "$WORK/s9")"
+  cand "$WORK/cs9" 'Access: `BR-4` · payment data: `AD-3`.'
+  run_sec "$P" STEP=prepare SECTION=9 BODY="$WORK/cs9"; bs="$(sum_of "$WORK/cs9")"
+  cand "$WORK/cs9" 'Access: `BR-9`.'; cp "$P/docs/PRD.md" "$WORK/s-before"
+  run_sec "$P" STEP=write SECTION=9 BODY="$WORK/cs9" BODY_SUM="$bs" EXPECT="$e"
+  { [ "$RC" -eq 3 ] && in_slice "$ERR" 'the candidate changed since prepare' && cmp -s "$WORK/s-before" "$P/docs/PRD.md"; } || ok=1
+  cand "$WORK/ct9" 'Access: `BR-4`.'
+  run_sec "$P" STEP=prepare SECTION=9 BODY="$WORK/ct9"; bs="$(sum_of "$WORK/ct9")"
+  replace_in "$P/docs/PRD.md" '/^## 9\./a\
+a line added by hand'
+  cp "$P/docs/PRD.md" "$WORK/s-edited"
+  run_sec "$P" STEP=write SECTION=9 BODY="$WORK/ct9" BODY_SUM="$bs" EXPECT="$e"
+  { [ "$RC" -eq 3 ] && in_slice "$ERR" '§9 changed since show' && cmp -s "$WORK/s-edited" "$P/docs/PRD.md"; } || ok=1
+  no_leftovers "$P" || ok=1
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'a stale preview or a swapped candidate is refused'
+
+rc=1
+if [ -s "$WORK/prd-section.sh" ] && P="$(prd_copy new)"; then
+  placeholders "$P"; ok=0
+  run_sec "$P" STEP=show SECTION=9 OUT="$WORK/v9"; e="$(sum_of "$WORK/v9")"; cp "$P/docs/PRD.md" "$WORK/v-before"
+  printf 'one plain line\n' > "$WORK/bad1"
+  cand "$WORK/bad2" 'Access: `BR-4`.'; printf '\n' >> "$WORK/bad2"
+  printf 'Access.\n## x\n\n%s\n' "$OWN" > "$WORK/bad3"
+  printf 'Access.\n```\n\n%s\n' "$OWN" > "$WORK/bad4"
+  for spec in "bad1|last line is not" "bad2|last line is not" "bad3|holds a heading line" "bad4|holds a fence line"; do
+    f="$WORK/${spec%%|*}"; msg="${spec#*|}"
+    run_sec "$P" STEP=prepare SECTION=9 BODY="$f"
+    { [ "$RC" -eq 3 ] && [ -z "$OUT" ] && in_slice "$ERR" "$msg"; } || ok=1
+    run_sec "$P" STEP=write SECTION=9 BODY="$f" BODY_SUM="$(sum_of "$f")" EXPECT="$e"
+    { [ "$RC" -eq 3 ] && cmp -s "$WORK/v-before" "$P/docs/PRD.md"; } || ok=1
+  done
+  no_leftovers "$P" || ok=1
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'a candidate that is not a digest is refused'
+
+rc=1
+if [ -s "$WORK/prd-section.sh" ] && P="$(prd_hand '# T\n\n## 10. API\n\nx\n')" \
+  && Q="$(prd_hand '# T\n\n## 9. A\n\nx\n\n## 9. B\n\ny\n')"; then
+  ok=0
+  for d in "$P" "$Q"; do
+    h="$d.h9"
+    run_sec "$d" STEP=show SECTION=9 OUT="$h"
+    { [ "$RC" -eq 3 ] && in_slice "$ERR" "no single '## 9.' heading" && [ ! -e "$h" ]; } || ok=1
+  done
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'a missing or duplicated heading is refused'
+
+rc=1
+if [ -s "$WORK/prd-section.sh" ] && P="$(prd_copy new)" && Q="$(prd_copy new)" && R="$(newdir prd)"; then
+  placeholders "$P"; placeholders "$Q"; ok=0
+  run_sec "$Q" STEP=show SECTION=9 OUT="$WORK/y9"; e="$(sum_of "$WORK/y9")"
+  cand "$WORK/cy9" 'Access: `BR-4`.'; bs="$(sum_of "$WORK/cy9")"
+  mv "$P/docs/PRD.md" "$WORK/outside-prd.md"; ln -s "$WORK/outside-prd.md" "$P/docs/PRD.md"
+  cp "$WORK/outside-prd.md" "$WORK/outside-before"
+  run_sec "$P" STEP=show SECTION=9 OUT="$WORK/y9p"; { [ "$RC" -eq 3 ] && in_slice "$ERR" 'is a symlink'; } || ok=1
+  run_sec "$P" STEP=write SECTION=9 BODY="$WORK/cy9" BODY_SUM="$bs" EXPECT="$e"
+  { [ "$RC" -eq 3 ] && cmp -s "$WORK/outside-before" "$WORK/outside-prd.md"; } || ok=1
+  mkdir -p "$WORK/outside-docs" && cp "$Q/docs/PRD.md" "$WORK/outside-docs/" && prd_lib "$R" \
+    && ln -s "$WORK/outside-docs" "$R/docs" || ok=1
+  run_sec "$R" STEP=show SECTION=9 OUT="$WORK/y9r"; [ "$RC" -eq 3 ] || ok=1
+  cp "$Q/docs/PRD.md" "$WORK/q-before"
+  run_sec "$Q" STEP=show SECTION=9 OUT="$Q/docs/PRD.md"
+  { [ "$RC" -eq 3 ] && in_slice "$ERR" 'OUT must be a new file' && cmp -s "$WORK/q-before" "$Q/docs/PRD.md"; } || ok=1
+  mkdir "$Q/docs/.architect.lock"
+  run_sec "$Q" STEP=write SECTION=9 BODY="$WORK/cy9" BODY_SUM="$bs" EXPECT="$e"
+  { [ "$RC" -eq 3 ] && in_slice "$ERR" 'another write is running' && cmp -s "$WORK/q-before" "$Q/docs/PRD.md"; } || ok=1
+  rmdir "$Q/docs/.architect.lock"
+  write_cmp "$Q" 9 "$WORK/cy9" "$bs" "$e" && no_leftovers "$Q" || ok=1
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'a symlinked docs or PRD, an existing OUT and a held lock are refused'
+
+rc=1
+if [ -s "$WORK/prd-section.sh" ] \
+  && P="$(prd_hand '# T\n\n```\n## 9. fake\n```\n\n## 9. Security & Configuration\n\nold\n\n```\n## inner\n```\n\nSource of truth: docs/architecture.md\n\n## 10. API\n\nz')"; then
+  ok=0
+  run_sec "$P" STEP=show SECTION=9 OUT="$WORK/f9"; { showed 9 owned && grep -qF '## inner' "$WORK/f9"; } || ok=1
+  cand "$WORK/cf9" 'new body'
+  printf '# T\n\n```\n## 9. fake\n```\n\n## 9. Security & Configuration\n\nnew body\n\nSource of truth: docs/architecture.md\n\n## 10. API\n\nz' > "$WORK/f-want"
+  run_sec "$P" STEP=write SECTION=9 BODY="$WORK/cf9" BODY_SUM="$(sum_of "$WORK/cf9")" EXPECT="$(sum_of "$WORK/f9")"
+  { [ "$RC" -eq 0 ] && cmp -s "$WORK/f-want" "$P/docs/PRD.md" && ! grep -qF '## inner' "$P/docs/PRD.md" \
+    && ! grep -qx 'old' "$P/docs/PRD.md" && grep -qx '## 9. fake' "$P/docs/PRD.md" \
+    && [ "$(tail -c 1 "$P/docs/PRD.md")" = z ]; } || ok=1
+  # an inline triple backtick is not a fence
+  Q="$(prd_hand '# T\n\n## 9. S\n\n```x``` inline\n\n## 10. API\n\nkeep10\n')" || ok=1
+  run_sec "$Q" STEP=show SECTION=9 OUT="$WORK/f9q"; { [ "$RC" -eq 0 ] && ! grep -qF keep10 "$WORK/f9q"; } || ok=1
+  # CRLF line endings
+  Q="$(prd_hand '# T\r\n\r\n## 9. S\r\n\r\n```\r\n## x\r\n```\r\n\r\n## 10. API\r\n\r\nk\r\n')" || ok=1
+  run_sec "$Q" STEP=show SECTION=9 OUT="$WORK/f9c"
+  { [ "$RC" -eq 0 ] && grep -qF '## x' "$WORK/f9c" && ! grep -qF '## 10.' "$WORK/f9c"; } || ok=1
+  # no scanner in the project
+  Q="$(newdir prd)" && mkdir -p "$Q/docs" && printf '# T\n\n## 9. S\n\nx\n' > "$Q/docs/PRD.md" || ok=1
+  run_sec "$Q" STEP=show SECTION=9 OUT="$WORK/f9n"
+  { [ "$RC" -ne 0 ] && in_slice "$ERR" 'cannot scan docs/PRD.md' && [ ! -e "$WORK/f9n" ]; } || ok=1
+  # a four-backtick fence wrapping a three-backtick line
+  Q="$(prd_hand '# T\n\n## 9. S\n\n````\n```\nx\n````\n\nSource of truth: docs/architecture.md\n\n## 10. API\n\nkeep10\n\nSource of truth: docs/architecture.md\n')" || ok=1
+  run_sec "$Q" STEP=show SECTION=9 OUT="$WORK/f9f"; { showed 9 owned && ! grep -qF keep10 "$WORK/f9f"; } || ok=1
+  run_sec "$Q" STEP=write SECTION=9 BODY="$WORK/cf9" BODY_SUM="$(sum_of "$WORK/cf9")" EXPECT="$(sum_of "$WORK/f9f")"
+  { [ "$RC" -eq 0 ] && grep -qx '## 10. API' "$Q/docs/PRD.md" && grep -qx keep10 "$Q/docs/PRD.md"; } || ok=1
+  run_sec "$Q" STEP=show SECTION=10 OUT="$WORK/f10f"; showed 10 owned || ok=1
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'section bounds ignore headings inside fences'
+
+rc=1
+if [ -s "$WORK/prd-section.sh" ] && P="$(prd_copy new)" && Q="$(prd_copy new)"; then
+  ok=0; cand "$WORK/cm9" 'Access: `BR-4`.'
+  for spec in "$P|600|-rw-------" "$Q|444|-r--r--r--"; do
+    d="${spec%%|*}"; rest="${spec#*|}"; mode="${rest%%|*}"; want="${rest#*|}"
+    placeholders "$d"; chmod "$mode" "$d/docs/PRD.md"
+    run_sec "$d" STEP=show SECTION=9 OUT="$WORK/m9-$mode"
+    write_cmp "$d" 9 "$WORK/cm9" "$(sum_of "$WORK/cm9")" "$(sum_of "$WORK/m9-$mode")" || ok=1
+    [ "$(ls -l "$d/docs/PRD.md" | cut -c1-10)" = "$want" ] && no_leftovers "$d" || ok=1
+  done
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc "a write keeps the PRD's mode"
+
+rc=1
+if [ -s "$WORK/prd-section.sh" ] \
+  && P="$(prd_hand '# T\n\n## 9. S\n\nold\n\nSource of truth: docs/architecture.md\n\n##\t10. API\n\nkeep10\n\nSource of truth: docs/architecture.md\n')"; then
+  tail_from() { awk 'index($0, "##\t10.") == 1 { a = 1 } a' "$1"; }
+  tail_from "$P/docs/PRD.md" > "$WORK/t-before"
+  run_sec "$P" STEP=show SECTION=9 OUT="$WORK/t9"
+  if showed 9 owned && ! grep -qF keep10 "$WORK/t9"; then
+    cand "$WORK/ct9b" 'Access: `BR-4`.'
+    run_sec "$P" STEP=write SECTION=9 BODY="$WORK/ct9b" BODY_SUM="$(sum_of "$WORK/ct9b")" EXPECT="$(sum_of "$WORK/t9")"
+    tail_from "$P/docs/PRD.md" > "$WORK/t-after"
+    [ "$RC" -eq 0 ] && [ -s "$WORK/t-before" ] && cmp -s "$WORK/t-before" "$WORK/t-after" && rc=0
+  fi
+fi
+check $rc 'a heading with a tab ends the section'
+
+rc=1
+if [ -s "$WORK/prd-section.sh" ] \
+  && P="$(prd_hand '## 9. Security & Configuration\n\n> Written by `/architect` as a digest of `docs/architecture-md`. Until then: *pending `/architect`*.\n\n## 10. API\n')"; then
+  run_sec "$P" STEP=show SECTION=9 OUT="$WORK/o9"; in_slice "$OUT" ': other ' && rc=0
+fi
+check $rc 'a placeholder with another path is other'
+
+rc=1
+if [ -s "$WORK/prd-section.sh" ] && P="$(prd_copy new)" && Q="$(prd_copy new)" \
+  && mkdir -p "$WORK/shim-awk" "$WORK/shim-node" && REALNODE="$(command -v node)"; then
+  ok=0; cand "$WORK/cc9" 'Access: `BR-4`.'
+  printf '#!/bin/sh\nexit 2\n' > "$WORK/shim-awk/awk"
+  printf '#!/bin/sh\ncase "$*" in *chmodSync*) printf %s >> docs/PRD.md ;; esac\nexec %s "$@"\n' \
+    "'appended by a concurrent editor\\n'" "'$REALNODE'" > "$WORK/shim-node/node"
+  chmod +x "$WORK/shim-awk/awk" "$WORK/shim-node/node"
+  placeholders "$P"; run_sec "$P" STEP=show SECTION=9 OUT="$WORK/k9"; cp "$P/docs/PRD.md" "$WORK/k-before"
+  run_sec "$P" STEP=write SECTION=9 BODY="$WORK/cc9" BODY_SUM="$(sum_of "$WORK/cc9")" EXPECT="$(sum_of "$WORK/k9")" \
+    PATH="$WORK/shim-awk:$PATH"
+  { [ "$RC" -ne 0 ] && in_slice "$ERR" 'cannot classify §9' && cmp -s "$WORK/k-before" "$P/docs/PRD.md" \
+    && no_leftovers "$P"; } || ok=1
+  placeholders "$Q"; run_sec "$Q" STEP=show SECTION=9 OUT="$WORK/j9"
+  run_sec "$Q" STEP=write SECTION=9 BODY="$WORK/cc9" BODY_SUM="$(sum_of "$WORK/cc9")" EXPECT="$(sum_of "$WORK/j9")" \
+    PATH="$WORK/shim-node:$PATH"
+  { [ "$RC" -eq 3 ] && in_slice "$ERR" 'changed during the write' \
+    && grep -qx 'appended by a concurrent editor' "$Q/docs/PRD.md" && ! grep -qF 'Access: `BR-4`.' "$Q/docs/PRD.md" \
+    && no_leftovers "$Q"; } || ok=1
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'a classifier failure or a concurrent change writes nothing'
 
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done
 [ "${#FAILS[@]}" -eq 0 ] || exit 1
