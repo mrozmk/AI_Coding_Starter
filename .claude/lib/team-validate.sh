@@ -48,7 +48,8 @@ check_pr() {
   f="$(TEAM_PR_PROFILE_ROOT="$root" bash "$root/.claude/lib/team-pr.sh" facts)" \
     || fail "cannot read the PR provider facts" || return 1
   mm="$(jq -r '.merge_mode' <<<"$f")"
-  case "$mm" in push|host) ;; *) fail "unknown merge mode '$mm'" || return 1 ;; esac
+  # closed (Bitbucket until #496) closes the merge only — a run's PR records are judged like push.
+  case "$mm" in push|host) ;; closed) mm=push ;; *) fail "unknown merge mode '$mm'" || return 1 ;; esac
   while :; do
     team_cancelled && cancel_exit
     rc=0; j="$(TEAM_PR_PROFILE_ROOT="$root" bash "$root/.claude/lib/team-pr.sh" state "$pr")" || rc=$?

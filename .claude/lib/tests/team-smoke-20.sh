@@ -333,6 +333,19 @@ jq -e '(.permissions.deny | index("Bash(glab mr merge*)")) and (.permissions.den
 cp "$WORK/prof.keep" "$PF"
 echo "team-smoke-20: (g2) gitlab OK"
 
+setpf '.teams.pr_provider = "bitbucket" | .teams.bitbucket = {workspace: "acme", repo: "widgets",
+  repository_uuid: "{11111111-2222-3333-4444-555555555555}"}'
+bb0="$(wc -l < "${BB_LOG:-/dev/null}" | tr -d ' ')"
+run "$MAIN" bash .claude/lib/team-lead.sh materialize alfa
+expect 0 "profile TeamLead:" "(bb) a Bitbucket profile materialises the curl deny rule"
+jq -e '(.permissions.deny | index("Bash(curl*api.bitbucket.org*)")) and (.permissions.deny | index("Bash(git push*)"))
+  and (.permissions.deny | index("Bash(gh pr merge*)") | not)' \
+  "$TD/teamlead.settings.json" >/dev/null || fail "(bb) a Bitbucket profile materialises the curl deny rule: the deny list"
+[ "$(hostn)" = "$h0" ] || fail "(bb) a Bitbucket profile materialises the curl deny rule: a host call"
+[ "$(wc -l < "${BB_LOG:-/dev/null}" | tr -d ' ')" = "$bb0" ] || fail "(bb) a Bitbucket profile materialises the curl deny rule: a curl call"
+cp "$WORK/prof.keep" "$PF"
+echo "team-smoke-20: (bb) bitbucket OK"
+
 [ ! -L "$MAIN/.claude/lib" ] || fail "(pd2) the fixture lib dir is a symlink — refusing to write into it"
 cp "$TD/teamlead.settings.json" "$WORK/lead-settings.keep"
 FB="$MAIN/.claude/lib/team-pr-fixturebad.sh"

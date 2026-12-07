@@ -470,4 +470,100 @@ s="$(section "$START" '^\*\*Screen 3' '^### A\.3')" \
   && printf '%s\n' "$s" | grep -qF 'Q10 before the next prepare' || ok=1
 check "$ok" "start: a Q2 change on Screen 3 re-asks the web address and the merge mode"
 
+# ---- case 31 ----
+ok=0
+s="$(section "$TEAMS" '^## Step 5 ' '^### Step 5b')" || ok=1
+for t in 'teams.bitbucket' '# setup-teams:bitbucket-uuid' '# setup-teams:bitbucket-write' 'BITBUCKET_TEAM_TOKEN' \
+  'repository access token' 'never the /pr-comments variables' 'team merges on Bitbucket are closed until #496' \
+  'teams.starter_root is not supported with pr_provider=bitbucket' \
+  '`bitbucket` needs an origin (fetch and push URL) on `bitbucket.org/<workspace>/<repo>`'; do
+  printf '%s\n' "$s" | grep -qF -- "$t" || ok=1
+done
+check "$ok" "teams: Step 5 names the Bitbucket blocks and the credential lines"
+
+# ---- case 32: the uuid block, on fixture repos with a recording curl ----
+ok=0
+extract "$TEAMS" '# setup-teams:bitbucket-uuid' "$W/bbu.sh" || ok=1
+mkdir -p "$W/bbbin"
+cat > "$W/bbbin/curl" <<'STUB'
+#!/usr/bin/env bash
+cat > /dev/null
+echo "curl $*" >> "$BBC_LOG"
+o=""
+while [ $# -gt 0 ]; do case "$1" in -o) o="$2"; shift 2 ;; *) shift ;; esac; done
+[ -z "$o" ] || printf '%s\n' "${BBC_JSON-}" > "$o"
+printf '%s' "${BBC_CODE-200}"
+STUB
+chmod +x "$W/bbbin/curl"
+export BBC_LOG="$W/bbc.log"
+BBU='{11111111-2222-3333-4444-555555555555}'
+BBJ="{\"uuid\":\"$BBU\",\"full_name\":\"Acme/Widgets\",\"links\":{\"clone\":[{\"name\":\"ssh\",\"href\":\"git@bitbucket.org:acme/widgets.git\"},{\"name\":\"https\",\"href\":\"https://bitbucket.org/acme/widgets.git\"}]}}"
+bbrepo() {  # bbrepo <name> <fetch url> → a fixture repo with the core files
+  local r="$W/$1"
+  mkdir -p "$r/.claude/lib" "$r/.claude/hooks/lib"
+  git -C "$r" init -q
+  git -C "$r" remote add origin "$2"
+  cp "$ROOT/.claude/lib/git_origin.py" "$ROOT/.claude/lib/team-profile.sh" "$r/.claude/lib/"
+  cp "$ROOT/.claude/hooks/lib/git_address.py" "$r/.claude/hooks/lib/"
+  printf '%s\n' '#!/usr/bin/env bash' '# team-pr-adapter: bitbucket' 'exit 0' > "$r/.claude/lib/team-pr-bitbucket.sh"
+  printf '%s' "$r"
+}
+bbu() {  # bbu <repo> [VAR=value…] → PRC, POUT (stdout only); the curl log is reset first
+  local r="$1"; shift
+  : > "$BBC_LOG"
+  POUT="$(cd "$r" && env -u BITBUCKET_TEAM_EMAIL PATH="$W/bbbin:$PATH" BB_WORKSPACE=acme BB_REPO=widgets \
+    BITBUCKET_TEAM_TOKEN=tok-setup BBC_JSON="$BBJ" "$@" bash "$W/bbu.sh" 2> "$W/bbu.err")"
+  PRC=$?
+}
+calls() { wc -l < "$BBC_LOG" | tr -d ' '; }
+r="$(bbrepo bbu-ok git@ssh.bitbucket.org:acme/widgets.git)"
+ro="$(bbrepo bbu-other git@ssh.bitbucket.org:acme/other.git)"
+bbu "$ro"
+[ "$PRC" -eq 2 ] && [ "$(calls)" = 0 ] || ok=1
+bbu "$r" BITBUCKET_TEAM_TOKEN=
+[ "$PRC" -eq 2 ] && [ "$(calls)" = 0 ] || ok=1
+bbu "$r"
+[ "$PRC" -eq 0 ] && [ "$POUT" = "$BBU" ] && [ "$(calls)" = 1 ] \
+  && grep -qF 'https://api.bitbucket.org/2.0/repositories/acme/widgets' "$BBC_LOG" \
+  && ! grep -qF tok-setup "$BBC_LOG" || ok=1
+bbu "$r" "BBC_JSON=$(printf '%s\n' "$BBJ" | jq -c '.full_name = "acme/other"')"
+[ "$PRC" -eq 2 ] && [ -z "$POUT" ] || ok=1
+bbu "$r" "BBC_JSON=$(printf '%s\n' "$BBJ" | jq -c '.links.clone[0].href = "git@bitbucket.org:acme/other.git"')"
+[ "$PRC" -eq 2 ] && [ -z "$POUT" ] || ok=1
+rp="$(bbrepo bbu-port ssh://git@ssh.bitbucket.org:2222/acme/widgets.git)"
+bbu "$rp"
+[ "$PRC" -eq 2 ] && [ "$(calls)" = 0 ] || ok=1
+bbu "$r" BBC_CODE=500
+[ "$PRC" -eq 4 ] && [ -z "$POUT" ] || ok=1
+bbu "$r" "BBC_JSON=$(printf '%s\n' "$BBJ" | jq -c '.uuid = "{not-a-uuid}"')"
+[ "$PRC" -eq 4 ] && [ -z "$POUT" ] || ok=1
+check "$ok" "teams: the uuid block reads one GET only after the origin binding and checks the clone link"
+
+# ---- case 33: the write block edits the effective Bitbucket block only ----
+ok=0
+extract "$TEAMS" '# setup-teams:bitbucket-write' "$W/bbw.jq" || ok=1
+B="{\"workspace\":\"acme\",\"repo\":\"widgets\",\"repository_uuid\":\"$BBU\"}"
+bbw() { printf '%s\n' "$1" | jq -c --argjson b "$B" -f "$W/bbw.jq"; }
+TB='{"tracker":"jira","trunk":"main","pr_provider":"bitbucket","gates":"auto","build_check":"true","test_gate":"none",
+  "env_file_required":false,"branch_types":["feat"],"required_tools":["git"],"policy":{"sensitive_paths":["src/pay/**"]}}'
+rl="$(bbrepo bbw-load git@ssh.bitbucket.org:acme/widgets.git)"
+bbload() {  # bbload <written profile> → the loader's TEAM_BB_* values, one line
+  printf '%s\n' "$1" | jq --argjson t "$TB" '.teams = ($t + (.teams // {}))' > "$rl/.claude/project-profile.json"
+  (cd "$rl" && bash -c '. .claude/lib/team-profile.sh; team_profile_load "$PWD"
+    printf "%s %s %s" "$TEAM_BB_WORKSPACE" "$TEAM_BB_REPO" "$TEAM_BB_UUID"' 2>&1)
+}
+in='{"schema":1,"teams":{"tracker":"jira","bitbucket":{"workspace":"x"}},"bitbucket":{"y":1}}'
+out="$(bbw "$in")" && eqj "$out" "$(printf '%s\n' "$in" | jq -c --argjson b "$B" '.teams.bitbucket = $b')" \
+  && [ "$(bbload "$out")" = "acme widgets $BBU" ] || ok=1
+in='{"schema":1,"teams":{"tracker":"jira"},"bitbucket":{"workspace":"x","z":1}}'
+out="$(bbw "$in")" && eqj "$out" "$(printf '%s\n' "$in" | jq -c --argjson b "$B" '.bitbucket = (.bitbucket + $b)')" \
+  && [ "$(bbload "$out")" = "acme widgets $BBU" ] || ok=1
+for in in '{"schema":1,"teams":{"tracker":"jira"},"ba":{"y":2}}' '{"schema":1}'; do
+  out="$(bbw "$in")" || ok=1
+  eqj "$out" "$(printf '%s\n' "$in" | jq -c --argjson b "$B" '.teams.bitbucket = $b')" \
+    && printf '%s\n' "$out" | jq -e 'has("bitbucket") | not' > /dev/null \
+    && [ "$(bbload "$out")" = "acme widgets $BBU" ] || ok=1
+done
+check "$ok" "teams: the write block edits the effective Bitbucket block only"
+
 finish

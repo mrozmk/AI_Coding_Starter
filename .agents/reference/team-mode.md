@@ -440,7 +440,7 @@ top-level `github.repo` when `teams.github` is absent — and `origin` matching 
   with `--identity` the fork, active and refs checks on that one response), `identity`, `readiness`
   (`merge`, `reason`, the tips: `ok`, exit 0 — the host's merge ref, two parents checked; `local`, reason `no-merge-ref`, exit 0 — no host merge ref, the integrator tests the local merge of the answered tips (GitLab, Bitbucket);
   `pending`, exit 4 — reason `stale-base`: the integrator builds the local merge, any other: rerun; `conflict`, exit 3), `create --draft|--ready`, `publish`, `body-get`, `body-set`, `facts` (`provider`, `merge_mode`
-  `push`|`host`|`host-ff`, the TeamLead `deny` rules, the prompt `label`), `url`, `preflight`. Exit: 0 ok · 2
+  `push`|`host`|`host-ff`|`closed`, the TeamLead `deny` rules, the prompt `label`), `url`, `preflight`. Exit: 0 ok · 2
   usage/profile/provider · 3 refusal · 4 recoverable (network, merge ref not ready). No adapter
   merges or forces. The ADO adapter (`team-pr-azure-devops.sh`) implements `create`, `publish`,
   `by-branch`, `state`, `identity`, `facts`, `url`, `preflight` (wrapping the `team-lib.sh`
@@ -449,8 +449,9 @@ top-level `github.repo` when `teams.github` is absent — and `origin` matching 
 - The GitLab adapter (`team-pr-gitlab.sh`, #490): its per-call binding checks, REST verbs and
   limits are in [pr-host-api.md](pr-host-api.md) → Merge requests (team adapter).
   `facts.merge_mode` is the block's `push` or `host-ff`; every merge path refuses `host-ff` until #489.
+- `team-pr-bitbucket.sh` (#494): block, uuid binding, `BITBUCKET_TEAM_*` on curl's stdin, `closed` (merge check and integrator refuse, validator judges as push, PR stays open until #496), `starter_root` refused, the `by-branch` limit — [pr-host-api.md](pr-host-api.md) §3.
 - Prompt blocks per provider: `.claude/team/pr/<provider>-<block>.md`.
-- `pr_provider: gitlab` reads the block `teams.gitlab // gitlab` (web, project, project_id, merge_mode);
+- `pr_provider: gitlab` reads the block `teams.gitlab // gitlab` (web, project, project_id, merge_mode; bitbucket: `teams.bitbucket // bitbucket`);
   `team_profile_require_supported` binds origin's fetch and push URLs to it before any clone;
   `team_profile_preflight` names a missing or logged-out `glab`, a wrong glab endpoint and an untrusted certificate.
 - Merge (merge mode push — every adapter whose `facts.merge_mode` is `push`): the supervisor runs the auto-merge gate `team-automerge-check.sh <TEAM>` (it runs
