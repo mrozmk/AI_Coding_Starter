@@ -576,8 +576,8 @@ on its own, through the `# architect:prd-section` block below — never with an 
   `AD-n` / `R-n` that states it, or, when none does, as a verbatim line
   `Legacy, no <BR-n|AD-n|R-n> yet: "<quote>"`. A quote restates the source and decides nothing.
 
-Each digest is **≤10 lines** (every binding id kept, as for §7/§8) and ends with
-`Source of truth: docs/architecture.md`.
+Each digest is **≤10 lines** (every binding id and every `Legacy, no … yet` line kept — only the
+other lines are shortened) and ends with `Source of truth: docs/architecture.md`.
 
 **On every refresh of an owned section**, each `Legacy, no … yet` line in CURRENT stays in
 PROPOSED, verbatim, until an active `BR-n` / `AD-n` / `R-n` states it — then that id replaces it.

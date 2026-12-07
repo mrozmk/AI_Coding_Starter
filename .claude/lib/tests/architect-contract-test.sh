@@ -491,14 +491,14 @@ check $rc 'an owned section is rewritten'
 rc=1
 if [ -s "$WORK/prd-section.sh" ] && P="$(prd_copy legacy)" && Q="$(prd_copy new)"; then
   ok=0; LX="$ROOT/.claude/lib/tests/fixtures/prd-contract/legacy/docs/PRD.md"
-  run_sec "$P" STEP=show SECTION=9 OUT="$WORK/l9"; in_slice "$OUT" ': other ' || ok=1
-  run_sec "$P" STEP=show SECTION=10 OUT="$WORK/l10"; in_slice "$OUT" ': other ' || ok=1
+  run_sec "$P" STEP=show SECTION=9 OUT="$WORK/l9"; showed 9 other || ok=1
+  run_sec "$P" STEP=show SECTION=10 OUT="$WORK/l10"; showed 10 other || ok=1
   cand "$WORK/cl9" 'Access: `BR-4` · Legacy, no BR-n yet: "card data never reaches the product (`NFR-2`)".'
   run_sec "$P" STEP=prepare SECTION=9 BODY="$WORK/cl9"; [ "$RC" -eq 0 ] || ok=1
   run_sec "$P" STEP=write SECTION=9 BODY="$WORK/cl9" BODY_SUM="$(sum_of "$WORK/cl9")" EXPECT="$(sum_of "$WORK/l9")"
   { [ "$RC" -eq 3 ] && in_slice "$ERR" 'architect:prd-section: §9 holds content /architect does not own' \
     && cmp -s "$P/docs/PRD.md" "$LX"; } || ok=1
-  run_sec "$Q" STEP=show SECTION=10 OUT="$WORK/q10"; in_slice "$OUT" ': other ' || ok=1
+  run_sec "$Q" STEP=show SECTION=10 OUT="$WORK/q10"; showed 10 other || ok=1
   write_cmp "$P" 9 "$WORK/cl9" "$(sum_of "$WORK/cl9")" "$(sum_of "$WORK/l9")" ADOPT=yes || ok=1
   expect_after "$LX" 9 "$WORK/cl9" "$WORK/want-lx"; cmp -s "$WORK/want-lx" "$P/docs/PRD.md" || ok=1
   [ "$ok" -eq 0 ] && rc=0
@@ -510,11 +510,11 @@ if [ -s "$WORK/prd-section.sh" ] \
   && P="$(prd_hand '## 9. Security & Configuration\n\n> Written by `/architect` as a digest of `docs/architecture.md`. Until then: *pending `/architect`*.\n> Only staff see orders.\n\n## 10. API\n\nx\n')" \
   && Q="$(prd_hand '## 9. Security & Configuration\n\n> Written by `/architect` as a digest of `docs/architecture.md` — only staff see orders. Until then: *pending `/architect`*.\n\n## 10. API\n')"; then
   ok=0
-  run_sec "$P" STEP=show SECTION=9 OUT="$WORK/a9"; in_slice "$OUT" ': other ' || ok=1
+  run_sec "$P" STEP=show SECTION=9 OUT="$WORK/a9"; showed 9 other || ok=1
   cand "$WORK/ca9" 'Access: `BR-4`.'; cp "$P/docs/PRD.md" "$WORK/a9-before"
   run_sec "$P" STEP=write SECTION=9 BODY="$WORK/ca9" BODY_SUM="$(sum_of "$WORK/ca9")" EXPECT="$(sum_of "$WORK/a9")"
   { [ "$RC" -eq 3 ] && cmp -s "$WORK/a9-before" "$P/docs/PRD.md"; } || ok=1
-  run_sec "$Q" STEP=show SECTION=9 OUT="$WORK/b9"; in_slice "$OUT" ': other ' || ok=1
+  run_sec "$Q" STEP=show SECTION=9 OUT="$WORK/b9"; showed 9 other || ok=1
   [ "$ok" -eq 0 ] && rc=0
 fi
 check $rc 'the template placeholder with an appended line is other'
@@ -662,7 +662,7 @@ check $rc 'a heading with a tab ends the section'
 rc=1
 if [ -s "$WORK/prd-section.sh" ] \
   && P="$(prd_hand '## 9. Security & Configuration\n\n> Written by `/architect` as a digest of `docs/architecture-md`. Until then: *pending `/architect`*.\n\n## 10. API\n')"; then
-  run_sec "$P" STEP=show SECTION=9 OUT="$WORK/o9"; in_slice "$OUT" ': other ' && rc=0
+  run_sec "$P" STEP=show SECTION=9 OUT="$WORK/o9"; showed 9 other && rc=0
 fi
 check $rc 'a placeholder with another path is other'
 
