@@ -19,7 +19,7 @@ Method source: the BMAD `bmad-architecture` spine (`AD-n` Binds / Prevents / Rul
 | **data ownership** | Who writes the context's data, and how do others read it? | `own schema` (own tables/namespace in the shared database — monolith default) · `own store` (separate database — pairs with a separate deployable or a data-isolation `NFR-n`). Others read via `events` (projection) or an `api` (`calls`/`ohs`) — never by joining into another context's tables. |
 | **integration** | How does it talk to its neighbours? | `calls` · `events` · `acl` — one of the context-map kinds from `subdomains.md` §3, per edge; the cell lists the edges and cites the `FL-n.Ak` / `R-n` that needs each. |
 | **build/buy** | Do we write it, or integrate a product? | `build` (core, and supporting with no fitting product) · `buy / SaaS` (generic — auth, e-mail, payments) · `library` (generic inside the monolith — search index, PDF rendering). A buy decision names the candidate(s) and the `NFR-n` / compliance line that filters them; the stack phase (`stack-research.md`) researches them. |
-| **ops envelope** | Where does it run and what is the minimum to operate it? | runtime/host (from the stack phase) · the environment set is the project-wide environments `AD-n` (`/architect` Phase 3b); a context names only its difference · observability minimum (which logs/metrics/traces, and which `NFR-n` reads them) · backup / RPO / RTO for its data (`NFR-n` reliability row, or "N/A — stateless") · the alerting owner. One line each; a context whose data has no RPO is a decision nobody made. |
+| **ops envelope** | Where does it run and what is the minimum to operate it? | covered by citation: the environment set = the environments `AD-n`; observability, backup and alerting = the `operations` row of `## Infrastructure and delivery` (`Context: all`, `infrastructure.md`); Phase 2 writes `shared — see ## Infrastructure and delivery`, Phase 4 resolves it; a context's own `AD-n` only for a recovery bound or alerting owner other than the shared one; `N/A — stateless` for the recovery part when it holds no durable data. A context whose data has no RPO is a decision nobody made. |
 | **security boundary** | Where do authentication and authorisation happen for it, and what sensitive data does it hold? | authn entry (edge / gateway / per-context), authz model (role / attribute / ownership — cite the `BR-n`), sensitive data classes it stores (PII, payment, health — cite the `BR-n` (legacy `PRD §9`)), and the control each requires (encryption at rest, retention, audit log). |
 
 ## 2. Cell states — decided, deferred, open
@@ -52,7 +52,7 @@ One row per decision in `docs/architecture.md` → `## Decisions` (header verbat
 |---|---|
 | `AD` | `AD-n` — stable, never renumbered (umbrella D5); a withdrawn decision keeps its row |
 | `Context` | the bounded context (or `all` for a cross-cutting decision) |
-| `Dimension` | one of the seven above (or `stack` for the stack phase) |
+| `Dimension` | one of the seven above, `stack` for the stack phase, or `infrastructure` for a cross-cutting infrastructure decision (`infrastructure.md`) |
 | `Decision` | what was chosen, one sentence |
 | **Binds** | what it constrains downstream — the modules, Tasks, specs that must obey it ("every context's persistence goes through its own schema; no cross-schema joins") |
 | **Prevents** | the concrete failure it rules out ("a reporting query locking the orders table during checkout") |

@@ -1,0 +1,7 @@
+# Synthetic credential lines for architect-contract-test.sh (the A15 gate of the publish block).
+# One line per leak-patterns.sh class, plus a table row whose other cell names .env.example.
+# Format: <value><TAB><staged line>. None of these values is a real credential.
+Vq8mRt3wZpK	postgres://app:Vq8mRt3wZpK@db.example.com/app
+Lk4nPx7sQd2e	password: "Lk4nPx7sQd2e"
+Hy6tBc9fWm	Server=db;Password=Hy6tBc9fWm;
+Rz5gNj8kTv3u	| production | staging build | password: "Rz5gNj8kTv3u" | see .env.example |

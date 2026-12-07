@@ -21,6 +21,8 @@ line rather than disappearing.
 
 **Qualities contract.** [.claude/skills/discover/prd-contract.md](../discover/prd-contract.md) §7 states where an `NFR-n` is defined: new ones under `## Qualities` in this file, before `## Decisions`; one definition per id; one id sequence across this file and PRD §6; `## NFR → decision map` cites and never defines. The skeleton's `## Qualities` holds the qualities `/architect` Phase 1b derives; legacy PRD §6 rows stay in the PRD and are cited, never copied.
 
+**Infrastructure.** `## Infrastructure and delivery` and `## Environments` follow `.claude/skills/architect/infrastructure.md` (Phase 3b): ten checklist rows in a fixed order, one row per environment.
+
 The skeleton — copy from the first `---` to the end into `docs/architecture.md`:
 
 ---
@@ -115,6 +117,8 @@ verbatim** — `backlog-check.mjs` parses it.
 | AD-2 | <context> | data ownership | own schema | … | … | … | active | `BR-n` |
 | AD-3 | all | ops envelope | environments: local + staging + production | every deploy path | an untested build reaching production | Every release reaches production through staging. | active | user decision 2026-01-06 |
 | AD-4 | all | stack | hosting: <provider / service, region> | every deployed container | a second hosting platform per container | Every deployed container runs on <provider / service> in <region>; another host needs a new `AD-n`. | active | `NFR-n` (data residency); "<quoted handoff note>" |
+| AD-5 | all | infrastructure | tool path 2 — the house build: Cloudflare in front, one Docker image local / staging / production, compose.yml locally, Sentry | edge, packaging, local setup, operations | a second build or edge per environment | Every deployed server runs the one Docker image built by the pipeline; another packaging needs a new `AD-n`. | active | user decision 2026-01-06 |
+| AD-6 | all | infrastructure | accounts owned by the client; the team works with delegated access | ownership and access, config and secrets | bills and secrets in the team's accounts after hand-over | Every hosting, DNS, CI and monitoring account is the client's; the team holds delegated access only. | active | user decision 2026-01-06 |
 
 ## Deferred
 
@@ -139,7 +143,8 @@ The chosen stack, one line per layer, each with a confidence tag (`verified` · 
 | hosting | … | assumption | `AD-n` (the hosting decision) |
 
 `N/A — nothing is hosted` when nothing is deployed — the one row that carries no binding `AD-n`
-(A8).
+(A8); on an existing system the hosting row takes the item's brownfield form instead, e.g.
+`existing — see .agents/memory/domain/infrastructure.md` (A11).
 
 ## Stack research
 
@@ -181,13 +186,47 @@ recommendation is the wrong call (the critic adds it as an A8 finding otherwise)
 |---|---|---|---|---|
 | | H/M/L | H/M/L | | |
 
+## Infrastructure and delivery
+
+One row per item, in this order (`.claude/skills/architect/infrastructure.md` §1–§2): `Decided by`
+is active `AD-n`, `N/A — <reason>`, `deferred — until <trigger>` or, on an existing system, the
+item's brownfield form; `Owner` is `dev`, `client-ops` or `shared`.
+
+| Item | Decided by | Owner | Note |
+|---|---|---|---|
+| hosting | `AD-4` | dev | region eu-central-1; EU residency `NFR-n` |
+| edge | `AD-5` | shared | DNS move to Cloudflare — client-ops, with the client's consent; SPF/DKIM/DMARC for the order e-mails |
+| packaging | `AD-5` | dev | one image built by the pipeline; the scheduled jobs run in the same image |
+| local setup | `AD-5` | dev | `docker compose up`; stop with `docker compose down`; http://localhost:8080; readiness `/health` |
+| delivery pipeline | `AD-3`, `AD-5` | dev | gates = the Validation block; staging on a merge to `main`, production by promoting the same image; rollback = redeploy the previous image; migrations forward-compatible |
+| config and secrets | `AD-6` | shared | `.env.example` in the repository; values in the platform's secret store, one path per environment |
+| operations | `AD-5` | shared | logs to stdout; uptime check; Sentry alerts to the team; daily backup, 30-day retention, monthly restore test (`NFR-1`) |
+| infrastructure as code | N/A — no cloud account, the platform's config file is in the repo | dev | |
+| ownership and access | `AD-6` | client-ops | hosting, registrar / DNS, CI and Sentry accounts are the client's; production reached by two named developers |
+| environments | `AD-3` | shared | test data: one test account per role; payments in sandbox mode outside production |
+
+## Environments
+
+One row per environment of the environments `AD-n` (`infrastructure.md` §8). `Test target` is
+`yes` on exactly one deployed non-production environment; with `local + production` no row is
+`yes`; the line under the table records the accepted loss.
+
+| Environment | Purpose | Address | Deploys from | Deploy method | Config and secrets | Data | Third-party mode | Test target |
+|---|---|---|---|---|---|---|---|---|
+| local | development | http://localhost:8080 | the working tree | `docker compose up` | local `.env` from `.env.example` | seed script, one account per role | sandbox | no |
+| staging | QA and regression before a release | https://staging.<domain> | a merge to `main` | the pipeline deploys the image | the platform's secret store, staging path | seeded test data, one account per role | sandbox | yes |
+| production | the users | https://<domain> | promotion of the staging image | the pipeline promotes the image | the platform's secret store, production path | real data | live | no |
+
 ## NFR → decision map
 
 Every **active** `NFR-n` of both homes — `## Qualities` above and legacy rows of `docs/PRD.md` §6 —
 maps to at least one `AD-n`, or says `N/A — <reason>` (A4). The map cites; it defines nothing.
+On an existing system a quality the system already meets is covered by citing the checklist item's
+`existing — see .agents/memory/domain/infrastructure.md` row and the facts-file line — no baseline `AD-n` (A4).
 
 | NFR | Decided by | Note |
 |---|---|---|
 | `NFR-1` | `AD-3` | p95 target drives the caching decision |
 | `NFR-2` | `AD-1`, `AD-5` | |
 | `NFR-3` | N/A — <reason> | |
+| `NFR-4` | existing — see .agents/memory/domain/infrastructure.md | existing system only: the `hosting` row; facts file "region eu-west-1" — found, meets EU residency |

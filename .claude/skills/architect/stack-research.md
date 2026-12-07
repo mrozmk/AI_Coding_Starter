@@ -35,14 +35,19 @@ Before researching, the author must know these five; each is **derived** from `d
 team skills, volumes and growth, the integration protocol, authentication, the limits and retries
 the stack needs, migration, rollout and rollback. Each is derived first and asked only on a real
 gap that changes cost or architecture. Running cost is never asked — §3 shows a rough monthly
-figure per candidate. Paid-integration sandbox setup and test accounts are not in the pool
-(#521).
+figure per candidate. Test data, test accounts and third-party sandbox modes are the environments
+item of Phase 3b (`infrastructure.md`), not this pool.
 
 **Hosting.** Hosting is decided at the close of the stack phase: one `AD-n` (`Dimension: stack`)
-bound by the `## Stack` hosting row; a product with no deployed component writes the row
-`N/A — nothing is hosted` and no `AD-n`. A full run decides it; §6 feature-level mode touches it
-only when the area is hosting or the researched choice changes it — every other hosting and
-environments row stays untouched.
+bound by the `## Stack` hosting row, naming the region and the data residency it satisfies (from
+the compliance `BR-n` and the Phase 1b qualities); each hosting candidate shows its rough monthly
+figure (§3). A product with no deployed component writes the row `N/A — nothing is hosted` and no
+`AD-n`. A full run decides it; §6 feature-level mode touches it only when the area is hosting or
+the researched choice changes it — every other hosting and environments row stays untouched.
+When Phase 3b finds the hosting cannot carry what the infrastructure needs — a long-running
+worker, the region, the path's container, the environment count — a hosting chosen here goes back
+to Phase 3 and is re-decided before Phase 4 writes; a host fixed by a source is kept and the row
+takes what it runs (`infrastructure.md` §5).
 
 Rule: a question whose answer is on disk is a defect of this phase, not diligence. List the gaps
 in one round (≤5, each with a Recommended answer and the artifact it moves); the user's "yes"
@@ -131,6 +136,6 @@ architecture: §1 reads the constraints from the current `docs/architecture.md` 
 for that area only, and the result is one new `## Stack research` sub-block (`### <area>`), the
 affected `## Stack` rows, and a new `AD-n` (superseding the old one if a layer changes — the old row
 flips to `superseded by AD-m`, per `decision-dimensions.md` §3). No subdomain or context-map
-changes in this mode, and Phases 1b (qualities) and 3b (environments) do not run — the existing
+changes in this mode, and Phases 1b (qualities) and 3b (infrastructure and environments) do not run — the existing
 qualities are read as constraints; if the research shows a boundary is wrong, say so and stop —
 that is a full `/architect` run.
