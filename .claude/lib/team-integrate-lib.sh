@@ -572,7 +572,17 @@ PY
   done
   if [ "$rc" = 0 ]; then echo "resolution steps: $exp — ok"; return 0; fi
   echo "resolution steps: $exp — FAIL"
-  grep -E '^(ok|FAIL|skip) ' "$STT"/out/suite-*.log 2>/dev/null | sed 's/^/  /' || true
+  # The scratch directory goes with the check: show the runner's error or each failed step's own
+  # output here, not a path to it.
+  if grep -qE '^(ok|FAIL|skip) ' "$STT"/out/suite-*.log 2>/dev/null; then
+    grep -E '^(ok|FAIL|skip) ' "$STT"/out/suite-*.log | sed 's/^/  /'
+  else
+    tail -n 20 "$d/steps.out" | sed 's/^/  /'
+  fi
+  for s in $exp; do
+    [ ! -f "$STT/out/$s.out" ] || grep -q "^ok $s " "$STT"/out/suite-*.log 2>/dev/null \
+      || { echo "  --- $s (last 20 lines)"; tail -n 20 "$STT/out/$s.out" | sed 's/^/  /'; }
+  done
   return 1
 }
 

@@ -479,6 +479,7 @@ conflict_team mu 82
 mk_res; c_review
 STEP_FAIL=w-step-test mc mu --resolution-reviewed
 expect 1 "VERDICT: fail" "10: a failing named step"
+has "w-step-test: failing on purpose" "$WORK/out" || fail "10: the failed step's own output is not shown"
 [ "$(jq -r .verdict "$RDC/merge-check.json")" = fail ] || fail "10: the verdict file is not fail"
 run "$MAIN" $IT mu
 expect 3 "verdict is 'fail'" "10: integrate refuses the failed verdict"
