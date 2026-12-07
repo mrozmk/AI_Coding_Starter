@@ -60,7 +60,7 @@ on the item or on the list's label
 `+<N> more — <PRD path> → <the list's heading>`
 No non-goals list, or an empty one → omit this section and Change test
 no Goals section → from the in-scope list alone
-When the PRD's Users & stakeholders section (§3 in the template) has a **Source precedence** block
+When the PRD's §3 section — `Users & roles` (new shape) or `Users & stakeholders` (legacy) — has a **Source precedence** block
 **Non-goals about to vanish:**
 this PRD's non-goals list is absent or empty
 missing from the PRD's **full** list

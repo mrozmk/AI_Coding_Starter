@@ -7,10 +7,10 @@ argument-hint: "[idea in one line] | --import <path> [--import <path> …] | --f
 
 Turn an idea, a brief or a pile of existing requirements into two artifacts every later command
 reads: `docs/discovery.md` (coverage, clarifications, flows, rules, glossary, entities,
-assumptions, open questions, risks) and `docs/PRD.md` (goals, EARS requirements, NFRs, scope —
-every statement with a stable id). The author never grades its own work: an independent critic
-(`@start-critic`) judges the artifacts against a rubric, the author fixes, and a second model
-(Codex) reviews once.
+assumptions, open questions, handoff notes for `/architect`) and `docs/PRD.md` (purpose, EARS
+requirements, scope — every requirement with a stable id). The author never grades its own work:
+an independent critic (`@start-critic`) judges the artifacts against a rubric, the author fixes,
+and a second model (Codex) reviews once.
 
 Resource files live under `.claude/skills/discover/` — reference them by **full repo path** (this
 file lives in `commands/`, so relative paths would resolve wrong for sub-agents):
@@ -18,9 +18,10 @@ file lives in `commands/`, so relative paths would resolve wrong for sub-agents)
 | File | Role |
 |---|---|
 | [`.claude/skills/discover/question-bank.md`](../skills/discover/question-bank.md) | Tier 0 / 1 / 2 questions, each tagged with the artifact it feeds |
-| [`.claude/skills/discover/coverage.md`](../skills/discover/coverage.md) | the 11-category coverage table, asking rules, assumptions log, **Definition of Ready for PRD** |
+| [`.claude/skills/discover/coverage.md`](../skills/discover/coverage.md) | the eight-category coverage table, asking rules, assumptions log, **Definition of Ready for PRD**, walkthrough rules |
 | [`.claude/skills/discover/discovery-template.md`](../skills/discover/discovery-template.md) | `docs/discovery.md` skeleton |
 | [`.claude/skills/discover/prd-template.md`](../skills/discover/prd-template.md) | `docs/PRD.md` skeleton with ids |
+| [`.claude/skills/discover/prd-contract.md`](../skills/discover/prd-contract.md) | the PRD shape and trace contract — read by the templates, the rubric and both reviewers |
 | [`.claude/skills/discover/prd-rubric.md`](../skills/discover/prd-rubric.md) | what the critics grade against (P1–P7, B1–B5, I1–I3) |
 | [`.claude/agents/start-critic.md`](../agents/start-critic.md) | the read-only critic — `fable` (latest Fable), effort `high`, JSON findings |
 | [`.claude/lib/codex-bg.sh`](../lib/codex-bg.sh) | the Codex spawn wrapper (Phase 7) |
@@ -29,15 +30,16 @@ Ids follow one scheme, shared with `/architect`, `/setup:create-backlog` and `/q
 
 | Prefix | Meaning | Defined in |
 |---|---|---|
-| `G-n` · `R-n` · `NFR-n` | goal · functional requirement (EARS) · non-functional (ISO/IEC 25010) | `docs/PRD.md` |
+| `R-n` | functional requirement (EARS) | `docs/PRD.md` |
+| legacy `G-n` · `NFR-n` | goal · non-functional — never written by a new run; `/architect` defines new `NFR-n` in `docs/architecture.md` | `docs/PRD.md` (a legacy PRD) |
 | `BR-n` · `A-n` · `Q-n` | business rule · assumption · open question | `docs/discovery.md` |
 | `FL-n` · `FL-n.Ak` | flow · its k-th backbone activity | `docs/discovery.md` |
 | `D-n` | scope decision (the register's change log) | `docs/PRD.md` → `## Change log` |
 
-Definition syntax: a list item `- **G-1** — …` (or a table row whose first cell is `G-1`); flows
-are headings `### FL-1 — <name>` with a `**Critical:** yes|no` line; decisions are headings
-`### D-1 — <date> — <title>`. Ids are **never renumbered**; on a re-run every existing id is
-preserved. A register id (`G` `R` `NFR`) leaving current scope keeps its line with
+Definition syntax: a list item `- **R-1** — …` (a legacy §6 row: a table row whose first cell is
+`NFR-1`); flows are headings `### FL-1 — <name>` with a `**Critical:** yes|no` line; decisions are
+headings `### D-1 — <date> — <title>`. Ids are **never renumbered**; on a re-run every existing id
+is preserved. A register id (`R`; legacy `G` `NFR`) leaving current scope keeps its line with
 `(superseded by X-m per D-k)` or `(withdrawn per D-k)` right after its dash; a discovery id keeps
 the plain `(withdrawn)`. The full contract is `prd-template.md` → **Register rules**.
 
@@ -49,8 +51,9 @@ the plain `(withdrawn)`. The full contract is `prd-template.md` → **Register r
   `/discover` establishes what the product is, for whom, and what "done" means, before any
   feature is designed.
 - **Not `/architect`** — that decides subdomains, contexts and `AD-n` decisions from these
-  artifacts. `/discover` records *what* and *why*; it leaves PRD §7–§8 as placeholders for
-  `/architect` to fill.
+  artifacts; it also owns the qualities (`## Qualities`), PRD §6 pointer target and the §9/§10
+  digests. `/discover` records *what* and *why* and writes §6–§10 only as the first-write pointer
+  and placeholders.
 - **Replaces `/setup:create-PRD`** — the retired single-pass template filler. Its `.agents/sources/`
   ingest rules carry over (Phase 0).
 
@@ -83,7 +86,10 @@ Sources on disk (listing only — read them in step 2):
    silently. Files present → read each as requirement context **on equal footing with the
    conversation**; prefer source content over guesswork. Sources are **immutable** — never edit
    or delete them. A source that conflicts with the conversation or with another source is
-   flagged as a `Q-n` with both quotes — never resolved silently.
+   flagged as a `Q-n` with both quotes — never resolved silently — routed by subject first: two
+   statements of a quality or a technical constraint are both quoted under
+   `## Handoff notes for /architect`, never a `Q-n` (`coverage.md` §5). A technical constraint or
+   a quality a source states is quoted there with its location — never asked, never classified.
 3. **Existing artifacts → update mode.** If `docs/PRD.md` or `docs/discovery.md` exists, read it;
    this run *updates* it. Every existing id stays; new entries take the next free number; no line
    is deleted. A register id whose **meaning** changed gets `(superseded by X-m per D-k)` and a new
@@ -99,6 +105,29 @@ Sources on disk (listing only — read them in step 2):
    its bare `(withdrawn)` markers stay as they are. Any actual change in the same run is then
    recorded as `D-1` and bumps `Current` to `v1.1`. A legacy PRD without ids (from the retired
    `create-PRD`) is treated as a source: its statements get ids as they are carried over.
+   **Legacy elements** (`.claude/skills/discover/prd-contract.md` §2–§3): existing `G-n` lines,
+   `Traces: G-n`, `Flow:` / `Rule:` fields, the §3 stakeholder map, decision owner and Source
+   precedence block, a legacy §4 `traces G-n` line and sizing line, the §6 `NFR-n` rows, §9/§10
+   prose, §11 goal lines, the §12 risk table, and the discovery `## Stakeholders` and risk
+   sections stay byte-identical — never graded, never extended, never asked about; nothing is
+   withdrawn, superseded or renumbered by the shape change. New and rewritten `R-n` trace flows and
+   rules (contract §5); no new `G-n` or §6 row is added. **§6–§10 are first-write only:** the §6
+   pointer and the §7–§10 placeholders are written when the PRD is created (or a section is
+   absent); an update run never rewrites an existing §6–§10 body — legacy prose, an `/architect`
+   digest with its `Source of truth: docs/architecture.md` line, an unmarked or hand-written body,
+   or a placeholder all stay byte-identical. The one exception is a requested retirement of a
+   legacy §6 `NFR-n` before a backlog exists (contract §7) — that row's `Status` cell and its
+   `D-n` only. The coverage table and the DoR list are computed annotations and are rewritten in
+   the new shape. A new `D-n`'s `**Impact:**` says `flows touched`.
+   **Open questions at intake:** every still-open `Q-n` is re-owned `product owner` and its PRD
+   §13 row and any `reopened by` DoR line are synced by id (`coverage.md` §5 item 5); closed `Q-n`
+   keep their historical owner. A parked `decided in session` answer is applied to the working
+   state at intake like any other answer, so the DoR is judged with it applied (a parked blocker
+   the answer settles no longer blocks — it never needs `accepted as open`); its `Q-n` stays
+   parked on disk until the same run has written its target (and the `D-n` it needs) — a run that
+   stops at the DoR or keeps the PRD unchanged leaves it parked; a retry that finds the target
+   already recording the answer closes the `Q-n` without a second `D-n`. A legacy open `Q-n`
+   outside discovery is not asked (`coverage.md` §5 item 6).
 4. **Repo signals.** `git log --oneline | head -20` and the directory map already loaded by
    `/prime` tell you whether this is greenfield or an extension, which stack exists, which domain
    terms the code already uses. Derive, do not ask.
@@ -108,7 +137,7 @@ Sources on disk (listing only — read them in step 2):
 6. **Pre-fill.** Walk `.claude/skills/discover/question-bank.md` Tier 0 and answer every question
    you can from steps 2–4, writing the answer straight into a working copy of the
    `discovery-template.md` sections. Then build the **coverage table** per
-   `.claude/skills/discover/coverage.md` §1: eleven rows, each Clear / Partial / Missing with a
+   `.claude/skills/discover/coverage.md` §1: eight rows, each Clear / Partial / Missing with a
    note saying what is known and from where.
 
 Print the coverage table and the pre-filled Tier 0 answers in ≤25 lines before asking anything,
@@ -122,16 +151,22 @@ brief, Jira exports saved as CSV).
 - **Accepted:** `.csv`, `.md`, `.txt` — read directly. `.xlsx` / `.xls` — use a spreadsheet-reading
   tool if one is available in this session; otherwise ask the user, in one line, to export the
   sheet as CSV and re-run. Never guess at binary content.
-- **Every row / requirement becomes an id'd entry.** Classify by content: a behaviour → `R-n`
-  (restated as an EARS sentence), a quality with a number → `NFR-n`, a rule the business imposes
-  → `BR-n`, a goal → `G-n`, a question → `Q-n`. Each entry carries `Source: <file>:<row|line>`
-  and the **original wording quoted verbatim** (original language) as `Quote: "…"`, with the
-  English restatement as the sentence — the template fields of the line (an NFR: its `Source`
-  cell, `<file>:<row> · "<quote>"`). The owner's wording is never "corrected" silently. A row not
-  carried over (duplicate, out of scope, unreadable) is listed in the Phase 8 report under
-  **Import rows not carried over**, each with its row id and reason.
-- **Contradictions** between rows, or between a row and `.agents/sources/`, become a `Q-n` with
-  both quotes and both sources, owner = the decision owner once known. Never pick a side.
+- **Every row / requirement becomes an id'd entry or a quoted note.** Classify by content: a
+  behaviour → `R-n` (restated as an EARS sentence, `Traces:` per contract §5), a rule or duty the
+  business imposes → `BR-n`, a question → `Q-n`; a quality, with or without a number, or a
+  technical constraint → a quoted line under `## Handoff notes for /architect`
+  (`"<verbatim>" — <file>:<row>`); a goal or success metric is not carried over — it is listed
+  under **Import rows not carried over** with the reason
+  `success metric — not part of discovery (prd-contract.md §4)`. Each id'd entry carries
+  `Source: <file>:<row|line>` and the **original wording quoted verbatim** (original language) as
+  `Quote: "…"`, with the English restatement as the sentence. The owner's wording is never
+  "corrected" silently. Any other row not carried over (duplicate, out of scope, unreadable) is
+  listed in the Phase 8 report under **Import rows not carried over**, each with its row id and
+  reason.
+- **Contradictions** between rows, or between a row and `.agents/sources/`, are routed by subject
+  (`coverage.md` §5 item 2): a technical or quality one → both quotes under
+  `## Handoff notes for /architect`; a business one → a `Q-n` with both quotes and both sources,
+  owner `product owner`. Never pick a side.
 - **Reviewers must see the originals.** Every `--import` path is a `SOURCES` entry for the Phase 6
   critic and the Phase 7 Codex prompt, alongside `.agents/sources/*` — the critic reads only what
   the spawn names, so an omitted row, an altered quote or a mistranslation is invisible to it
@@ -145,22 +180,27 @@ brief, Jira exports saved as CSV).
 ### Fault-line mode (`--fault-lines`)
 
 For a project already past discovery, or one `/setup:map-codebase` brought in with a
-reconstructed PRD: the fourth Challenge pass runs alone against the PRD on disk, so its
-undecided "in or out?" questions become owned `Q-n` without a new interview.
+reconstructed PRD: the walkthrough (Phase 3) runs alone against the PRD on disk, so the gaps and
+conflicts it leaves become owned `Q-n` without a new interview.
 
 1. **Precondition** — `docs/PRD.md` exists; absent → stop: "no PRD — run `/discover` (or
    `/setup:map-codebase`) first". `docs/PRD.reconstructed.md` is not read: `docs/PRD.md` is
    the PRD.
 2. **Intake** — step 2 (the effective source set, read as records), `docs/PRD.md` and
    `docs/discovery.md` when present. Not run: register adoption and `D-n` (step 3), steps 4–6
-   (no coverage table, no Tier 0), Phases 1–2, passes 1–3 of Phase 3.
-3. **Pass 4** of Phase 3, exactly as in a full run.
-4. **One question round** — the `team`-owned survivors and the fault-line `Q-n` still open and
-   `team`-owned from an earlier run, ranked, at most 5 (`.claude/skills/discover/coverage.md`
-   §2); those left over stay open. Never a second round.
+   (no coverage table, no Tier 0), Phases 1–2.
+3. **The walkthrough** of Phase 3, exactly as in a full run, after the owner normalisation
+   (`.claude/skills/discover/coverage.md` §5 items 1–5).
+4. **One question round** — every open `Q-n`, ranked, at most 5 (`coverage.md` §2), except those
+   `coverage.md` §5 item 6 never puts into a round; those left over stay open. Never a second
+   round.
 5. **Write `docs/discovery.md`** — append the new `Q-n` (next free id); close each answered one
-   — new or earlier — and log it under `## Clarifications` / `### Session YYYY-MM-DD`
-   (`coverage.md` §5 item 7). File absent and the run writes at least one `Q-n` → create it
+   — new or earlier — and log it under `## Clarifications` / `### Session YYYY-MM-DD`, per
+   `coverage.md` §5 item 8: an answer that would change a section beyond `Q-n`,
+   `## Clarifications` and PRD §13 parks on its `Q-n`
+   (` · decided in session YYYY-MM-DD: <answer> — a full /discover run writes it`), and
+   ` → resolved by` closes an earlier one only when its target section already records the
+   outcome. File absent and the run writes at least one `Q-n` → create it
    with the template header
    (`**Mode:** fault-lines`, the project type read from the PRD and the repo, not asked),
    `## Clarifications` and `## Open questions` only, plus the line
@@ -170,19 +210,19 @@ undecided "in or out?" questions become owned `Q-n` without a new interview.
 6. **Write `docs/PRD.md`** — only `## 13. Open questions`, synced by id from
    `docs/discovery.md` for every `Q-n` this run touched: a new open one is added as the
    `prd-template.md` §13 line
-   (`` - `Q-n` — <one line> · owner <role> · blocks slice 1: yes | no ``), not the long `Q-n`
-   line of `discovery-template.md`, a closed one is dropped, a still-open one gets its current
-   owner and `blocks slice 1`; other rows stay as they are. No such section (a reconstructed or
-   legacy PRD) and an open `Q-n` to add → append it at the end with the heading and intro line of
-   `.claude/skills/discover/prd-template.md` §13. Nothing else in the PRD changes: no non-goal,
-   no register id, no `**Current:**` bump.
+   (`` - `Q-n` — <one line> · owner product owner · blocks slice 1: yes | no ``), not the long
+   `Q-n` line of `discovery-template.md`, a closed one is dropped, a still-open one gets its
+   current owner and `blocks slice 1`; other rows stay as they are. No such section (a
+   reconstructed or legacy PRD) and an open `Q-n` to add → append it at the end with the heading
+   and intro line of `.claude/skills/discover/prd-template.md` §13. Nothing else in the PRD
+   changes: no non-goal, no register id, no `**Current:**` bump.
 7. **Skipped** — the Definition of Ready gate (no PRD rewrite), Phase 6 and Phase 7: the run
    writes questions and clarifications, never a requirement.
-8. **Report** (instead of Phase 8) — files touched; the fault-line tally (Phase 8 item 4a);
-   asked / answered; each `blocks slice 1: yes` with the DoR line it reopened (or its
-   `accepted as open by <owner>` line, or `no DoR yet`);
-   the non-`team` `Q-n` listed per owner with the route their decision takes (`coverage.md` §5
-   item 7); `Critic: skipped — fault-line mode`.
+8. **Report** (instead of Phase 8) — files touched; the walkthrough tally (Phase 8 item 4a);
+   asked / answered / parked; each `blocks slice 1: yes` with the DoR line it reopened (or its
+   `accepted as open by product owner` line, or `no DoR yet`); every `Q-n`
+   `not asked — outside discovery`; `handoff conflicts — a full /discover run writes them`
+   (`coverage.md` §5 item 8); `Critic: skipped — fault-line mode`.
 
 ---
 
@@ -198,9 +238,9 @@ After every round: write the answers back immediately — the `- Q: … → A: �
 `## Clarifications / ### Session YYYY-MM-DD` **and** the target section (replacing contradicted
 text) — then update the coverage table.
 
-**Gate G1:** *problem*, *outcome* (≥1 `G-n` candidate with a number) and *appetite* are Clear.
-Not yet → another Tier 0 round. Still not after the second → stop and say which of the three the
-user needs to decide; do not start Phase 2 on a project whose problem is unknown.
+**Gate G1:** *problem* and the *must-work scenario* are Clear. Not yet → another Tier 0 round.
+Still not after the second → stop and say which of the two the user needs to decide; do not
+start Phase 2 on a project whose problem is unknown.
 
 ## Phase 2 — Explore (Tier 1 + flagged Tier 2)
 
@@ -210,45 +250,35 @@ user needs to decide; do not start Phase 2 on a project whose problem is unknown
 2. **Draft the discovery sections** as answers land, in `discovery-template.md` shape:
    - **Flows** — one `### FL-n — <name>` per flow, `**Critical:** yes` on the one must-work
      scenario; backbone activities `- **FL-n.Ak** — …` one per line; a Mermaid `flowchart LR`
-     swimlane with one `subgraph` per role (to-be; as-is too when a process is replaced).
+     swimlane with one `subgraph` per role (to-be; as-is too when a process is replaced). The
+     actor and the swimlane roles are derived from the steps and handoffs.
    - **Glossary** — one definition per term, synonyms to avoid; reuse the codebase's terms for an
      extension.
-   - **Business rules** `BR-n` with source, example, exceptions.
+   - **Business rules** — `BR-n` with source, example, exceptions — a business promise or legal
+     duty a source states, with its source and no number.
    - **Entities** — Mermaid `erDiagram` sketch + source of truth per entity.
-   - **NFRs** — a number and a measurement per applicable ISO/IEC 25010 characteristic, N/A with
-     reason for the rest (these become the PRD §6 rows).
-   - **Stakeholders** — uses / pays / approves / operates, decision owner and latency.
+   - **Handoff notes** — a technical constraint or a quality a source states, quoted with its
+     location (contract §8) — never asked, never classified.
+   - **Requirements** — the `R-n` the material supports, drafted in EARS with `Traces:` to the
+     `FL-n.Ak` / `FL-n` / `BR-n` they serve (contract §5) — held in the working state and kept
+     editable: every settled walkthrough finding and every answer of Phases 3–4 and the DoR round
+     updates the affected `R-n` and their `Traces:` at once (`coverage.md` §2 write-back); the DoR
+     is judged on the set Phase 5 will write.
 3. Update the coverage table after each section.
 
-## Phase 3 — Challenge
+## Phase 3 — Walkthrough
 
-Four passes over what Phases 1–2 produced; each writes into `docs/discovery.md` sections, none
-asks more than one round in total (fold the questions into the next Phase 4 round if needed —
-pass 4's `team`-owned questions too; when Phase 4 opens no round and the user has not said done,
-they take this phase's one round):
-
-1. **Pre-mortem** — "It is six months later and this failed. Why?" Use the Tier 0 answer; add
-   your own two most likely causes from the sources and repo. → `## Risks & pre-mortem`.
-2. **Assumption sweep** — list every assumption behind the goals and the critical flow, rate each
-   as value / usability / feasibility / viability, confidence H/M/L, owner, validate-by. → `A-n`
-   per `coverage.md` §3.
-3. **Red-team the load-bearing claims** — for each `G-n` and each `R-n` on the critical flow:
-   "This fails if ___", then the cheapest test that would show it. A claim with no cheap test and
-   confidence L is a risk with an owner. → risks table + `A-n` validate-by.
-4. **Fault lines** — what the plan has not decided: "someone proposes X — in or out?". Read
-   the principles — in a full run from the working state of Phases 0–2 (quote what has no id
-   yet), under `--fault-lines` from the PRD, `docs/discovery.md` and a published
-   `docs/architecture.md`; draft 8–12 concrete change proposals through the four lenses in
-   `.claude/skills/discover/question-bank.md` → Fault lines, each with the principle it tests
-   and both sides argued; discard every proposal a current record already decides, citing it;
-   each survivor becomes a `Q-n` owned by `team`, `analyst` or `client`. Only `team`-owned ones
-   are asked; the others are listed for their owner. Rules:
-   `.claude/skills/discover/coverage.md` §5. → `## Open questions`, PRD §13.
+Internal checks, not questions: the four checks of `.claude/skills/discover/coverage.md` §5 over
+the working state of Phases 0–2. Each finding is settled from a source or a deciding record, or
+becomes a `Q-n` quoting its basis; a scope question only when the material itself leaves the point
+open; nothing is drafted that no source raises. The resulting questions join the Phase 4 rounds
+(when Phase 4 opens no round and the user has not said done, they take one round of their own).
+→ `## Open questions`, PRD §13.
 
 ## Phase 4 — Clarify loop
 
 Rescan the coverage table. While a **critical** category (★: functional scope, domain & data,
-NFR, integrations, completion signals) is *Missing* **and** the user has not said "done":
+integrations) is *Missing* **and** the user has not said "done":
 
 - one round per the `coverage.md` §2 asking rules (≤5 questions, ranked, Recommended first; one
   free disambiguation, a second ambiguity becomes a `Q-n`), write-back, rescan.
@@ -262,24 +292,26 @@ say so and fall back to assumptions.
 
 1. `mkdir -p docs` if missing.
 2. **`docs/discovery.md`** from `.claude/skills/discover/discovery-template.md`: header (mode,
-   project type, sources), the final coverage table, the full clarifications log, stakeholders,
-   flows with swimlanes, glossary, `BR-n`, entities, `A-n`, `Q-n`, risks & pre-mortem, and the
+   project type, sources), the final coverage table, the full clarifications log, flows with
+   swimlanes, glossary, `BR-n`, entities, `A-n`, `Q-n`, handoff notes for `/architect`, and the
    **Definition of Ready** checklist — ticked honestly, one line naming the `Q-n` behind any item
-   satisfied by an "accepted as open by <owner>".
+   satisfied by an "accepted as open by product owner".
 3. **Definition of Ready gate** (`coverage.md` §4). Any item open → do **not** write the PRD: ask
    one more round if the user is available, otherwise record the owned `Q-n` with the explicit
-   `accepted as open by <owner>` line (the owner must have said so — you may not accept on their
-   behalf) and tick the item citing it. A ★ category still Missing with no owner acceptance →
-   stop, report the gap, leave `docs/PRD.md` unwritten (an existing one untouched).
-4. **`docs/PRD.md`** from `.claude/skills/discover/prd-template.md`: `G-n` with baseline, target,
-   date, reader; `R-n` as EARS sentences grouped by capability, each with `Traces: G-n`; the NFR
-   table; §3 **Source precedence** (the agreed rule from Tier 0 Q11, or `Open — Q-n`); scope with
-   non-goals + rationale; §7 and §8 left as the `/architect` placeholders; §12 risks pointing at
-   `A-n`; §13 open `Q-n` by id with owner; §14 `A-n` index; Release intent.
+   `accepted as open by product owner` line (the product owner must have said so — you may not
+   accept on their behalf) and tick the item citing it. A ★ category still Missing with no owner
+   acceptance → stop, report the gap, leave `docs/PRD.md` unwritten (an existing one untouched).
+4. **`docs/PRD.md`** from `.claude/skills/discover/prd-template.md`: §1; §2 Purpose (prose); §3
+   Users & roles (a **Source precedence** block only when a source states one); §4 capabilities
+   `— serves FL-n` and non-goals with rationale; `R-n` as EARS sentences grouped by capability,
+   each with `Traces:` per contract §5; §6 the pointer; §7–§10 the `/architect` placeholders;
+   §11; §12 the one line; §13 open `Q-n` by id with owner; §14 `A-n` index; Release intent.
    First write: header `Baseline: v1.0 (<today>) · Approved by: proposed · Current: v1.0`, every
    register id `Added: v1.0`, `## Change log` with only its placeholder line. Update mode:
    preserve every id, append new ones (`Added: <new Current>`), apply the register states and the
-   one `D-n` per Phase 0 step 3.
+   one `D-n` per Phase 0 step 3, and never rewrites an existing §6–§10 body (Phase 0 step 3); the
+   one exception is a requested retirement of a legacy §6 `NFR-n` before a backlog exists
+   (contract §7) — that row's `Status` cell and its `D-n` only.
 
 ## Phase 6 — Critic loop (max 2 rounds)
 
@@ -288,7 +320,8 @@ Round `N = 1, 2`. Spawn `@start-critic` (read-only, Fable, high) with:
 ```
 ARTIFACT: docs/PRD.md docs/discovery.md
 RUBRIC: .claude/skills/discover/prd-rubric.md
-SOURCES: <the effective source set from Phase 0 step 2 (notes with their corrections, uncovered raw sources), plus every --import path (or its $SCRATCH extract for a spreadsheet read through a tool), or "(none)">
+SOURCES: <the effective source set from Phase 0 step 2 (notes with their corrections, uncovered raw sources), plus every --import path (or its $SCRATCH extract for a spreadsheet read through a tool), plus docs/architecture.md when it exists, is not **Status:** draft and docs/PRD.md or docs/discovery.md cites an AD-n or an NFR-n it defines (a closed Q-n → resolved by … AD-n counts) — read only to resolve those ids; or "(none)">
+METHOD: .claude/skills/discover/prd-contract.md
 ROUND: <N>
 PRIOR: <round 2: the findings the author was asked to fix — verbatim>
 Follow .claude/agents/start-critic.md. Output only its JSON.
@@ -309,6 +342,11 @@ with its evidence, for the user to overrule.
 | no kept `blocker`/`major` | **DONE** — apply kept `minor`s in one pass, no further round |
 | kept `blocker`/`major`, `N = 1` | **Fix** every kept finding in the artifacts (ask the user when a fix needs a decision — that is one extra question round, not a guess) → round 2 |
 | kept `blocker`/`major`, `N = 2` | **STOP grinding** — carry the remaining findings into Phase 8 for the user |
+
+**Protected bodies.** An update run's write limits (Phase 0 step 3) hold in the fix loops of
+Phases 6–7 too: a kept finding whose only fix lies in a protected body (a legacy element, an
+existing §6–§10 body) is not applied; it is listed in the Phase 8 report as
+`kept — protected body, owner <the /architect or legacy section>`.
 
 **No-progress guard:** round 2 returns the **same** kept findings unchanged after fixes → stop and
 escalate them; the author cannot resolve them mechanically (a source conflict, a missing owner, a
@@ -345,11 +383,12 @@ bash .claude/lib/codex-bg.sh
 > discovery record that another analyst wrote; a first critic's loop ended `<approved | stopped at
 > round N with M open findings>`. The artifacts are `docs/PRD.md` and `docs/discovery.md`; the
 > sources they must trace to are `<the effective source set from Phase 0 step 2, plus every --import path or its
-> $SCRATCH extract for a spreadsheet read through a tool, or "none">`. Read
-> `.claude/agents/start-critic.md` and follow its method, its bar for a finding and its output
-> shape exactly — including the full sweep of **every** rule in
-> `.claude/skills/discover/prd-rubric.md` (P1–P8, B1–B5, I1–I4) with the severity mapping it
-> states; `ROUND: final`.
+> $SCRATCH extract for a spreadsheet read through a tool, plus docs/architecture.md under the
+> Phase 6 condition — read only to resolve the AD-n and NFR-n ids the artifacts cite — or "none">`. Read
+> `.claude/agents/start-critic.md` and `.claude/skills/discover/prd-contract.md` and follow the
+> critic's method, its bar for a finding and its output shape exactly — including the full sweep
+> of **every** rule in `.claude/skills/discover/prd-rubric.md` (P1–P8, B1–B5, I1–I4) with the
+> severity mapping it states; `ROUND: final`.
 > Form your own judgement; nobody is telling you what to look for. Product choices the author
 > recorded as the user's decisions are out of bounds unless they contradict another stated
 > requirement. You are read-only: do not edit, create or reformat any file and do not run
@@ -375,23 +414,24 @@ In chat, in the project's communication language, ≤40 lines:
 1. **Files written** — `docs/discovery.md`, `docs/PRD.md` (created / updated), or "PRD not written
    — DoR gate: <item>". Import runs add **Import rows not carried over** (row id + reason each,
    or "none").
-2. **Coverage** — the eleven rows with their final status; ★ rows first.
-3. **Ids** — count per prefix (`G` `R` `NFR` `BR` `FL` `A` `Q` `D`), plus withdrawn and superseded
-   counts on a re-run.
+2. **Coverage** — the eight rows with their final status; ★ rows first.
+3. **Ids** — count per prefix (`R` `BR` `FL` `A` `Q` `D`), legacy `G` / `NFR` counts when the PRD
+   has them, plus withdrawn and superseded counts on a re-run.
 3a. **Scope register** — `Baseline` / `Current`, the approval state and the `D-n` written this run.
    First write: one line telling the user how to record approval (edit `**Approved by:**` to
    `<role/name> on <date>`). Update mode with `.agents/backlog.md` present: "Backlog is at scope rev
    <its `**Scope rev:**` or "unversioned">; reconcile it — `/update-backlog` once available,
    otherwise by hand + `node .claude/lib/backlog-check.mjs`", then the Tasks whose `Traces` name an
    id superseded or withdrawn this run. `/discover` never edits the backlog.
-4. **Open questions** — every `Q-n` with owner and whether it blocks slice 1.
-4a. **Fault lines** — drafted <n> · discarded <d>, each with the record it cites · kept <k>
-   (`team` <t> / `analyst` <a> / `client` <c>) · asked <q>; fewer than 8 drafted → why. Also
-   every earlier `Q-n` this run closed with ` → resolved by`, each with the record it cites, and
-   every proposal merged into an existing open `Q-n`, with that id.
+4. **Open questions** — every `Q-n` with owner, whether it blocks slice 1, and every parked
+   decision.
+4a. **Walkthrough** — findings <n> · settled from records <s>, each with the record it cites ·
+   `Q-n` written <q> · asked <a> · parked <p>; every earlier `Q-n` closed ` → resolved by`, with
+   the record it cites.
 5. **Review** — critic verdict per round and the kept/dropped tally; every dropped blocker/major
-   with its evidence; Codex verdict or the skip reason; any 🔶 rethink signal.
-6. **Next steps**, in order: `/architect` (subdomains, contexts, `AD-n` decisions, fills PRD §7–§8)
+   with its evidence; every `kept — protected body` finding; Codex verdict or the skip reason; any
+   🔶 rethink signal.
+6. **Next steps**, in order: `/architect` (subdomains, contexts, `AD-n` decisions, fills PRD §7–§10)
    → `/maintain:refresh-brief` → `/prime` → `/setup:create-backlog`. For a UI-heavy product add
    one line: `/design-ui` is available after `/architect` for the key screens of the critical flow
    (`FL-n` with `**Critical:** yes`) — optional, never a gate.

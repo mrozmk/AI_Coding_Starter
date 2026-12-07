@@ -3,8 +3,8 @@
 # home (## Regression: markers, order, tags, retag, templates); the rubric grades K12; the backlog
 # writers (create-backlog, backlog-author, delivery-plan, the Epic author and fixer, check-backlog,
 # update-backlog) take REGRESSION and route a retag; /architect writes app_surface and names
-# /setup:regression; /setup:start keeps and reads it; the question bank asks about the test
-# environment. Text checks only; a missing file fails.
+# /setup:regression; /setup:start keeps and reads it; /architect asks the environments question.
+# Text checks only; a missing file fails.
 #
 # Usage: bash .claude/lib/tests/regression-backlog-contract-test.sh [root]   (default: this checkout)
 set -u
@@ -19,7 +19,6 @@ CR=.claude/commands/setup/create-backlog.md
 DP=.claude/commands/setup/delivery-plan.md
 AR=.claude/commands/architect.md
 ST=.claude/commands/setup/start.md
-QB=.claude/skills/discover/question-bank.md
 CB=.claude/commands/check-backlog.md
 UB=.claude/commands/update-backlog.md
 PE=.claude/project-profile.json.example
@@ -34,7 +33,7 @@ has() {  # has <file> <literal> — fails closed on a missing file
   [ -f "$ROOT/$1" ] && grep -qF -- "$2" "$ROOT/$1"
 }
 
-for f in "$QT" "$RB" "$EA" "$EF" "$BA" "$CR" "$DP" "$AR" "$ST" "$QB" "$CB" "$UB" "$PE"; do
+for f in "$QT" "$RB" "$EA" "$EF" "$BA" "$CR" "$DP" "$AR" "$ST" "$CB" "$UB" "$PE"; do
   [ -f "$ROOT/$f" ]; check $? "missing file $f"
 done
 
@@ -75,7 +74,7 @@ ST|skipped(app_surface <value> — no browser QA)
 ST|still `unknown`
 ST|the answer given in this rerun
 ST|no credentials — no `user:pass@`
-QB|Test environment and accounts
+AR|## Phase 3b — Environments
 CB|RULES: K1,K2,K5,K7,K11,K12
 CB|K1–K12
 CB|`retag`
