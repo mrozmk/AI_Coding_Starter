@@ -182,8 +182,8 @@ row reads `N/A — nothing is hosted`; and an active environments `AD-n` with `C
 | A1 evidence contradicts the type, A3 separate deployable with no reason, A8 recommendation not tied to constraints | `major` | `fundamental` when the fix changes the context boundaries or the stack choice itself, else `patchable` |
 | A4 unmapped NFR; A5 hedged Rule; A8 missing wrong-when scenario; A9 digest drift | `minor` (`major` when two or more rules are hit by the same row/section) | `patchable` |
 | A1 citation missing on a row whose type is otherwise consistent with the sources; tag/pointer omissions | `minor` | `patchable` |
-| A10 uncovered characteristic, missing target, two rows stating one obligation, or a definition in two files; A11 missing hosting or environments decision | `major` | `patchable` |
-| A10 adjective target, missing reason, missing provenance | `minor` (`major` when two hit one row) | `patchable` |
+| A10 uncovered characteristic, missing target, two rows stating one obligation, a definition in two files, an id off the sequence, or a quality-stating handoff note with no row; A11 missing hosting or environments decision, a hosting row that names no `AD-n`, or an environments `AD-n` whose context is not `all` | `major` | `patchable` |
+| A10 adjective target, missing `Measured by`, missing reason, missing provenance | `minor` (`major` when two hit one row) | `patchable` |
 
 Verdict: `ship` = no blocker and no major; `revise` = at least one patchable blocker/major;
 `rethink` = any `fundamental` finding — `rethink` wins over `revise`. A clean architecture gets

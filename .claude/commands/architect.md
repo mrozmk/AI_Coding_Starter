@@ -73,12 +73,11 @@ communication language (CLAUDE.md → Language Rules); the artifacts are English
 transformation, the Loader Convention's explicit exception.
 
 1. **Parse `$ARGUMENTS`.** Empty → project-level run (all phases). `--stack <area>` → feature-level
-   stack mode: Phases 0, 3 (for `<area>` only, per `stack-research.md` §6), 4 (the affected
-   `## Stack` / `## Stack research` / `## Decisions` rows only), 5–10 — Phases 1b and 3b do not
-   run. Refuse at once, before any research, when `docs/architecture.md` is absent or a draft, or
-   `docs/map/system.yaml` is absent: "`--stack` updates an existing reviewed architecture with its
-   map — run a full `/architect` first." Anything else → say the two accepted forms in one line
-   and stop.
+   stack mode: Phases 0, 3 (for `<area>` only, per `stack-research.md` §6), 4 (the
+   `**Status:** draft` header and the affected `## Stack` / `## Stack research` / `## Decisions`
+   rows only), 5–10 — Phases 1b and 3b do not run; step 4 refuses it, before any research, unless
+   the stage holds a binding architecture with its map. Anything else → say the two accepted forms
+   in one line and stop.
 2. **Precondition: `docs/PRD.md` with `R-n`.** Missing → stop: "run `/discover` first — `/architect`
    needs a PRD with `R-` ids (and `docs/discovery.md` with `FL-` / `BR-` ids)." Present but without
    D5 ids (a legacy PRD from the retired `create-PRD`) → stop and offer
@@ -92,12 +91,19 @@ transformation, the Loader Convention's explicit exception.
    statement with its source — `prd-contract.md` §8; Phases 1b and 3 decide what each is: a
    quality, a stack constraint, or nothing). Note the compliance duties: `BR-n` in discovery
    (legacy: the PRD §9 lines).
-4. **Snapshot first.** `STAGE="$(mktemp -d "$SCRATCH/architect-stage.XXXXXX")"` (`$SCRATCH` = the
-   session scratchpad dir, as in Phase 6), then run the publish block (Phase 4) with
-   `STEP=stage`, first run and update run alike; read the existing architecture and map **from
-   the staged copies** — the inventory, the ids allocated in Phases 1b–3b and the candidate all
-   derive from the bytes `live.sum` records, so Phase 7 can tell when the live files moved
-   underneath. **Existing architecture → update mode.** A staged `docs/architecture.md` → every
+4. **Snapshot first.** `mktemp -d "$SCRATCH/architect-stage.XXXXXX"` (`$SCRATCH` = the session
+   scratchpad dir, as in Phase 6) prints the stage path; `$STAGE` in this command stands for that
+   literal path — shell variables do not survive between Bash calls, so every later command
+   writes it out (`--root <stage path>`, `STAGE=<stage path>`; an empty `--root` would validate
+   the live map). Then run the publish block (Phase 4) with `STEP=stage`, first run and update run
+   alike. In `--stack <area>` mode anything other than `staged: architecture=binding map=present`
+   stops: "`--stack` updates an existing reviewed architecture with its map — run a full
+   `/architect` first." Read the existing architecture and map **from the staged copies** — the
+   inventory, the ids allocated in Phases 1b–3b and the candidate all derive from the bytes
+   `live.sum` records, so Phase 7 can tell when the live files moved underneath. An existing
+   `docs/architecture.draft.md` is a held earlier run: name it in the printout — it is not staged,
+   and a publish moves it (and `docs/map/system.draft.yaml`) into the stage (Phase 10 item 1).
+   **Existing architecture → update mode.** A staged `docs/architecture.md` → every
    `AD-n` stays, a changed decision gets a new `AD-m` and the old row `superseded by AD-m`, a
    dropped context's rows get `withdrawn`; an existing `## Qualities` row keeps its id, a changed
    target is a new `NFR-m` and the old row `superseded by NFR-m`. A staged `docs/map/system.yaml`
@@ -236,23 +242,23 @@ Test accounts and paid-integration sandbox modes are not part of this question (
 `$STAGE/docs/map/system.yaml` — the stage Phase 0 made (`STEP=stage`); the live files stay as they
 are, so every published `NFR-n` / `AD-n` keeps binding during review (`prd-contract.md` §7).
 
-1. `mkdir -p "$STAGE/docs/map"` if missing.
-2. **`$STAGE/docs/architecture.md`** from `.claude/skills/architect/architecture-template.md` —
+1. **`$STAGE/docs/architecture.md`** from `.claude/skills/architect/architecture-template.md` —
    header, `## Subdomains`, `## Context map`, `## C4 — context`, `## C4 — containers`,
    `## Qualities` (Phase 1b), `## Decisions` (header byte-exact: `| AD | Context | Dimension |
    Decision | Binds | Prevents | Rule | Status | Evidence |`), `## Deferred`, `## Stack`,
    `## Stack research`, `## NFR → decision map` (every active `NFR-n` of both homes). The header
-   reads `**Status:** draft` — in update mode the staged copy still carries the live
-   `**Status:** reviewed (…)` line, and Phase 4 rewrites it to `**Status:** draft` first (exactly
-   one `**Status:**` line; `hold` refuses anything else; only Phase 7 step 3 sets `reviewed`).
+   reads `**Status:** draft` — in update mode, `--stack <area>` included, the staged copy still
+   carries the live `**Status:** reviewed (…)` line, and Phase 4 rewrites it to `**Status:** draft`
+   first (exactly one `**Status:**` line; `hold` refuses anything else; only Phase 7 step 3 sets
+   `reviewed`).
    Update mode: preserve every `AD-n` and `NFR-n`, append new ones, flip superseded/withdrawn
    statuses.
-3. **`$STAGE/docs/map/system.yaml`** per `.claude/skills/architect/system-schema.md` — block style only,
+2. **`$STAGE/docs/map/system.yaml`** per `.claude/skills/architect/system-schema.md` — block style only,
    one `trunk`, branches = bounded contexts with `subdomain`, leaves = the units Tasks will
    target, roots = infrastructure, `links` = the context-map edges (same `from`/`to`/`kind`),
    `flows` = one per `FL-n` (critical ones `critical: true`, `fl: FL-n`). No status or progress
    keys. Update mode: keep existing node ids.
-4. **Validate the map** from the project root:
+3. **Validate the map** from the project root:
 
    ```bash
    node .claude/lib/backlog-check.mjs --root "$STAGE" --system-only
@@ -263,8 +269,11 @@ are, so every published `NFR-n` / `AD-n` keeps binding during review (`prd-contr
    older than this command — then record `system.yaml: not validated — backlog-check.mjs missing`
    for the report and continue; that line is never dropped.
 
-**Publish block.** Run from the project root: Phase 0 runs it with `STEP=stage`, Phase 7 with
-`STEP=publish` or `STEP=hold`. It is the only writer of the live pair and of the draft pair.
+**Publish block.** Save it once to `$SCRATCH/architect-publish.sh` (never inside the stage —
+`STEP=stage` needs it empty) and run it from the project root as
+`STEP=<step> STAGE=<stage path> bash <scratch path>/architect-publish.sh`: Phase 0 with
+`STEP=stage`, Phase 7 with `STEP=publish` or `STEP=hold`. It is the only writer of the live pair
+and of the draft pair.
 
 ```bash
 # architect:publish
@@ -280,7 +289,7 @@ set -u
 A=docs/architecture.md; M=docs/map/system.yaml; AD=docs/architecture.draft.md; MD=docs/map/system.draft.yaml
 L=docs/.architect.lock
 die() { echo "architect:publish: $1" >&2; exit "${2:-1}"; }
-is_draft() {  # the exact predicate of backlog-check.mjs:166, on the whole file
+is_draft() {  # ARCHITECTURE_DRAFT of backlog-check.mjs, on the whole file (the contract test pins both)
   node -e 'process.exit(/^\*\*Status:\*\*\s*draft\b/im.test(require("fs").readFileSync(process.argv[1], "utf8")) ? 0 : 1)' "$1"
 }
 live_state() { [ -f "$1" ] || { echo absent; return; }; if is_draft "$1"; then echo draft; else echo binding; fi; }
@@ -356,7 +365,7 @@ ARTIFACT: $STAGE/docs/architecture.md $STAGE/docs/map/system.yaml
 RUBRIC: .claude/skills/architect/architecture-rubric.md
 SOURCES: docs/PRD.md docs/discovery.md
 METHOD: .claude/skills/architect/decision-dimensions.md .claude/skills/architect/subdomains.md .claude/skills/discover/prd-contract.md
-RULES: <omit for a full run; in `--stack <area>` mode: every rule except A10 and A11>
+RULES: <omit for a full run; in `--stack <area>` mode: A1 A2 A3 A4 A5 A6 A7 A8 A9 — every rule except A10 and A11>
 ROUND: <N>
 PRIOR: <round 2: the findings the author was asked to fix — verbatim>
 Follow .claude/agents/start-critic.md. Output only its JSON.
@@ -435,8 +444,7 @@ bash .claude/lib/codex-bg.sh
 > read-only: do not edit, create or reformat any file and do not run mutating commands. Output
 > only the JSON.
 
-In `--stack <area>` mode the prompt carries `RUN: stack <area>` — sweep every rule except A10 and
-A11. `REPO` stays the project root; only the artifact paths point into the stage.
+`REPO` stays the project root; only the artifact paths point into the stage.
 
 **Poll** per [`.agents/reference/codex-spawn.md`](../../.agents/reference/codex-spawn.md) → polling
 loop: `FIRST_CHECK = 4 min`, `POLL_INTERVAL = 3 min`, `HARD_KILL = 30 min`; cancel the wakeup on
@@ -489,8 +497,7 @@ Every other PRD section stays as it is:
 - `## 6. Non-functional requirements` stays untouched — legacy `NFR-n` rows stay where they are,
   and the new-shape pointer is `/discover`'s to write (`prd-contract.md` §4); `/architect` writes
   no PRD line outside §7–§8.
-- §9 and §10 stay untouched too: a section-ownership write with a preview needs its own runnable
-  unit (a follow-up for #512's owner).
+- §9 and §10 stay untouched too.
 
 Each digest is **≤10 lines** — unless the slice has more binding `AD-n` than fit, in which case
 every binding id is listed and the lines are shortened, never the ids dropped — and ends with
@@ -559,7 +566,10 @@ unresolved blocker needs its evidence quoted, which is never compressed:
 1. **Files written** — where the staged pair went (the block's line: `published` /
    `held: draft pair` / `held: live draft`), `docs/architecture.md`, `docs/map/system.yaml`
    (created / updated) or the draft pair, `docs/PRD.md` §7–§8 (applied / declined / kept per
-   section), `.agents/memory/decisions.md` (+N entries) — or "drafts only — <reason>".
+   section), `.agents/memory/decisions.md` (+N entries) — or "drafts only — <reason>". On
+   `published`, an earlier held draft pair the block moved aside is named at its new path
+   (`<stage path>/old-architecture.draft.md`, `<stage path>/old-system.draft.yaml` — the session
+   scratchpad, which a reboot can clear).
 2. **Subdomains** — one line per context: type, evidence id.
 3. **Decisions** — count of `AD-n` active / superseded / withdrawn; deferred cells with triggers;
    open cells with `Q-n` and owner, flagged when they block slice 1.

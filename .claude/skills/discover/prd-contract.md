@@ -166,9 +166,8 @@ change (`discover.md:89-99`, a `D-n`), since `/update-backlog` needs `.agents/ba
 
 **Draft defines nothing.** A draft architecture (`**Status:** draft`) defines nothing — its
 `NFR-n` and `AD-n` are not binding until it is reviewed (`backlog-check.mjs:166`, `:719`).
-Re-run hazard: `/architect` updates `docs/architecture.md` in place and leaves it `draft` while a
-review holds, so a later run whose review fails would drop every published `NFR-n` and `AD-n`
-(backlog traces turn into `unknown trace`). Rule: the last reviewed definitions stay binding until
+Re-run hazard: updating `docs/architecture.md` in place and leaving it `draft` while a review
+holds would drop every published `NFR-n` and `AD-n` (backlog traces turn into `unknown trace`). Rule: the last reviewed definitions stay binding until
 their successor is published; mechanism: `/architect` authors into a staging root and promotes it
 only on publication; a held update run writes `docs/architecture.draft.md` and leaves the reviewed
 pair in place (the `# architect:publish` block in `.claude/commands/architect.md`).

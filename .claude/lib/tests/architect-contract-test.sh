@@ -59,7 +59,7 @@ for f in "$AR" "$AT" "$RB" "$SR" "$DD" "$SD" "$CT"; do
   [ -f "$ROOT/$f" ]; check $? "file present: $f"
 done
 
-# --- 2–14. text -----------------------------------------------------------------------------------
+# --- 2–16. text -----------------------------------------------------------------------------------
 P0="$(section "$AR" '## Phase 0 — Read the sources')"
 { in_slice "$P0" 'needs a PRD with `R-` ids' && in_slice "$P0" '## Handoff notes for /architect' \
   && fail_if_has "$AR" '`G-`/`R-`/`NFR-` ids'; }
@@ -111,7 +111,7 @@ A11="$(rule_slice A11)"
 check $? 'stack mode sweeps without A10 and A11'
 
 rc=1
-D="$(grep -nxF -- '---' "$ROOT/$AT" 2>/dev/null | head -n 1 | cut -d: -f1)"
+D="$(line_of "$AT" '---')"
 if [ -n "$D" ]; then
   after() { awk -v d="$D" -v s="$1" 'NR > d && $0 == s { print NR; exit }' "$ROOT/$AT"; }
   Q="$(after '## Qualities')"; DC="$(after '## Decisions')"; MP="$(after '## NFR → decision map')"
@@ -127,7 +127,8 @@ A4="$(rule_slice A4)"; A5="$(rule_slice A5)"; A8="$(rule_slice A8)"; A10="$(rule
   && grep -qxF '### A11 Hosting and environments decided' "$ROOT/$RB" \
   && in_slice "$A4" 'both homes' && in_slice "$A4" '`docs/PRD.md` §6' && in_slice "$A5" 'user decision <date>' \
   && in_slice "$A8" 'handoff note' && in_slice "$A10" 'at least one' && in_slice "$A10" 'same obligation' \
-  && in_slice "$A11" 'hosting' && in_slice "$A11" 'Context: all'; }
+  && in_slice "$A11" 'hosting' && in_slice "$A11" 'Context: all' \
+  && has "$RB" 'a quality-stating handoff note with no row' && has "$RB" 'missing `Measured by`'; }
 check $? 'rubric carries A10 and A11 and A4 covers both homes'
 
 A3="$(rule_slice A3)"
@@ -151,10 +152,20 @@ check $? 'pinned regression literals kept'
 
 rc=1
 extract "$AR" '# architect:publish' "$WORK/publish.sh" && bash -n "$WORK/publish.sh" \
-  && has "$AR" 'STEP=stage' && has "$AR" 'STEP=publish' && has "$AR" 'STEP=hold' && rc=0
+  && has "$AR" 'STEP=stage' && has "$AR" 'STEP=publish' && has "$AR" 'STEP=hold' \
+  && has "$AR" '/^\*\*Status:\*\*\s*draft\b/im' \
+  && has .claude/lib/backlog-check.mjs 'ARCHITECTURE_DRAFT = /^\*\*Status:\*\*\s*draft\b/im' && rc=0
 check $rc 'architect.md carries the publish block'
 
-# --- 15–26. runs of the publish block -------------------------------------------------------------
+S4="$(section "$AR" '## Phase 4 — Write the artifacts')"; S10="$(section "$AR" '## Phase 10 — Report')"
+{ in_slice "$P0" 'shell variables do not survive between Bash calls' \
+  && in_slice "$P0" 'anything other than `staged: architecture=binding map=present`' \
+  && in_slice "$P0" '`**Status:** draft` header and the affected' && in_slice "$S4" '`--stack <area>` included' \
+  && in_slice "$S4" '$SCRATCH/architect-publish.sh' && in_slice "$S5" 'A1 A2 A3 A4 A5 A6 A7 A8 A9' \
+  && in_slice "$S10" 'old-architecture.draft.md'; }
+check $? 'the stage path is written out and stack mode drafts the header'
+
+# --- 17–27. runs of the publish block -------------------------------------------------------------
 # run_block <dir> <step> <stage> → OUT, ERR, RC
 run_block() {
   OUT="$( (cd "$1" && STEP="$2" STAGE="$3" bash "$WORK/publish.sh") 2>"$WORK/err")"; RC=$?
