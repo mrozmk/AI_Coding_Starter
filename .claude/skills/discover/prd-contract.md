@@ -115,6 +115,8 @@ into `Traces:` and uses no `Flow:` / `Rule:` field. Every `FL-` / `BR-` target i
 
 A story Task that delivers an activity of a critical flow traces **both** that activity
 (`FL-n.Ak`) and the `R-n` it delivers, directly — never the activity through its requirement.
+An activity no active `R-n` delivers — possible only in a legacy or mixed PRD, which §5 does not
+grade on the reverse rule — is traced by its story alone; no `R-n` is invented for the pair.
 Two layers, stated apart:
 
 - **The checker enforces only the aggregate:** every active activity of a critical flow is traced by some CORE or MUST Task (`backlog-check.mjs:1105-1109`; it never follows an `R-n` to its flow), and every active `R-n` and `NFR-n` by some Task or outside row (`backlog-check.mjs:1100-1104`).
