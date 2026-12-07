@@ -9,16 +9,25 @@ out of bounds unless it contradicts a stated requirement (then the contradiction
 Sources the artifact must trace to: `docs/PRD.md` (`R-n`; legacy `G-n`, PRD §6 `NFR-n`),
 `docs/discovery.md` (`FL-n` / `FL-n.Ak`, `BR-n`, `A-n`, `Q-n`, Clarifications quotes,
 `## Handoff notes for /architect`), and the artifact's own `## Qualities` (the `NFR-n` it
-defines). The critic receives both files as `SOURCES` and reads them before the artifact.
+defines). The critic receives both files as `SOURCES` and reads them before the artifact; on an
+existing system `SOURCES` also names the facts file `.agents/memory/domain/infrastructure.md`
+(`found` / `stated` / `unknown` per item — A16 grades against it).
 
 Companion files: `.claude/skills/architect/subdomains.md` (A1, A6), `decision-dimensions.md` (A2,
 A3, A5), `system-schema.md` (A6, A7), `stack-research.md` (A8, A11), `.claude/skills/discover/prd-template.md`
-§7–§8 (A9), `.claude/skills/discover/prd-contract.md` §7 (A4, A10). Severity mapping mirrors
-`.claude/skills/discover/prd-rubric.md`.
+§7–§8 (A9), `.claude/skills/discover/prd-contract.md` §7 (A4, A10), `infrastructure.md` (A11–A16).
+Severity mapping mirrors `.claude/skills/discover/prd-rubric.md`.
+
+**Brownfield forms.** Where a rule below accepts an `existing — see …` or `unknown — see …` row, it
+accepts the item's form from the `infrastructure.md` §7 decision table — any of
+`existing — see .agents/memory/domain/infrastructure.md`,
+`unknown — see .agents/memory/domain/infrastructure.md`, `unknown — capture with /setup:map-codebase`
+— and finds a form that disagrees with that table (a `see` form while the facts file is absent, an
+`existing` row for an item the facts hold only as `unknown`).
 
 ---
 
-## A — the eleven rules
+## A — the sixteen rules
 
 ### A1 Every subdomain classification cites evidence
 
@@ -40,9 +49,21 @@ For every context in `## Subdomains` and every one of the seven dimensions in
 observable trigger, or an `open — Q-n (owner)` note. The stack dimension counts for the contexts
 the stack binds.
 
+A context's `ops envelope` cell is covered by citation: the environment set by the environments
+`AD-n`, observability, backup and alerting by the checklist's `operations` row; Phase 2 writes
+`shared — see ## Infrastructure and delivery` and Phase 4 resolves it. A context needs its own
+`ops envelope` `AD-n` only for a recovery bound or alerting owner other than the shared one; a
+context with no durable data reads `N/A — stateless` for the recovery part. An environments
+`AD-n` alone never covers recovery or alerting. On an existing system the checklist's
+`environments` and `operations` rows in a brownfield form (with the resolver in the `Note` when
+`unknown`) cover their part of the cell in place of an `AD-n`, as in A11 and A14 — never a
+baseline `AD-n`.
+
 - **finding when:** a cell has none of the three; a deferred row has a date or "later" instead of
   a trigger; an open cell has no `Q-n` or no owner; an open cell sits on a core context or on the
-  critical flow with no `accepted as open by <owner>` line.
+  critical flow with no `accepted as open by <owner>` line; a stateful context whose recovery or
+  alerting is covered neither by the `operations` row nor by its own `AD-n`; an `ops envelope`
+  cell still reading `shared — see …` after Phase 4.
 
 ### A3 No separate deployable without a stated reason
 
@@ -66,6 +87,11 @@ Every **active** `NFR-n` of both homes — `## Qualities` of the artifact and le
   `AD-n`, or maps to an `AD-n` whose `Decision`/`Rule` does not address the quality the NFR names
   (quote both). A superseded or withdrawn `NFR-n` (its `Status` cell) is history and needs no
   mapping; an existing map row for one is not a finding.
+- **existing system:** a quality the system already meets (EU residency met by the found hosting
+  region) is covered by a map row citing `existing — see .agents/memory/domain/infrastructure.md`
+  with the checklist item and the facts-file line as evidence — no baseline `AD-n` (brownfield
+  forms above). Finding when the cited fact is `unknown`, inferred, or does not meet the quality —
+  then a change `AD-n` is needed.
 
 ### A5 Every `AD-n` has Binds, Prevents and a checkable Rule
 
@@ -116,7 +142,8 @@ which the recommendation is the wrong call. `## Stack` rows carry a confidence t
   the "wrong when" scenario is absent or generic ("if requirements change") — in that case the
   critic **writes the concrete scenario it sees** into `fix` (this is the devil's-advocate role the
   author no longer plays); a `## Stack` row lacks a tag or an `AD-n` (except the hosting row
-  `N/A — nothing is hosted`); a `verified` tag has no source; a handoff note that is not a quality
+  `N/A — nothing is hosted`, `existing — see .agents/memory/domain/infrastructure.md` or
+  `unknown — see .agents/memory/domain/infrastructure.md` — brownfield forms above); a `verified` tag has no source; a handoff note that is not a quality
   is neither restated in `### Problem & constraints` nor dismissed there with a reason (a silently
   dropped handoff note).
 - **not a finding:** a confident recommendation that already names a concrete wrong-when scenario
@@ -169,9 +196,100 @@ There is an active hosting `AD-n` (`Dimension: stack`) bound by the `## Stack` h
 row reads `N/A — nothing is hosted`; and an active environments `AD-n` with `Context: all`
 (`Dimension: ops envelope`; a local-only product: `local only — nothing is deployed`).
 
+On an existing system the hosting row may read
+`existing — see .agents/memory/domain/infrastructure.md` or
+`unknown — see .agents/memory/domain/infrastructure.md` (no hosting `AD-n` needed), matching the
+checklist's `hosting` row, and the environments `AD-n` may be absent when the checklist's
+`environments` row reads `existing — see …` or `unknown — see …` (brownfield forms above); an
+`AD-n` appears there only for a change a requirement needs.
+
 - **finding when:** no hosting decision and no `N/A — nothing is hosted` row; the hosting row names
-  no `AD-n`; no environments `AD-n`, or one with a context other than `all`.
+  no `AD-n` and no brownfield form; no environments `AD-n` (outside the existing-system reading),
+  or one with a context other than `all`; the hosting row and the checklist's `hosting` row
+  disagree.
 - **not graded** in `--stack <area>` mode (`RUN: stack <area>`).
+
+### A12 Every infrastructure item is decided
+
+`## Infrastructure and delivery` holds all ten rows in the order of `infrastructure.md` §1, each
+with a `Decided by` state of `infrastructure.md` §2 and an `Owner` (`dev` · `client-ops` ·
+`shared`; `unknown` only on a row in a brownfield form). A deferred row has an observable trigger;
+every cited `AD-n` is active; an `existing` row's `Note` names the unknown aspects the facts file
+holds for that item, with their resolver; a new infrastructure `AD-n` has `Context: all`.
+
+- **finding when:** a row is missing, empty or out of order; a `Decided by` outside the states; no
+  `Owner`, or `unknown` on a decided row; a deferred row with a date or "later"; a cited `AD-n` that
+  is not active; an `existing` row whose `Note` hides an unknown aspect; a brownfield form that
+  disagrees with the §7 table; a `shared` row whose `Note` does not say which part is whose; a row
+  adding a provider of personal data whose `Note` is silent on a quality that names such
+  processors (`infrastructure.md` §2).
+- **not graded** in `--stack <area>` mode (`RUN: stack <area>`).
+
+### A13 Every environment has a deploy method and a secrets path
+
+Every `## Environments` row has every cell filled (an `unknown — see …` cell only on an existing
+system). Exactly one production row when something is deployed, none for a local-only product.
+`Test target` is never `yes` on production or local, and exactly one row is `yes` when a deployed
+non-production environment exists; `local + production` has the accepted-loss line under the
+table. The `delivery pipeline` row's deploy path matches the set. On an existing system whose
+environments are in an `unknown` brownfield form, the single row carrying that form with its
+resolver passes; the production-count and test-target checks wait until the environment names are known.
+On an existing system whose environment names are known, those two checks judge only what the facts
+or an active `AD-n` establish: a production row or a test target the facts leave unknown is an
+`unknown — see …` cell with its resolver, not a finding (never a guessed value, A16); a `yes` on
+production or local is always a finding.
+
+- **finding when:** a row without a deploy method or a config-and-secrets path; a wrong production
+  count; `Test target: yes` on production or local, none or two among deployed non-production
+  environments; `local + production` without the accepted-loss line; a deploy path that names an
+  environment the set lacks (or skips one it has); with `local + production`, a `## Qualities`
+  `Measured by` that runs on a deployed build before a release without naming where
+  (`infrastructure.md` §8).
+- **not graded** in `--stack <area>` mode (`RUN: stack <area>`).
+
+### A14 What runs can be run, rolled back and restored
+
+A container decision names what builds the image and what runs it in every environment; the
+deploy has a rollback, including the schema-migration path; every durable store has a backup with
+a schedule, a retention and a restore test with the point it is tested at ("backups enabled" is no
+restore). Rollback and restore are graded only for what the architecture itself decides.
+
+- **finding when:** a container with no builder or no runner for an environment; a deploy with no
+  rollback or no migration path; a durable store with no backup, no retention or no restore test;
+  a retention given as alternatives per plan or tier that no `AD-n` chooses, or a tier no `## Stack`
+  row names with its tag and source (`infrastructure.md` §2 → Plan facts).
+- **not a finding:** an unresolved aspect on an `existing` row, or a whole row in either `unknown`
+  form (`unknown — see .agents/memory/domain/infrastructure.md`,
+  `unknown — capture with /setup:map-codebase` — e.g. `operations` with backup and restore not yet
+  captured), when the `Note` names its resolver; `N/A — no durable data` for the backup part.
+- **not graded** in `--stack <area>` mode (`RUN: stack <area>`).
+
+### A15 No secret in the repository or the artifact
+
+A credential-like value in the artifact — a key, a token, a password, a connection string with a
+password — or a secrets decision that lets a value into the repository or the built artifact.
+Severity: `blocker`. A finding names the location and the key, never the value. An A15 value
+finding is fixed in the stage before Phase 7 (the author replaces the value with the name of its
+secret-store entry); the publish block refuses a staged pair that still holds one.
+
+- **finding when:** a value in either file; a `config and secrets` row or an environment's
+  `Config and secrets` cell that puts values in the repository, in the image or in a committed
+  file other than `.env.example`.
+- **not a finding:** the name of a secret-store entry, an `.env.example` key without a value.
+
+### A16 Given is given, inferred is not proven
+
+Graded only from what the critic receives — the artifact, the sources and the facts file: a
+constraint quoted in the sources contradicted, or re-decided as a choice (an `AD-n` whose Evidence
+is `user decision <date>` while a source quote already fixes the same thing); a default written
+where the facts file says `unknown`; an inferred production fact (an `assumption` / `likely` one,
+or one not in the facts file) presented as found or proven. Whether a question was asked is not
+graded here.
+
+- **finding when:** any of the three, quoting the source or the facts-file row beside the
+  artifact's text.
+- **not a finding:** a default on a greenfield row; an inferred value tagged `assumption` and
+  carried as an `A-n`.
 
 ---
 
@@ -186,6 +304,11 @@ row reads `N/A — nothing is hosted`; and an active environments `AD-n` with `C
 | A1 citation missing on a row whose type is otherwise consistent with the sources; tag/pointer omissions | `minor` | `patchable` |
 | A10 uncovered characteristic, missing target, two rows stating one obligation, a definition in two files, an id off the sequence, or a quality-stating handoff note with no row; A11 missing hosting or environments decision, a hosting row that names no `AD-n`, or an environments `AD-n` whose context is not `all` | `major` | `patchable` |
 | A10 adjective target, missing `Measured by`, missing reason, missing provenance | `minor` (`major` when two hit one row) | `patchable` |
+| A12 missing or empty row, deferred without trigger, cited `AD-n` not active; A13 environment without deploy method or secrets path, production count wrong, test target on production | `major` | `patchable` |
+| A14 missing rollback, builder / runner or restore test on the critical flow's store | `major` (`minor` off the critical flow) | `patchable` |
+| A12 a `shared` row without its split or a personal-data provider silent on the quality; A13 a pre-release measure with no place under `local + production`; A14 a retention left per tier or a tier without its `## Stack` tag | `minor` | `patchable` |
+| A15 a credential-like value in the artifact or a secrets decision that lets one into the repository | `blocker` | `patchable` |
+| A16 contradicted constraint, default over unknown, inferred fact presented as proven | `major` | `fundamental` when the fix changes the hosting, else `patchable` |
 
 Verdict: `ship` = no blocker and no major; `revise` = at least one patchable blocker/major;
 `rethink` = any `fundamental` finding — `rethink` wins over `revise`. A clean architecture gets

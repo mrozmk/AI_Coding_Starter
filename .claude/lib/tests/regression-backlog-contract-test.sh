@@ -74,7 +74,7 @@ ST|skipped(app_surface <value> — no browser QA)
 ST|still `unknown`
 ST|the answer given in this rerun
 ST|no credentials — no `user:pass@`
-AR|## Phase 3b — Environments
+AR|## Phase 3b — Infrastructure and environments
 CB|RULES: K1,K2,K5,K7,K11,K12
 CB|K1–K12
 CB|`retag`

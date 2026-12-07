@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Offline contract test of /architect (.claude/commands/architect.md) and its method files: Phase 0
 # needs R-n only and reads the handoff notes, no appetite anywhere, Phase 1b (qualities) and Phase 3b
-# (environments) sit where the run needs them, the stack phase decides hosting, both critic prompts
-# name the PRD contract and sweep A1–A11, the template carries ## Qualities, the rubric carries A10
-# and A11, the PRD digest leaves §6 alone and writes §9/§10 through the extracted
+# (infrastructure and environments) sit where the run needs them, the stack phase decides hosting,
+# both critic prompts name the PRD contract and sweep A1–A16, the template carries ## Qualities, the
+# infrastructure checklist and the environments table, the rubric carries A10–A16, Phase 3b holds the
+# infrastructure round, the publish block refuses a credential-like value in the staged pair, the
+# PRD digest leaves §6 alone and writes §9/§10 through the extracted
 # `# architect:prd-section` block. Text checks and runs of the extracted `# architect:publish` and
 # `# architect:prd-section` blocks on scratch copies; prints `ok: <label>` per case.
 #
@@ -17,6 +19,8 @@ RB=.claude/skills/architect/architecture-rubric.md
 SR=.claude/skills/architect/stack-research.md
 DD=.claude/skills/architect/decision-dimensions.md
 SD=.claude/skills/architect/subdomains.md
+IF=.claude/skills/architect/infrastructure.md
+SS=.claude/skills/architect/system-schema.md
 CT=.claude/skills/discover/prd-contract.md
 NX=.claude/lib/tests/fixtures/prd-contract/new
 FAILS=()
@@ -55,12 +59,12 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/architect-contract.XXXXXX")" && [ -n "$WORK" 
 trap 'rm -rf "$WORK"' EXIT
 replace_in() { sed "$2" "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
 
-# --- 1. files -------------------------------------------------------------------------------------
-for f in "$AR" "$AT" "$RB" "$SR" "$DD" "$SD" "$CT"; do
+# --- files ----------------------------------------------------------------------------------------
+for f in "$AR" "$AT" "$RB" "$SR" "$DD" "$SD" "$CT" "$IF" "$SS"; do
   [ -f "$ROOT/$f" ]; check $? "file present: $f"
 done
 
-# --- 2–17. text -----------------------------------------------------------------------------------
+# --- text -----------------------------------------------------------------------------------------
 P0="$(section "$AR" '## Phase 0 — Read the sources')"
 { in_slice "$P0" 'needs a PRD with `R-` ids' && in_slice "$P0" '## Handoff notes for /architect' \
   && fail_if_has "$AR" '`G-`/`R-`/`NFR-` ids'; }
@@ -81,35 +85,43 @@ S1B="$(section "$AR" '## Phase 1b — Qualities')"
 check $? 'phase 1b qualities sits between phase 1 and phase 2'
 
 P3="$(line_of "$AR" '## Phase 3 — Stack')"
-P3B="$(line_of "$AR" '## Phase 3b — Environments')"
+P3B="$(line_of "$AR" '## Phase 3b — Infrastructure and environments')"
 P4="$(line_of "$AR" '## Phase 4 — Write the artifacts')"
-S3B="$(section "$AR" '## Phase 3b — Environments')"
+S3B="$(section "$AR" '## Phase 3b — Infrastructure and environments')"
+# in3b <literal> — the line of its first occurrence inside Phase 3b
+in3b() { printf '%s\n' "$S3B" | grep -nF -- "$1" | head -n 1 | cut -d: -f1; }
 rc=1
 if lt "$P3" "$P3B" && lt "$P3B" "$P4"; then
   between="$(sed -n "$((P3B + 1)),$((P4 - 1))p" "$ROOT/$AR" | grep -c '^## ')"
   [ "$between" = 0 ] && in_slice "$S3B" 'last authoring question' && in_slice "$S3B" 'local + staging + production' \
     && in_slice "$S3B" 'local + production' && in_slice "$S3B" 'Recommended' && in_slice "$S3B" 'superseded by AD-m' \
-    && in_slice "$S3B" 'user decision <date>' && rc=0
+    && in_slice "$S3B" 'user decision <date>' \
+    && lt "$(in3b '**Account ownership**')" "$(in3b '**The path question**')" \
+    && lt "$(in3b '**The path question**')" "$(in3b '**Environments**')" \
+    && in_slice "$S3B" '.claude/skills/architect/infrastructure.md' && rc=0
 fi
-check $rc 'phase 3b environments is the last authoring question before phase 4'
+check $rc 'phase 3b infrastructure and environments is the last authoring question before phase 4'
 
 S3="$(section "$AR" '## Phase 3 — Stack')"
 { in_slice "$S3" 'Hosting is decided at the close of the stack phase' \
   && has "$SR" 'Hosting is decided at the close of the stack phase' && has "$SR" 'N/A — nothing is hosted' \
-  && has "$SR" '#521'; }
+  && in_slice "$S3" 'region' && in_slice "$S3" 'goes back to Phase 3' \
+  && fail_if_has "$AR" '(#521)' && fail_if_has "$SR" '(#521)'; }
 check $? 'stack phase decides hosting as an AD-n'
 
 S5="$(section "$AR" '## Phase 5 — Critic loop (max 2 rounds)')"
 S6="$(section "$AR" '## Phase 6 — Cross-model review (Codex) — once')"
+NR="$(grep -c '^### A[0-9]' "$ROOT/$RB")"  # the rubric's rule count; every A1–A<n> range in the command must equal it
 { in_slice "$S5" 'METHOD: .claude/skills/architect/decision-dimensions.md .claude/skills/architect/subdomains.md .claude/skills/discover/prd-contract.md' \
   && in_slice "$S5" 'ARTIFACT: $STAGE/docs/architecture.md $STAGE/docs/map/system.yaml' \
-  && in_slice "$S6" '.claude/skills/discover/prd-contract.md' && in_slice "$S6" '(A1–A11)' \
-  && fail_if_has "$AR" 'A1–A9'; }
-check $? 'both critic prompts name the contract and the codex prompt sweeps A1–A11'
+  && in_slice "$S6" '.claude/skills/discover/prd-contract.md' && in_slice "$S6" "(A1–A$NR)" \
+  && ! grep -oE 'A1–A[0-9]+' "$ROOT/$AR" | grep -qvxF "A1–A$NR"; }
+check $? 'both critic prompts name the contract and the codex prompt sweeps A1–A16'
 
 A11="$(rule_slice A11)"
-{ in_slice "$S5" 'except A10 and A11' && in_slice "$S6" 'except A10 and A11' && in_slice "$A11" '--stack <area>'; }
-check $? 'stack mode sweeps without A10 and A11'
+{ in_slice "$S5" 'A1 A2 A3 A4 A5 A6 A7 A8 A9 A15 A16' && in_slice "$S5" 'except A10–A14' \
+  && in_slice "$S6" 'except A10–A14' && in_slice "$A11" '--stack <area>'; }
+check $? 'stack mode sweeps without A10–A14'
 
 rc=1
 D="$(line_of "$AT" '---')"
@@ -124,7 +136,7 @@ fi
 check $rc 'template defines ## Qualities before ## Decisions and maps both homes'
 
 A4="$(rule_slice A4)"; A5="$(rule_slice A5)"; A8="$(rule_slice A8)"; A10="$(rule_slice A10)"
-{ grep -qxF '## A — the eleven rules' "$ROOT/$RB" && grep -qxF '### A10 Qualities' "$ROOT/$RB" \
+{ grep -qxF '## A — the sixteen rules' "$ROOT/$RB" && grep -qxF '### A10 Qualities' "$ROOT/$RB" \
   && grep -qxF '### A11 Hosting and environments decided' "$ROOT/$RB" \
   && in_slice "$A4" 'both homes' && in_slice "$A4" '`docs/PRD.md` §6' && in_slice "$A5" 'user decision <date>' \
   && in_slice "$A8" 'handoff note' && in_slice "$A10" 'at least one' && in_slice "$A10" 'same obligation' \
@@ -186,7 +198,148 @@ check $? 'stack mode keeps the map and the environments consistent and a kept le
   && in_slice "$S3B" 'agrees with the Phase 3 hosting row' && in_slice "$S3B" 'a hosting row that disagrees with it'; }
 check $? 'a re-run does not re-ask a settled conflict and re-asks environments when hosting flips'
 
-# --- 18–28. runs of the publish block -------------------------------------------------------------
+# infra_items — ITEMS of infra-facts.mjs, one per line. The root comes first: with the module as
+# argv[1] its own main guard would run the CLI.
+infra_items() {
+  node --input-type=module -e 'import { pathToFileURL } from "node:url"; const m = await import(pathToFileURL(process.argv[2]).href); console.log(m.ITEMS.join("\n"))' "$ROOT" "$ROOT/.claude/lib/infra-facts.mjs"
+}
+rc=1
+ITEMS_OUT="$(infra_items)"; irc=$?
+if [ "$irc" -eq 0 ] && [ "$(printf '%s\n' "$ITEMS_OUT" | wc -l | tr -d ' ')" = 10 ]; then
+  rows="$(slice_to_next "$AT" '## Infrastructure and delivery' | grep '^|' \
+    | awk -F'|' 'NR > 2 { gsub(/^ +| +$/, "", $2); print $2 }')"
+  ok=0; prev=0
+  [ "$rows" = "$ITEMS_OUT" ] || ok=1
+  while IFS= read -r it; do
+    n="$(grep -nF -- "\`$it\`" "$ROOT/$IF" 2>/dev/null | head -n 1 | cut -d: -f1)"
+    lt "$prev" "$n" || ok=1
+    prev="${n:-0}"
+  done <<EOF
+$ITEMS_OUT
+EOF
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'the checklist names the ten items of infra-facts in order'
+
+rc=1
+if [ -n "$D" ]; then
+  SRH="$(after '## Stack research')"; ID="$(after '## Infrastructure and delivery')"
+  EN="$(after '## Environments')"
+  lt "$SRH" "$ID" && lt "$ID" "$EN" && lt "$EN" "$MP" \
+    && has "$AT" '| Item | Decided by | Owner | Note |' \
+    && has "$AT" '| Environment | Purpose | Address | Deploys from | Deploy method | Config and secrets | Data | Third-party mode | Test target |' \
+    && has "$AT" '| all | infrastructure |' \
+    && ! awk -v d="$D" 'NR > d' "$ROOT/$AT" | grep -qF 'prd-contract.md' && rc=0
+fi
+check $rc 'template carries the infrastructure checklist and the environments table'
+
+rc=0
+for lit in '**Path 1 — platform-native, picked per need**' '**Path 2 — the recommended house build**' 'Cloudflare' \
+  'Docker' 'compose.yml' 'Terraform only on a cloud account' 'Sentry' 'small → path 2' 'large → path 1' \
+  'never asked' 'does not settle the path'; do
+  has "$IF" "$lit" || rc=1
+done
+check $rc 'the path question recommends by derived size and never asks the size or the cost'
+
+A2="$(rule_slice A2)"; A13="$(rule_slice A13)"; A14="$(rule_slice A14)"; A15="$(rule_slice A15)"
+rc=0
+for h in '### A12 Every infrastructure item is decided' '### A13 Every environment has a deploy method and a secrets path' \
+  '### A14 What runs can be run, rolled back and restored' '### A15 No secret in the repository or the artifact' \
+  '### A16 Given is given, inferred is not proven'; do
+  grep -qxF -- "$h" "$ROOT/$RB" || rc=1
+done
+{ [ "$rc" -eq 0 ] && in_slice "$A15" 'blocker' && in_slice "$A15" 'never the value' \
+  && grep '^|' "$ROOT/$RB" | grep -F 'A15' | grep -qF '`blocker`' \
+  && in_slice "$A11" 'existing — see .agents/memory/domain/infrastructure.md' \
+  && in_slice "$A11" 'unknown — see .agents/memory/domain/infrastructure.md' \
+  && has "$RB" 'unknown — capture with /setup:map-codebase' \
+  && in_slice "$A13" 'until the environment names are known' \
+  && in_slice "$A14" 'unknown — capture with /setup:map-codebase' && in_slice "$A14" 'names its resolver' \
+  && in_slice "$A4" 'existing — see .agents/memory/domain/infrastructure.md' \
+  && in_slice "$A2" 'shared — see ## Infrastructure and delivery'; }
+check $? 'rubric carries A12 to A16 and A15 is a blocker'
+
+# The #521 round-2 critic findings on the method's own output: a shared row without its split, a
+# per-tier retention with an untagged tier, an edge silent on residency, a pre-release measure
+# under local + production.
+A12="$(rule_slice A12)"; TI="$(slice_to_next "$AT" '## Infrastructure and delivery')"
+rc=0
+for lit in 'each part followed by its party in parentheses' '**Plan facts.**' 'Never alternatives per' \
+  'signed DPA' 'sized like the production instance' 'one value each, on'; do
+  has "$IF" "$lit" || rc=1
+done
+shared_rows="$(printf '%s\n' "$TI" | grep '^|' | grep -F '| shared |')"
+{ [ "$rc" -eq 0 ] && [ -n "$shared_rows" ] \
+  && ! printf '%s\n' "$shared_rows" | grep -vF '(client-ops)' | grep -q . \
+  && ! printf '%s\n' "$shared_rows" | grep -vF '(dev)' | grep -q . \
+  && in_slice "$A12" 'a `shared` row whose `Note` does not say which part is whose' \
+  && in_slice "$A13" 'without naming where' && in_slice "$A14" 'alternatives per plan or tier' \
+  && in_slice "$S3B" 'names that tier'; }
+check $? 'shared rows name their split and plan facts name their tier'
+
+{ in_slice "$S5" '.agents/memory/domain/infrastructure.md' && in_slice "$S5" '.claude/skills/architect/infrastructure.md' \
+  && in_slice "$S6" '.agents/memory/domain/infrastructure.md' && in_slice "$S6" '.claude/skills/architect/infrastructure.md' \
+  && in_slice "$S5" 'A15 value finding'; }
+check $? 'both critic prompts pass the facts file and the infrastructure method'
+
+rc=0
+for lit in 'existing — see .agents/memory/domain/infrastructure.md' 'unknown — see .agents/memory/domain/infrastructure.md' \
+  'unknown — capture with /setup:map-codebase' 'no baseline `AD-n`' 'never asked as a choice' 'never a default' \
+  'outside `.claude/` and `.agents/`' 'establishes only its own item' 'a test-only CI workflow' 'whatever its statuses' \
+  'never `existing` — a file is evidence the item exists, not a captured fact' \
+  'no ownership, path or environments question' 'or for an item a tracked file establishes (§7 table row 4)'; do
+  has "$IF" "$lit" || rc=1
+done
+{ [ "$rc" -eq 0 ] && in_slice "$P0" '.agents/memory/domain/infrastructure.md' && in_slice "$P0" 'the decision table of' \
+  && in_slice "$HG" 'never writes' && in_slice "$HG" '.agents/memory/domain/infrastructure.md' \
+  && in_slice "$S10" 'unknown' && in_slice "$S3B" 'Existing system: no question in this round' \
+  && in_slice "$S3" 'an active hosting `AD-n` is kept and cited'; }
+check $? 'an existing system is never re-chosen and gets no baseline AD-n'
+
+{ has "$IF" 'in greenfield mode never the `delivery pipeline` established only by a test-only CI workflow (row 6)' \
+  && has "$IF" 'Phase 3b decides the deploy path, rollback and schema migration' \
+  && has "$IF" 'workflow as the gates that already exist'; }
+check $? 'a greenfield test-only CI workflow leaves the delivery pipeline to Phase 3b, recorded as the existing gates'
+
+{ has "$IF" 'whose `Evidence` takes a form A5 accepts' \
+  && has "$IF" 'never an `AD-n` id or a setting name alone' \
+  && fail_if_has "$IF" 'the environments `AD-n`, the profile'\''s `git_host`)'; }
+check $? 'a derived-default AD-n names an Evidence form A5 accepts, never the environments AD-n or git_host'
+
+rc=1
+if has "$IF" 'nothing is deployed → no ownership and no path question' && in_slice "$S3B" 'local only — nothing is deployed'; then
+  EX="$(slice_to_next "$IF" '## 6. The question round')"
+  na="$(printf '%s\n' "$EX" | grep '^|' | grep -cF 'N/A — nothing is deployed')"
+  { [ "$na" = 8 ] && printf '%s\n' "$EX" | grep -q '^| local setup |' \
+    && printf '%s\n' "$EX" | grep -q '^| config and secrets |' \
+    && ! printf '%s\n' "$EX" | grep -E '^\| (local setup|config and secrets) \|' | grep -qF 'N/A — nothing is deployed'; } && rc=0
+fi
+check $rc 'a local-only product asks no ownership or path question'
+
+{ in_slice "$S3" 'a host fixed by a source is kept' && has "$IF" 'a host fixed by a source is kept' \
+  && has "$SR" 'a host fixed by a source is kept' \
+  && in_slice "$(slice_to_next "$AT" '## NFR → decision map')" 'no baseline `AD-n` (A4)'; }
+check $? 'the feedback loop keeps a host fixed by a source'
+
+{ has "$IF" 'reused, not re-asked' && has "$IF" 'asks nothing and creates no ids' && in_slice "$S3B" 'reused, not re-asked'; }
+check $? 'a re-run reuses ownership path and environments and creates no ids'
+
+{ has "$DD" 'shared — see ## Infrastructure and delivery' \
+  && grep -F '| `Dimension` |' "$ROOT/$DD" | grep -qF '`infrastructure`' \
+  && has "$SS" 'no link points at a root' && has "$SS" 'never removed or renamed' \
+  && in_slice "$S4" '## Infrastructure and delivery' && in_slice "$S4" '## Environments'; }
+check $? 'ops envelope cites the shared rows and roots carry no links'
+
+{ in_slice "$S3" 're-points every checklist citation' && in_slice "$S3" 'gives a brownfield-form row its first `AD-n`' \
+  && in_slice "$S3" 'only when the successor keeps every checklist note, environment cell and root' \
+  && in_slice "$S3" 'the infrastructure decisions change with it — run a full `/architect`' \
+  && in_slice "$P0" 'the checklist citations of the superseded hosting'; }
+check $? 'stack mode re-points the checklist and stops when infrastructure changes'
+
+in_slice "$S8" 'Hosting and environments:'
+check $? 'prd section 8 carries one hosting and environments line'
+
+# --- runs of the publish block --------------------------------------------------------------------
 # run_block <dir> <step> <stage> → OUT, ERR, RC
 run_block() {
   OUT="$( (cd "$1" && STEP="$2" STAGE="$3" bash "$WORK/publish.sh") 2>"$WORK/err")"; RC=$?
@@ -196,9 +349,11 @@ newdir() { mktemp -d "$WORK/$1.XXXXXX"; }  # a fresh empty directory (a subshell
 reviewed() { printf '# Architecture — X\n**Status:** reviewed (critic: ship · codex: skipped — fixture)\n' > "$1"; }
 draft() { printf '# Architecture — X\n**Status:** draft\n' > "$1"; }
 set_draft() { replace_in "$1" 's/^\*\*Status:\*\* reviewed.*$/**Status:** draft/'; }
+# scanner <project dir> — the secret patterns the block's A15 gate sources from the project root
+scanner() { mkdir -p "$1/.claude/hooks/lib" && cp "$ROOT/.claude/hooks/lib/leak-patterns.sh" "$1/.claude/hooks/lib/"; }
 # project <kind: reviewed|empty> → a project dir with docs/architecture.md (+ docs/map/system.yaml)
 project() {
-  local p; p="$(newdir proj)" || return 1
+  local p; p="$(newdir proj)" && scanner "$p" || return 1
   if [ "$1" = reviewed ]; then
     mkdir -p "$p/docs/map" && reviewed "$p/docs/architecture.md" && printf 'nodes: []\n' > "$p/docs/map/system.yaml"
   fi
@@ -291,7 +446,7 @@ check $rc 'hold on a first run writes the live pair as draft'
 rc=1
 if [ -s "$WORK/publish.sh" ] && [ -d "$ROOT/$NX/docs" ] && [ ! -e "$ROOT/$NX/docs/map" ] \
   && PA="$(newdir nxa)" && PB="$(newdir nxb)" && SA="$(newdir stage)" && SB="$(newdir stage)" \
-  && cp -R "$ROOT/$NX/." "$PA/" && cp -R "$ROOT/$NX/." "$PB/"; then
+  && cp -R "$ROOT/$NX/." "$PA/" && cp -R "$ROOT/$NX/." "$PB/" && scanner "$PA" && scanner "$PB"; then
   run_block "$PA" stage "$SA"; oa="$OUT"; run_block "$PB" stage "$SB"; ob="$OUT"
   if [ "$oa" = 'staged: architecture=binding map=absent' ] && [ "$ob" = "$oa" ]; then
     printf 'nodes: []\n' > "$SA/docs/map/system.yaml"; printf 'nodes: []\n' > "$SB/docs/map/system.yaml"
@@ -407,6 +562,70 @@ if [ -s "$WORK/publish.sh" ] && P="$(project reviewed)" && S="$(newdir stage)"; 
   [ "$ok" -eq 0 ] && rc=0
 fi
 check $rc "status lines follow the checker's grammar and the lock"
+
+# scan_refused <step> <staged file> <line> <value> — a reviewed project with an old draft pair, the line
+# appended to the staged file: exit 4 naming the file, never the value, nothing written; a retry too.
+scan_refused() {
+  local P S
+  P="$(project reviewed)" && S="$(newdir stage)" || return 1
+  draft "$P/docs/architecture.draft.md"; printf 'old: draft\n' > "$P/docs/map/system.draft.yaml"
+  cp "$P/docs/architecture.draft.md" "$WORK/sd-a"; cp "$P/docs/map/system.draft.yaml" "$WORK/sd-m"
+  run_block "$P" stage "$S"; save "$P"
+  [ "$1" = hold ] && set_draft "$S/docs/architecture.md"
+  printf '%s\n' "$3" >> "$S/$2"
+  run_block "$P" "$1" "$S"
+  [ "$RC" -eq 4 ] && in_slice "$ERR" 'A15:' && in_slice "$ERR" "$2:" && ! in_slice "$OUT$ERR" "$4" \
+    && unchanged "$P" && cmp -s "$WORK/sd-a" "$P/docs/architecture.draft.md" \
+    && cmp -s "$WORK/sd-m" "$P/docs/map/system.draft.yaml" || return 1
+  run_block "$P" "$1" "$S"
+  [ "$RC" -eq 4 ] && ! in_slice "$OUT$ERR" "$4" && unchanged "$P"
+}
+rc=1
+CASES="$ROOT/.claude/lib/tests/fixtures/architect/publish-scan-cases.txt"
+if [ -s "$WORK/publish.sh" ] && [ -s "$CASES" ]; then
+  ok=0; n=0
+  while IFS="$(printf '\t')" read -r value line <&3; do
+    case "$value" in ''|'#'*) continue ;; esac
+    n=$((n + 1))
+    for step in publish hold; do
+      scan_refused "$step" docs/architecture.md "$line" "$value" || ok=1
+    done
+    scan_refused publish docs/map/system.yaml "$line" "$value" || ok=1
+  done 3< "$CASES"
+  [ "$n" -ge 4 ] || ok=1
+  # an allow marker in the architecture is refused, never honoured
+  P="$(project reviewed)" && S="$(newdir stage)" || ok=1
+  run_block "$P" stage "$S"; save "$P"; printf 'a note gitleaks:allow\n' >> "$S/docs/architecture.md"
+  run_block "$P" publish "$S"
+  { [ "$RC" -eq 4 ] && in_slice "$ERR" 'allow marker' && unchanged "$P"; } || ok=1
+  # no scanner: the scan cannot run, nothing is written
+  P="$(project reviewed)" && S="$(newdir stage)" || ok=1
+  run_block "$P" stage "$S"; save "$P"; echo '## added' >> "$S/docs/architecture.md"
+  mv "$P/.claude/hooks/lib/leak-patterns.sh" "$P.lp"
+  run_block "$P" publish "$S"
+  { [ "$RC" -eq 4 ] && in_slice "$ERR" 'secret scan cannot run' && unchanged "$P"; } || ok=1
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'a secret in the staged pair stops hold and publish and changes nothing'
+
+rc=1
+if [ -s "$WORK/publish.sh" ]; then
+  ok=0
+  # a secret-store reference and an .env.example mention pass
+  P="$(project reviewed)" && S="$(newdir stage)" || ok=1
+  run_block "$P" stage "$S"
+  printf '%s\n' '| production | password: prod/db-password in the platform secret store | see .env.example |' \
+    'Local values come from `.env.example`.' >> "$S/docs/architecture.md"
+  run_block "$P" publish "$S"
+  { [ "$RC" -eq 0 ] && [ "$OUT" = published ]; } || ok=1
+  # a stage path holding `[` publishes a clean pair
+  P="$(project reviewed)" && S="$WORK/st[1" && mkdir "$S" || ok=1
+  run_block "$P" stage "$S"; echo '## added' >> "$S/docs/architecture.md"
+  run_block "$P" publish "$S"
+  { [ "$RC" -eq 0 ] && [ "$OUT" = published ] && cmp -s "$S/docs/architecture.md" "$P/docs/architecture.md"; } || ok=1
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'a clean staged pair passes the secret scan'
 
 # --- runs of the prd-section block ----------------------------------------------------------------
 OWN='Source of truth: docs/architecture.md'

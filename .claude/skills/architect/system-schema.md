@@ -30,7 +30,7 @@ key's own indent is rejected.
 |---|---|---|
 | `id` | kebab-case, `^[a-z][a-z0-9-]*$` | unique across all nodes; the value the backlog's `Node` cell and every `links` / `flows` entry use |
 | `name` | free text | the display name (`docs/architecture.md` uses it) |
-| `kind` | `trunk` · `branch` · `twig` · `leaf` · `root` | **exactly one `trunk`** per file. `branch` = bounded context hanging off the trunk; `twig` = a sub-grouping inside a branch; `leaf` = the smallest unit a Task targets (a service, module or component); `root` = infrastructure / generic foundation below the ground line (cloud, databases, security, monitoring, CI-CD) |
+| `kind` | `trunk` · `branch` · `twig` · `leaf` · `root` | **exactly one `trunk`** per file. `branch` = bounded context hanging off the trunk; `twig` = a sub-grouping inside a branch; `leaf` = the smallest unit a Task targets (a service, module or component); `root` = infrastructure / generic foundation below the ground line (cloud, databases, security, monitoring, CI-CD) — one per infrastructure component the `## Infrastructure and delivery` rows put in place (`infrastructure.md` §11); an existing root is reused and never removed or renamed (a backlog `Node` may point at it) |
 | `parent` | a node `id` | **required** for `branch`, `twig`, `leaf`; **absent** for `trunk` and `root`. Parents form a tree under the trunk: branch → trunk, twig → branch (or twig), leaf → branch or twig |
 | `subdomain` | `core` · `supporting` · `generic` | required on every `branch` (the classification from `docs/architecture.md` → `## Subdomains`); optional on twigs/leaves (inherit the branch's) |
 | `criticality` | `critical` · `normal` | default `normal`; `critical` marks a node the critical `FL-n` passes through (a generic node can be critical — `authn`) |
@@ -66,6 +66,8 @@ Direction: `from` is the consumer/caller (`calls`, `acl`, `conformist`), the pub
 - every critical `FL-n` in `docs/discovery.md` has a flow with `critical: true` (full run only —
   `--system-only` has no discovery file to read)
 - no `status`, `progress`, `done` or similar key anywhere — rejected
+- no link points at a root (the context-map kinds never target infrastructure; an `/architect` rule
+  the critic grades, not a checker rule)
 
 ## 6. Worked example
 
