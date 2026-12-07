@@ -284,7 +284,7 @@ mc beta --resolution-reviewed
 expect 3 "changes paths outside the conflict" "2: a change outside the conflicted set"
 has "w1-beta.txt" "$WORK/out" || fail "2: the refusal does not name the path"
 no_verdict 2
-pass "res: a change outside the conflict is refused"
+pass "res: a change outside the conflicted set is refused"
 # 18 — the line's version of the conflicted path: the run's change is dropped.
 at "$W"; mk_res 'git checkout --theirs w-conflict.txt'
 mc beta --resolution-reviewed
