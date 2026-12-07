@@ -12,11 +12,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeReplace } from './coding-standards-render.mjs';
 import { fenceScanner } from './backlog-check.mjs';
+import { lstat, safeTarget } from './infra-facts.mjs';
 
 export const OWNED = ['## Topology', '## Service & Integration Map', '## Infrastructure', '## Data Model'];
-
-const inside = (realRoot, real) => real === realRoot || real.startsWith(realRoot + path.sep);
-const lstat = (p) => { try { return fs.lstatSync(p); } catch { return null; } };
 
 // `head` = everything before the first `## ` heading outside a fence; each section runs to the next one.
 // Slices come from the original text, so line endings and bytes are preserved.
@@ -57,24 +55,6 @@ export function keepSections(oldText, newText) {
     text += old.get(h);
   }
   return { text, kept, replaced, appended };
-}
-
-function safeTarget(root, target) {
-  const base = path.resolve(root);
-  const realRoot = fs.realpathSync(base);
-  const rel = path.relative(base, target);
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) throw new Error(`unsafe output: ${target} is outside ${root}`);
-  const segs = rel.split(path.sep);
-  let cur = base;
-  for (let i = 0; i < segs.length; i++) {
-    cur = path.join(cur, segs[i]);
-    const st = lstat(cur);
-    if (!st) return;
-    const last = i === segs.length - 1;
-    if (st.isSymbolicLink() || (last ? !st.isFile() : !st.isDirectory()) || (!last && !inside(realRoot, fs.realpathSync(cur)))) {
-      throw new Error(`unsafe output: ${cur} is a symlink, not a ${last ? 'file' : 'directory'} or outside ${root}`);
-    }
-  }
 }
 
 function main(argv) {

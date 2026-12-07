@@ -228,14 +228,15 @@ const citeNote = root
   : 'Cite repo-relative `path:line` (never absolute).'
 
 // The infra reader runs even with no modules: infrastructure facts do not depend on module analysis.
-const infraPaths = infraFiles.map((f) => (typeof f === 'string' ? f : f && f.path)).filter(Boolean)
+const infra = infraFiles.map((f) => (typeof f === 'string' ? { path: f, kind: 'unknown' } : f)).filter((f) => f && f.path)
+const infraPaths = infra.map((f) => f.path)
 // Facts on env templates never reach the synthesizer — a value must not leak into architecture.md.
-const envTemplatePaths = infraFiles.filter((f) => f && f.kind === 'env-template').map((f) => f.path)
+const envTemplatePaths = infra.filter((f) => f.kind === 'env-template').map((f) => f.path)
 const infraPromptText =
   `You are an infra-analyzer. Read ONLY these infrastructure files (each with its kind) and return facts about the existing infrastructure against this checklist: ${ITEMS.join('; ')}. Hosting includes region, managed data stores and file storage; packaging includes deployable units and background workers; delivery pipeline includes triggers, branch → environment mapping, migrations and rollback; config and secrets covers how values are injected (env templates: key NAMES only, never values). For each of these aspects return at least one row — found, or unknown when the files do not show it: region, managed data stores, file storage, deployable units, background workers, deploy trigger, branch → environment mapping, migrations on deploy, rollback. Every fact is status found with its evidence path:line from a file below, or status unknown for an aspect these files do not show, with resolveBy naming who could resolve it — "not visible here" is never "absent" or "none". Never read .env or any file not listed; no network. ${citeNote}
 
 Files:
-${infraFiles.map((f) => (typeof f === 'string' ? `- ${f}` : `- ${f && f.path} (${(f && f.kind) || 'unknown'})`)).join('\n')}`
+${infra.map((f) => `- ${f.path} (${f.kind || 'unknown'})`).join('\n')}`
 // Never rejects: an empty answer for a non-empty manifest is a failed read, not silence.
 const readInfra = async () => {
   if (!infraPaths.length) return { readerStatus: 'skipped', facts: [] }

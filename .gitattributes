@@ -32,7 +32,7 @@
 #   - architecture.md, project-brief.md,
 #     domain/business-model.md              regenerated wholesale (.agents/memory/index.md)
 #   - domain/infrastructure.md              edited in place (stated facts, reconciliation)
-#   - user-profile.md                      gitignored; listed so the intent survives
+#   - user-profile.md                       gitignored; listed so the intent survives
 #
 # `!merge` (Unspecified) is required here. `-merge` (Unset) is NOT the same thing —
 # it makes git treat the path as binary and refuse to merge content at all.

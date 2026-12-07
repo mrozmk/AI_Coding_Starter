@@ -26,7 +26,8 @@ export const KINDS = ['ci', 'platform', 'compose', 'container', 'iac', 'k8s', 'w
 const CANON_REL = '.agents/memory/domain/infrastructure.md';
 const DRAFT_REL = 'docs/infrastructure.reconstructed.md';
 const ENV_TEMPLATES = new Set(['.env.example', '.env.sample', '.env.template', 'env.example']);
-// Mirrors LEAK_FILE_RE of .claude/hooks/lib/leak-patterns.sh (the `.env` part is the rule above it).
+// Mirrors LEAK_FILE_RE of .claude/hooks/lib/leak-patterns.sh (the `.env` part is the rule above it),
+// minus `.tfvars` on purpose: it stays routed as `iac` (spec Out of Scope).
 const CREDENTIAL = /(^|\/)id_(rsa|dsa|ecdsa|ed25519)$|\.(pem|key|p12|pfx|keystore|jks|ppk)$|(^|\/)\.(npmrc|pypirc|netrc|htpasswd)$|(^|\/)\.aws\/credentials$|(^|\/)kubeconfig$|\.tfstate$|service[_-]?account.*\.json$|(^|\/)local\.env$/;
 const PLATFORM = new Set(['vercel.json', 'netlify.toml', 'fly.toml', 'render.yaml', 'Procfile', 'app.yaml', 'wrangler.toml', 'wrangler.json', 'wrangler.jsonc', 'railway.json', 'railway.toml', 'heroku.yml', 'firebase.json', 'amplify.yml']);
 const SHELL = /\.(sh|bash|zsh|ps1)$/;
@@ -38,7 +39,7 @@ const inside = (realRoot, real) => real === realRoot || real.startsWith(realRoot
 const one = (s) => String(s ?? '').replace(/\s*\r?\n\s*/g, ' ').trim();
 const cell = (s) => one(s).replace(/\|/g, '\\|');
 const tick = (s) => `\`${one(s).replace(/`/g, '')}\``;
-const lstat = (p) => { try { return fs.lstatSync(p); } catch { return null; } };
+export const lstat = (p) => { try { return fs.lstatSync(p); } catch { return null; } };
 const linesOf = (text) => { if (text === '') return []; const l = text.split('\n'); if (text.endsWith('\n')) l.pop(); return l; };
 
 // 'secret' | a KINDS entry | 'skip-script' | 'skip-config' | null (not an infrastructure-shaped file)
@@ -46,7 +47,7 @@ export function classify(p) {
   const b = p.split('/').pop();
   const dirs = p.split('/').slice(0, -1);
   const isEnv = b.startsWith('.env');
-  if ((isEnv && !['.env.example', '.env.sample', '.env.template'].includes(b)) || CREDENTIAL.test(p)) return 'secret';
+  if ((isEnv && !ENV_TEMPLATES.has(b)) || CREDENTIAL.test(p)) return 'secret';
   if (ENV_TEMPLATES.has(b)) return 'env-template';
   if (/^\.github\/workflows\/[^/]+\.ya?ml$/.test(p) || b === '.gitlab-ci.yml' || /^\.gitlab\/.+\.ya?ml$/.test(p) || b === 'bitbucket-pipelines.yml'
     || /(^|\/)azure-pipelines\.ya?ml$/.test(p) || /^\.azure-pipelines\/.+\.ya?ml$/.test(p) || /^\.circleci\/[^/]+\.ya?ml$/.test(p) || b === 'Jenkinsfile') return 'ci';
@@ -115,8 +116,8 @@ export function route(list, { repo = null, cap = 60, keep = [] } = {}) {
 }
 
 // Every existing ancestor of `target` below `outRoot` is a real directory inside it; an existing target
-// is a regular file. Refuses before anything is read or written.
-function safeTarget(outRoot, target) {
+// is a regular file. Refuses before anything is read or written. Shared with architecture-keep.mjs.
+export function safeTarget(outRoot, target) {
   const root = path.resolve(outRoot);
   const realOut = fs.realpathSync(root);
   const rel = path.relative(root, target);
@@ -203,12 +204,10 @@ export function render({ analysis, infraFiles, repo, outRoot = repo, stated = []
     const r = parseRef(ref);
     if (!r) return 'no path:line';
     if (!routed.has(r.path)) return 'not in the routed files';
-    if (hasLink(repo, r.path) || (redirect && hasLink(outRoot, r.path))) return 'symlink';
-    let real;
-    try { real = fs.realpathSync(path.join(repo, r.path)); } catch { return 'missing'; }
-    if (!inside(realRepo, real)) return 'outside the repository';
-    if (!fs.statSync(real).isFile()) return 'not a file';
-    const lines = linesOf(fs.readFileSync(real, 'utf8'));
+    if (redirect && hasLink(outRoot, r.path)) return 'symlink';
+    const why = notAFile(repo, realRepo, r.path);
+    if (why) return why;
+    const lines = linesOf(fs.readFileSync(path.join(repo, r.path), 'utf8'));
     if (r.to > lines.length) return 'line past end';
     if (redirect) {
       const dest = fileLines(outRoot, r.path);
