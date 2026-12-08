@@ -4,7 +4,8 @@
 # (infrastructure and environments) sit where the run needs them, the stack phase decides hosting,
 # both critic prompts name the PRD contract and sweep A1–A16, the template carries ## Qualities, the
 # infrastructure checklist and the environments table, the rubric carries A10–A16, Phase 3b holds the
-# infrastructure round, the publish block refuses a credential-like value in the staged pair, the
+# infrastructure round, Environments is the last question pool of Phase 3b and of infrastructure.md
+# §6 (checked with mutations), the publish block refuses a credential-like value in the staged pair, the
 # PRD digest leaves §6 alone and writes §9/§10 through the extracted
 # `# architect:prd-section` block. Text checks and runs of the extracted `# architect:publish` and
 # `# architect:prd-section` blocks on scratch copies; prints `ok: <label>` per case.
@@ -58,6 +59,13 @@ extract() {
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/architect-contract.XXXXXX")" && [ -n "$WORK" ] && [ -d "$WORK" ] || exit 2
 trap 'rm -rf "$WORK"' EXIT
 replace_in() { sed "$2" "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
+# insert_at <before|after> <file> <whole line> <text> — <text> (awk escapes: \n) goes before or after
+# the first line equal to <whole line>; non-zero when the line is missing
+# (a copy of prd-contract-test.sh's helper: the suite tests never source each other).
+insert_at() {
+  awk -v w="$1" -v h="$3" -v t="$4" '!d && $0 == h { if (w == "before") print t; print; if (w == "after") print t; d = 1; next }
+    { print } END { exit d ? 0 : 1 }' "$2" > "$2.tmp" && mv "$2.tmp" "$2"
+}
 
 # --- files ----------------------------------------------------------------------------------------
 for f in "$AR" "$AT" "$RB" "$SR" "$DD" "$SD" "$CT" "$IF" "$SS"; do
@@ -101,6 +109,64 @@ if lt "$P3" "$P3B" && lt "$P3B" "$P4"; then
     && in_slice "$S3B" '.claude/skills/architect/infrastructure.md' && rc=0
 fi
 check $rc 'phase 3b infrastructure and environments is the last authoring question before phase 4'
+
+# env_last_ok — Environments is the last question pool in architect.md Phase 3b and in
+# infrastructure.md §6, and no question or phase follows it before Phase 4 nor inside Phase 4 (a
+# question is known by its AskUserQuestion mark; a prose ask without one is not seen); reads $ROOT, so a scratch copy
+# is checked as `( ROOT=<dir>; env_last_ok )`
+env_last_ok() {
+  local q1 q3 q3b q4 s3b
+  q1="$(line_of "$AR" '## Phase 1b — Qualities')"
+  q3="$(line_of "$AR" '## Phase 3 — Stack')"
+  q3b="$(line_of "$AR" '## Phase 3b — Infrastructure and environments')"
+  q4="$(line_of "$AR" '## Phase 4 — Write the artifacts')"
+  lt "$q1" "$q3" && lt "$q3" "$q3b" && lt "$q3b" "$q4" || return 1
+  # no other phase between 3b and 4, whatever its question says
+  awk -v a="$q3b" 'NR > a && /^## / { print NR; exit }' "$ROOT/$AR" | grep -qx "$q4" || return 1
+  # every three-space bullet of Phase 3b is a pool, bold or not; the section ends at Phase 4 (above)
+  s3b="$(section "$AR" '## Phase 3b — Infrastructure and environments')"
+  printf '%s\n' "$s3b" | grep -E '^   [-*] ' | tail -n 1 | grep -q '^   - \*\*Environments\*\* — last' || return 1
+  ! printf '%s\n' "$s3b" | awk 'index($0, "   - **Environments** — last") == 1 { on = 1 } on' \
+    | grep -qF 'AskUserQuestion' || return 1
+  # nor inside Phase 4, which drafts the artifacts and asks nothing
+  ! section "$AR" '## Phase 4 — Write the artifacts' | grep -qF 'AskUserQuestion' || return 1
+  # §6: every numbered item is a pool, and no question follows the Environments item
+  slice_to_next "$IF" '## 6. The question round' | grep -E '^[0-9]+\. ' | tail -n 1 \
+    | grep -qE '^[0-9]+\. \*\*Environments\*\* — last' || return 1
+  ! slice_to_next "$IF" '## 6. The question round' | awk '/^[0-9]+\. \*\*Environments\*\* — last/ { on = 1 } on' \
+    | grep -qF 'AskUserQuestion'
+}
+env_last_ok
+check $? 'environments is the last question pool in the command and the method'
+# scratch roots with architect.md and infrastructure.md, one mutation each
+rc=0
+for m in a b c d e f g h i; do
+  mkdir -p "$WORK/env-$m/$(dirname "$AR")" "$WORK/env-$m/$(dirname "$IF")"
+  cp "$ROOT/$AR" "$WORK/env-$m/$AR" && cp "$ROOT/$IF" "$WORK/env-$m/$IF"
+done
+TD='Test data, test accounts and third-party sandbox modes are cells of the environments table'
+insert_at before "$WORK/env-a/$AR" "$TD" '   - **Monitoring** — which alerting service pages the team.'
+# (b) items 2 and 3 of §6 swapped and renumbered, so the path question is last
+awk '/^## 6\. / { s = 1 } s && /^## / && !/^## 6\. / { s = 0 }
+  s && /^2\. \*\*/ { h = 1 } s && /^3\. \*\*/ { h = 0; sub(/^3\./, "2.") }
+  h { if (/^2\. /) sub(/^2\./, "3."); held = held $0 "\n"; next }
+  s && held != "" && $0 == "" { printf "%s", held; held = "" }
+  { print }' "$WORK/env-b/$IF" > "$WORK/env-b/$IF.tmp" && mv "$WORK/env-b/$IF.tmp" "$WORK/env-b/$IF"
+H4='## Phase 4 — Write the artifacts'
+insert_at before "$WORK/env-c/$AR" "$H4" '## Phase 3c — Budget\n\nOne AskUserQuestion: the monthly budget.\n'
+# (d) a phase after 3b whose question does not say AskUserQuestion; (e) a pool bullet with a colon
+insert_at before "$WORK/env-d/$AR" "$H4" '## Phase 3c — Budget\n\nOne question: the monthly budget.\n'
+insert_at before "$WORK/env-e/$AR" "$TD" '   - **Monitoring**: which alerting service pages the team.'
+# (f) a plain pool bullet in the command; (g) a plain item 4 and (h) a bare AskUserQuestion after §6 item 3
+insert_at before "$WORK/env-f/$AR" "$TD" '   - Monitoring — which alerting service pages the team.'
+insert_at before "$WORK/env-g/$IF" 'Nothing is a fork → no round.' '4. Monitoring — which alerting service pages the team.\n'
+insert_at before "$WORK/env-h/$IF" 'Nothing is a fork → no round.' 'Then one more AskUserQuestion: the monthly budget.\n'
+# (i) a question right inside Phase 4, before the drafting it opens
+insert_at after "$WORK/env-i/$AR" "$H4" '\nOne AskUserQuestion: the monthly budget.'
+for m in a b c d e f g h i; do
+  ( ROOT="$WORK/env-$m"; env_last_ok ) && { echo "  still ok: environments mutation $m"; rc=1; }
+done
+check $rc 'a pool after environments in either text turns the environments check red'
 
 S3="$(section "$AR" '## Phase 3 — Stack')"
 { in_slice "$S3" 'Hosting is decided at the close of the stack phase' \
