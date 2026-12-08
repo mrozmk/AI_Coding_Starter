@@ -10,7 +10,7 @@
 # name existing checker and priming functions, never a checker line number. Cases 24–26 read the
 # /discover template skeletons: the PRD one is the v2 shape and its §9/§10 classify `placeholder`
 # under /architect's `# architect:prd-section` block; the discovery one carries the handoff notes.
-# Cases 27–38 (#513) run /discover's extracted `# discover:runs` block on scratch projects (the run
+# Cases 27–39 (#513) run /discover's extracted `# discover:runs` block on scratch projects (the run
 # delta, the derivation printout, the run-line append) and read the question gate's
 # texts (coverage.md §6 on every question path, Q0 printed, the round-record shapes, rubric C1).
 # Text checks and checker runs only; slices fail closed. Prints `ok: <label>` per case.
@@ -504,7 +504,7 @@ grep -qxF -e '## Stakeholders' -e '## Risks & pre-mortem' "$WORK/dskel" && rc=1
 for s in 'G-n' 'NFR-n' 'Decision latency' 'Appetite'; do in_slice "$DS" "$s" && rc=1; done
 check $rc 'discovery template carries the handoff notes and no stakeholder or risk section'
 
-# --- 27–38. the run record and the question gate (#513) ---------------------------------------------
+# --- 27–39. the run record and the question gate (#513) ---------------------------------------------
 # runs <dir> <VAR=value>… → OUT, ERR, RC — one run of the extracted discover:runs block.
 runs() {
   local d="$1"; shift
@@ -665,6 +665,28 @@ if [ "$RUNS_OK" -eq 0 ] && R="$WORK/r30" && [ -d "$R" ]; then
   [ "$ok" -eq 0 ] && rc=0
 fi
 check $rc 'runs print refuses a derivation without Q0 or Questions'
+
+rc=1
+# a G1 stop numbers its run, but the next run compares its sources with the run before the stop
+if [ "$RUNS_OK" -eq 0 ] && R="$(rfix r38)" && mkdir -p "$R/docs"; then
+  A1="$(s12 "$R/.agents/sources/a.md")"; B="$(s12 "$R/.agents/sources/b.md")"
+  printf 'brief A edited\n' > "$R/.agents/sources/a.md"; A2="$(s12 "$R/.agents/sources/a.md")"
+  printf '# Discovery — x\n\n**Date:** 2026-12-01\n**Sources:** a, b\n**Runs:**\n- run 1 · 2026-12-07 · interview · PRD written · .agents/sources/a.md@%s · .agents/sources/b.md@%s\n- run 2 · 2026-12-08 · interview · PRD not written — G1 · .agents/sources/a.md@%s · .agents/sources/b.md@%s\n\n## Coverage\n' \
+    "$A1" "$B" "$A2" "$B" > "$R/docs/discovery.md"
+  ok=0
+  runs "$R" STEP=delta MODE=interview SOURCES="$R/sources.txt"
+  { [ "$RC" -eq 0 ] && out_has "source .agents/sources/a.md $A2 changed" && out_has "source .agents/sources/b.md $B unchanged" \
+    && out_has 'run-delta: new material 1 (since run 1)' && out_has 'last-run: 2' \
+    && out_has 'last-outcome: PRD not written — G1' && out_re '^runs-line: - run 3 · '; } || ok=1
+  # every recorded run stopped at G1: no baseline, the artifacts are the record
+  printf '# Discovery — x\n\n**Date:** 2026-12-01\n**Sources:** a, b\n**Runs:**\n- run 1 · 2026-12-08 · interview · PRD not written — G1 · .agents/sources/a.md@%s · .agents/sources/b.md@%s\n\n## Coverage\n' \
+    "$A2" "$B" > "$R/docs/discovery.md"
+  runs "$R" STEP=delta MODE=interview SOURCES="$R/sources.txt"
+  { [ "$RC" -eq 0 ] && out_has 'run-delta: no run record' && out_has "source .agents/sources/a.md $A2 added" \
+    && out_has 'last-run: 1' && out_has 'last-outcome: PRD not written — G1' && out_re '^runs-line: - run 2 · '; } || ok=1
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'runs block compares a retry after a G1 stop with the run before it'
 
 # delta <dir> <file> [VAR=value]… — saves a STEP=delta run of <dir> to <file>.
 delta() { local d="$1" f="$2"; shift 2; runs "$d" STEP=delta MODE=interview SOURCES="$d/sources.txt" "$@"; printf '%s\n' "$OUT" > "$f"; }

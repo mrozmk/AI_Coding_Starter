@@ -394,7 +394,7 @@ with its evidence, for the user to overrule.
 
 | State after judging | Action |
 |---|---|
-| a kept `fundamental` finding (any severity) | **STOP the loop** → 🔶 rethink signal: present it to the user with the critic's evidence and the two options (change the approach / overrule with a reason) — when `coverage.md` §6 admits no question on this run, report it instead (**A finding the gate does not admit**, below); do not patch around it |
+| a kept `fundamental` finding (any severity) | **STOP the loop** → 🔶 rethink signal: present it to the user with the critic's evidence and the two options (change the approach / overrule with a reason) — when `coverage.md` §6 does not admit that question, report it instead (**A finding the gate does not admit**, below); do not patch around it |
 | no kept `blocker`/`major` | **DONE** — apply kept `minor`s in one pass, no further round |
 | kept `blocker`/`major`, `N = 1` | **Fix** every kept finding in the artifacts (ask the user when a fix needs a decision **and `coverage.md` §6 admits it** — that is one extra question round, not a guess; otherwise **A finding the gate does not admit**, below) → round 2 |
 | kept `blocker`/`major`, `N = 2` | **STOP grinding** — carry the remaining findings into Phase 8 for the user |
@@ -536,7 +536,8 @@ from.
 #   prints `source <path> <sha12> added|changed|unchanged` | `source <path> removed`, `argument <sha12>
 #   added|changed|unchanged` | `argument removed`, `run-delta: first run | no run record | no new material (since run <n>)
 #   | new material <k> (since run <n>)`, `open: <Q-ids | none>`, `last-run: <n | none>`, `last-outcome: …` and
-#   `runs-line: - run <n+1> · …`
+#   `runs-line: - run <n+1> · …`; the sources are compared with the last run line not stopped at Gate G1 (none → `no run
+#   record`), while `last-run:`, `last-outcome:` and the next number come from the last line
 # STEP=print DERIVED=<file> DELTA=<saved delta> → prints the delta, then the derivation (Q0, Derived:, Questions:)
 # STEP=append AFTER=<n|none> OUTCOME=<PRD written | PRD not written — DoR | PRD not written — G1> DELTA=<intake delta>
 #   SOURCES=<file> [ARG=] MODE=<interview|import> → under docs/.discover-runs.lock, from one snapshot, appends this run's line (creating `**Runs:**` after the header's
@@ -572,18 +573,22 @@ record() {  # of file $1: `H <line no>` for the `**Runs:**` line, `R <line no> <
     h { if (substr($0, 1, 6) == "- run ") { print "R " NR " " $0; next } d = 1; next }
     !fenced($0) && $0 == "**Runs:**" { h = 1; print "H " NR }' "$1"
 }
-parse() {  # the last run line of file $1 → $T/last: `n`, `outcome`, `src <path> <sha>`, `arg`
+parse() {  # run lines of file $1 → $T/last: `n`, `outcome` of the last one; `base`, `src <path> <sha>`, `arg` of the last one
+  #   not stopped at Gate G1 (a G1 stop numbers its run, but its retry compares the sources with the run before it)
   : > "$T/last"
-  l="$(record "$1" | awk '$1 == "R" { l = $0 } END { if (l != "") { sub(/^R [0-9]+ /, "", l); print l } }')"
+  record "$1" | awk '$1 == "R" { sub(/^R [0-9]+ /, ""); l = $0; split($0, f, " · "); if (f[4] != "PRD not written — G1") b = $0 }
+    END { if (l != "") print "L " l; if (b != "") print "B " b }' > "$T/pick"
+  l="$(sed -n 's/^L //p' "$T/pick")"
   [ -n "$l" ] || return 0
-  printf '%s\n' "$l" | awk -F ' · ' '{
-    n = $1; sub(/^- run /, "", n); print "n\t" n; print "outcome\t" $4
+  printf '%s\n' "$l" | awk -F ' · ' '{ n = $1; sub(/^- run /, "", n); print "n\t" n; print "outcome\t" $4 }' > "$T/last"
+  sed -n 's/^B //p' "$T/pick" | awk -F ' · ' '{
+    n = $1; sub(/^- run /, "", n); print "base\t" n
     for (i = 5; i <= NF; i++) {
       k = $i; v = ""; j = match(k, /@[^@]*$/)
       if (j) { v = substr(k, j + 1); k = substr(k, 1, j - 1) }
       if (k == "argument") print "arg\t" v
       else print "src\t" k "\t" v
-    } }' > "$T/last"
+    } }' >> "$T/last"
   case "$(get n)" in ''|*[!0-9]*) die "malformed run line in $1: $l" 3 ;; esac
 }
 get() { awk -F '\t' -v k="$1" '$1 == k { print $2; exit }' "$T/last"; }
@@ -636,10 +641,10 @@ delta)
     echo "argument $ARGSHA $as" >> "$T/lines"
   elif [ -n "$pa" ]; then echo "argument removed" >> "$T/lines"; fi
   cat "$T/lines"
-  n="$(get n)"
-  if [ -n "$n" ]; then
+  n="$(get n)"; bn="$(get base)"
+  if [ -n "$bn" ]; then
     k="$(grep -cE ' (added|changed)$' "$T/lines")"
-    if [ "$k" -eq 0 ]; then echo "run-delta: no new material (since run $n)"; else echo "run-delta: new material $k (since run $n)"; fi
+    if [ "$k" -eq 0 ]; then echo "run-delta: no new material (since run $bn)"; else echo "run-delta: new material $k (since run $bn)"; fi
   elif [ -e "$F" ] || [ -e "$P" ]; then echo "run-delta: no run record"
   else echo "run-delta: first run"; fi
   echo "open: $(open_q)"

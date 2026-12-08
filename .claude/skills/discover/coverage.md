@@ -288,6 +288,7 @@ before §2's ranking. §2 is unchanged; `/architect` keeps §2 alone.
     earlier presentation — after a DoR stop the DoR round re-admits the blocking `Q-n` (the PRD can
     be written no other way; `--fault-lines` needs a PRD); after a G1 stop the Tier 0 round
     re-admits the unanswered *problem* and *must-work scenario* questions (Gate G1 can pass no
-    other way); nothing else is re-admitted.
+    other way), and the run delta compares the sources with the last run before the G1 stop, so
+    material the stopped run never reached past Phase 1 is still new; nothing else is re-admitted.
 12. **Round record.** Every shown question and every new derivation is logged in the run's session
     block; the line shapes are `.claude/skills/discover/discovery-template.md` → Clarifications.
