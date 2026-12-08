@@ -47,7 +47,7 @@ const DECISION_HEADING = /^###\s+(D-(\d+))\s+[—-]/;
 const REGISTER_ID = /^(G|R|NFR)-\d+$/;
 const SCOPE_REV = /\*\*Scope rev:\*\*\s*(v\d+\.\d+)/;
 const BOLD_ID_LINE = /^\s*[-*]\s+\*\*([A-Za-z]+-\d+)\*\*\s*[—-]\s*/;
-const CORRECTION_NAME = /^(.*)-correction(?:-(\d+))?\.md$/;
+export const CORRECTION_NAME = /^(.*)-correction(?:-(\d+))?\.md$/;
 const RESYNC_REPORT = /^\d{4}-\d{2}-\d{2}-\d{6}-E(\d+)(-\d+)?\.md$/;
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -89,7 +89,7 @@ export function listMd(root, dir) {
   }).sort().map((n) => posix(path.join(dir, n)));
 }
 
-const sha12 = (buf) => crypto.createHash('sha256').update(buf).digest('hex').slice(0, 12);
+export const sha12 = (buf) => crypto.createHash('sha256').update(buf).digest('hex').slice(0, 12);
 
 /**
  * `text` without its run record: the first line that is exactly `**Runs:**` outside a fence and the
@@ -594,12 +594,8 @@ export function effectiveMeta(root, family) {
   return { meta, errors };
 }
 
-/**
- * The raw sources behind every `**Coverage:** full` note, corrections applied: the `Set` of the
- * normalised `**Source:**` paths of each such family (an `unresolved` field skipped). Needs
- * `loadChecker()` first — without the fence rule a fenced `## Metadata` example counts.
- */
-export function fullNoteSources(root, metas = noteFamilies(root).families.map((f) => effectiveMeta(root, f))) {
+/** The normalised `**Source:**` paths of every family in `metas` whose effective `Coverage` is full. */
+function fullSourcesOf(metas) {
   const covered = new Set();
   for (const { meta } of metas) {
     if (meta.Coverage === 'unresolved' || meta.Source === 'unresolved' || !/^full\b/i.test(meta.Coverage)) continue;
@@ -608,8 +604,17 @@ export function fullNoteSources(root, metas = noteFamilies(root).families.map((f
   return covered;
 }
 
+/**
+ * The raw sources behind every `**Coverage:** full` note, corrections applied: the `Set` of the
+ * normalised `**Source:**` paths of each such family (an `unresolved` field skipped). Needs
+ * `loadChecker()` first — without the fence rule a fenced `## Metadata` example counts.
+ */
+export function fullNoteSources(root) {
+  return fullSourcesOf(noteFamilies(root).families.map((f) => effectiveMeta(root, f)));
+}
+
 function rawSources(root, metas) {
-  const covered = fullNoteSources(root, metas);
+  const covered = fullSourcesOf(metas);
   const out = [];
   const walk = (rel, depth) => {
     let names;

@@ -18,11 +18,12 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadInventory, fenceMask, within, realPath, relPosix } from './backlog-check.mjs';
-import { fullNoteSources, loadChecker, normPath, COVERAGE_HEADING as HEADING, coverageBounds } from './prime-ba.mjs';
+import {
+  fullNoteSources, loadChecker, normPath, readText, sha12, CORRECTION_NAME, COVERAGE_HEADING as HEADING, coverageBounds,
+} from './prime-ba.mjs';
 
 export const KINDS = ['behaviour', 'business-rule', 'constraint', 'data', 'integration', 'exclusion'];
 const TEXT_EXT = new Set(['.md', '.txt', '.csv', '.vtt', '.srt']);
@@ -33,7 +34,6 @@ const DOR_STORED = ['open → Q-', 'dismissed — ', 'handoff note'];
 const ID = /\b(?:G|R|NFR|BR|A|Q|AD|FL|D)-\d+(?:\.A\d+)?\b/g;
 const READ_LINE = /^- read (.+)@([0-9a-f]{12}) · run (\d+) · first ok · second (ok|pending)$/;
 const STMT_LINE = /^- `([0-9a-f]{12})` · (.+?):((?:¶)?\d+) · ([a-z-]+) · (?:\[internal\] )?"(.*)" → (.+)$/;
-const CORRECTION_NAME = /^.*-correction(?:-\d+)?\.md$/;
 const NOTE = 'Text sources read by `/discover` Phase 4a and the statements shown or routed, with what was decided — written only by `.claude/lib/discover-coverage.mjs record`; never edited by hand.';
 const WINDOW = 20;
 
@@ -42,8 +42,7 @@ class Exit extends Error {
 }
 const die = (code, msg) => { throw new Exit(code, msg); };
 
-const sha12 = (buf) => crypto.createHash('sha256').update(buf).digest('hex').slice(0, 12);
-export const norm = (s) => String(s).normalize('NFC').replace(/\s+/g, ' ').trim();
+const norm =(s) => String(s).normalize('NFC').replace(/\s+/g, ' ').trim();
 const posix = (p) => p.split(path.sep).join('/');
 const textLines = (text) => {
   const l = text.split('\n');
@@ -64,17 +63,12 @@ function readList(file, flag) {
   return text.split('\n').map(normPath).filter(Boolean);
 }
 
-/** The discovery text for plan/filter: a regular file's bytes, else empty (no record yet). */
-function readDiscovery(abs) {
-  try { return fs.statSync(abs).isFile() ? fs.readFileSync(abs, 'utf8') : ''; } catch { return ''; }
-}
-
 // ---------------------------------------------------------------------------------------------
 // The record
 // ---------------------------------------------------------------------------------------------
 
 /** The `## Source coverage` section of `text`: its bounds, the marker lines, the read and statement lines. */
-export function parseRecord(text) {
+function parseRecord(text) {
   const lines = text.split('\n');
   const fenced = fenceMask(lines);
   const [start, end] = coverageBounds(lines, fenced) ?? [-1, -1];
@@ -145,7 +139,7 @@ const runText = (xml) => norm(decode([...xml.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<
   .map((m) => m[1] ?? ' ').join('')));
 
 /** One line per `<w:p>` paragraph and per `<w:tr>` table row (cells joined ` — `), empty ones dropped. */
-export function docxLines(xml) {
+function docxLines(xml) {
   const out = [];
   for (const m of xml.matchAll(/<w:tbl(?:\s[^>]*)?>[\s\S]*?<\/w:tbl>|<w:p(?:\s[^>]*)?(?<!\/)>[\s\S]*?<\/w:p>/g)) {
     if (m[0].startsWith('<w:tbl')) {
@@ -233,7 +227,7 @@ function cmdPlan(o) {
   const excluded = new Set(o.exclude ? readList(o.exclude, '--exclude') : []);
   const seen = new Set();
   const set = paths.filter((p) => !excluded.has(p) && !seen.has(p) && seen.add(p));
-  const rec = parseRecord(readDiscovery(path.resolve(root, o.discovery)));
+  const rec = parseRecord(readText(root, o.discovery)?.text ?? '');
   fs.mkdirSync(o.out, { recursive: true });
   const files = [];
   const out = [];
@@ -288,7 +282,7 @@ function cmdFilter(o) {
   const ranges = new Map();
   for (const f of planData.files) for (const r of f.ranges ?? []) ranges.set(r.id, { file: f, ...r });
   const ids = loadInventory(o.drafts).ids;
-  const rec = parseRecord(readDiscovery(path.resolve(root, o.discovery)));
+  const rec = parseRecord(readText(root, o.discovery)?.text ?? '');
   const textCache = new Map();
   const textOf = (f) => {
     if (!textCache.has(f.path)) textCache.set(f.path, textLines(fs.readFileSync(path.resolve(root, f.textPath), 'utf8')));
