@@ -132,6 +132,11 @@ test('reader: a test target equal to production (host case, default port) withho
     noTest(o);
     hasUnresolved(o, /production/);
   }
+  // A production row the writer refuses (trailing /) still guards a test target equal to it.
+  const o = show(tmpRoot(arch([LOCAL, STAGE(PROD), PRODROW(`${PROD}/`)])));
+  noBaseUrl(o);
+  noTest(o);
+  hasUnresolved(o, /^staging address equals production$/);
 });
 
 test('reader: a placeholder or local address is unresolved, never proposed', () => {
@@ -145,6 +150,8 @@ test('reader: a placeholder or local address is unresolved, never proposed', () 
     noBaseUrl(o);
     noTest(o);
     hasUnresolved(o, /^staging address/);
+    // The designated test target keeps its role while its address is unresolved.
+    assert.equal(o.environments.find((e) => e.name === 'staging').kind, 'test', JSON.stringify(o.environments));
   }
   o = show(tmpRoot(arch([LOCAL, PRODROW('https://<domain>')])));
   assert.equal(o.state, 'no-target');
@@ -287,6 +294,10 @@ test('check-environments: a test entry equal to production is refused by name, n
   ok(viaQa(STAGING));
   refused(viaQa(PROD), 'qa');
   refused(viaQa(''), 'qa');
+  // A production-kind entry given as the `qa-env` token counts with the address it resolves to.
+  const live = tmpRoot(KNOWN_UNKNOWN_TARGET());
+  withQaEnv(live, { base_url: 'https://qa.shop.example' });
+  refused(checkFragment(live, { live: { host: 'qa-env', kind: 'production' }, qa: { host: 'https://qa.shop.example', kind: 'test' } }), 'qa');
 });
 
 // ---- the backlog checker on the owner-split fixtures (backlog-check.mjs unchanged) ----

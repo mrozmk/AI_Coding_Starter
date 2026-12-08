@@ -64,6 +64,9 @@ const canon = (s) => {
   const u = parse(s);
   return u ? `${u.protocol}//${u.hostname.toLowerCase().replace(/\.$/, '')}:${u.port}${u.pathname.replace(/\/+$/, '')}` : null;
 };
+// A production address the guard compares against: any http(s) URL without a placeholder, also one
+// the writer refuses (a trailing /), so a test address equal to it is never let through.
+const prodKey = (raw) => { const u = parse(raw); return u && /^https?:$/.test(u.protocol) && !/<[^>]*>/.test(raw) ? canon(raw) : null; };
 const targetCell = (s) => { const v = strip(s).toLowerCase(); return v === 'yes' ? true : v === 'no' ? false : null; };
 
 function read(root) {
@@ -82,7 +85,7 @@ function read(root) {
       targetRaw: strip(r['test target']), kind: local ? 'local' : PROD_NAME.test(name) ? 'production' : 'other' };
   });
   // The production guard needs the published production addresses even from a draft.
-  out.prodKeys = envs.filter((e) => e.kind === 'production' && !unusable(e.address)).map((e) => canon(e.address));
+  out.prodKeys = envs.filter((e) => e.kind === 'production').map((e) => prodKey(e.address)).filter(Boolean);
   if (ARCHITECTURE_DRAFT.test(text)) { out.state = 'draft'; return out; }
 
   const infra = table(text, 'Infrastructure and delivery') || [];
@@ -121,11 +124,11 @@ function read(root) {
   }
 
   for (const e of deployed) {
+    if (e === target) e.kind = 'test'; // the designated role holds even while its address is unresolved
     const why = unusable(e.address);
     if (why) { out.unresolved.push(`${e.name} address — ${why}`); continue; }
     if (e === target) {
       if (out.prodKeys.includes(canon(e.address))) { out.unresolved.push(`${e.name} address equals production`); continue; }
-      e.kind = 'test';
       out.qa_env.base_url = e.address;
       const branches = [...e.deploys_from.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
       if (branches.length === 1) out.qa_env.deployed_branch = branches[0];
@@ -207,9 +210,13 @@ function checkEnvironments(root, fragment) {
   const entries = Object.entries(frag?.environments ?? {});
   const r = read(root);
   const prodKeys = [...r.prodKeys];
-  for (const [, e] of entries) if (envKind(e) === 'production' && typeof e?.host === 'string' && !unusable(e.host)) prodKeys.push(canon(e.host));
   let qaBase;
   try { qaBase = JSON.parse(fs.readFileSync(path.join(root, QA_ENV_PATH), 'utf8')).base_url; } catch { qaBase = undefined; }
+  for (const [, e] of entries) {
+    const host = e?.host === 'qa-env' ? qaBase : e?.host;
+    const key = envKind(e) === 'production' && typeof host === 'string' ? prodKey(host) : null;
+    if (key) prodKeys.push(key);
+  }
   const refusals = [];
   for (const [name, e] of entries) {
     if (e?.kind !== 'test') continue;
