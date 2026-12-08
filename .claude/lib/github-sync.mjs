@@ -121,10 +121,12 @@ function loadRows(root, md, epicFiles) {
   }));
   const tasks = backlog.tasks.filter((t) => !t.withdrawn).map((t) => {
     const raw = taskT.rows.find((r) => r._line === t.line);
-    const outbound = backlog.details.get(t.id)?.outbound ?? {};
+    const detail = backlog.details.get(t.id) ?? {};
+    const outbound = detail.outbound ?? {};
     return {
       kind: 'task', id: t.id, epic: t.epic, title: pub(t.title), type: t.type, size: t.size, pts: t.pts,
       scope: t.scope, node: t.node, traces: t.traces, deps: t.deps, ac: resolveTask(root, backlog, t),
+      prose: { summary: detail.summary, goal: detail.goal, inScope: detail.inScope, outOfScope: detail.outOfScope },
       outbound, mockups: publicTies(root, outbound.mockups),
       cell: cleanId(raw?.Jira ?? ''), line: t.line, col: taskT.header.indexOf('Jira'),
     };
@@ -235,19 +237,30 @@ function run(a) {
   }
   // A Task is mirrored whole or not at all: every prose line, and public wording in every criterion.
   // Only a row still to be created counts — a synced issue is never re-created.
+  // Each gap names the command that repairs it: an absent prose line is written by
+  // /setup:delivery-plan (a Summary by /update-backlog); a line or criterion that is all `[internal]`
+  // text already exists, so only /update-backlog gives it public wording.
   const incomplete = [];
-  let noSummary = false;
+  const routes = new Set();
   for (const t of tasks.filter((x) => chosenIds.has(x.epic) && isNone(x.cell))) {
     const o = t.outbound;
-    const missing = [['Summary', o.summary], ['Goal', o.goal], ['In scope', o.inScope], ['Out of scope', o.outOfScope]]
-      .filter(([, v]) => !v).map(([label]) => label);
-    for (const ac of t.ac.current.filter((x) => !x.withdrawn)) if (!publicWording(ac.outText)) missing.push(`${ac.id} (no public wording)`);
-    if (!missing.length) continue;
-    if (!o.summary) noSummary = true;
-    incomplete.push(`${t.id} (${missing.join(', ')})`);
+    const missing = [];
+    for (const [label, key] of [['Summary', 'summary'], ['Goal', 'goal'], ['In scope', 'inScope'], ['Out of scope', 'outOfScope']]) {
+      if (o[key]) continue;
+      if (t.prose[key]?.trim()) { missing.push(`${label} ([internal] only)`); routes.add('private'); } else { missing.push(label); routes.add(key === 'summary' ? 'summary' : 'line'); }
+    }
+    for (const ac of t.ac.current.filter((x) => !x.withdrawn)) {
+      if (!publicWording(ac.outText)) { missing.push(`${ac.id} (no public wording)`); routes.add('private'); }
+    }
+    if (missing.length) incomplete.push(`${t.id} (${missing.join(', ')})`);
   }
   if (incomplete.length) {
-    throw new Stop(1, `Task(s) ${incomplete.join(', ')} are not complete — run /setup:delivery-plan (the sync is create-only: an issue created now would never get them)${noSummary ? '; a missing Summary: run /update-backlog (it writes the Summary line)' : ''}`);
+    const how = [
+      routes.has('line') && 'a missing Goal, In scope or Out of scope line: run /setup:delivery-plan',
+      routes.has('summary') && 'a missing Summary: run /update-backlog (it writes the Summary line)',
+      routes.has('private') && 'a line or criterion with no public wording: run /update-backlog — it gives the line public text before its [internal] span, and withdraws the criterion and adds a public one under a new id',
+    ].filter(Boolean);
+    throw new Stop(1, `Task(s) ${incomplete.join(', ')} are not complete (the sync is create-only: an issue created now would never get them) — ${how.join('; ')}`);
   }
   if (review.state !== 'fresh' && a.apply) {
     const r = skipReview(a.root, file, '/github-sync');

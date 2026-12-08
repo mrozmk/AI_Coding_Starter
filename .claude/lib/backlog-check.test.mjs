@@ -2686,7 +2686,12 @@ test('--next-ids: publicMockups keeps only the admitted ties before an [internal
   const task = runJson(dir, '--next-ids', 'E1-2').tasks['E1-2'];
   assert.deepEqual(task.publicMockups, ['docs/m/A.html']);
   assert.ok(task.mockups.includes('docs/m/B.html'), 'the raw ties keep the private path');
+  assert.ok(!task.mockups.some((p) => p.includes('[internal]')), 'an [internal] note is no tie');
   assert.deepEqual(runJson(dir, '--next-ids', 'E1-1').tasks['E1-1'].publicMockups, []);
+  const r = run(dir);
+  assert.ok(!r.out.includes('[internal]'), r.out);
+  assert.ok(r.out.includes('mockup docs/m/gone.html not found'), r.out);
+  assert.deepEqual(runJson(dir, '--mockups').mockups.map((m) => m.path).sort(), ['docs/m/A.html', 'docs/m/B.html']);
 });
 
 test('review gate: the recorder writes the design field and reads fresh', () => {

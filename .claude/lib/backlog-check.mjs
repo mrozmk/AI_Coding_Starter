@@ -400,9 +400,15 @@ function parseEpicFile({ name, text }) {
   return { name, epic, tasks, acs, problems };
 }
 
-/** The paths of a `**Mockups:**` line, as written: comma-split, one pair of backticks stripped. */
+/**
+ * The paths of a `**Mockups:**` line, as written: comma-split, each entry cut at `[internal]` (its
+ * note is no path; a path in a later entry stays a private tie), one pair of backticks stripped.
+ */
 function mockupPaths(value) {
-  return (value ?? '').split(',').map((s) => s.trim().replace(/^`(.*)`$/, '$1').trim()).filter((s) => s !== '' && s !== '—' && s !== '-');
+  return (value ?? '').split(',').map((s) => {
+    const at = s.indexOf(INTERNAL_TOKEN);
+    return (at < 0 ? s : s.slice(0, at)).trim().replace(/^`(.*)`$/, '$1').trim();
+  }).filter((s) => s !== '' && s !== '—' && s !== '-');
 }
 
 /** Parse `.agents/backlog.md` (+ the Epic-file texts) into epics, tasks, criteria and header fields. Pure. */

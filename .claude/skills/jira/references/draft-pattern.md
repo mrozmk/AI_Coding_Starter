@@ -105,9 +105,12 @@ criteria via `/update-backlog` (new id), then re-draft". Drafts never write AC b
    is written: "`<row>` has no acceptance criteria yet — run `/setup:delivery-plan` (details the
    Epics), then re-draft". A Task that is not complete — an empty Summary, Goal, In scope or Out of
    scope line, or a criterion with no public wording (its `outText` is empty, or a regression tag
-   alone) — stops the same way: "`<row>` is not complete (<lines>) — run `/setup:delivery-plan`,
-   then re-draft"; a missing Summary names `/update-backlog` instead (it writes the Summary line),
-   as `/github-sync` does.
+   alone) — stops the same way: "`<row>` is not complete (<lines>) — <repair>, then re-draft", the
+   repair named per gap as `/github-sync` does: a missing Goal / scope line → run
+   `/setup:delivery-plan`; a missing Summary → run `/update-backlog` (it writes the Summary line);
+   a line whose whole content is `[internal]` text (listed as `<line> ([internal] only)`) or a
+   criterion with no public wording → run `/update-backlog` (it gives the line public text before
+   its `[internal]` span, and withdraws the criterion and adds a public one under a new id).
 3. **Epic file.** `inprogress/E1/_epic.md`: create from **Draft Epic** when absent. When the Epic
    row has a key (already sent) → `status: reference` + `jira_key`, and every new Task gets
    `parent_epic_key` filled.

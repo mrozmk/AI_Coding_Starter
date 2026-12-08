@@ -583,8 +583,19 @@ for private in '[internal] all private' '[reg P0] [internal] all private'; do
   stamp
   run "$MAIN" $SYNC --preview
   expect 1 "E0-2.AC1 (no public wording)" "incomplete Task refused: '$private' has no public wording"
+  has "no public wording: run /update-backlog" "$WORK/out" || fail "incomplete Task refused: '$private' does not name /update-backlog"
+  ! has "/setup:delivery-plan" "$WORK/out" || fail "incomplete Task refused: '$private' names /setup:delivery-plan, which cannot repair it"
   [ ! -s "$GH_LOG" ] || fail "incomplete Task refused: '$private' still called gh"
 done
+# A prose line that is all [internal] text exists: only /update-backlog gives it public wording.
+fx_reset; backlog
+sed -i.bak 's/^\*\*Goal:\*\* callers without.*/**Goal:** [internal] all private/' "$E0F" && rm -f "$E0F.bak"; stamp
+: > "$GH_LOG"
+run "$MAIN" $SYNC --preview
+expect 1 "E0-2 (Goal ([internal] only))" "incomplete Task refused: an [internal]-only Goal"
+has "no public wording: run /update-backlog" "$WORK/out" || fail "incomplete Task refused: an [internal]-only Goal does not name /update-backlog"
+! has "/setup:delivery-plan" "$WORK/out" || fail "incomplete Task refused: an [internal]-only Goal names /setup:delivery-plan"
+[ ! -s "$GH_LOG" ] || fail "incomplete Task refused: an [internal]-only Goal still called gh"
 # A synced Task is never re-created: its gap does not stop the Epic's other rows.
 fx_reset; backlog '#41'
 issue 41 $'old body\n<!-- backlog:demo:E0-2 -->'
