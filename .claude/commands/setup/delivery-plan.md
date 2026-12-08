@@ -94,7 +94,8 @@ machine and team names stay in each clone's `.agents/memory/user-profile.md`.
    `Team limit` line) → ask once to confirm the exact pair (`M4 × 6 teams`); declined →
    unconfirmed.
 4. **The confirmed pair.** The machine confirmed in the second answer is written with **the limit
-   shown in that answer** (`teams` = `n`), whatever the first answer listed for it:
+   shown in that answer** (`teams` = `n`, or the count of the pair confirmed in step 3 when there
+   is no `Team limit` line), whatever the first answer listed for it:
    the confirmed machine's teams are the limit its owner confirmed.
    Print the pair to be dated before writing.
 5. **Write.** Put the answers into `$SCRATCH/delivery-answers.json` —
