@@ -412,12 +412,20 @@ Then:
 - **step 7** — once, after the round-1 fixer batches and nested applies (whenever any of them
   wrote, not only after a structural write): `SCOPE` = the Tasks they changed; its K13 round 2 by
   step 7's own rule, or when a fixer changed a tie or a criterion of a tied Task. Its kept
-  findings follow the creation routing with the checker and catalog only — never another critic
-  round.
+  findings follow the creation routing with the checker and catalog only —
+  never another critic round.
 - **step 8** — Codex once (K1–K13, with the mockups when the set is non-empty). Before it, when
   anything was written after step 2, regenerate the whole-backlog current view (and K13's all-Task
   view) from the written tree. Its kept findings follow the creation routing, checker and catalog
-  after each batch — never another critic round.
+  after each batch. **Then the Codex re-check, once** (in place of step 8's "an accepted Codex
+  `blocker` / `major` lowers the reported verdict to `revise`"), only when a Codex fix wrote: one
+  `@start-critic` call, `MODE: detail`, `ROUND: 3`, `SCOPE` = the Tasks the Codex fixes changed,
+  `PRIOR` = those accepted Codex findings verbatim, with a K13 call by step 7's rule; it is judged
+  like step 4, applies nothing and spawns no Codex. A Codex `blocker` / `major` whose fix it
+  confirms (no kept `blocker` / `major` on its Tasks) no longer lowers the verdict; a kept
+  `blocker` / `major` there, a Codex finding left open (a `/design-ui` action, an unapplied
+  finding) or a failed re-check call → `revise`; an accepted `fundamental` → `rethink`. No Codex
+  write → step 8's rule as it stands.
 - **step 9** — the report lines, with one `<locator> not reviewed — external` line per step 2a
   external locator.
 - **step 10** — the record, after every write of this run and by step 10's rule (whole, `ship`,

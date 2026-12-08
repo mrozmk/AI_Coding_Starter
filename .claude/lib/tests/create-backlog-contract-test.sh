@@ -93,6 +93,9 @@ check $? 'stage 2 runs no critic'
 { in_slice "$SF" 'step 7' && in_slice "$SF" 'once, after the round-1 fixer batches and nested applies' && in_slice "$SF" 'never another critic round'; }
 check $? 'one post-fix round'
 
+{ in_slice "$SF" 'Then the Codex re-check, once' && in_slice "$SF" 'spawns no Codex' && in_slice "$SF" 'no longer lowers the verdict'; }
+check $? 'codex fixes re-checked once'
+
 { in_slice "$P8" 'Next step: /setup:delivery-plan' && in_slice "$P8" 'Next step: /check-backlog'; }
 check $? 'next step'
 
