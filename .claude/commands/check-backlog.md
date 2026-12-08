@@ -348,8 +348,9 @@ Epics, and a `/check-backlog` after it records `mode: detail`.
 
 ## Notes
 
-- `/setup:create-backlog` runs this command's engine once as its final review (steps 1, 2, 2a, 3,
-  4, 7, 8, 9, 10 — no grill, no upkeep step) and records the baseline itself. Run this command
+- `/setup:create-backlog` runs this command's engine once as its final review (which steps, and
+  how its findings are routed: `create-backlog.md` → `### Final review — the one engine`; no
+  upkeep step) and records the baseline itself. Run this command
   after each `/update-backlog` (its next step), and after a `/setup:create-backlog` whose final
   review did not record: `/setup:delivery-plan`, `/jira sync` and `/github-sync` refuse a backlog
   without a fresh review baseline (`node .claude/lib/backlog-check.mjs --review-gate`).

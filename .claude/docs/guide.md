@@ -103,7 +103,7 @@ This starter supports two distinct roles. Both share the same knowledge layers (
 New chat → /prime → /discover (→ /design-ui → /discover when design first) → /architect → /setup:create-backlog → /check-backlog → /setup:delivery-plan → /jira sync | /github-sync
 ```
 
-`/prime-ba` primes later requirement work (the next line); `/discover` itself needs `/prime` (its precondition). With mockups, `/setup:delivery-plan` names the design step (K13) as missing — run `/check-backlog` again before the sync (the syncs refuse a stale review).
+`/prime-ba` primes later requirement work (the next line); `/discover` itself needs `/prime` (its precondition).
 
 Requirement work later (a client message, a design change, a spike result): New chat → /prime-ba → /brainstorm-ba <input> → /update-backlog <spec> (or the tracker create the command names)
 
@@ -114,7 +114,7 @@ Requirement work later (a client message, a design change, a spike result): New 
 | **Source files** | Drop briefs, transcripts, sketches, PDFs into [.agents/sources/](../../.agents/sources/). Raw input — never modified by Claude; `/discover` reads it automatically. |
 | **`/discover`** | Business analysis only — the BA interview (or `--import` of existing requirements) for flows, business rules, requirements tracing them and scope in/out; no goals, stakeholders or qualities. A UI product with no design can go design first (`/discover` → `/design-ui` → `/discover`). → `docs/discovery.md` + `docs/PRD.md` with stable ids, judged by an independent critic and one Codex review. |
 | **`/architect`** | Subdomains, per-context decisions, the stack, the qualities (`NFR-n` under `## Qualities`), infrastructure and environments → `docs/architecture.md` + `docs/map/system.yaml`. |
-| **`/setup:create-backlog`** | The structure: Epics and Tasks with sizes, dependencies, Scope CORE / MUST (team work only — repository-side infrastructure is a Task; account-side work and other teams' work go to an outside-the-dev-backlog section) → `.agents/backlog.md`, and a one-line Summary per Task → one Epic file per Epic in `.agents/backlog/`. No acceptance criteria yet. |
+| **`/setup:create-backlog`** | One run builds the reviewed backlog: the structure — Epics and Tasks with sizes, dependencies, Scope CORE / MUST (team work only — repository-side infrastructure is a Task; account-side work and other teams' work go to an outside-the-dev-backlog section) → `.agents/backlog.md`, a one-line Summary per Task → one Epic file per Epic in `.agents/backlog/` — then the Goal, scope lines, acceptance criteria and design ties per Task, then one review recorded as the baseline. |
 | **`/check-backlog`** | The independent critic grades the backlog; you decide which fixes to apply. |
 | **`/setup:delivery-plan`** | The Tech Lead's step: computes the plan from the reviewed backlog — the waves per machine and team (which Tasks start together, in what merge order), CORE on one machine and working days / weeks / sprints labelled as an assumption → `.agents/backlog/delivery-plan.md`. |
 | **`/jira sync`** | Drafts the Epics and Tasks locally, sends them on your confirmation (one per Epic group), and writes the keys back into the backlog. |

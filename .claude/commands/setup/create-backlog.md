@@ -263,7 +263,7 @@ Critic unavailable (not installed, rate or usage limit, pinned model unavailable
 
 The Epic files get, per Task, a `**Goal:**`, `**In scope:**` and `**Out of scope:**` line, acceptance criteria and the `**Mockups:**` tie, written by one `@backlog-epic-author` per Epic. A resumed run (Phase 0 item 3) starts here.
 
-#### 2.1 What to detail
+#### S2.1 What to detail
 
 Run `node .claude/lib/backlog-check.mjs --next-ids` and keep the JSON. Read `**Detail:**` from the
 backlog header:
@@ -279,7 +279,7 @@ backlog header:
   Goal, In scope or Out of scope line counts exactly like a missing criterion.
 - `full` (complete the detail, Phase 0 item 3) → detail the Epics whose Tasks have the gap.
 
-With `DESIGNS` (2.2), a live Task the design postcondition (2.5) names and that has no
+With `DESIGNS` (S2.2), a live Task the design postcondition (S2.4) names and that has no
 `**Mockups:**` line gets `mockups` in its `missing` list.
 
 Per Task to detail, note from `--next-ids` its `missing` list, `source` and `nextAc`, and the marks:
@@ -296,10 +296,10 @@ Per Task to detail, note from `--next-ids` its `missing` list, `source` and `nex
   (`node .claude/lib/regression/catalog.mjs --json`, `scenarios[].source`). That call must exit 0 —
   exit 1 returns an empty `scenarios` list, so a non-zero exit stops the run before any author
   spawn, naming the catalog errors. A cited criterion is `cited — tags only` for the author and for
-  2.3's main-session fallback, exactly like a protected criterion: a retag in place; a repair that
-  changes its id is never made in place (2.3).
+  S2.3's main-session fallback, exactly like a protected criterion: a retag in place; a repair that
+  changes its id is never made in place (S2.3).
 
-#### 2.2 Authors
+#### S2.2 Authors
 
 Spawn one `@backlog-epic-author` per Epic to detail, all in one message — at most 8 at a time; more
 Epics → batches of 8, the next batch after the previous one returned. Each gets:
@@ -315,12 +315,12 @@ REGRESSION: on | off   (on when .claude/regression.json exists)
 DESIGNS: docs/discovery.md   (only when it has a ## Designs section; else omit the line)
 ```
 
-Each author writes only its own `FILE`. Keep each agent's id — 2.3 and 2.5 send it more work. Do
+Each author writes only its own `FILE`. Keep each agent's id — S2.3 and S2.4 send it more work. Do
 not edit a file an author is writing while it runs: wait for the whole batch. An author that cannot be spawned (unknown agent type) →
 the main session details that Epic in place by the agent's method and rules, and the report says
 which Epics.
 
-#### 2.3 Check
+#### S2.3 Check
 
 `node .claude/lib/backlog-check.mjs` — errors in an Epic file go back to that Epic's author once
 (`SendMessage`, the errors verbatim); still failing → the main session fixes the file.
@@ -329,10 +329,10 @@ After a tag pass the checker must exit 0. A `regression tag:` error still there 
 second try → the main session fixes it **only when the fix is a retag or the criterion is
 unprotected, uncited and backlog-owned** (quality-tasks.md → Regression; a fingerprint-changing repair of an
 unprotected criterion is withdraw + new id). A fingerprint-changing repair on a protected, cited or
-spec-owned criterion goes to the proposals list (2.7) as a blocker — stop before the final review and list
+spec-owned criterion goes to the proposals list (S2.5) as a blocker — stop before the final review and list
 every error still open with its way (`/update-backlog`, which re-points a citing scenario, or `/brainstorm <Task id>`).
 
-#### 2.5 Postcondition
+#### S2.4 Postcondition
 
 Run `--next-ids` again: every live Task has an empty `missing` list. Otherwise the Epic's author
 gets the remaining ids once more (protected Tasks that lack only criteria excepted — they wait for
@@ -343,12 +343,14 @@ gets the remaining ids once more (protected Tasks that lack only criteria except
 `## Designs` tables: every live Task that traces an `R-n` / `FL-n.Ak` the screen map serves, maps
 in `### Screen actions` or lists under `### Requirements with UI and no screen` has a
 `**Mockups:**` line (ties or `none — …`). A resumed Task whose four detail fields are complete but
-lacks that line goes to its Epic's author for the line alone; still missing after one more try →
-listed in the report. No `## Designs` section → no line is written and the report says
+lacks that line goes to its Epic's author for the line alone. A Task still without the line after
+that one more try — for example a backend Task the author leaves without a line — is listed in the
+report and joins the S2.5 list as an untied screen, for the final review's K13 to judge; it does
+not hold the header at `structure` (only a detail miss of the first paragraph does). No `## Designs` section → no line is written and the report says
 `Design ties: not written — docs/discovery.md has no ## Designs` (the final review's K13
 untied-mockup findings tie through the fixer).
 
-#### 2.7 Structure proposals
+#### S2.5 Structure proposals
 
 Every finding that needs the table — a Task to split, a size that does not match the criteria, a
 missing dependency — and every criterion repair on a spec-owned, protected or cited criterion is collected,
@@ -357,13 +359,13 @@ never applied here. What the authors reported joins the list: a missing trace
 Task it waits for or that waits for it) and every untied screen. The list goes into the final
 review's judging (step 4) as known context; its items follow the creation routing there.
 
-#### 2.8 Close
+#### S2.6 Close
 
-2.5 and the design postcondition held → set `**Detail:** full` in the header (Edit; a tag pass on
+S2.4's detail check held (a design-postcondition miss is listed, never a stop) → set `**Detail:** full` in the header (Edit; a tag pass on
 a `full` backlog keeps it `full`). Then `node .claude/lib/backlog-check.mjs --write`. Errors → fix
 them; they cannot be fixed → put `**Detail:** structure` back, rerun `--write`, say so and stop
 before the final review — never leave `full` on a red checker. A Task still missing detail after
-2.5 → the header stays `structure`; the run stops before the final review and the report lists
+S2.4 → the header stays `structure`; the run stops before the final review and the report lists
 what is missing (`Next step: /setup:create-backlog` resumes here).
 
 ### Final review — the one engine
@@ -376,7 +378,7 @@ path stands for `docs/PRD.md` in every critic `SOURCES`, the Codex prompt and ev
 - **step 1** — the checker and, with `.claude/regression.json`, the regression catalog.
 - **step 2** — the snapshot (`node .claude/lib/backlog-check.mjs --review-snapshot [--dir <path>] --out $SCRATCH/review-snapshot.json`, once per run, with the run's `--dir`) and the current view.
 - **step 2a** — the design set; its `external` locators are reported, never read.
-- **step 3** — the critic calls in `MODE: detail`, `SCOPE: all`, `ROUND: 1`, `PRIOR` = the checker warnings, the width warnings and the 2.7 list (K12 under step 3's condition — it grades product criteria); plus the design call K13 when the set is non-empty.
+- **step 3** — the critic calls in `MODE: detail`, `SCOPE: all`, `ROUND: 1`, `PRIOR` = the checker warnings, the width warnings and the S2.5 list (K12 under step 3's condition — it grades product criteria); plus the design call K13 when the set is non-empty.
 - **step 4** — judge. A K13 `tie to` proposal for a mockup whose `## Designs` row is not feeding (`variant`, `outdated`, `provisional`, `unreachable`) is dropped — reason `not a feeding design`; a mockup with no `## Designs` row is judged by content as in `/check-backlog`.
 - **step 5a** (upkeep) is skipped at creation: the backlog was just planned with its upkeep.
 
