@@ -350,6 +350,9 @@ test('--could on a pre-Scope backlog → exit 2, unchanged', () => {
   const r = refused(project(), 2, '--could', 'WS', '--write');
   assert.match(r.out, /COULD is retired — every Task outside Wave 0 becomes MUST/);
   assert.match(run(project(null), '--could', 'WS').out, /COULD is retired/, 'decided before any file is read');
+  const direct = spawnSync(process.execPath, [SCRIPT, '--could', 'R2'], { encoding: 'utf8' });
+  assert.equal(direct.status, 2);
+  assert.match(direct.stdout, /COULD is retired — every Task outside Wave 0 becomes MUST/, 'the refusal is on stdout');
 });
 
 test('a file with no Task table → exit 1, unchanged', () => {

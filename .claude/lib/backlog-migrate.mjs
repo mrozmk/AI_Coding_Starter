@@ -494,7 +494,7 @@ function candidateRefusal(root, candidate, named) {
 
 export function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
-  if (args?.retired) { console.error(`backlog-migrate: ${COULD_FLAG_RETIRED}`); return 2; }
+  if (args?.retired) { console.log(`backlog-migrate: ${COULD_FLAG_RETIRED}`); return 2; }
   if (!args) { console.error(USAGE); return 2; }
   const root = path.resolve(args.root ?? process.cwd());
   const candidate = args.candidate ? path.resolve(root, args.candidate) : null;
