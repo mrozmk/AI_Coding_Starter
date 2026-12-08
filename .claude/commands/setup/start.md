@@ -381,7 +381,7 @@ Print one numbered list. Run nothing. State that the listed commands continue in
 2. `/setup:map-codebase` — architecture map + reconstructed PRD, then its own cascade
 3. `/discover --import <your requirements>` — when discovery exists outside the repo
 4. `/setup:create-backlog` — optional *(local plan)*
-5. `/setup:delivery-plan` — details the Epics and computes the plan: order per person and session, working days (after the backlog) *(local plan)*
+5. `/setup:delivery-plan` — details the Epics and computes the plan: waves per machine and team, working days (after the backlog) *(local plan)*
 
 **Suggestions — printed, never executed.** `/setup:start` installs no packages and adds no MCP servers (the LSP plugin in step 6b is *declared*, its install stays a printed human step); these are for the human to copy if wanted:
 
