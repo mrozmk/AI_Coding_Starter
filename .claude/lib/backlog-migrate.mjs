@@ -26,8 +26,8 @@ import { fileURLToPath } from 'node:url';
 import {
   AC_BLOCK_HEADING, AC_DEFINITION, AC_SECTION_HEADING, auditGaps, checkAgainstRoot, cleanId, couldRetiredError, EPIC_DIR,
   epicFileName, epicOfFile, fenceMask, fenceScanner,
-  findTaskTable, headerLine, liveCould, loadInventory, OUTSIDE_COLUMNS, OUTSIDE_HEADING, parseBacklog, parseTables,
-  readBacklogFiles, realPath, relPosix, renderEpicFile, renderMeta, renderStoryMap, replaceRegion, REGIONS, SCOPES, splitCells,
+  findTaskTable, headerLine, liveCould, loadInventory, NFR_ID, OUTSIDE_COLUMNS, OUTSIDE_HEADING, parseBacklog, parseTables,
+  readBacklogFiles, realPath, relPosix, renderEpicFile, renderMeta, renderStoryMap, replaceRegion, REGIONS, SCOPES, sourcePrdOf, splitCells,
   within, writeAtomic,
 } from './backlog-check.mjs';
 
@@ -173,7 +173,7 @@ function migrateCould(md, parsed, { started, couldIn, couldOut, inventory, epicF
   // The checker's trace coverage runs only when the register has an R- id; an NFR-n needs this guard either way.
   const tracedOutside = new Set(parsed.outside.flatMap((x) => x.traces));
   for (const [id, def] of inventory?.ids ?? []) {
-    if (!/^NFR-\d+$/.test(id) || def.state !== 'active' || tracedOutside.has(id)) continue;
+    if (!NFR_ID.test(id) || def.state !== 'active' || tracedOutside.has(id)) continue;
     const tracers = live.filter((t) => t.traces.includes(id));
     if (!tracers.length || !tracers.every((t) => out.has(t.id))) continue;
     const epics = [...new Set(tracers.map((t) => t.epic))].join(', ');
@@ -181,7 +181,7 @@ function migrateCould(md, parsed, { started, couldIn, couldOut, inventory, epicF
   }
   if (stops.length) throw new MigrateStop(1, stops);
 
-  let lines = md.split('\n');
+  const lines = md.split('\n');
   const tables = parseTables(md);
   const header = findTaskTable(tables).header;
   for (const t of promoted) setCells(lines, t.line, header, { Scope: 'MUST' });
@@ -195,8 +195,7 @@ function migrateCould(md, parsed, { started, couldIn, couldOut, inventory, epicF
     if (Object.keys(values).length) setCells(lines, x.line, outsideHeader, values);
   }
 
-  let text = lines.join('\n');
-  const next = parseBacklog(text, { epicFiles });
+  const next = parseBacklog(lines.join('\n'), { epicFiles });
   const nextById = new Map(next.tasks.map((t) => [t.id, t]));
   const audits = [];
   for (const g of auditGaps(next.tasks.filter((t) => !t.withdrawn))) {
@@ -206,9 +205,8 @@ function migrateCould(md, parsed, { started, couldIn, couldOut, inventory, epicF
     else audits.push({ task: t, missing: g.missing });
   }
   if (stops.length) throw new MigrateStop(1, stops);
-  lines = text.split('\n');
   for (const { task, missing } of audits) setCells(lines, task.line, header, { 'Depends on': [...task.deps, ...missing].join(', ') });
-  text = lines.join('\n');
+  const text = lines.join('\n');
 
   // The meta lines of the touched Epics follow the new rows.
   const final = parseBacklog(text, { epicFiles });
@@ -509,7 +507,7 @@ export function main(argv = process.argv.slice(2)) {
   const where = relPosix(root, path.dirname(file));
   const { md, epicFiles: existing } = readBacklogFiles(file, epicDir);
   if (md === null || md.trim() === '') { console.error(`backlog-migrate: ${where}/backlog.md not found under ${root}\n${USAGE}`); return 2; }
-  const inventory = loadInventory(root, candidate ? path.join(candidate, 'PRD.md') : parseBacklog(md).sourcePrd ?? 'docs/PRD.md');
+  const inventory = loadInventory(root, candidate ? path.join(candidate, 'PRD.md') : sourcePrdOf(md) ?? 'docs/PRD.md');
 
   let result;
   try {

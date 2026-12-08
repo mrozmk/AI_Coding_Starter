@@ -122,7 +122,9 @@ fills that `D-n`'s `**Tasks:**` / `**Jira refresh:**` lines instead of writing a
   Tasks not planned`, a `regression Tasks not planned` or a `regression neither planned nor ruled
   out` warning → `.claude/skills/backlog/quality-tasks.md` is a source too (Phase 3 → Quality
   Tasks), with or without arguments.
-- Nothing pending, no chat decision and no missing quality Tasks → "nothing to process", stop.
+- Nothing pending, no chat decision, no missing quality Tasks and no COULD retirement (Phase 0
+  step 4) → "nothing to process", stop. A COULD retirement alone goes on to Phase 2 with its
+  answers as the run's only change.
 
 ## Phase 2 — Load
 

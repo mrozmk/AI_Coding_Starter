@@ -405,10 +405,13 @@ function parseEpicFile({ name, text }) {
  * note is no path; a path in a later entry stays a private tie), one pair of backticks stripped.
  */
 function mockupPaths(value) {
-  return (value ?? '').split(',').map((s) => {
-    const at = s.indexOf(INTERNAL_TOKEN);
-    return (at < 0 ? s : s.slice(0, at)).trim().replace(/^`(.*)`$/, '$1').trim();
-  }).filter((s) => s !== '' && s !== '—' && s !== '-');
+  return (value ?? '').split(',').map((s) => stripInternal(s).trim().replace(/^`(.*)`$/, '$1').trim())
+    .filter((s) => s !== '' && s !== '—' && s !== '-');
+}
+
+/** The `**Source PRD:**` path of a backlog header, or null — read from the raw text, any backlog shape. */
+export function sourcePrdOf(md) {
+  return /\*\*Source PRD:\*\*\s*`([^`]+)`/.exec(md)?.[1].trim() ?? null;
 }
 
 /** Parse `.agents/backlog.md` (+ the Epic-file texts) into epics, tasks, criteria and header fields. Pure. */
@@ -492,11 +495,10 @@ export function parseBacklog(md, { epicFiles = [] } = {}) {
   }
   const firstSection = lines.findIndex((l) => l.startsWith('## '));
   const header = (firstSection === -1 ? lines : lines.slice(0, firstSection)).join('\n');
-  const prd = /\*\*Source PRD:\*\*\s*`([^`]+)`/.exec(md);
   return {
     legacy: false, preScope: false, preDetail: false, epics, tasks, acs, strayAcs, outside, problems,
     detail: DETAIL.exec(header)?.[1] ?? null, details, files, ruledOut,
-    sourcePrd: prd ? prd[1].trim() : null, scopeRev: SCOPE_REV.exec(md)?.[1] ?? null, raw: md,
+    sourcePrd: sourcePrdOf(md), scopeRev: SCOPE_REV.exec(md)?.[1] ?? null, raw: md,
   };
 }
 
@@ -964,7 +966,7 @@ function rowState(table, row, id, problems) {
   return { state: 'active' };
 }
 
-const NFR_ID = /^NFR-\d+$/;
+export const NFR_ID = /^NFR-\d+$/;
 
 /**
  * Ids defined by `md` into `ids` (first definition wins). A fenced line never defines (an example
@@ -1525,6 +1527,12 @@ function scopeWarnings(live) {
   return core.filter((t) => !needed.has(t.id)).map((t) => `Task ${t.id}: CORE, but nothing outside CORE depends on it — candidate to leave CORE`);
 }
 
+/** The quality marker of every live Task (`q`) and the product Tasks — live CORE/MUST rows that carry no marker. */
+function qualityIndex(live) {
+  const q = new Map(live.map((t) => [t.id, qualityMarker(t.title)]));
+  return { q, product: live.filter((t) => !q.get(t.id) && (t.scope === 'CORE' || t.scope === 'MUST')) };
+}
+
 /**
  * The closing audits that do not yet wait for every open CORE/MUST product Task: per closing marker
  * the newest live audit (any status — a re-audit supersedes an earlier one), when its Status is TODO
@@ -1532,8 +1540,7 @@ function scopeWarnings(live) {
  * product Tasks it cannot reach. Shared by `qualityChecks` and backlog-migrate.mjs.
  */
 export function auditGaps(live) {
-  const q = new Map(live.map((t) => [t.id, qualityMarker(t.title)]));
-  const product = live.filter((t) => !q.get(t.id) && (t.scope === 'CORE' || t.scope === 'MUST'));
+  const { q, product } = qualityIndex(live);
   if (!product.length) return [];
   const byId = new Map(live.map((t) => [t.id, t]));
   // "Waits for" walks open Tasks only, as delivery-plan.mjs does (a DONE Task is dropped there, so a path through it is no wait).
@@ -1560,8 +1567,7 @@ export function auditGaps(live) {
 function qualityChecks(b, live, regression) {
   const errors = [];
   const warnings = [];
-  const q = new Map(live.map((t) => [t.id, qualityMarker(t.title)]));
-  const product = live.filter((t) => !q.get(t.id) && (t.scope === 'CORE' || t.scope === 'MUST'));
+  const { q, product } = qualityIndex(live);
   if (!product.length) return { errors, warnings };
   const gaps = new Map(auditGaps(live).map((g) => [g.id, g]));
   const points = product.reduce((a, t) => a + (pointsOf(t.size) ?? 0), 0);

@@ -267,6 +267,16 @@ test('--write on a pre-Scope backlog: both transforms in one run; the result pas
   assert.match(after, /<!-- storymap:begin -->\n### FL-1 — Place order \(critical\)/);
 });
 
+test('a pre-Scope backlog validates against its non-default Source PRD', () => {
+  const dir = project(backlogMd().replace('`docs/PRD.md`', '`docs/product/PRD.md`'));
+  fs.mkdirSync(path.join(dir, 'docs', 'product'));
+  fs.renameSync(path.join(dir, 'docs', 'PRD.md'), path.join(dir, 'docs', 'product', 'PRD.md'));
+  const r = run(dir, '--write');
+  assert.equal(r.code, 0, r.out);
+  const check = spawnSync(process.execPath, [CHECKER, '--root', dir], { encoding: 'utf8' });
+  assert.equal(check.status, 0, check.stdout + check.stderr);
+});
+
 test('scope mapping: Wave 0 → CORE, every other Task MUST', () => {
   const { md } = migrate(backlogMd());
   assert.equal(scopeOf(md, 'E0-1'), 'CORE');
@@ -350,7 +360,7 @@ test('--could on a pre-Scope backlog → exit 2, unchanged', () => {
   const r = refused(project(), 2, '--could', 'WS', '--write');
   assert.match(r.out, /COULD is retired — every Task outside Wave 0 becomes MUST/);
   assert.match(run(project(null), '--could', 'WS').out, /COULD is retired/, 'decided before any file is read');
-  const direct = spawnSync(process.execPath, [SCRIPT, '--could', 'R2'], { encoding: 'utf8' });
+  const direct = spawnSync(process.execPath, [SCRIPT, '--could', 'WS'], { encoding: 'utf8' });
   assert.equal(direct.status, 2);
   assert.match(direct.stdout, /COULD is retired — every Task outside Wave 0 becomes MUST/, 'the refusal is on stdout');
 });

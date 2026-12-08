@@ -34,7 +34,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  PRE_DETAIL_MESSAGE, PRE_SCOPE_MESSAGE, cleanId, isNone, loadInventory, parseBacklog, parseTables, publicTies, publicWording,
+  PRE_DETAIL_MESSAGE, PRE_SCOPE_MESSAGE, cleanId, isNone, loadInventory, parseBacklog, parseTables, publicWording,
   readBacklogFiles, resolveTask, reviewFingerprint, reviewGateMessage, reviewSkipMessage, reviewState, reviewStateMessage,
   skipReview, stripInternal,
 } from './backlog-check.mjs';
@@ -127,7 +127,7 @@ function loadRows(root, md, epicFiles) {
       kind: 'task', id: t.id, epic: t.epic, title: pub(t.title), type: t.type, size: t.size, pts: t.pts,
       scope: t.scope, node: t.node, traces: t.traces, deps: t.deps, ac: resolveTask(root, backlog, t),
       prose: { summary: detail.summary, goal: detail.goal, inScope: detail.inScope, outOfScope: detail.outOfScope },
-      outbound, mockups: publicTies(root, outbound.mockups),
+      outbound,
       cell: cleanId(raw?.Jira ?? ''), line: t.line, col: taskT.header.indexOf('Jira'),
     };
   });
@@ -153,7 +153,7 @@ function renderBody(row, numbers) {
     `**Summary:** ${o.summary}`, `**Goal:** ${o.goal}`, `**In scope:** ${o.inScope}`, `**Out of scope:** ${o.outOfScope}`, '',
     '## Acceptance criteria', ...(acs.length ? acs.map((a) => `- **${a.id}** — ${a.outText}`) : ['- (none yet)']),
     `(source: \`${row.ac.source}\`)`, '',
-    ...(row.mockups.length ? ['## Mockups', ...row.mockups.map((p) => `- ${p}`), ''] : []),
+    ...(row.ac.publicMockups.length ? ['## Mockups', ...row.ac.publicMockups.map((p) => `- ${p}`), ''] : []),
     tail].join('\n');
 }
 
@@ -187,6 +187,37 @@ function classify(ns, group, markers) {
       row.changed = hits[0].hash !== hashOf(row);
     }
   }
+}
+
+/**
+ * A Task is mirrored whole or not at all: every prose line, and public wording in every criterion.
+ * `rows` are the Tasks still to be created — a synced issue is never re-created. Each gap names the
+ * command that repairs it: an absent prose line is written by /setup:delivery-plan (a Summary by
+ * /update-backlog); a line or criterion that is all `[internal]` text already exists, so only
+ * /update-backlog gives it public wording. Returns the refusal message, or null.
+ */
+function incompleteRefusal(rows) {
+  const incomplete = [];
+  const routes = new Set();
+  for (const t of rows) {
+    const o = t.outbound;
+    const missing = [];
+    for (const [label, key] of [['Summary', 'summary'], ['Goal', 'goal'], ['In scope', 'inScope'], ['Out of scope', 'outOfScope']]) {
+      if (o[key]) continue;
+      if (t.prose[key]?.trim()) { missing.push(`${label} ([internal] only)`); routes.add('private'); } else { missing.push(label); routes.add(key === 'summary' ? 'summary' : 'line'); }
+    }
+    for (const ac of t.ac.current.filter((x) => !x.withdrawn)) {
+      if (!publicWording(ac.outText)) { missing.push(`${ac.id} (no public wording)`); routes.add('private'); }
+    }
+    if (missing.length) incomplete.push(`${t.id} (${missing.join(', ')})`);
+  }
+  if (!incomplete.length) return null;
+  const how = [
+    routes.has('line') && 'a missing Goal, In scope or Out of scope line: run /setup:delivery-plan',
+    routes.has('summary') && 'a missing Summary: run /update-backlog (it writes the Summary line)',
+    routes.has('private') && 'a line or criterion with no public wording: run /update-backlog — it gives the line public text before its [internal] span, and withdraws the criterion and adds a public one under a new id',
+  ].filter(Boolean);
+  return `Task(s) ${incomplete.join(', ')} are not complete (the sync is create-only: an issue created now would never get them) — ${how.join('; ')}`;
 }
 
 function capacity(root, tmp, epic, tasks) {
@@ -235,33 +266,8 @@ function run(a) {
   if (bare.length) {
     throw new Stop(1, `Task(s) ${bare.join(', ')} have no acceptance criteria yet — run /setup:delivery-plan (the sync is create-only: an issue created now would never get them)`);
   }
-  // A Task is mirrored whole or not at all: every prose line, and public wording in every criterion.
-  // Only a row still to be created counts — a synced issue is never re-created.
-  // Each gap names the command that repairs it: an absent prose line is written by
-  // /setup:delivery-plan (a Summary by /update-backlog); a line or criterion that is all `[internal]`
-  // text already exists, so only /update-backlog gives it public wording.
-  const incomplete = [];
-  const routes = new Set();
-  for (const t of tasks.filter((x) => chosenIds.has(x.epic) && isNone(x.cell))) {
-    const o = t.outbound;
-    const missing = [];
-    for (const [label, key] of [['Summary', 'summary'], ['Goal', 'goal'], ['In scope', 'inScope'], ['Out of scope', 'outOfScope']]) {
-      if (o[key]) continue;
-      if (t.prose[key]?.trim()) { missing.push(`${label} ([internal] only)`); routes.add('private'); } else { missing.push(label); routes.add(key === 'summary' ? 'summary' : 'line'); }
-    }
-    for (const ac of t.ac.current.filter((x) => !x.withdrawn)) {
-      if (!publicWording(ac.outText)) { missing.push(`${ac.id} (no public wording)`); routes.add('private'); }
-    }
-    if (missing.length) incomplete.push(`${t.id} (${missing.join(', ')})`);
-  }
-  if (incomplete.length) {
-    const how = [
-      routes.has('line') && 'a missing Goal, In scope or Out of scope line: run /setup:delivery-plan',
-      routes.has('summary') && 'a missing Summary: run /update-backlog (it writes the Summary line)',
-      routes.has('private') && 'a line or criterion with no public wording: run /update-backlog — it gives the line public text before its [internal] span, and withdraws the criterion and adds a public one under a new id',
-    ].filter(Boolean);
-    throw new Stop(1, `Task(s) ${incomplete.join(', ')} are not complete (the sync is create-only: an issue created now would never get them) — ${how.join('; ')}`);
-  }
+  const refusal = incompleteRefusal(tasks.filter((x) => chosenIds.has(x.epic) && isNone(x.cell)));
+  if (refusal) throw new Stop(1, refusal);
   if (review.state !== 'fresh' && a.apply) {
     const r = skipReview(a.root, file, '/github-sync');
     if (!r.ok) throw new Stop(1, r.message);

@@ -216,13 +216,12 @@ const scaleDays = (units, v, sprintDays) => (units * sprintDays) / v;
 /** `fn(points per person per sprint)` for both velocities → `{ optimal, pessimistic }`. */
 const perVariant = (velocity, fn) => Object.fromEntries(VARIANTS.map((k) => [k, fn(velocity[k])]));
 
-/** `{ days, weeks, sprints, sprint }` of a duration; `sprint` = the sprint in which `endUnits` falls. */
-function scaled(units, v, sprintDays, endUnits = units) {
+/** `{ days, weeks, sprints, sprint }` of a duration; `sprint` = the sprint in which it ends. */
+function scaled(units, v, sprintDays) {
   const days = scaleDays(units, v, sprintDays);
-  const endDays = scaleDays(endUnits, v, sprintDays);
   return {
     units: round3(units), days: round3(days), weeks: round3(days / 5), sprints: round3(days / sprintDays),
-    sprint: endUnits > EPS ? Math.ceil(endDays / sprintDays - EPS) : 0,
+    sprint: units > EPS ? Math.ceil(days / sprintDays - EPS) : 0,
   };
 }
 
