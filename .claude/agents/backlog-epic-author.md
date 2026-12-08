@@ -102,9 +102,11 @@ order.
 - A criterion that rests on an `AD-n` the Task's `Traces` cell does not name is written, and the
   missing trace is reported (`<Task id>: add trace AD-n`) — the caller adds it through
   `/update-backlog`.
-- Developer work only. An outcome only another team can produce — a pipeline, an environment, a
-  monitoring setup, a test run, a design, content — is never a criterion: report it as an
-  outside-row proposal (owner, item, and whether it waits for this Task or this Task waits for it).
+- Team work only. An outcome done only in an account or by another team — an account-side outcome
+  (DNS, a hosting account, secret values), a test run, a design, content — is never a criterion:
+  report it as an outside-row proposal (owner, item, and whether it waits for this Task or this
+  Task waits for it). A repository-side infrastructure Task's criteria (pipeline file, local setup,
+  deploy configuration, health route) are written like any `tech` Task's.
 - A Task whose size does not fit its criteria is reported, never resized; a Task that should be
   split or depends on something its row does not name is reported, never restructured.
 

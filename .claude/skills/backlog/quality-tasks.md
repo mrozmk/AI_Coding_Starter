@@ -66,7 +66,8 @@ other product Task depends on.
   runs fully in parallel, a threshold can coincide with the end — there is no earlier point the
   work reaches; the delivery plan's report shows the occurrence days.
 - **Before the release** — a release outside row (a deploy to production) lists the planned closing
-  audits in its `Starts after`; a release sign-off gets the external-blocker line
+  audits in its `Starts after` — and the production deploy, operations and backup Tasks when the
+  backlog has them (`.claude/commands/setup/create-backlog.md` Phase 3 rule 2); a release sign-off gets the external-blocker line
   `Release ← closing audits <ids>`. When an outside row provides the environment
   `/seo-geo-audit` audits (a reachable deployment of the release candidate), the `[audit:seo-geo]`
   Task joins its `Needed by`.
@@ -142,8 +143,9 @@ smoke set`. Unlike `[audit:` and `[upkeep:`, a regression Task is **developer wo
 
 **Order — `Depends on` only.** The foundation depends on every product sink; baseline part `k` on
 the foundation and every product sink. With `[regression:smoke]` planned the foundation depends
-only on the sinks of the Tasks tracing a critical flow, and the smoke Task on the foundation. The
-checker does not check placement. A release outside row **never lists a regression Task** in its
+only on the sinks of the Tasks tracing a critical flow, and the smoke Task on the foundation;
+in either case the foundation also depends on the staging deploy Task, when the backlog has one
+(`.claude/commands/setup/create-backlog.md` Phase 3 rule 2). The checker does not check placement. A release outside row **never lists a regression Task** in its
 `Starts after` (no gates — Operator decision).
 
 **Tags.** With `.claude/regression.json` present every browser-observable current criterion leads

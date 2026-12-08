@@ -1,7 +1,7 @@
 ---
 description: Guided bootstrap — interview, configure day-one files, prune unused command groups, print the next commands
 argument-hint: "[--rerun]"
-allowed-tools: Bash(bash .claude/lib/backlog-source.sh:*), Bash(python3 -I .claude/lib/git_origin.py:*)
+allowed-tools: Bash(bash .claude/lib/backlog-source.sh:*), Bash(python3 -I .claude/lib/git_origin.py:*), Bash(node .claude/lib/arch-environments.mjs:*)
 ---
 
 # Setup: Start — the front door of a fresh clone
@@ -259,7 +259,7 @@ Ten ordered steps (0–9). Each reports one line `created | kept | skipped(<why>
 
 **4. `user-profile.md`.** `[ -f .agents/memory/user-profile.md ] || cp .agents/memory/user-profile.md.example .agents/memory/user-profile.md` → `created | kept`. It is gitignored, per developer.
 
-**5. `qa-env.json`.** By the effective `app_surface` (A.3): `web` and `.claude/qa-env.json` → `base_url` empty → ask once for the deployed base URL (`http(s)://` with a host, no credentials — no `user:pass@` —, no whitespace, no trailing slash: the rule of `isBaseUrl` in `.claude/lib/regression/config.mjs`, because the file is committed and the regression environments reject anything else; an answer off that shape is not written and not echoed — ask once more, then `skipped(base_url invalid — set it by hand)`; Skip allowed) and write only that key with `jq` (temp file, then `mv`); `base_url` already set → `kept`; another known value → `skipped(app_surface <value> — no browser QA)`; `unknown` → `skipped(app_surface unknown — /prime-qa will ask)`.
+**5. `qa-env.json`.** By the effective `app_surface` (A.3): `web` and `.claude/qa-env.json` → run `node .claude/lib/arch-environments.mjs fill-qa-env` (the one writer of this step: it fills only an empty `base_url` / `deployed_branch` from the published `docs/architecture.md` test target, keeps a set value, never writes a production address) and report its lines. `base_url: ask — <reason>` (no published test target) → ask once for the deployed base URL (`http(s)://` with a host, no credentials — no `user:pass@` —, no whitespace, no trailing slash: the rule of `isBaseUrl` in `.claude/lib/regression/config.mjs`, because the file is committed and the regression environments reject anything else; Skip allowed) and write it with `node .claude/lib/arch-environments.mjs fill-qa-env --base-url <answer>` — exit 3 `refused` (off that shape, a local host or a production address) → the answer is not written and not echoed: ask once more, then `skipped(base_url invalid — set it by hand)`; `base_url: skipped(no test environment — …)` → report it, no question; `base_url: kept` → `kept`; another known value → `skipped(app_surface <value> — no browser QA)`; `unknown` → `skipped(app_surface unknown — /prime-qa will ask)`.
 
 **6. Toolchain block in `.claude/hooks/check-project-deps.sh`.** Detect a manifest at the root: `package.json` → `node` (+ `[ -d node_modules ]`), `pyproject.toml`/`requirements.txt` → `python3` (+ `uv` if `uv.lock`), `composer.json` → `php`, `go.mod` → `go`, `Cargo.toml` → `cargo`, `pubspec.yaml` → `flutter`. Insert one `command -v X >/dev/null 2>&1 || add "X not on PATH — Validation gates will fail."` line per detected tool **between** the `# --- toolchain ---` marker and the `# --- .env ----` marker, below the existing example comments. No manifest (greenfield) → `skipped(no manifest yet — rerun /setup:start --rerun after the scaffold; listed in Phase C)`. Validate with `bash -n`.
 

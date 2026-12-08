@@ -1,0 +1,103 @@
+{
+  "_doc": "QA environment description, read by .claude/lib/qa-probe.sh (which /prime-qa injects at command load). STARTER DEFAULT: `base_url` and `local_url` are empty, so the probe reports 'not configured' and /prime-qa still loads the QA context — it just cannot resolve a BASE_URL. Fill this in per project. Nothing here is secret: it is hosts and commands, never credentials. Credentials stay in .env, which the probe only stats (size + mtime), never reads.",
+
+  "_base_url_doc": "Candidate DEPLOYED host QA verifies against, no trailing slash. Empty => skip deployed probing and go straight to local.",
+  "base_url": "",
+
+  "_deployed_branch_doc": "Branch the DEPLOYED host (base_url) serves — the line whose merges /qa-verify Step 0.76 checks against the deployed build (a PR merged into another base is no evidence about it). Empty => workflow.integration of .claude/project-profile.json, else workflow.trunk; the gate prints which one it used.",
+  "deployed_branch": "",
+
+  "_probe_paths_doc": "Paths appended to base_url that must ALL be reachable for the deployed host to be chosen. Name the routes QA actually needs (the app entry point, a component workbench, an API health route) — not just '/', or a half-deployed host reads as healthy.",
+  "probe_paths": ["/"],
+
+  "_local_url_doc": "Local fallback root, used when the deployed host is unreachable or a probe path fails. Empty => no fallback, and the probe says so instead of inventing one.",
+  "local_url": "",
+
+  "_local_serve_command_doc": "How a QA session starts the app itself when it falls back to local. Printed for the tester; the probe never runs it.",
+  "local_serve_command": "",
+
+  "_local_serve_command_alt_port_doc": "Same, for a SECOND concurrent QA session — the first already holds the default port. Leave empty if parallel local sessions are not a thing here.",
+  "local_serve_command_alt_port": "",
+
+  "_local_serve_command_tier1_doc": "Non-browser apps only (see qa-evidence-families.md §2 tiers). How to start the app in the OTHER tier than local_serve_command — typically inspection-only, without the driver extension that Tier 2 needs but that mocks the device keyboard. Empty => the app has a single way to run.",
+  "local_serve_command_tier1": "",
+
+  "_build_sha_url_doc": "Optional URL returning the DEPLOYED build's commit SHA: a plain-text body that is just the SHA, an HTML page carrying <meta name=\"build-sha\" content=\"<sha>\">, or a JSON object whose sha, commit, commit_sha, git_sha, build_sha or revision field holds the SHA (one distinct value). The probe reports it as 'deployed-sha: <sha> (equal|differs)' against local HEAD and never rejects the deployed host for a difference — /qa-verify decides per ticket whether that build contains the ticket's merge. A non-2xx answer, no SHA or two different SHAs => 'not verified'. Empty => 'not verified — no build_sha_url configured' rather than fabricating an endpoint — an unverified build must never read as a verified match.",
+  "build_sha_url": "",
+
+  "_artifacts_dir_doc": "Where QA persists screenshots / traces. Must be gitignored — QA evidence is point-in-time, not repo history. The probe warns if it is not.",
+  "artifacts_dir": ".playwright-mcp",
+
+  "_env_file_doc": "Credentials file whose PRESENCE (never contents) is part of the preflight.",
+  "env_file": ".env",
+
+  "_browser_mcp_process_pattern_doc": "pgrep pattern counting browser-automation MCP servers already running on this machine — information about parallel QA sessions, not a gate.",
+  "browser_mcp_process_pattern": "@playwright/mcp",
+
+  "_mcp_config_file_doc": "MCP config checked for the flag that makes concurrent browser sessions safe.",
+  "mcp_config_file": ".mcp.json",
+
+  "_parallel_safe_flag_doc": "The flag that isolates each browser session's profile (Playwright MCP: --isolated). Without it a second concurrent QA session collides with the first.",
+  "parallel_safe_flag": "--isolated",
+
+  "_component_mount_url_template_doc": "How ONE component is reached for observation by the runtime-UI verifier. Placeholders: {BASE_URL}, {id}, {route}. Component workbench => '{BASE_URL}/storybook?path=/story/{id}'; plain app route => '{BASE_URL}/{route}'; custom harness => whatever mounts one component in isolation. EMPTY => dormant: qa-runtime-ui returns NEEDS-HUMAN for every criterion instead of guessing a URL. A project with no component mount point is a normal state, not a misconfiguration.",
+  "component_mount_url_template": "",
+
+  "_touch_sweep_widths_doc": "Widths the cross-device verifier (qa-runtime-device) sweeps on a TOUCH device profile — one per touch-plausible tier, taken at the tier's lower edge where its min-width query first fires (e.g. [360, 390, 768]). Empty => the device lane has no tiers to sweep and its rows route to NEEDS-HUMAN.",
+  "touch_sweep_widths": [],
+
+  "_pointer_sweep_widths_doc": "Widths the desktop lane (qa-runtime-ui, /gates:design-quality-check) sweeps with a fine pointer — one per pointer tier, lower edge (e.g. [1024, 1440, 1920]). Never overlap with touch_sweep_widths: a touch device at a desktop width is a configuration no user has.",
+  "pointer_sweep_widths": [],
+
+  "_breakpoint_token_prefix_doc": "CSS custom-property prefix of the project's breakpoint tokens (e.g. '--bp-'). The device verifier reads every '<prefix>*' via getComputedStyle(document.documentElement) and cross-checks it against the token source named in CLAUDE.md — a mismatch means stale compiled CSS, and every tier reading would be wrong. Empty => the cross-check is skipped and said so.",
+  "breakpoint_token_prefix": "",
+
+  "_device_mcp_server_doc": "Name of the device-mode browser MCP server in .mcp.json (the one started with a mobile/touch profile, separate from the desktop browser server). Empty => family `cross-device / viewport` routes to NEEDS-HUMAN; the desktop server is never used as a stand-in.",
+  "device_mcp_server": "",
+
+  "_browser_driver_doc": "Who observes browser rows (the rows registry §2 binds to qa-runtime-ui). 'script' (also when empty) = /qa-verify's main session writes one self-terminating Playwright script per row into <artifacts_dir>/<run>/ and runs it with THIS project's own Playwright (>= 1.49); when Playwright does not resolve from the project it falls back to 'mcp', then to NEEDS-HUMAN. 'mcp' = the main session drives the browser MCP itself. 'subagent' = the qa-runtime-ui sub-agent over the browser MCP (the old default). An explicit 'mcp' or 'subagent' never falls back.",
+  "browser_driver": "",
+
+  "_browser_launch_doc": "Launch settings every browser driver honours. Under 'script' they are written into each script; under 'mcp' and 'subagent' the browser MCP server launches the browser, so start that server with the matching settings — /qa-verify checks each set value in the live browser before the lane and guards the lane when one is not established. Empty / false = the browser's default.",
+  "browser_launch": {
+    "_channel_doc": "Browser channel ('chrome', 'msedge', …). Empty = Playwright's bundled Chromium.",
+    "channel": "",
+    "_user_agent_doc": "User-agent string, e.g. one a CDN accepts where the headless default is blocked. Empty = the browser's own.",
+    "user_agent": "",
+    "_ignore_https_errors_doc": "true for a host with a self-signed certificate.",
+    "ignore_https_errors": false
+  },
+
+  "_readiness_checks_doc": "Optional list of { \"name\", \"url\", \"expect_status\" } for external systems a feature needs (a CMS API, a content space, an auth provider), e.g. {\"name\":\"cms\",\"url\":\"https://cms.example/api/health\",\"expect_status\":200}. The probe requests each once (http/https only, 5 s connect / 10 s total, no body, no credentials, at most 10 entries) and prints 'readiness <name>: ok | FAILED | UNREACHABLE | MALFORMED' — information for the gate, never a gate itself. name matches [A-Za-z0-9._-]{1,40}; expect_status is an integer 100-599, absent = any 2xx/3xx. A URL with userinfo (user:pass@) is refused. Never put a secret here — this file is committed and a token in a query string cannot be detected; the URL itself is never printed.",
+  "readiness_checks": [],
+
+  "_env_pool_doc": "Optional: how one slot of the machine-wide environment pool (.claude/lib/env-pool/env-pool.sh) is started, found and stopped, so the runtime check can run against a running app in a team stage or a solo session without one. Read from the MAIN checkout only (never a team clone), so a ticket that edits it is checked with main's version until merged. Every command runs with cwd = the main checkout and a minimal env: PATH, HOME, LANG, TMPDIR plus ENV_POOL_SLOT (1..N), ENV_POOL_SLOTS, ENV_POOL_CLONE (the checkout whose code to serve) and ENV_POOL_WHAT. Capacity N is workflow.env_pool.slots in .claude/project-profile.json. Empty start = no contract: the pool reports SKIPPED and starts nothing. Contract and checklist: .agents/reference/local-env-pool.md.",
+  "env_pool": {
+    "_start_doc": "Shell command that starts slot $ENV_POOL_SLOT from $ENV_POOL_CLONE on ports derived from the slot number, resets the slot's data, fails clearly on a taken port and returns only once its processes are launched (detached into their own session — daemons are stop's to end).",
+    "start": "",
+    "_stop_doc": "Shell command that ends every process and container of slot $ENV_POOL_SLOT (workers included), idempotent, never by process name. It must also end slots started by an earlier version of it: change it only on an idle pool, or keep it compatible.",
+    "stop": "",
+    "_url_doc": "Shell command that prints the slot's base URL on one line: http(s), host localhost / 127.0.0.1 / [::1], an explicit port.",
+    "url": "",
+    "_ready_path_doc": "Route appended to the URL (<url><ready_path>) that answers 2xx without a redirect once the app is ready — a route the check needs, never '/'.",
+    "ready_path": "",
+    "_proof_path_doc": "Optional: the route /maintain:checks-verification checks once the slot is ready (<url><proof_path>, 2xx without a redirect; same rule as ready_path). Empty => the readiness route is the proof. The pool itself ignores it.",
+    "proof_path": "",
+    "_proof_expect_doc": "Optional: text the proof route's body must contain. Empty => the status alone is the proof.",
+    "proof_expect": "",
+    "_contract_files_doc": "Optional: paths, relative to the main checkout, whose change makes the recorded proof stale — files the commands read implicitly (a compose file, an env template). Files named in start/stop/url count already.",
+    "contract_files": [],
+    "ready_timeout_s": 120,
+    "stop_timeout_s": 60,
+    "max_hold_min": 30,
+    "_needs_secret_doc": "true when the environment cannot start without a secret: the pool reports SKIPPED (secrets are not in v1).",
+    "needs_secret": false
+  },
+  "_runtime_walk_doc": "Optional settings of the runtime walk (/gates:verify-implementation §3, .agents/reference/runtime-smoke.md → The walk), read from this checkout. server_log: path template of the slot app's log relative to the main checkout, {slot} substituted — lines appended during the walk that match server_error_pattern are findings; empty => the block says 'server log not watched'. server_error_pattern: the regex a log line must match; empty => \\b(ERROR|FATAL|Unhandled|Traceback)\\b. asset_hosts: hosts a walked screen may load assets from besides the slot's exact origin; default none. ignore_errors: regexes of known noise an unchanged app shows too — each match is listed as ignored context, never a finding; default none.",
+  "runtime_walk": {
+    "server_log": "",
+    "server_error_pattern": "",
+    "asset_hosts": [],
+    "ignore_errors": []
+  }
+}
