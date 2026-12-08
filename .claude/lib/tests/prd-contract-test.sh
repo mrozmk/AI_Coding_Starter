@@ -10,7 +10,7 @@
 # name existing checker and priming functions, never a checker line number. Cases 24–26 read the
 # /discover template skeletons: the PRD one is the v2 shape and its §9/§10 classify `placeholder`
 # under /architect's `# architect:prd-section` block; the discovery one carries the handoff notes.
-# Cases 27–37 (#513) run /discover's extracted `# discover:runs` block on scratch projects (the run
+# Cases 27–38 (#513) run /discover's extracted `# discover:runs` block on scratch projects (the run
 # delta, the derivation printout, the run-line append) and read the question gate's
 # texts (coverage.md §6 on every question path, Q0 printed, the round-record shapes, rubric C1).
 # Text checks and checker runs only; slices fail closed. Prints `ok: <label>` per case.
@@ -504,7 +504,7 @@ grep -qxF -e '## Stakeholders' -e '## Risks & pre-mortem' "$WORK/dskel" && rc=1
 for s in 'G-n' 'NFR-n' 'Decision latency' 'Appetite'; do in_slice "$DS" "$s" && rc=1; done
 check $rc 'discovery template carries the handoff notes and no stakeholder or risk section'
 
-# --- 27–37. the run record and the question gate (#513) ---------------------------------------------
+# --- 27–38. the run record and the question gate (#513) ---------------------------------------------
 # runs <dir> <VAR=value>… → OUT, ERR, RC — one run of the extracted discover:runs block.
 runs() {
   local d="$1"; shift
@@ -668,7 +668,7 @@ check $rc 'runs print refuses a derivation without Q0 or Questions'
 
 # delta <dir> <file> [VAR=value]… — saves a STEP=delta run of <dir> to <file>.
 delta() { local d="$1" f="$2"; shift 2; runs "$d" STEP=delta MODE=interview SOURCES="$d/sources.txt" "$@"; printf '%s\n' "$OUT" > "$f"; }
-mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+. "$ROOT/.claude/lib/portable-lib.sh" || exit 2
 rc=1
 if [ "$RUNS_OK" -eq 0 ] && R="$(rfix r37)" && mkdir -p "$R/docs" && printf '%s' "$DHEAD" > "$R/docs/discovery.md" \
   && printf '# PRD\n' > "$R/docs/PRD.md"; then
@@ -721,7 +721,16 @@ if [ "$RUNS_OK" -eq 0 ] && R="$(rfix r37)" && mkdir -p "$R/docs" && printf '%s' 
     && chmod 644 "$R4/docs/discovery.md"; then
     delta "$R4" "$WORK/d37d.txt"
     runs "$R4" STEP=append DELTA="$WORK/d37d.txt" SOURCES="$R4/sources.txt" MODE=interview AFTER=none OUTCOME='PRD written'
-    { [ "$RC" -eq 0 ] && [ "$(mode_of "$R4/docs/discovery.md")" = 644 ]; } || ok=1
+    { [ "$RC" -eq 0 ] && [ "$(file_mode "$R4/docs/discovery.md")" = 644 ]; } || ok=1
+  else ok=1; fi
+  # a **Sources:** header wrapped over two lines: the record goes after the whole paragraph
+  if R5="$(rfix r37e)" && mkdir -p "$R5/docs" \
+    && printf '# Discovery — x\n\n**Date:** 2026-12-01\n**Sources:** `.agents/sources/a.md`,\n`.agents/sources/b.md`\n\n## Coverage\n' > "$R5/docs/discovery.md"; then
+    delta "$R5" "$WORK/d37e.txt"
+    runs "$R5" STEP=append DELTA="$WORK/d37e.txt" SOURCES="$R5/sources.txt" MODE=interview AFTER=none OUTCOME='PRD written'
+    { [ "$RC" -eq 0 ] && awk 'p == 1 { if ($0 != "`.agents/sources/b.md`") exit 1; p = 2; next }
+        p == 2 { if ($0 != "**Runs:**") exit 1; p = 3; next } p == 3 { exit !/^- run 1 · / }
+        /^\*\*Sources:\*\*/ { p = 1 } END { if (p != 3) exit 1 }' "$R5/docs/discovery.md"; } || ok=1
   else ok=1; fi
   [ "$ok" -eq 0 ] && rc=0
 fi
@@ -747,6 +756,13 @@ done
 has "$DM" 'leads the first round' && rc=1
 has "$DM" 'first thing the user confirms' && rc=1
 check $rc 'every question path of /discover names the eligibility gate'
+
+rc=0
+# a G1 stop numbers its run only when the discovery exists, and its retry re-admits the Tier 0 questions
+{ has "$CV" '`last-outcome: PRD not written — DoR` or `PRD not written — G1`' \
+  && has "$DM" '`last-outcome: PRD not written — G1`' \
+  && in_slice "$(section "$DM" '## Phase 1 — Frame (Tier 0)')" 'no `docs/discovery.md` yet'; } || rc=1
+check $rc 'a stopped G1 run is numbered and its retry can pass G1'
 
 rc=0
 { has "$QB" 'printed, never asked' && ! has "$QB" 'then confirmed' && has "$DM" '# discover:runs' \

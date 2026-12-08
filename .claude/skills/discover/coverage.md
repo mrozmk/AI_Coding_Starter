@@ -280,11 +280,14 @@ before §2's ranking. §2 is unchanged; `/architect` keeps §2 alone.
    for a conflict between a source and a recorded answer.
 10. **No new material** (`run-delta: no new material`) and no new contradiction (item 7): the gate
     admits nothing — no Phase 1–4 round, no DoR round (except item 11's re-admission after a
-    stopped run), no Phase 6–7 fix question; `--fault-lines` still admits an open `Q-n` never
+    stopped run, in its Tier 0 or DoR round), no Phase 6–7 fix question; `--fault-lines` still admits an open `Q-n` never
     shown, with its stored basis (item 8); other open `Q-n` stay
     open and the printout and the report name them (`open — no new material since run <n>`).
-11. **After a stopped run** (`last-outcome: PRD not written — DoR`): the DoR round re-admits the
-    blocking `Q-n` that stopped it, once per run, each quoting its earlier presentation — the PRD
-    can be written no other way (`--fault-lines` needs a PRD); nothing else is re-admitted.
+11. **After a stopped run** (`last-outcome: PRD not written — DoR` or `PRD not written — G1`): the
+    round that stopped it re-admits the questions that stopped it, once per run, each quoting its
+    earlier presentation — after a DoR stop the DoR round re-admits the blocking `Q-n` (the PRD can
+    be written no other way; `--fault-lines` needs a PRD); after a G1 stop the Tier 0 round
+    re-admits the unanswered *problem* and *must-work scenario* questions (Gate G1 can pass no
+    other way); nothing else is re-admitted.
 12. **Round record.** Every shown question and every new derivation is logged in the run's session
     block; the line shapes are `.claude/skills/discover/discovery-template.md` → Clarifications.

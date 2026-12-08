@@ -103,8 +103,9 @@ Sources on disk (listing only — read them in step 2):
    this run *updates* it. Read `$SCRATCH/discover-delta.txt`: a filled section of
    `docs/discovery.md` is *Clear by record* (`Clear — by record <section>`, printed, never written
    over a stored note) unless new material touches it; an unchanged coverage row keeps its stored
-   note; the header `**Date:**` is never rewritten; `run-delta: no run record` and
-   `last-outcome: PRD not written — DoR` are read per `coverage.md` §6. Every existing id stays; new entries take the next free number; no line
+   note; the header `**Date:**` is never rewritten; `run-delta: no run record`,
+   `last-outcome: PRD not written — DoR` and `last-outcome: PRD not written — G1` are read per
+   `coverage.md` §6. Every existing id stays; new entries take the next free number; no line
    is deleted. A register id whose **meaning** changed gets `(superseded by X-m per D-k)` and a new
    id `X-m` carries the current text; a dropped one gets `(withdrawn per D-k)`; a discovery id
    (`BR` `A` `Q` `FL`) that no longer holds gets `(withdrawn)`. Any run that adds, supersedes or
@@ -160,7 +161,7 @@ Sources on disk (listing only — read them in step 2):
 `coverage.md` §6 item 4), and one `Questions:` line — `Questions: none — every answer is derived`,
 `Questions: none — no new material since run <n>; open <Q-ids> stay open (/discover --fault-lines works them)`,
 or `Questions: <n> admitted — gap <g> · conflict <c>` (only what `coverage.md` §6 admits; the
-blocking `Q-n` §6 item 11 re-admits after a stopped run count, never the `none` forms). Run the
+questions §6 item 11 re-admits after a stopped run count, never the `none` forms). Run the
 block `STEP=print DERIVED=$SCRATCH/discover-derived.txt DELTA=$SCRATCH/discover-delta.txt` and
 let its output stand as printed; then print the coverage table. After a `pending` Q0, the first
 Tier 0 answer that types the project is followed by a second `STEP=print` with the updated file
@@ -270,9 +271,11 @@ text) — then update the coverage table.
 
 **Gate G1:** *problem* and the *must-work scenario* are Clear. Not yet → another Tier 0 round.
 Still not after the second → append the run line (Phase 5 → **The run line**) with
-`OUTCOME='PRD not written — G1'`, so a retry gets its own run number and session block; then stop
-and say which of the two the user needs to decide; do not start Phase 2 on a project whose problem
-is unknown.
+`OUTCOME='PRD not written — G1'`, so a retry gets its own run number and session block (with
+no `docs/discovery.md` yet nothing is appended: the retry is a first run again, and no session
+block was written to share); then stop and say which of the two the user needs to decide; do not start
+Phase 2 on a project whose problem is unknown. The retry re-admits those Tier 0 questions
+(`coverage.md` §6 item 11).
 
 ## Phase 2 — Explore (Tier 1 + flagged Tier 2)
 
@@ -361,8 +364,8 @@ run's end — after Phase 7 and before the Phase 8 report — with `OUTCOME='PRD
 PRD write stops the run and appends nothing. The call:
 `STEP=append AFTER=<the last-run: value of discover-delta.txt> OUTCOME=… DELTA=$SCRATCH/discover-delta.txt SOURCES=$SCRATCH/discover-sources.txt [ARG=<the argument text>] MODE=<interview|import>`.
 Phase 8 quotes its `appended: run <n>` line. Exit 4 (the record moved, or a source changed since
-intake) or exit 3 (another write holds the lock) → stop and report the block's message; never
-hand-edit the line.
+intake) or exit 3 (another write holds the lock, or `docs/discovery.md` is not a regular file or
+has no header line) → stop and report the block's message; never hand-edit the line.
 
 ## Phase 6 — Critic loop (max 2 rounds)
 
@@ -537,7 +540,7 @@ from.
 # STEP=print DERIVED=<file> DELTA=<saved delta> → prints the delta, then the derivation (Q0, Derived:, Questions:)
 # STEP=append AFTER=<n|none> OUTCOME=<PRD written | PRD not written — DoR | PRD not written — G1> DELTA=<intake delta>
 #   SOURCES=<file> [ARG=] MODE=<interview|import> → under docs/.discover-runs.lock, from one snapshot, appends this run's line (creating `**Runs:**` after the header's
-#   `**Sources:**` line, else its `**Date:**` line); every other byte and the file mode unchanged; prints `appended: run <n>`
+#   `**Sources:**` line with its wrapped lines, else its `**Date:**` line); every other byte and the file mode unchanged; prints `appended: run <n>`
 # Refuses: exit 2 a missing or malformed parameter; exit 3 an unreadable source, a malformed run line, a derivation
 #   without a `Q0:` or `Questions:` line, a symlinked or non-regular docs / docs/discovery.md, no `**Sources:**` or
 #   `**Date:**` header line, a write already running; exit 4 a record that moved since intake (last run not AFTER), a
@@ -614,6 +617,10 @@ open_q() {  # the open Q-n of the `## Open questions` section, by number; an ent
     s && /^- \*\*Q-[0-9]+\*\* — / { e = $0; id = $0; sub(/^- \*\*Q-/, "", id); sub(/\*\*.*/, "", id) }
     END { flush() }' "$F" | sort -n | awk '{ printf "%sQ-%s", (NR > 1 ? ", " : ""), $0 } END { if (!NR) printf "none"; print "" }'
 }
+para_end() {  # the snapshot's first line starting $1 outside a fence → the last line of its wrapped paragraph
+  awk -v p="$1" "$AWK_FENCE"'at { if ($0 ~ /^[ \t]*$/ || /^\*\*/ || /^#/ || fenced($0)) exit; at = NR; next }
+    !fenced($0) && index($0, p) == 1 { at = NR } END { if (at) print at }' "$T/disc"
+}
 need_delta() { [ -f "${DELTA:-}" ] && [ -r "$DELTA" ] || die "DELTA must be the saved STEP=delta output" 2; }
 case "${STEP:-}" in
 delta)
@@ -675,8 +682,7 @@ append)
   if [ -z "$at" ]; then
     ins="**Runs:**
 $rl"
-    at="$(awk "$AWK_FENCE"'!fenced($0) && /^\*\*Sources:\*\*/ { print NR; exit }' "$T/disc")"
-    [ -n "$at" ] || at="$(awk "$AWK_FENCE"'!fenced($0) && /^\*\*Date:\*\*/ { print NR; exit }' "$T/disc")"
+    at="$(para_end '**Sources:**')"; [ -n "$at" ] || at="$(para_end '**Date:**')"
     [ -n "$at" ] || die "$F has no **Sources:** or **Date:** header line" 3
   fi
   t="$(mktemp docs/.discovery.md.XXXXXX)" || die "cannot create a temp file next to $F"
