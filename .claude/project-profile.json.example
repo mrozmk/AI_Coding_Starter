@@ -191,13 +191,13 @@
   "_ba_doc": "BA profile. enabled: a Business Analyst runs discovery and the backlog in this repo (written by /setup:start later; nothing reads it yet). meetings_dir: where raw transcripts are dropped for /meeting-notes. vendor / client: participant-group labels in meeting notes (defaults Vendor / Client). Absent block = BA profile off. code_repos: optional list of { name, path } checkouts of the product code when it lives outside this repo — /prime-ba reports each one's branch, HEAD and ahead/behind from local refs only (no fetch); a relative path resolves against this repo; absent = this repo only, when it holds source.",
   "ba": { "enabled": false, "meetings_dir": ".agents/sources/meetings/", "vendor": "", "client": "", "code_repos": [] },
 
-  "_delivery_doc": "Delivery-plan settings, read by /setup:delivery-plan (which writes `mode` and the numbers you answer) and .claude/lib/delivery-plan.mjs (flags override). mode: solo | team. velocity: points per person per sprint — pessimistic and optimal — and sprint_days, the working days of one sprint. solo.sessions / team.*_sessions: parallel sessions of one person (integers 1–6); sessions split that person's throughput, they do not add to it. team: developers (>= 1) join when CORE is done; tl_core_sessions = the Tech Lead's sessions during CORE; tl_scale_sessions and tl_scale_share (0 < share <= 1) = the Tech Lead after the team scales; core_developers: auto (one developer joins CORE when that cuts it by at least 20 %) | 0 | 1. Absent block = the defaults shown here.",
+  "_delivery_doc": "Delivery-plan settings, read by /setup:delivery-plan (which writes the block through delivery-plan.mjs --set-profile) and .claude/lib/delivery-plan.mjs (--machines overrides for a what-if run). velocity: points per TEAM per sprint — pessimistic and optimal — and sprint_days; basis: assumption (default — not measured for agent teams) | calibrated (then calibrated_from names the finished batches it came from). machines: neutral ids M1, M2 … only (private machine and team names stay in each clone's .agents/memory/user-profile.md); role tech-lead | developer (display only); teams: the machine's team limit, 1–12, each team a full-rate slot (throughput adds per team); core: true on the one machine that builds CORE (default the first); confirmed: false, or the date its owner confirmed that limit on that machine — an unconfirmed machine is planned as what-if. A legacy block (mode / solo / team) is read as machines with a warning and rewritten by the next /setup:delivery-plan. Absent block = one unconfirmed machine M1 with 3 teams.",
   "delivery": {
-    "mode": "team",
-    "velocity": { "pessimistic": 64, "optimal": 96, "sprint_days": 10 },
-    "solo": { "sessions": 3 },
-    "team": { "developers": 2, "developer_sessions": 3, "tl_core_sessions": 3, "tl_scale_sessions": 2,
-              "tl_scale_share": 0.5, "core_developers": "auto" }
+    "velocity": { "pessimistic": 64, "optimal": 96, "sprint_days": 10, "basis": "assumption" },
+    "machines": [
+      { "id": "M1", "role": "tech-lead", "teams": 3, "core": true, "confirmed": "2026-12-08" },
+      { "id": "M2", "role": "developer", "teams": 2, "confirmed": false }
+    ]
   },
 
   "_upkeep_doc": "Upkeep reminders, read by .claude/lib/upkeep.sh (/prime, /tasks-status). Asked by /setup:start (Screen 2, Q8); absent = these defaults; false = off. cleanup_workflow: due when commits since its last recorded run >= commits AND days >= min_days. architecture_review: the same with commits whose subject starts with feat (feat_commits). refresh_brief: true = due when docs/PRD.md's content differs from the one recorded at the last refresh. An item set to false is off. commits and feat_commits are integers >= 1, min_days >= 0. Each command records its run in .agents/upkeep.json (commit it). The template's own checkout keeps .agents/upkeep.json in .git/info/exclude.",

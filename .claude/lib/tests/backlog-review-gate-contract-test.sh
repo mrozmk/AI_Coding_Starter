@@ -100,7 +100,7 @@ CB10=$(slice "$ROOT/$CB" '## 10. Record' '## Notes')
   && in_slice "$CB10" '--by /check-backlog' && has "$CB" 'review-baseline.json'; }
 check $? 'check-backlog records the review baseline through the recorder'
 
-DP0=$(slice "$ROOT/$DP" '## 0. Preconditions' '## 1. Team mode')
+DP0=$(slice "$ROOT/$DP" '## 0. Preconditions' '## 1. Machines and teams')
 DP28=$(slice "$ROOT/$DP" '### 2.8 Close' '## 3. Plan')
 { [ -n "$DP0" ] && in_slice "$DP0" '--review-snapshot' && [ -n "$DP28" ] && in_slice "$DP28" '--record-review' \
   && in_slice "$DP28" '--by /setup:delivery-plan' && ! has "$DP" 'say so in one line and continue — no question'; }

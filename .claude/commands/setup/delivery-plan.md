@@ -1,9 +1,9 @@
 ---
-description: Detail every Epic file (Goal, scope and acceptance criteria per Task), then plan parallel sessions from .agents/backlog.md — the order per person and session, the CORE phase (Tech Lead alone or + 1) and working days / weeks / sprints at two velocities; no calendar, no money
+description: Detail every Epic file (Goal, scope and acceptance criteria per Task), then plan agent teams on machines from .agents/backlog.md — waves (which Tasks start together, on which machine, in what merge order), CORE on one machine, and working days / weeks / sprints labelled as an assumption; no calendar, no money
 argument-hint: "[plan] [--unchecked]"
 ---
 
-# Delivery Plan: Order per Person and Session
+# Delivery Plan: Waves per Machine and Team
 
 ## Input: $ARGUMENTS
 
@@ -12,10 +12,11 @@ argument-hint: "[plan] [--unchecked]"
 Two things. First the detail of every Epic file `.agents/backlog/E<n>-<slug>.md` — per Task a
 `**Goal:**`, `**In scope:**` and `**Out of scope:**` line and its acceptance criteria — written by
 one `@backlog-epic-author` per Epic, judged per Epic by `@start-critic` and once on the whole set
-by Codex (step 2). Then one generated file: `.agents/backlog/delivery-plan.md` — who builds which
-Task in which order, how long CORE takes for "Tech Lead alone" and "Tech Lead + 1", the day the
-team scales, when the development is done (CORE + MUST), each in
-working days, weeks and sprints at a pessimistic and an optimal velocity.
+by Codex (step 2). Then one generated file: `.agents/backlog/delivery-plan.md` — the waves (which
+Tasks can start together, on which machine and team, in what merge order — a proposal for the
+Supervisor's batches), CORE on the designated machine, the join day and when the development is
+done (CORE + MUST), in working days, weeks and sprints at a pessimistic and an optimal velocity per
+team, labelled as an assumption until calibrated.
 `.claude/lib/delivery-plan.mjs` computes it; `@delivery-analyst` writes its `## Analysis` region.
 
 The Tech Lead runs it, after `/setup:create-backlog` and `/check-backlog`. An empty argument runs
@@ -62,49 +63,50 @@ backlog's structure goes through `/update-backlog`.
    `node .claude/lib/backlog-check.mjs --review-snapshot [--dir <path>] --out $SCRATCH/review-snapshot.json`
    (`--dir` as in 2.8).
 
-## 1. Team mode
+## 1. Machines and teams
 
-Read `.claude/project-profile.json` → `delivery` (absent file or block = the script's defaults).
-Ask once with `AskUserQuestion` — two questions in the one call. Each label shows the effective
-numbers — the stored ones, else the defaults below.
+The plan models agent teams on machines: each machine runs up to its team limit of teams, every
+team is a full-rate slot (throughput adds per team), CORE runs on the one CORE machine, then MUST
+on every machine. Machine ids in the committed profile are neutral — `M1`, `M2` … — private
+machine and team names stay in each clone's `.agents/memory/user-profile.md`.
 
-**Team mode** — the recommended option is the stored `mode`, else `team`:
+1. **Read the block.** `node .claude/lib/delivery-plan.mjs --print-profile` prints the effective
+   `delivery` block in the machines shape — a legacy block (people and sessions: `mode`, `solo`,
+   `team`) converted; it reads no backlog, so it works while step 0 still reports errors. Exit 2
+   → print its output and stop: fix the profile first. Relay the stderr conversion notice
+   (`legacy delivery block … converted — dropped: …`) when it prints one.
+2. **This machine's limit.** When `.agents/memory/user-profile.md` has a `## This machine` section
+   with a `Team limit: <n>` line, take only the number `n` — never a host or team name; nothing
+   from that file is written or printed.
+3. **Ask once** with `AskUserQuestion`, two questions in the one call:
+   - **Machines** — the recommended option keeps the stored or converted list, shown as
+     `M1 (Tech Lead, CORE) × 3 teams — confirmed · M2 (developer) × 2 teams — what-if`;
+     **One machine** — this machine alone with `n` teams (or 3); **Other** — free text: team counts
+     per machine, the CORE machine, roles, velocity pessimistic / optimal (points per team per
+     sprint), sprint days, and whether the velocity is calibrated (then from which finished
+     batches).
+   - **Which machine is this one?** — options the stored or converted ids (at most three, plus
+     **Do not confirm now**); with more machines, or a machine the first answer adds, the owner
+     types the id through **Other** — the question text lists every id.
 
-- **Team** — the Tech Lead alone builds CORE on up to 3 sessions (with one developer when that cuts
-  CORE by at least 20 %); then 2 developers × 3 sessions, the Tech Lead on 2 sessions at the share
-  answered in the second question.
-- **Solo** — one person, 3 sessions, all phases.
-- **Other numbers** — free text: mode, developers, sessions per person, velocity (points per person
-  per sprint, pessimistic / optimal), sprint length in working days.
+   Resolve the typed or chosen id against the **final** list from the first answer: an id not in
+   it → ask that one question again; an id whose limit the question did not show (a new machine, no
+   `Team limit` line) → ask once to confirm the exact pair (`M4 × 6 teams`); declined →
+   unconfirmed.
+4. **The confirmed pair.** The machine confirmed in the second answer is written with **the limit
+   shown in that answer** (`teams` = `n`), whatever the first answer listed for it:
+   the confirmed machine's teams are the limit its owner confirmed.
+   Print the pair to be dated before writing.
+5. **Write.** Put the answers into `$SCRATCH/delivery-answers.json` —
+   `{ "machines": [{ "id", "role", "teams", "core" }], "velocity"?: {…}, "confirm"?: "M<k>", "today": "<date +%F>" }`,
+   ids `M1…` only — and run
+   `node .claude/lib/delivery-plan.mjs --set-profile "$SCRATCH/delivery-answers.json"`. Exit 2 →
+   print it and ask again for the named value only. Never edit the `delivery` block by hand or
+   with `jq`: the script keeps every other profile block byte for byte.
 
-**The Tech Lead's share after CORE** (team mode; a Solo answer ignores it) — how much of a full
-developer the Tech Lead still builds once the developers join. The recommended option is the stored
-`team.tl_scale_share`, else Half:
-
-- **Half (0.5)** — building and leading (reviews, decisions, unblocking) in equal parts; the usual
-  case with two or more developers.
-- **Full (1)** — the Tech Lead builds like any developer; a Tech Lead + 1 team.
-- **Quarter (0.25)** — mostly leading; a larger team.
-- Other — a number above 0 and at most 1.
-
-Write the answer into the profile with `jq --arg/--argjson`, merging into the existing object and
-keeping `schema` and every other block (the `/setup:teams` rule). **Team** writes `delivery.mode`
-and `delivery.team.tl_scale_share`; **Solo** writes only `delivery.mode`; other stored numbers
-stay. **Other numbers** writes `mode`, the share from the second question (team mode) plus the
-keys the answer names, into their place in the block — `velocity.pessimistic`,
-`velocity.optimal`, `velocity.sprint_days`, `solo.sessions`, `team.developers`,
-`team.developer_sessions`, `team.tl_core_sessions`, `team.tl_scale_sessions`,
-`team.core_developers` (`auto`, `0` or `1`). The share has one source: the second question. An answer that does not map to these keys → ask again
-for that value only.
-
-```bash
-jq --arg mode team --argjson developers 3 \
-  '.delivery = ((.delivery // {}) * {mode: $mode, team: {developers: $developers}})' \
-  .claude/project-profile.json > "$SCRATCH/profile.json" && mv "$SCRATCH/profile.json" .claude/project-profile.json
-```
-
-No profile file → create `{"schema":1,"delivery":{…}}` with the answered keys only. `$SCRATCH` =
-the session scratchpad, never `/tmp`, never the repo.
+A machine keeps its confirmation only while its id and team count are unchanged; only its owner,
+on that machine, confirms it. An unconfirmed machine is planned as **what-if**. `$SCRATCH` = the
+session scratchpad, never `/tmp`, never the repo.
 
 ## 2. Detail the Epics
 
@@ -362,9 +364,11 @@ Then the analyst's input:
 node .claude/lib/delivery-plan.mjs --json > "$SCRATCH/delivery-plan.json"
 ```
 
-The JSON carries `config`, `summary`, `warnings`, `phases`, `schedule`, `sprints` and `outside`
+The JSON carries `config`, `summary`, `warnings`, `phases`, `schedule`, `sprints`, `outside`
 (per open outside row: `firstDay` — the day the first Task that needs it starts — and
-`canStartDay` — the day the last Task it waits for ends).
+`canStartDay` — the day the last Task it waits for ends) and `waves` (per wave its Tasks with
+machine · team, status, own predecessors and merge order); `summary.confirmedOnly` (null,
+durations, or an unavailable reason) and `summary.coreCompare` (only with `--compare-core`).
 
 ## 4. Analysis
 
@@ -393,14 +397,15 @@ In the project's communication language:
   In scope / Out of scope and the findings, not every criterion; Tasks still missing detail; the `**Detail:**` value
   written; the review recorded, or which review is missing; Epics or fixes the main session did in
   place of an agent;
-- mode and team (one line per phase, with the Tech Lead's share after CORE);
-- CORE duration for "Tech Lead alone" and "Tech Lead + 1", the recommendation and the rule or
-  override that decided it;
+- machines and teams (one line, what-if machines marked);
+- the CORE machine and the CORE duration;
+- the waves — how many, and the first two with their Tasks and machines;
 - the join day;
 - the closing audits' start days and each recurring occurrence's day (pessimistic / optimal), from
   the schedule — none planned → one line saying so;
 - development done (CORE + MUST) — days / weeks / sprints, pessimistic and
-  optimal;
+  optimal — on all machines and on the confirmed machines only;
+- the duration label (assumption or calibrated);
 - what other teams need to know, from the plan's `## Needed from other teams`: per outside row
   the day it is first needed and the day it can start (none → one line saying so);
 - every warning of the plan verbatim, then the checker warnings from step 0 (the ones step 2
@@ -421,8 +426,11 @@ Shape cap: this skeleton — unless a warning needs its Task ids, which are neve
   (`backlog.md` with its `Status` cells, and the Epic files — not the review fingerprint), so a plan older than the backlog is visible.
 - The script is the only scheduler of the workflow; the backlog itself holds no lanes, waves or
   durations.
-- To compare team variants without touching the profile, run the script with flags and no
-  `--write` — `--mode`, `--developers`, `--core-developers`, `--sessions`, `--tl-share`.
+- To compare machine counts without touching the profile, run the script with `--machines
+  <teams,…>` (every such machine is what-if) and no `--write`; `--compare-core` adds CORE on one
+  machine vs two.
+- The waves are a proposal for the Supervisor's batches; `/start-team` checks claims and
+  availability at each start. Starting teams is never automatic.
 - A `BLOCKED` Task is scheduled like any other and named in a warning: the plan assumes its
   blocker is cleared before the Task's start day. An outside row is never scheduled: the plan
   only prints when it is needed and when it can start, and warns when the two leave no time.
