@@ -816,3 +816,53 @@ test('a Jira draft with the template ops comment has no pending ops', () => {
   assert.ok(row);
   assert.equal(row[3], 'no pending ops');
 });
+
+const DISC_B = '# Discovery — x\n\n**Date:** 2026-01-01\n\n## Coverage\n';
+const DISC_RUNS = '**Runs:**\n- run 1 · 2026-01-03 · interview · PRD written · .agents/sources/a.md@aaaaaaaaaaaa\n- run 2 · 2026-01-04 · interview · PRD written · .agents/sources/a.md@aaaaaaaaaaaa\n';
+const discWithRuns = (base = DISC_B) => base.replace('**Date:** 2026-01-01\n', `**Date:** 2026-01-01\n${DISC_RUNS}`);
+
+test('discovery run record does not make processed discovery pending', () => {
+  const d = tmpRepo();
+  frame(d);
+  const S = 'docs/discovery.md';
+  write(d, S, DISC_B);
+  const block = (n, hash, tasks) => `### D-${n} — 2026-01-0${n} — d${n}\n**Kind:** scope\n**Sources:** \`${S}\` (sha256:${hash})\n**Tasks:** ${tasks}\n`;
+  write(d, 'docs/PRD.md', `# PRD\n\n## Change log\n\n${block(2, sha12(DISC_B), 'E1-1')}`);
+  assert.ok(!rows(plan(d), 'PENDING').some((r) => r[3] === S));
+  write(d, S, discWithRuns());
+  assert.ok(!rows(plan(d), 'PENDING').some((r) => r[3] === S), 'a Runs block alone keeps discovery processed');
+  write(d, S, discWithRuns(DISC_B.replace('## Coverage', '## Coverage!')));
+  const row = rows(plan(d), 'PENDING').find((r) => r[3] === S);
+  assert.ok(row, 'an edit outside the Runs block makes discovery pending');
+  assert.equal(row[4], 'changed since D-2');
+});
+
+test('hash prints the run-stripped sha12 for docs/discovery.md and the plain sha12 elsewhere', () => {
+  const d = tmpRepo();
+  const OTHER = 'other text\n';
+  write(d, 'docs/discovery.md', discWithRuns());
+  write(d, 'other.md', OTHER);
+  const want = `${sha12(DISC_B)}  docs/discovery.md\n${sha12(OTHER)}  other.md\n`;
+  let r = run(['hash', 'docs/discovery.md', 'other.md'], { cwd: d });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, want);
+  r = run(['hash', '--root', d, 'docs/discovery.md', 'other.md']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, want);
+  const fenced = [
+    '# D\n\n```\n**Runs:**\n- run 1 · 2026-01-03 · interview · PRD written · a.md@aaaaaaaaaaaa\n```\n',
+    '# D\n\n````\n```\n**Runs:**\n- run 1 · 2026-01-03 · interview · PRD written · a.md@aaaaaaaaaaaa\n````\n',
+  ];
+  for (const text of fenced) {
+    write(d, 'docs/discovery.md', text);
+    r = run(['hash', 'docs/discovery.md'], { cwd: d });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, `${sha12(text)}  docs/discovery.md\n`, 'a fenced Runs example is never stripped');
+  }
+  r = run(['hash', 'docs/missing.md'], { cwd: d });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, 'absent  docs/missing.md\n');
+  r = run(['hash'], { cwd: d });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /usage/);
+});

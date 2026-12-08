@@ -11,7 +11,7 @@ skipped because nobody can answer it becomes an `A-n` (assumption) or `Q-n` (ope
 Every question line ends with `→ feeds: <artifact section / id prefix>` so the asker knows which
 artifact goes unfilled if the question is skipped. Each question, when asked, is phrased as a full
 sentence with a one-line "why it matters" and a **Recommended** option first (`coverage.md` →
-Asking rules).
+Asking rules), and only when `coverage.md` §6 admits it.
 
 Condensed from the discovery method of GitHub spec-kit `/clarify` and Kiro EARS requirements.
 
@@ -24,13 +24,17 @@ in `docs/discovery.md` — never asked.
 
 ## Tier 0
 
-Always covered — by derivation where possible, by asking otherwise. The three questions plus Q0.
+Always covered — by derivation where possible; a question only for a gap `coverage.md` §6 admits.
+The three questions plus Q0.
 
-**Q0 — Project type (derived, then confirmed).** From the sources and the repo, classify the
-project as one of: *greenfield product* · *internal tool* · *integration* · *data / AI* · *existing
-codebase extension*. Present the derived type as the Recommended option with the other four as
-alternatives; the confirmed type selects the Tier 1 pack. A project that is honestly two types
-(an internal tool that is mostly an integration) opens both packs, the dominant one first.
+**Q0 — Project type (derived and printed, never asked).** From the sources, the repo and the
+conversation, classify the project as one of: *greenfield product* · *internal tool* ·
+*integration* · *data / AI* · *existing codebase extension*. The type is printed with its evidence
+in the derivation printout (`/discover` Phase 0) — printed, never asked — and selects the Tier 1
+pack. Evidence that splits between two types (an internal tool that is mostly an integration)
+opens both packs, the dominant one first. With no material, the printout reads
+`Q0: pending — no material yet` and the type is printed once the first Tier 0 answer allows it,
+citing that answer.
 `→ feeds: discovery header (type), question selection`
 
 1. **Problem, who has it, today's workaround.** What problem does this solve, who has it, and how

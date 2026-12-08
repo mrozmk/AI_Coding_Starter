@@ -75,7 +75,9 @@ fills that `D-n`'s `**Tasks:**` / `**Jira refresh:**` lines instead of writing a
   here — they enter through notes or `/discover`.
 - **No arguments** → the **pending sources**: the effective source set (notes with their
   corrections applied, `/discover`'s rule) plus `.agents/specs/*.md` and `docs/discovery.md`,
-  **minus** every file whose hash (`shasum -a 256 <file> | cut -c1-12`) appears in a `D-n`
+  **minus** every file whose hash (`node .claude/lib/prime-ba.mjs hash <file>` — for
+  `docs/discovery.md` the hash of the file without its `**Runs:**` block, for every other path the
+  plain sha256 prefix) appears in a `D-n`
   `**Sources:**` line **whose `**Tasks:**` line is filled**. A source only `/discover` recorded is
   still pending (reconcile mode covers it). A changed file is pending again — say which `D-n`
   processed its earlier version.
@@ -204,8 +206,8 @@ of every Epic file** — changed or not; an Epic file the run removes is absent,
 - **Register:** the edits above + **one** `D-n` (or the reconcile-mode `D-n` lines filled). Kind:
   `scope` when any register id is added, superseded or withdrawn **or** any Task is added, withdrawn
   or restructured **or** any `X-n` row is added, edited or removed; else `editorial` when only register wording and/or `**Mockups:**` lines changed (the linked Task ids on `**Tasks:**`, no `**Current:**` bump; `Affects: none` when no register line changed — a wording fix plus a link is `editorial` too, never `confirmation`); else `confirmation`
-  (`Affects: none`) for processed sources that changed nothing. Fields: `Sources` (paths + hashes, or
-  `BA direct decision`), `Decision` (the user's words), `Approval: proposed`, `Affects`, `Impact`,
+  (`Affects: none`) for processed sources that changed nothing. Fields: `Sources` (paths + hashes from
+  `node .claude/lib/prime-ba.mjs hash`, or `BA direct decision`), `Decision` (the user's words), `Approval: proposed`, `Affects`, `Impact`,
   `Tasks`, `Jira refresh` (keys of touched keyed Tasks and their keyed `Relates` / dependents). **Only
   `scope` bumps `**Current:**`**; the backlog's `**Scope rev:**` = `Current`.
 - **Backlog:** row changes and `## Outside the dev backlog` row changes in `backlog.md`; Task
