@@ -946,7 +946,7 @@ if [ "$DSG_OK" -eq 0 ] && R="$(dfix d43a)" && mkdir -p "$R/docs"; then
     && out_has 'designs: 5 files · 4 links'; } || ok=1
   [ "$ok" -eq 0 ] && rc=0
 fi
-check $rc 'designs block lists recorded Designs link rows'
+check $rc 'recorded Designs link rows stay in the design inventory'
 
 rc=1
 if [ "$DSG_OK" -eq 0 ] && R="$(dfix d44)"; then
