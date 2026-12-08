@@ -169,7 +169,7 @@ test('reads a docx transcript behind a full note once', () => {
   const INVOICE = 'Faktura wysyłana jest w dniu zamówienia & mailem.';
   docx(P, '.agents/sources/call.docx', para('Kickoff call')
     + para('Faktura wysyłana jest w dniu zamówienia &amp; mailem.')
-    + `<w:tbl><w:tr><w:tc>${para('Termin')}</w:tc><w:tc>${para('14 dni')}</w:tc></w:tr></w:tbl>`);
+    + `<w:tbl><w:tr><w:tc>${para('Termin')}</w:tc><w:tc>${para('14 dni.')}${para('Od zakupu.')}</w:tc></w:tr></w:tbl>`);
   write(P.d, '.agents/sources/old.docx', 'not a zip archive\n');
   write(P.d, '.agents/meeting-notes/2026-01-02-call.md',
     '# Call\n**Source:** .agents/sources/old.docx\n**Coverage:** full\n\n## Decisions\n- Invoices by email\n');
@@ -185,7 +185,7 @@ test('reads a docx transcript behind a full note once', () => {
   assert.ok(has(r.stdout, `extract .agents/sources/call.docx ${call.sha12} f2-1 lines 1-3`), r.stdout);
   assert.equal(call.loc, 'para');
   assert.ok(path.resolve(P.d, call.textPath).startsWith(path.join(P.cov, 'text') + path.sep), call.textPath);
-  assert.equal(fs.readFileSync(path.resolve(P.d, call.textPath), 'utf8'), `Kickoff call\n${INVOICE}\nTermin — 14 dni\n`);
+  assert.equal(fs.readFileSync(path.resolve(P.d, call.textPath), 'utf8'), `Kickoff call\n${INVOICE}\nTermin — 14 dni. Od zakupu.\n`);
   const kick = fileOf(P, SRC);
   r = filter(P, [
     `first:f1-1=${cand(P, result('f1-1', kick.sha12, []))}`,

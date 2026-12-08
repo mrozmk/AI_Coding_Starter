@@ -137,6 +137,12 @@ const decode = (s) => s.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g, 
   : String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1)))));
 const runText = (xml) => norm(decode([...xml.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:(?:tab|br|cr)\b[^>]*\/>/g)]
   .map((m) => m[1] ?? ' ').join('')));
+const PARA = /<w:p(?:\s[^>]*)?(?<!\/)>[\s\S]*?<\/w:p>/g;
+/** A table cell's paragraphs, each read on its own and joined by a space, so two never run together. */
+const cellText = (xml) => {
+  const paras = [...xml.matchAll(PARA)].map((p) => runText(p[0])).filter(Boolean);
+  return paras.length ? paras.join(' ') : runText(xml);
+};
 
 /** One line per `<w:p>` paragraph and per `<w:tr>` table row (cells joined ` — `), empty ones dropped. */
 function docxLines(xml) {
@@ -144,7 +150,7 @@ function docxLines(xml) {
   for (const m of xml.matchAll(/<w:tbl(?:\s[^>]*)?>[\s\S]*?<\/w:tbl>|<w:p(?:\s[^>]*)?(?<!\/)>[\s\S]*?<\/w:p>/g)) {
     if (m[0].startsWith('<w:tbl')) {
       for (const r of m[0].matchAll(/<w:tr(?:\s[^>]*)?(?<!\/)>[\s\S]*?<\/w:tr>/g)) {
-        const cells = [...r[0].matchAll(/<w:tc(?:\s[^>]*)?(?<!\/)>[\s\S]*?<\/w:tc>/g)].map((c) => runText(c[0])).filter(Boolean);
+        const cells = [...r[0].matchAll(/<w:tc(?:\s[^>]*)?(?<!\/)>[\s\S]*?<\/w:tc>/g)].map((c) => cellText(c[0])).filter(Boolean);
         if (cells.length) out.push(cells.join(' — '));
       }
     } else {

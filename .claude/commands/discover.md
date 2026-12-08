@@ -541,9 +541,9 @@ by hand (Phase 5 → **The run line**).
 8. **Judge every statement** (main thread — the extractors are evidence, not authority); `known`
    lines need nothing:
    - `covered` → open the id's text: it covers the quote (same subject, condition and outcome) →
-     `covered — <id>`; otherwise a hit.
+     `covered — <id>`; otherwise judged as a `raise` line below.
    - `known-elsewhere` / `near` → the same decision, scope and horizon as the stored statement →
-     its stored disposition, recorded for this path; otherwise a hit.
+     its stored disposition, recorded for this path; otherwise judged as a `raise` line below.
    - `raise` → covered after all → `covered — <id>`; not a concrete commitment →
      `drop — <reason>`; a quote from any member of a meeting-note family — the original or an
      earlier correction — that is not a bullet of the family's effective text after all
