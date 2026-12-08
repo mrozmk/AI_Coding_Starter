@@ -47,16 +47,18 @@ op) — an update with only `fields` wipes them.
   duplicate `backlog_row` → stop (the reference/snapshot `_epic.md` pair is not a duplicate); a Task
   file with no `_epic.md` in `inprogress/E<n>/` **and** none in `sent/E<n>/` → stop.
 - **Full Task** — only for an **unkeyed Task draft** (`issue_type: Task`, no `jira_key` yet: the
-  send that creates an issue for it): the machine-owned `## Summary`, `## Goal`, `## Scope`,
-  `## Decisions` and `## Mockups` sections must exist and equal the backlog (Summary, Goal, the
-  scope lines, the `AD-n` ids, the Task's `publicMockups` — `draft-pattern.md` → AC rule), else
+  send that creates an issue for it): the machine-owned `## Summary`, `## Goal`, `## Scope` and
+  `## Decisions` sections must exist and equal the backlog (Summary, Goal, the scope lines, the
+  `AD-n` ids), and `## Mockups` must list exactly the Task's `publicMockups` — absent when that
+  list is empty, as the template omits it (`draft-pattern.md` → AC rule), else
   "re-draft (`/jira draft E<n>`) first"; a Task that is not complete stops with the draft's own
   refusal (`draft-pattern.md` step 2). An Epic draft, a keyed draft, `--ops-only` and a `sent/`
   snapshot repair keep the checks above — `/jira draft` skips keyed rows, so a re-draft could never
   satisfy them.
 - **AC vs the resolver** (`node .claude/lib/backlog-check.mjs --next-ids` → `tasks.<row>.current`,
   each criterion's `id` + `outText` — never `text`, or a published criterion with a private span
-  reads as drift):
+  reads as drift; the draft's criterion is compared with its own `[internal]` spans cut per source
+  line too, so a draft written before the cut still matches):
   a missing id or an unnumbered criterion → stop; changed text under an id → stop unless the id is
   in `ac_waivers` — "add criteria via `/update-backlog` (new id), then re-draft". **Exception —
   `ops.ac_repair: pending`** (set by resync after the change went through `/update-backlog`): the
