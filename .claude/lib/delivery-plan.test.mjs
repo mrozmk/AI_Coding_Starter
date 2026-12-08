@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { DEFAULTS, loadConfig, buildPlan, renderPlan, simulate } from './delivery-plan.mjs';
+import { DEFAULTS, buildPlan, renderPlan, simulate } from './delivery-plan.mjs';
 import { epicFileName, NO_CORE_WARNING, parseBacklog, backlogFingerprint, readBacklogFiles } from './backlog-check.mjs';
 
 const SCRIPT = fileURLToPath(import.meta.url).replace(/\.test\.mjs$/, '.mjs');
@@ -437,6 +437,10 @@ test('config: machines profile — neutral ids, teams 1–12, one core, role, co
     { id: 'M1', role: 'tech-lead', teams: 2, core: true, confirmed: '2026-12-01' },
     { id: 'M2', role: 'developer', teams: 3, core: false, confirmed: false },
   ]);
+  // No machine says core: true — the first one builds CORE, an explicit core: false on it included.
+  const noCore = run(project({ backlog, profile: profileOf([{ id: 'M1', teams: 2, core: false }, { id: 'M2', teams: 2, core: false }]) }), '--json');
+  assert.equal(noCore.code, 0, noCore.out);
+  assert.deepEqual(JSON.parse(noCore.stdout).config.machines.map((m) => [m.id, m.core, m.role]), [['M1', true, 'tech-lead'], ['M2', false, 'developer']]);
 });
 
 test('config: legacy team and solo profiles plan as machines with the legacy warning; a mixed block exits 2', () => {

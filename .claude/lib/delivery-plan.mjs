@@ -56,13 +56,14 @@ const isMap = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 const bad = (key, value, rule) => `invalid delivery.${key}: ${JSON.stringify(value)} — ${rule}`;
 
-/** Fills `core` (none set → the first machine), `role` (core → tech-lead) and `confirmed` (false). */
+/** Fills `core` (none true → the first machine), `role` (core → tech-lead) and `confirmed` (false). */
 function normalizeMachines(list) {
   if (!Array.isArray(list)) return list;
   const anyCore = list.some((m) => isMap(m) && m.core === true);
   return list.map((m, i) => {
     if (!isMap(m)) return m;
-    const core = m.core ?? (!anyCore && i === 0);
+    // An explicit `core: false` on every machine still leaves the first one building CORE.
+    const core = !anyCore && i === 0 && (m.core ?? false) === false ? true : m.core ?? false;
     return { id: m.id, role: m.role ?? (core === true ? 'tech-lead' : 'developer'), teams: m.teams, core, confirmed: m.confirmed ?? false, ...Object.fromEntries(Object.entries(m).filter(([k]) => !MACHINE_KEYS.has(k))) };
   });
 }
@@ -141,7 +142,7 @@ function configOf(d) {
   if (d.machines === undefined) {
     const conv = fromLegacy(d);
     if (conv.error) return { error: conv.error };
-    return { ...conv.delivery, source: 'legacy', legacy: { machines: conv.delivery.machines.length, dropped: conv.dropped } };
+    return { ...conv.delivery, source: 'legacy', legacy: { dropped: conv.dropped } };
   }
   if (d.velocity !== undefined && !isMap(d.velocity)) return { error: bad('velocity', d.velocity, 'must be an object') };
   return { velocity: { ...DEFAULTS.velocity, ...d.velocity }, machines: d.machines, source: 'profile' };
@@ -159,7 +160,12 @@ function machinesFlag(value) {
  * or `{ error }` (exit 2).
  */
 export function loadConfig(root, flags = {}) {
-  const read = profileDelivery(readIfExists(path.join(root, '.claude', 'project-profile.json')));
+  return configFromText(readIfExists(path.join(root, '.claude', 'project-profile.json')), flags);
+}
+
+/** `loadConfig` on the profile text already read (null = no profile). */
+function configFromText(text, flags = {}) {
+  const read = profileDelivery(text);
   if (read.error) return { error: read.error };
   const config = configOf(read.delivery);
   if (config.error) return { error: config.error };
@@ -237,16 +243,12 @@ function replaceMember(text, key, valueText) {
 export function setProfile(root, answers) {
   const file = path.join(root, '.claude', 'project-profile.json');
   const text = readIfExists(file);
-  const read = profileDelivery(text);
-  if (read.error) return { error: read.error };
+  const { config: current, error: currentError } = configFromText(text);
+  if (currentError) return { error: currentError };
   if (text !== null && !isMap(JSON.parse(text))) return { error: '.claude/project-profile.json is not a JSON object' };
-  const current = configOf(read.delivery);
-  if (current.error) return { error: current.error };
-  const prevError = validateConfig({ ...current, machines: normalizeMachines(current.machines) });
-  if (prevError) return { error: prevError };
   if (!isMap(answers) || !Array.isArray(answers.machines)) return { error: 'invalid answers: machines must be a list' };
   if (answers.velocity !== undefined && !isMap(answers.velocity)) return { error: 'invalid answers: velocity must be an object' };
-  const previous = new Map(normalizeMachines(current.machines).map((m) => [m.id, m]));
+  const previous = new Map(current.machines.map((m) => [m.id, m]));
   const machines = normalizeMachines(answers.machines.map((m) => {
     if (!isMap(m)) return m;
     const prev = previous.get(m.id);
@@ -450,7 +452,7 @@ const coreFirst = (machines) => [...machines.filter((m) => m.core), ...machines.
  * The slots, the two simulated phases (CORE on the CORE machine, then MUST on every machine), the
  * one-or-two CORE comparison (`--compare-core` only) and the holds across the phase boundary.
  */
-function runPhases(sets, config) {
+function runPhases(sets, config, compareCore) {
   const { velocity, machines } = config;
   const sd = velocity.sprint_days;
   const core = machines.find((m) => m.core);
@@ -466,7 +468,7 @@ function runPhases(sets, config) {
   }
 
   let coreCompare = null;
-  if (config.compareCore) {
+  if (compareCore) {
     const variant = (run) => ({ units: round3(run.end), ...perVariant(velocity, (v) => scaled(run.end, v, sd)) });
     const next = machines.find((m) => !m.core);
     const twoRun = next ? simulate(sets.CORE.tasks, slotList([core, next]), 0) : null;
@@ -614,7 +616,7 @@ function planWarnings({ config, live, work, byId, outside, sets, phases, runs, c
  * The whole plan from a parsed (and checked) backlog, the discovery flows and a validated config.
  * Pure: no I/O. Everything time-like is in units, plus days per velocity.
  */
-export function buildPlan({ backlog, flows, config }) {
+export function buildPlan({ backlog, flows, config, compareCore = false }) {
   const { velocity } = config;
   const sd = velocity.sprint_days;
   const live = backlog.tasks.filter((t) => !t.withdrawn);
@@ -622,7 +624,7 @@ export function buildPlan({ backlog, flows, config }) {
   const byId = new Map(work.map((t) => [t.id, t]));
   const critical = criticalIds(work, flows);
   const sets = phaseSets(work, critical);
-  const { core, coreSlots, allSlots, crossHolds, coreCompare, runs } = runPhases(sets, config);
+  const { core, coreSlots, allSlots, crossHolds, coreCompare, runs } = runPhases(sets, config, compareCore);
   const solo = config.machines.length === 1;
   const coreEnd = runs.CORE.end;
   const mustEnd = runs.MUST.end;
@@ -915,11 +917,9 @@ export function main(argv = process.argv.slice(2)) {
 
   const { config, error } = loadConfig(root, { machines: args.machines });
   if (error) { console.error(`delivery-plan: ${error}`); return 2; }
-  config.compareCore = args['compare-core'] === true;
 
   let plan;
-  try { plan = buildPlan({ backlog: parsed, flows: res.inventory.flows, config }); } catch (err) { console.error(`delivery-plan: ${err.message}`); return 1; }
-  // `--json` alone never renders: the Markdown is built only when it is written or printed.
+  try { plan = buildPlan({ backlog: parsed, flows: res.inventory.flows, config, compareCore: args['compare-core'] === true }); } catch (err) { console.error(`delivery-plan: ${err.message}`); return 1; }
   const text = args.write || !json ? renderPlan(plan) : null;
   if (args.write) {
     try { writeAtomic(path.join(root, PLAN_FILE), text); } catch (err) { console.error(`delivery-plan: cannot write ${PLAN_FILE}: ${err.message}`); return 1; }
