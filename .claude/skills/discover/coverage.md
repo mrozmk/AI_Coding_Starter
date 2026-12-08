@@ -19,7 +19,7 @@ them is *Missing*.
 |---|---|---|---|---|---|
 | 1 ★ | Functional scope & behaviour | every in-scope capability names the flow it serves and the must-work scenario is walked end to end | capabilities listed but a flow has gaps or the scenario is implied | no agreed in-scope list or no must-work scenario | PRD §4 Scope, `R-n`, `FL-n`, Release intent, PRD §11 |
 | 2 ★ | Domain & data model | main entities, identities and the source of truth for each are known | entities named but identity or ownership unclear for at least one | entities not identified | discovery Entities, `BR-n` |
-| 3 | Interaction & UX flow (incl. error / empty / loading) | each `FL-n` has actor, trigger, steps and what the user sees on error, empty and waiting states | happy path known, failure/empty states not | no flow drawn | `FL-n`, `FL-n.Ak` |
+| 3 | Interaction & UX flow (incl. error / empty / loading) | each `FL-n` has actor, trigger, steps and what the user sees on error, empty and waiting states, and each feeding design's screens mapped (`## Designs`) | happy path known, failure/empty states not | no flow drawn | `FL-n`, `FL-n.Ak` |
 | 4 ★ | Integrations (business half) | every external system named with the business exchange, the flow step and what the user sees when it fails | systems named, failure behaviour not | an external system is implied but not identified | `R-n` (unwanted), discovery Entities, `BR-n` (protocol, auth, limits and SLA are `/architect`'s) |
 | 5 | Edge cases & failure handling | the known exceptions and overrides are listed with their handling | exceptions named without handling | nobody has asked "what goes wrong" | `BR-n`, `R-n` (IF…THEN) |
 | 6 | Scope boundary & business constraints | non-goals each with a reason; every promise or legal duty a source states is a `BR-n` with its source; every technical constraint or quality a source states is quoted under the handoff notes | a non-goal without a reason, or a stated duty not yet a `BR-n` | no NOT list | PRD §4 non-goals, `BR-n`, `## Handoff notes for /architect` |
@@ -117,6 +117,10 @@ item again only when its predicate holds and no such line remains.
       resolved or an owned `Q-n` (categories 4, 6).
 - [ ] Every technical constraint or quality a source states is quoted under
       `## Handoff notes for /architect` (category 6).
+- [ ] Every design is classified; every element or action of a feeding design maps to a flow step,
+      a requirement, a non-goal or a `Q-n`; every requirement with UI names its screen (`Design:`)
+      or is listed under `### Requirements with UI and no screen` — a product with no UI, or one
+      continuing without a design, says so in one line (category 3).
 - [ ] No critical category (★) is *Missing*.
 - [ ] Every open question is an owned `Q-n` (owner product owner), and none blocks slice 1 unless
       `accepted as open by product owner` — a legacy `Q-n` reported `not asked — outside
@@ -229,9 +233,10 @@ deciding record, or writes it as a `Q-n`. The check names live in
 One gate in front of every question `/discover` can show, applied after §2's derive-first rule and
 before §2's ranking. §2 is unchanged; `/architect` keeps §2 alone.
 
-1. **Scope.** Every question `/discover` can show: the Phase 1–2 rounds, the Phase 3–4 rounds
-   (walkthrough `Q-n` and the clarify loop), the Phase 5 DoR round, the Phase 6 critic-fix
-   question and the rethink stop, the Phase 7 Codex-fix question, Import mode and
+1. **Scope.** Every question `/discover` can show: the Phase 0 design question and
+   provisional-acceptance question (`/discover` Phase 0 step 7), the Phase 1–2 rounds, the
+   Phase 3–4 rounds (walkthrough `Q-n` and the clarify loop), the Phase 5 DoR round, the Phase 6
+   critic-fix question and the rethink stop, the Phase 7 Codex-fix question, Import mode and
    `--fault-lines` step 4.
 2. **Search space.** Everything `/discover` already treats as material: the effective source set
    (`/discover` Phase 0 step 2), every `--import` path, the deciding records of §5 item 3, and this

@@ -8,7 +8,7 @@ cited as B3).
 
 Dimensions P1–P7 are the BMAD PRD rubric in our own words, P8 is approval honesty for the scope
 register; B1–B5 are the Kiro / spec-kit requirement-bug classes; I1–I4 are id hygiene for the
-umbrella D5 scheme and the register's change log; C1 checks the round record.
+umbrella D5 scheme and the register's change log; C1 checks the round record; S1 checks the screens.
 
 Every rule reads the PRD per element (`.claude/skills/discover/prd-contract.md` §2): a legacy
 element (`G-n` line, `Traces: G-n`, `Flow:` / `Rule:`, a §6 `NFR-n` row, a stakeholder map, an
@@ -182,6 +182,19 @@ owner's original wording and is never a B-finding.
 
 ---
 
+## S — screen checks
+
+- **S1 A visible action produced nothing** — an element or action of a feeding design (a
+  `## Designs` row in `docs/discovery.md` with status `target`, or `current` for an extension's
+  as-is) that `### Screen actions` lacks, or maps to nothing (no `FL-n.Ak`, `R-n`, non-goal or
+  `Q-n`). Judge it from the `MOCKUPS` input: look at each image and render shot, read each HTML
+  file whole. A remote screen without a capture in `MOCKUPS` is never graded (the run reports it
+  `not independently reviewable`). No designs, or no feeding design → nothing to grade. Fix: a
+  `### Screen actions` row mapping the element, with the flow step, requirement, non-goal or `Q-n`
+  it needs.
+
+---
+
 ## Severity mapping
 
 | Condition | severity | kind |
@@ -194,6 +207,7 @@ owner's original wording and is never a B-finding.
 | I3 undefined or self successor, I4 `Affects` naming an unknown id | `major` | `patchable` |
 | P5 missing provenance on an import-mode id | `minor` (`major` on the critical flow) | `patchable` |
 | C1 — a logged question the material answers | `minor` | `patchable` (append ` · source states it: <cite>`; a differing answer → a `Q-n` quoting both) |
+| S1 — a visible action of a feeding design maps to nothing | `major` on a screen of the critical flow, else `minor` | `patchable` |
 
 Verdict: `ship` = no blocker and no major; `revise` = at least one patchable blocker/major;
 `rethink` = any `fundamental` finding — `rethink` wins over `revise`. A clean PRD gets `ship` with

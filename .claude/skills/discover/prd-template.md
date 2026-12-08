@@ -115,7 +115,7 @@ EARS sentences, grouped by capability, each tracing the activity, flow or rule i
 - **R-3** — The system shall <response>. Traces: BR-2 · Added: v1.0
 - **R-n** — …
 
-`R-3` traces a rule alone — a rule with no flow. An optional `Design: <path>#<screen>` free field names the screen a requirement shows; there is no
+`R-3` traces a rule alone — a rule with no flow. An optional `Design: <path>#<screen>` free field names the screen a requirement shows — every `R-n` with UI a design shows carries it (`/discover` Phase 5); there is no
 `Flow:` / `Rule:` field.
 
 ## 6. Non-functional requirements

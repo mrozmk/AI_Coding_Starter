@@ -294,7 +294,7 @@ If you already have briefs, transcripts, sketches, PDFs, or any written material
 
 > Run this **after** `/discover`. Classifies the subdomains (core / supporting / generic) from the discovery evidence, decides each bounded context on fixed dimensions (one `AD-n` row per decision, deferred cells named honestly), and chooses the stack by structured web research over 2–3 candidates. Writes `docs/architecture.md` (subdomains, context map, `## Decisions`, stack + research, NFR map) and `docs/map/system.yaml` (the machine-readable map the backlog's `Node` cells point at); the PRD's architecture and stack sections become a digest of it, and `.agents/memory/decisions.md` gets one pointer per active decision. Judged by the same independent critic + one Codex review.
 >
-> **UI-heavy product?** `/design-ui` after `/architect` for the critical flow's key screens — optional, never a gate.
+> **UI product?** `/discover` reads the designs first; with none, it offers a design-first brief: `/discover` → `/design-ui` → `/discover`, then `/architect`.
 
 ### 5. Distill the PRD into a fast-load brief
 
