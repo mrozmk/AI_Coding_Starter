@@ -13,9 +13,10 @@
 # Cases 27–39 (#513) run /discover's extracted `# discover:runs` block on scratch projects (the run
 # delta, the derivation printout, the run-line append) and read the question gate's
 # texts (coverage.md §6 on every question path, Q0 printed, the round-record shapes, rubric C1).
-# Cases 40–47 (#514) run the extracted `# discover:designs` block on scratch git repos (the design
-# inventory, its links, ADD_TO, EXTRA / DIR, the hashes in the run delta); cases 48–55 read the
-# design intake texts (render rule, the design question, the brief, ## Designs, S1, the order).
+# Cases 40–47 and 43a (#514) run the extracted `# discover:designs` block on scratch git repos (the
+# design inventory, its links, recorded link rows, ADD_TO, EXTRA / DIR, the hashes in the run delta);
+# cases 48–56 read the design intake texts (render rule, a text document is no design, the design
+# question, the brief, ## Designs, S1, the order).
 # Text checks and checker runs only; slices fail closed. Prints `ok: <label>` per case.
 #
 # Usage: bash .claude/lib/tests/prd-contract-test.sh [root]   (default: this checkout)
@@ -816,7 +817,7 @@ rc=0
   && grep '^|' "$ROOT/$RB" | grep -q 'C1' && has "$SC" 'C1' && has "$DM" 'C1'; } || rc=1
 check $rc 'rubric C1 is defined, mapped and swept'
 
-# --- 40–47. the design intake block (#514) ----------------------------------------------------------
+# --- 40–47, 43a. the design intake block (#514) -----------------------------------------------------
 # dsg <dir> <VAR=value>… → OUT, ERR, RC — one run of the extracted discover:designs block.
 dsg() {
   local d="$1"; shift
@@ -928,7 +929,7 @@ check $rc 'designs block lists source links with figma and url kinds'
 # a link the owner answered is recorded only as a `## Designs` row: a later run still lists it, a source
 # occurrence of the same URL wins, and a URL outside the table is no design link
 rc=1
-if [ "$DSG_OK" -eq 0 ] && R="$(dfix d48)" && mkdir -p "$R/docs"; then
+if [ "$DSG_OK" -eq 0 ] && R="$(dfix d43a)" && mkdir -p "$R/docs"; then
   ok=0
   printf '# Discovery — x\n\n## Designs\n\n| Design | sha12 | Status | Screen | Serves | States seen |\n|---|---|---|---|---|---|\n| https://www.figma.com/file/rec/Board | — | unreachable — export asked | — | — | — |\n| `https://app.example.com/orders` | — | current | Orders | FL-1.A1 | — |\n| https://www.figma.com/file/abc/Shop | — | target | Shop | — | — |\n\n## Flows\n\nSee https://elsewhere.example/x\n' \
     > "$R/docs/discovery.md"
@@ -1010,7 +1011,7 @@ if [ "$DSG_OK" -eq 0 ] && [ "$RUNS_OK" -eq 0 ] && R="$(dfix d47)" && mkdir -p "$
 fi
 check $rc 'runs delta hashes design files added through ADD_TO'
 
-# --- 48–55. design intake texts (#514) --------------------------------------------------------------
+# --- 48–56. design intake texts (#514) --------------------------------------------------------------
 # between <file> <start prefix> <end prefix> — the lines from the first one starting <start> up to the
 # next one starting <end>; empty when the end is missing (never a widened slice).
 between() {
@@ -1021,6 +1022,12 @@ S2A="$(between "$DM" '2a. **Read the designs**' '3. **Existing artifacts')"
 rc=0
 { in_slice "$S2A" 'design-render.sh' && in_slice "$S2A" 'mockup-dir' && in_slice "$S2A" 'never opened in a browser'; } || rc=1
 check $rc 'discover renders only mockup-dir HTML'
+
+# a requirements PDF or a wiki export in the sources is a text document, read as a source — never a design
+rc=0
+{ in_slice "$S2A" 'is judged first' && in_slice "$S2A" '*text document*' && in_slice "$S2A" 'never counted as a design' \
+  && in_slice "$(between "$DM" '2. **Ingest the sources**' '2a. **Read the designs**')" 'judges a *text document* is read here'; } || rc=1
+check $rc 'discover reads a text document from the sources as a source not a design'
 
 rc=0
 for s in 'Derived: has UI' 'none feeding' 'design first with /design-ui' 'continue without a design' \

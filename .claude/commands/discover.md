@@ -111,7 +111,8 @@ Sources on disk (listing only — read them in step 2):
    No source → skip the reading below silently (the design inventory still runs). Every file the
    inventory lists as a `design` is read only by step 2a, even when it sits in the effective
    source set: its status comes first, and only a feeding design yields requirements or a conflict
-   `Q-n`; it stays in the hash list. Files present → read each as requirement context **on equal footing with the
+   `Q-n`; it stays in the hash list. A listed file step 2a judges a *text document* is read here
+   like any source. Files present → read each as requirement context **on equal footing with the
    conversation**; prefer source content over guesswork. Sources are **immutable** — never edit
    or delete them. A source that conflicts with the conversation or with another source is
    flagged as a `Q-n` with both quotes — never resolved silently — routed by subject first: two
@@ -120,7 +121,11 @@ Sources on disk (listing only — read them in step 2):
    a quality a source states is quoted there with its location — never asked, never classified.
 2a. **Read the designs** — still no question. Every `design` and `design-link` line of
    `$SCRATCH/discover-designs.txt`:
-   - **Pending check first.** `docs/design-brief.md` exists and no `Design-first brief:` line
+   - **Every `sources`, `repo` or `extra` file is judged first**: a *design* (screens — a mockup, a
+     screenshot, a UI export) or a *text document* (a requirements PDF, a wiki or contract export).
+     A text document is a source like any other: read under step 2's rules, no `## Designs` row,
+     never counted as a design. A `mockup-dir` or `recorded` file is a design by its place.
+   - **Pending check.** `docs/design-brief.md` exists and no `Design-first brief:` line
      under `## Designs` in `docs/discovery.md` names its current sha12
      (`shasum -a 256 docs/design-brief.md | cut -c1-12`) → the brief is **pending**. Every listed
      design with no `## Designs` row is then `provisional`, whatever its kind (the `Ready/` rule
@@ -128,12 +133,19 @@ Sources on disk (listing only — read them in step 2):
      is pre-filled from it until step 7's acceptance answer. A design that already has a row
      keeps its recorded status.
    - **HTML** is read whole, as text. Only a `mockup-dir` HTML file is also rendered, with
-     `bash .claude/lib/design-render.sh <file> $SCRATCH/discover-shots/<name>/` (`render: ok |
-     partial | unavailable`). Every other HTML file — `sources`, `repo`, `recorded`, `extra` — is
+     `bash .claude/lib/design-render.sh <file> $SCRATCH/discover-shots/<name>/` (`<name>` = the
+     file's repo-relative path with every `/` as `__`, so two screens of one name in different
+     folders keep apart; `render: ok | partial | unavailable`). Every other HTML file — `sources`, `repo`, `recorded`, `extra` — is
      supplied material: read as text and **never opened in a browser** (the renderer runs page
      scripts and loads remote resources). A non-rendered file, or `render: unavailable`, is named
      in the report (`read as text — <reason>`).
    - **Images and PDF** are read directly with the Read tool, which executes nothing.
+   - **Every link is judged first**: a *design link* (a Figma file, a prototype, a live product the
+     sources point to as the screens) or a *reference* (documentation, a library, a standard).
+     References are counted in the report and never get a `## Designs` row. A `design-link` line
+     citing `docs/discovery.md` is a link row of `## Designs` (an earlier answer to the design
+     question, say): a design link, never judged a reference, and read again like any link — a
+     tool reads and captures it, none keeps `unreachable — export asked`.
    - **A Figma link or a live URL** is read only with a tool for it in this session (a Figma MCP,
      a browser tool). Each screen used is captured (a screenshot or an image the tool exports) to
      `$SCRATCH/discover-designs/<n>/` with its URL and screen locator, so both reviewers see the
@@ -142,12 +154,6 @@ Sources on disk (listing only — read them in step 2):
      line asking for an export into `.agents/sources/` (the spreadsheet rule), the run goes on,
      the link is recorded `unreachable — export asked`, and an `A-n` says its screens are not read
      yet. An unreachable design link is never "no design".
-   - **Every link is judged first**: a *design link* (a Figma file, a prototype, a live product the
-     sources point to as the screens) or a *reference* (documentation, a library, a standard).
-     References are counted in the report and never get a `## Designs` row. A `design-link` line
-     citing `docs/discovery.md` is a link row of `## Designs` (an earlier answer to the design
-     question, say): a design link, never judged a reference, and read again like any link — a
-     tool reads and captures it, none keeps `unreachable — export asked`.
    - **Classify** each design file and design link — one status: `current` (today's product: a
      screenshot or URL of the live product, a source saying so) · `target` (the accepted design) ·
      `variant` (not selected) · `outdated` (a newer design or a source replaces it) ·
@@ -757,9 +763,7 @@ fi
 if [ -f docs/discovery.md ]; then
   L="$T/reclinks" awk 'BEGIN { l = ENVIRON["L"] } /^## / { s = ($0 == "## Designs"); next } /^#/ { s = 0; next }
     s && /^\|/ { c = $0; sub(/^\|[ \t]*/, "", c); sub(/[ \t]*\|.*$/, "", c); gsub(/`/, "", c); sub(/^\.\//, "", c)
-      if (c ~ /^https?:\/\/[^ \t]/) { sub(/[ \t].*$/, "", c)
-        h = c; sub(/^https?:\/\//, "", h); sub(/[\/?#].*$/, "", h); sub(/^.*@/, "", h); sub(/:[0-9]*$/, "", h); h = tolower(h)
-        print "design-link " c " docs/discovery.md:" NR " " ((h == "figma.com" || h ~ /\.figma\.com$/) ? "figma" : "url") > l; next }
+      if (c ~ /^https?:\/\/[^ \t]/) { sub(/[ \t].*$/, "", c); print "design-link " c " docs/discovery.md:" NR > l; next }
       if (c != "" && c != "Design" && c !~ /^:?-+:?$/ && substr(c, 1, 1) != "/") print c }' docs/discovery.md > "$T/rec" \
     || die "cannot read docs/discovery.md"
   tr '\n' '\0' < "$T/rec" >> "$T/cand"
@@ -817,13 +821,14 @@ if [ -n "${SOURCES:-}" ]; then
         while (match(s, re)) {
           u = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH); sub(/[.,;:]+$/, "", u)
           if (u ~ /^https?:\/\/$/) continue
-          h = u; sub(/^https?:\/\//, "", h); sub(/[\/?#].*$/, "", h); sub(/^.*@/, "", h); sub(/:[0-9]*$/, "", h); h = tolower(h)
-          print "design-link " u " " f ":" NR " " ((h == "figma.com" || h ~ /\.figma\.com$/) ? "figma" : "url")
+          print "design-link " u " " f ":" NR
         } }' < "$p" >> "$T/links" || die "cannot read $p"
   done < "$SOURCES"
 fi
 cat "$T/reclinks" >> "$T/links" || die "cannot write the link list"
-awk '!seen[$2]++' "$T/links" > "$T/link1"
+# first occurrence of each URL, then its kind from the host: figma.com or a subdomain of it → figma
+awk '!seen[$2]++ { h = $2; sub(/^https?:\/\//, "", h); sub(/[\/?#].*$/, "", h); sub(/^.*@/, "", h); sub(/:[0-9]*$/, "", h); h = tolower(h)
+  print $0 " " ((h == "figma.com" || h ~ /\.figma\.com$/) ? "figma" : "url") }' "$T/links" > "$T/link1" || die "cannot classify the links"
 m="$(wc -l < "$T/link1" | tr -d ' ')"
 # validated above, so ADD_TO is written only now, and only with paths it does not hold yet
 if [ -n "${ADD_TO:-}" ] && [ -s "$T/add" ]; then
