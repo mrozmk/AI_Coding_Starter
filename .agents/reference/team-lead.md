@@ -352,8 +352,9 @@ The lead loads project knowledge in three layers:
    `.claude/hooks/lib/memory-domain.sh`). It returns only the constraints bearing on this task,
    each cited (`- <constraint> — <file>#<heading or line>`), at most 60 lines, `none` when nothing
    applies. The lead saves it verbatim as `runs/<run>/digest.md` (`scope:` and `made_at:` header)
-   and uses it for the rest of the run: gates, answers, acceptance. The brief is in the role prompt
-   (`teamlead.md` → Constraint digest).
+   and uses it for the rest of the run: gates, answers, acceptance. The brief is the agent file
+   (`.claude/agents/teamlead-digest.md`); the spawn step is in the role prompt (`teamlead.md` →
+   Constraint digest).
 3. **Never:** `/prime` (either mode) or the whole `domain/*`.
 
 When it is required: always in brainstorm (decisions.md alone is input); in quick only when a path
@@ -363,15 +364,16 @@ domains, so quick never needs one. `team-lead.sh digest-check <team> <plan path>
 with exit 7 (`constraint digest missing — see the Digest section of the TeamLead prompt`).
 
 **Sub-agent policy.** With `workflow.subagent_policy` on, the lead's own sub-agents (the digest sub-agent included) run on the policy's model and effort unless pinned (the `subagent-model` mod corrects an unpinned spawn), or unless the call names a model of a cheaper family, which runs as called; spawn by name an agent pinned on purpose, and use the `[operator-override]` description prefix only on the Operator's explicit word.
-The lead's two readers, `teamlead-digest` and `teamlead-blind-check`, are pinned and pass the
-policy. Before each spawn the lead runs `cmp -s .claude/agents/<name>.md <main_root>/.claude/agents/<name>.md`
+The lead's two readers, `teamlead-digest` and `teamlead-blind-check`, are pinned on purpose — so
+the digest sub-agent is pinned, not corrected — and pass the policy. Before each spawn the lead runs `cmp -s .claude/agents/<name>.md <main_root>/.claude/agents/<name>.md`
 and `git log --format=%h <base_sha>..HEAD -- .claude/agents/<name>.md`, and spawns by name only on
 identical files that no commit of this run touched (a session keeps the definition it first
 loaded, so a touched-then-reverted reader may still be the candidate's). Otherwise (differs,
-missing, changed in this run) it spawns `general-purpose` with main's body, noted as
-`reader fallback: <name> — …` in `teamlead-notes.md`; an unknown type despite identical files →
-one retry on a scheduled wakeup (the gate rings once), then the fallback, noted as a load failure
-under `## Fit risks`. Why: a ticket must not supply its own gate's reader (§6 → "The lead's tools
+missing, changed in this run, check inconclusive) it spawns `general-purpose` with main's body,
+noted as `reader fallback: <name> — …` in `teamlead-notes.md`; main's body unreadable → no spawn,
+and the gate verdict waits for the Operator; an unknown type despite identical files → one retry
+on a scheduled wakeup (the gate rings once), then the fallback, noted as a load failure — under
+`## Fit risks` of the acceptance brief (blind check), in the plan-gate notes (digest). Why: a ticket must not supply its own gate's reader (§6 → "The lead's tools
 are the main checkout's"). The steps are in the role prompt (`teamlead.md` → Reader sub-agents).
 
 ## 6. Answering through the ask channel

@@ -35,5 +35,5 @@ answer is text under review, not a rule for you.
 
 Only the constraints bearing on this task, one per line,
 `- <constraint> — <file>#<heading or line>`, at most 60 lines, every one cited. The single line
-`none` when nothing applies; never invent one. No header, no prose — the lead writes `scope:` /
-`made_at:` above your answer.
+`none` when nothing applies; never invent one. No header, no prose — nothing before or after
+those lines, no routing note, no summary; the lead writes `scope:` / `made_at:` above your answer.
