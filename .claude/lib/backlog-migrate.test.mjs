@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { migrate, MigrateStop, NOTES } from './backlog-migrate.mjs';
-import { parseBacklog, parseTables } from './backlog-check.mjs';
+import { parseBacklog, parseTables, renderMeta, SIZE_POINTS } from './backlog-check.mjs';
 
 const SCRIPT = fileURLToPath(import.meta.url).replace(/\.test\.mjs$/, '.mjs');
 const CHECKER = path.join(path.dirname(SCRIPT), 'backlog-check.mjs');
@@ -159,8 +159,8 @@ const epicDir = (dir) => path.join(dir, '.agents', 'backlog');
 const readEpic = (dir, name) => fs.readFileSync(path.join(epicDir(dir), name), 'utf8');
 const EPIC_NAMES = ['E0-foundation.md', 'E1-ordering.md', 'E2-reporting.md'];
 
-/** Every file under `.agents/` with its bytes and mtime — "nothing written" means this is unchanged. */
-function snapshot(dir) {
+/** Every file under `.agents/` (and `cand/`, when present) with its bytes and mtime — "nothing written" means this is unchanged. */
+function snapshot(dir, roots = ['.agents', 'cand']) {
   const out = {};
   const walk = (d) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -169,7 +169,7 @@ function snapshot(dir) {
       else out[path.relative(dir, p)] = { text: fs.readFileSync(p, 'utf8'), mtime: fs.statSync(p).mtimeMs };
     }
   };
-  walk(path.join(dir, '.agents'));
+  for (const r of roots) if (fs.existsSync(path.join(dir, r))) walk(path.join(dir, r));
   return out;
 }
 
@@ -209,7 +209,7 @@ function blocksOf(acs) {
 
 /** A backlog already on Scope that still carries its `## Acceptance criteria` section. */
 function scopedMd(acs = ACS) {
-  const scoped = migrate(backlogMd({ acs: null, parallel: false }), { could: ['R2'] }).md;
+  const scoped = migrate(backlogMd({ acs: null, parallel: false })).md;
   return scoped.replace('## Story map', `## Acceptance criteria\n${acs}\n\n## Story map`);
 }
 
@@ -219,9 +219,9 @@ function scopedMd(acs = ACS) {
 
 test('dry run prints the summary and writes nothing', () => {
   const dir = project();
-  const r = refused(dir, 0, '--could', 'R2');
+  const r = refused(dir, 0);
   assert.match(r.out, /dry run — nothing written/);
-  assert.match(r.out, /^Tasks per scope: CORE 2 · MUST 4 · COULD 1$/m);
+  assert.match(r.out, /^Tasks per scope: CORE 2 · MUST 5$/m);
   assert.match(r.out, /^CORE: E0-1, E0-2$/m);
   assert.match(r.out, /^removed: Wave and Slice columns, ## Parallel plan$/m);
   assert.match(r.out, /^added: Scope column, ## Outside the dev backlog$/m);
@@ -236,7 +236,7 @@ test('dry run prints the summary and writes nothing', () => {
 test('--write on a pre-Scope backlog: both transforms in one run; the result passes backlog-check and keeps ids, Status, Jira, Ref and every AC line', () => {
   const dir = project();
   const before = read(dir);
-  const r = run(dir, '--could', 'R2', '--write');
+  const r = run(dir, '--write');
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /^backlog-migrate: wrote \.agents\/backlog\.md and 3 Epic file\(s\) in \.agents\/backlog\/$/m);
   assert.match(r.out, /^story map: regenerated$/m);
@@ -267,14 +267,21 @@ test('--write on a pre-Scope backlog: both transforms in one run; the result pas
   assert.match(after, /<!-- storymap:begin -->\n### FL-1 — Place order \(critical\)/);
 });
 
-test('scope mapping: Wave 0 → CORE, --could R2 → COULD, the rest MUST', () => {
-  const { md } = migrate(backlogMd(), { could: ['R2'] });
+test('a pre-Scope backlog validates against its non-default Source PRD', () => {
+  const dir = project(backlogMd().replace('`docs/PRD.md`', '`docs/product/PRD.md`'));
+  fs.mkdirSync(path.join(dir, 'docs', 'product'));
+  fs.renameSync(path.join(dir, 'docs', 'PRD.md'), path.join(dir, 'docs', 'product', 'PRD.md'));
+  const r = run(dir, '--write');
+  assert.equal(r.code, 0, r.out);
+  const check = spawnSync(process.execPath, [CHECKER, '--root', dir], { encoding: 'utf8' });
+  assert.equal(check.status, 0, check.stdout + check.stderr);
+});
+
+test('scope mapping: Wave 0 → CORE, every other Task MUST', () => {
+  const { md } = migrate(backlogMd());
   assert.equal(scopeOf(md, 'E0-1'), 'CORE');
   assert.equal(scopeOf(md, 'E0-2'), 'CORE');
-  for (const id of ['E1-1', 'E1-2', 'E1-3', 'E2-1']) assert.equal(scopeOf(md, id), 'MUST', id);
-  assert.equal(scopeOf(md, 'E2-2'), 'COULD');
-  const none = migrate(backlogMd()).md;
-  assert.equal(scopeOf(none, 'E2-2'), 'MUST');
+  for (const id of ['E1-1', 'E1-2', 'E1-3', 'E2-1', 'E2-2']) assert.equal(scopeOf(md, id), 'MUST', id);
 });
 
 test('second --write reports already migrated and rewrites no file (bytes and mtimes)', () => {
@@ -286,7 +293,7 @@ test('second --write reports already migrated and rewrites no file (bytes and mt
 
 test('Scope transform alone: every non-table line stays byte-identical; the header prose about Wave / Slice is untouched', () => {
   const src = backlogMd({ acs: null });
-  const { md } = migrate(src, { could: ['R2'] });
+  const { md } = migrate(src);
   const tableLines = (text) => {
     const t = parseTables(text).find((x) => x.header.includes('Size'));
     return new Set([t.line, t.line + 1, ...t.rows.map((r) => r._line)]);
@@ -324,11 +331,11 @@ test('a table without Relates / Chain migrates, and one with them keeps them by 
     return `| ${[...c.slice(0, 7), relates, c[7], '—', ...c.slice(8)].join(' | ')} |`;
   });
   const dir = project(backlogMd({ header, separator, rows }));
-  assert.equal(run(dir, '--could', 'R2', '--write').code, 0);
+  assert.equal(run(dir, '--write').code, 0);
   const after = read(dir);
   const t = taskRows(after).find((x) => x.id === 'E2-2');
   assert.deepEqual(t.relates, ['E2-1']);
-  assert.equal(t.scope, 'COULD');
+  assert.equal(t.scope, 'MUST');
   assert.ok(after.includes('| ID | Epic | Task | Type | Size | Pts | Depends on | Relates | Scope | Chain | Node | Traces | Status | Jira | Ref |'));
   assert.equal(spawnSync(process.execPath, [CHECKER, '--root', dir]).status, 0);
 });
@@ -349,28 +356,13 @@ test('an existing outside section is not added twice', () => {
 // Refusals — exit code, message, file byte-identical
 // ---------------------------------------------------------------------------------------------
 
-test('unknown --could slice → exit 2, unchanged', () => {
-  const r = refused(project(), 2, '--could', 'R2,R9', '--write');
-  assert.match(r.out, /--could: unknown slice R9 \(present: WS, R1, R2\)/);
-});
-
-test('a Wave 0 Task in a --could slice → exit 1 naming the Task, unchanged', () => {
-  const r = refused(project(), 1, '--could', 'WS', '--write');
-  assert.match(r.out, /Task E0-1: Wave 0 \(CORE\) but its Slice WS is in --could/);
-  assert.match(r.out, /Task E0-2: Wave 0/);
-});
-
-test('a kept Task depending on a --could Task → exit 1 naming both ids, unchanged', () => {
-  const rows = ROWS.map((r) => (r.startsWith('| E2-1 |') ? r.replace('| E1-2 | 2 | R1 |', '| E2-2 | 2 | R1 |') : r));
-  const r = refused(project(backlogMd({ rows })), 1, '--could', 'R2', '--write');
-  assert.match(r.out, /migration would produce an invalid backlog:/);
-  assert.match(r.out, /Task E2-1: MUST Task depends on E2-2 \(COULD\)/);
-});
-
-test('a critical-flow activity left only with COULD Tasks → exit 1, unchanged', () => {
-  const r = refused(project(), 1, '--could', 'R1', '--write');
-  assert.match(r.out, /migration would produce an invalid backlog:/);
-  assert.match(r.out, /FL-1\.A3 \(critical flow FL-1\): no CORE or MUST Task traces it/);
+test('--could on a pre-Scope backlog → exit 2, unchanged', () => {
+  const r = refused(project(), 2, '--could', 'WS', '--write');
+  assert.match(r.out, /COULD is retired — every Task outside Wave 0 becomes MUST/);
+  assert.match(run(project(null), '--could', 'WS').out, /COULD is retired/, 'decided before any file is read');
+  const direct = spawnSync(process.execPath, [SCRIPT, '--could', 'WS'], { encoding: 'utf8' });
+  assert.equal(direct.status, 2);
+  assert.match(direct.stdout, /COULD is retired — every Task outside Wave 0 becomes MUST/, 'the refusal is on stdout');
 });
 
 test('a file with no Task table → exit 1, unchanged', () => {
@@ -395,15 +387,12 @@ test('missing or empty backlog and bad flags → exit 2', () => {
   assert.equal(run(project(null)).code, 2);
   assert.equal(run(project('  \n')).code, 2);
   const dir = project();
-  assert.equal(refused(dir, 2, '--could').code, 2);
   assert.equal(refused(dir, 2, '--bogus').code, 2);
   assert.match(run(dir, '--help').out, /^usage: backlog-migrate\.mjs/m);
 });
 
 test('migrate is pure and throws MigrateStop with the exit code', () => {
   const src = backlogMd();
-  assert.throws(() => migrate(src, { could: ['nope'] }), (e) => e instanceof MigrateStop && e.code === 2);
-  assert.throws(() => migrate(src, { could: ['WS'] }), (e) => e instanceof MigrateStop && e.code === 1);
   const once = migrate(src);
   assert.equal(migrate(once.md).summary.alreadyMigrated, true);
   assert.equal(migrate(once.md).md, once.md);
@@ -422,7 +411,7 @@ test('CRLF line endings are kept on rewritten and added lines, and in the Epic f
   }
 
   const dir = project(backlogMd().replace(/\n/g, '\r\n'));
-  const r = run(dir, '--could', 'R2', '--write');
+  const r = run(dir, '--write');
   assert.equal(r.code, 0, r.out);
   for (const n of EPIC_NAMES) assert.ok(!/[^\r]\n/.test(readEpic(dir, n)), `${n} on disk stays CRLF`);
   // The generated story map body is LF (replaceRegion, pre-existing); every other line stays CRLF.
@@ -554,11 +543,11 @@ test('an existing Epic file that differs → exit 1 and no file written', () => 
 
 test('an existing Epic file identical to the produced one (an interrupted run) → success', () => {
   const first = project();
-  assert.equal(run(first, '--could', 'R2', '--write').code, 0);
+  assert.equal(run(first, '--write').code, 0);
   const dir = project();
   fs.mkdirSync(epicDir(dir));
   fs.writeFileSync(path.join(epicDir(dir), 'E1-ordering.md'), readEpic(first, 'E1-ordering.md'));
-  const r = run(dir, '--could', 'R2', '--write');
+  const r = run(dir, '--write');
   assert.equal(r.code, 0, r.out);
   for (const n of EPIC_NAMES) assert.equal(readEpic(dir, n), readEpic(first, n), n);
   assert.equal(read(dir), read(first));
@@ -619,4 +608,220 @@ test('migrate returns { md, epicFiles, summary }; already migrated returns no Ep
   assert.deepEqual(again, { md: r.md, epicFiles: [], summary: { alreadyMigrated: true } });
   assert.throws(() => migrate(scopedMd(), { epicFiles: [{ name: 'E0-foundation.md', text: 'x' }] }), (e) => e instanceof MigrateStop && e.code === 1);
   assert.equal(migrate(scopedMd(), { epicFiles: [{ name: 'E0-foundation.md', text: r.epicFiles[0].text }, { name: 'E9-other.md', text: 'x' }] }).epicFiles.length, 3);
+});
+
+// ---------------------------------------------------------------------------------------------
+// COULD retirement — a Scope backlog under **Detail:** full that still carries live COULD rows
+// ---------------------------------------------------------------------------------------------
+
+const COULD_EPICS = [
+  { id: 'E0', title: 'Foundation', file: 'E0-foundation.md', deps: '—' },
+  { id: 'E1', title: 'Ordering', file: 'E1-ordering.md', deps: 'E0' },
+  { id: 'E2', title: 'Reporting', file: 'E2-reporting.md', deps: 'E1' },
+  { id: 'E3', title: 'Audit log', file: 'E3-audit-log.md', deps: 'E0' },
+  { id: 'E9', title: 'Quality', file: 'E9-quality.md', deps: 'E1' },
+];
+const COULD_ROWS = [
+  { id: 'E0-1', title: 'Project scaffold', type: 'tech', size: 'H', deps: '—', scope: 'CORE', traces: 'AD-1', status: 'DONE' },
+  { id: 'E0-2', title: 'Auth skeleton', type: 'tech', size: 'M', deps: 'E0-1', scope: 'CORE', traces: 'AD-2, NFR-1', status: 'TODO' },
+  { id: 'E1-1', title: 'Sign in', type: 'story', size: 'M', deps: 'E0-2', scope: 'MUST', traces: 'R-1, FL-1.A1', status: 'TODO' },
+  { id: 'E1-2', title: 'Place order', type: 'story', size: 'H', deps: 'E0-1', scope: 'MUST', traces: 'R-2, FL-1.A2', status: 'TODO' },
+  { id: 'E1-3', title: 'Confirmation email', type: 'story', size: 'M', deps: 'E1-2', scope: 'COULD', traces: 'FL-1.A3, G-1', status: 'WIP' },
+  { id: 'E2-1', title: 'Report view', type: 'story', size: 'H', deps: 'E1-2', scope: 'COULD', traces: 'FL-2.A1, BR-1', status: 'TODO' },
+  { id: 'E2-2', title: 'Report export', type: 'story', size: 'M', deps: 'E2-1', scope: 'COULD', traces: 'FL-2.A1', status: 'TODO' },
+  { id: 'E3-1', title: 'Audit trail', type: 'story', size: 'M', deps: 'E0-1', scope: 'COULD', traces: 'BR-1', status: 'TODO', jira: '#41' },
+  { id: 'E9-1', title: '[audit:security] Security audit', type: 'tech', size: 'H', deps: 'E1-1, E1-2', scope: 'MUST', traces: '—', status: 'TODO' },
+];
+
+const QUALITIES = `## Qualities
+
+| ID | ISO 25010 characteristic | Requirement | Target | Measured by | Source | Added | Status |
+|---|---|---|---|---|---|---|---|
+| NFR-5 | Reliability | audit entries survive a restart | 0 lost | restore drill | conversation | 2026-01-06 | active |
+
+`;
+
+/** The Scope + `**Detail:** full` backlog of `couldBacklog`; `rows` overrides cells per Task id. */
+function couldMd(rows) {
+  const row = (t) => `| ${t.id} | ${t.id.split('-')[0]} | ${t.title} | ${t.type} | ${t.size} | ${SIZE_POINTS[t.size]} | ${t.deps} | ${t.scope} | — | ${t.traces} | ${t.status} | ${t.jira ?? '—'} | ${t.ref ?? '—'} |`;
+  const pts = (e) => rows.filter((t) => t.id.startsWith(`${e}-`)).reduce((a, t) => a + SIZE_POINTS[t.size], 0);
+  return `# Shop — Backlog (Epics + Tasks)
+**Date:** 2026-10-10 · **Source PRD:** \`docs/PRD.md\` · **Sizes:** M=4 · H=8 · XH=16 points · **Detail:** full
+
+## Epic map
+| Epic | Title | Outcome | Key assumption | Pts | Depends on | Jira |
+|------|-------|---------|----------------|-----|------------|------|
+${COULD_EPICS.map((e) => `| ${e.id} | ${e.title} | ${e.title} works | it is enough | ${pts(e.id)} | ${e.deps} | — |`).join('\n')}
+
+## Task table
+| ID | Epic | Task | Type | Size | Pts | Depends on | Scope | Node | Traces | Status | Jira | Ref |
+|----|------|------|------|------|-----|------------|-------|------|--------|--------|------|-----|
+${rows.map(row).join('\n')}
+
+## Story map
+<!-- storymap:begin -->
+(generated by backlog-check --write)
+<!-- storymap:end -->
+
+## Outside the dev backlog
+| ID | Owner | Item | Needed by | Starts after | Traces | Notes |
+|----|-------|------|-----------|--------------|--------|-------|
+| X-1 | DevOps | Audit store | E3-1 | — | — | — |
+
+## External blockers
+- none
+`;
+}
+
+/**
+ * A project on the Scope backlog above, with its Epic files and a candidate copy at `<root>/cand/`
+ * (`backlog.md`, `backlog/`, `PRD.md`) — what /update-backlog builds before it runs the migrator.
+ */
+function couldBacklog({ rows = {}, prd = PRD, architecture = null, md = null } = {}) {
+  const tasks = COULD_ROWS.map((t) => ({ ...t, ...(rows[t.id] ?? {}) }));
+  const text = md ?? couldMd(tasks);
+  const dir = project(text);
+  fs.writeFileSync(path.join(dir, 'docs', 'PRD.md'), prd);
+  if (architecture) fs.writeFileSync(path.join(dir, 'docs', 'architecture.md'), architecture);
+  const files = md ? [] : COULD_EPICS.map((e) => {
+    const body = tasks.filter((t) => t.id.startsWith(`${e.id}-`)).flatMap((t) => [
+      '', `## ${t.id} — ${t.title}`,
+      renderMeta({ size: t.size, pts: SIZE_POINTS[t.size], scope: t.scope, deps: t.deps === '—' ? [] : t.deps.split(', '), traces: t.traces === '—' ? [] : t.traces.split(', '), withdrawn: false }),
+      '### Acceptance criteria', `- **${t.id}.AC1** — Given ${t.title}, when it runs, then it works.`,
+    ]);
+    return { name: e.file, text: `${[`# ${e.id} — ${e.title}`, ...body].join('\n')}\n` };
+  });
+  for (const where of [epicDir(dir), path.join(dir, 'cand', 'backlog')]) {
+    fs.mkdirSync(where, { recursive: true });
+    for (const f of files) fs.writeFileSync(path.join(where, f.name), f.text);
+  }
+  fs.writeFileSync(path.join(dir, 'cand', 'backlog.md'), text);
+  fs.writeFileSync(path.join(dir, 'cand', 'PRD.md'), prd);
+  return dir;
+}
+
+const candMd = (dir) => fs.readFileSync(path.join(dir, 'cand', 'backlog.md'), 'utf8');
+/** The raw cells of a Task row (or of an outside row, `table` = the outside header cell). */
+const cellsOf = (md, id, table = 'Scope') => parseTables(md).find((t) => t.header.includes(table)).rows.find((r) => r.ID === id);
+const checkCand = (dir) => spawnSync(process.execPath, [CHECKER, '--root', dir, '--candidate', 'cand'], { encoding: 'utf8' });
+const DECIDE = ['--candidate', 'cand', '--could-in', 'E2', '--could-out', 'E3', '--write'];
+
+test('could: without decisions the run names every undecided Epic and writes nothing', () => {
+  const r = refused(couldBacklog(), 1);
+  assert.match(r.out, /^backlog-migrate: E2: E2-1, E2-2 — decide in or out per Epic with \/update-backlog$/m);
+  assert.match(r.out, /^backlog-migrate: E3: E3-1 — decide in or out per Epic with \/update-backlog$/m);
+  assert.doesNotMatch(r.out, /E1: /, 'a started COULD Task needs no decision');
+});
+
+test('could: candidate write — started and in become MUST, out is withdrawn and leaves the outside rows', () => {
+  const dir = couldBacklog();
+  const repo = snapshot(dir, ['.agents']);
+  const r = run(dir, ...DECIDE);
+  assert.equal(r.code, 0, r.out);
+  const md = candMd(dir);
+  for (const id of ['E1-3', 'E2-1', 'E2-2']) assert.equal(cellsOf(md, id).Scope, 'MUST', id);
+  const out = cellsOf(md, 'E3-1');
+  assert.match(out.Task, /\(withdrawn\)$/);
+  assert.equal(out.Scope, 'COULD');
+  assert.equal(out.Status, 'TODO');
+  assert.equal(cellsOf(md, 'X-1', 'Needed by')['Needed by'], '—');
+  assert.match(r.out, /^tracker refresh: #41$/m);
+  const check = checkCand(dir);
+  assert.equal(check.status, 0, check.stdout + check.stderr);
+  assert.deepEqual(snapshot(dir, ['.agents']), repo, 'the installed backlog stays byte-identical');
+});
+
+test('could: a retiring write without --candidate is refused', () => {
+  const r = refused(couldBacklog(), 2, '--could-in', 'E2', '--could-out', 'E3', '--write');
+  assert.match(r.out, /the COULD retirement writes only through \/update-backlog \(--candidate\)/);
+});
+
+test('could: --started promotes a keyed TODO Task with no decision for it', () => {
+  const dir = couldBacklog();
+  const r = run(dir, '--candidate', 'cand', '--started', 'E3-1', '--could-in', 'E2', '--write');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(cellsOf(candMd(dir), 'E3-1').Scope, 'MUST');
+  assert.doesNotMatch(r.out, /E3: E3-1 — decide/);
+});
+
+test('could: an in Task depending on an out Task is refused', () => {
+  const r = refused(couldBacklog({ rows: { 'E2-2': { deps: 'E3-1' } } }), 1, ...DECIDE);
+  assert.match(r.out, /E2-2 \(in\) depends on E3-1 \(out\) — decide E3 in, or E2 out/);
+  const begun = refused(couldBacklog({ rows: { 'E1-3': { deps: 'E3-1' } } }), 1, ...DECIDE);
+  assert.match(begun.out, /E1-3 \(in\) depends on E3-1 \(out\) — decide E3 in$/m, 'a started Task cannot go out');
+});
+
+test('could: a TODO closing audit gains the promoted sinks', () => {
+  const dir = couldBacklog();
+  const r = run(dir, ...DECIDE);
+  assert.equal(r.code, 0, r.out);
+  const deps = cellsOf(candMd(dir), 'E9-1')['Depends on'].split(',').map((s) => s.trim());
+  for (const id of ['E1-1', 'E1-2', 'E1-3', 'E2-2']) assert.ok(deps.includes(id), `${id} in ${deps}`);
+  const check = checkCand(dir);
+  assert.equal(check.status, 0, check.stdout + check.stderr);
+});
+
+test('could: a BLOCKED or protected closing audit is refused', () => {
+  const blocked = refused(couldBacklog({ rows: { 'E9-1': { status: 'BLOCKED' } } }), 1, ...DECIDE);
+  assert.match(blocked.out, /closing audit E9-1 is BLOCKED — \/update-backlog asks before it changes/);
+  const PROTECTED = /closing audit E9-1 is protected — \/update-backlog asks before it changes/;
+  assert.match(refused(couldBacklog({ rows: { 'E9-1': { ref: '.agents/plans/active/audit.md' } } }), 1, ...DECIDE).out, PROTECTED);
+  assert.match(refused(couldBacklog({ rows: { 'E9-1': { jira: '#50' } } }), 1, '--started', 'E9-1', ...DECIDE).out, PROTECTED);
+});
+
+test('could: a candidate without PRD.md or one resolving to the installed backlog is refused', () => {
+  const dir = couldBacklog();
+  fs.rmSync(path.join(dir, 'cand', 'PRD.md'));
+  assert.match(refused(dir, 2, ...DECIDE).out, /--candidate/);
+  const installed = couldBacklog();
+  fs.writeFileSync(path.join(installed, '.agents', 'PRD.md'), PRD);
+  assert.match(refused(installed, 2, '--candidate', '.agents', '--could-in', 'E2', '--could-out', 'E3', '--write').out, /--candidate/);
+  assert.match(refused(installed, 2, '--candidate', '.', '--could-in', 'E2', '--could-out', 'E3', '--write').out, /--candidate/);
+});
+
+test('could: an Epic named without a not-started COULD Task, or named twice, is a usage error', () => {
+  const dir = couldBacklog();
+  refused(dir, 2, '--candidate', 'cand', '--could-in', 'E1,E2', '--could-out', 'E3', '--write');
+  refused(dir, 2, '--candidate', 'cand', '--could-in', 'E2', '--could-out', 'E2,E3', '--write');
+});
+
+/** The criteria-in-backlog.md fixture with E2-2 still on COULD. */
+const preDetailCould = () => scopedMd().replace('| E0-1 | MUST | — | FL-2.A1 |', '| E0-1 | COULD | — | FL-2.A1 |');
+
+test('could: a pre-detail backlog migrates its criteria and leaves COULD pending', () => {
+  const src = preDetailCould();
+  assert.notEqual(src, scopedMd(), 'the fixture carries a COULD row');
+  const dir = project(src);
+  const r = run(dir, '--write');
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(fs.readdirSync(epicDir(dir)).sort(), EPIC_NAMES);
+  assert.equal(cellsOf(read(dir), 'E2-2').Scope, 'COULD');
+  assert.match(r.out, /^note: COULD retirement pending — run \/update-backlog$/m);
+});
+
+test('could: a pre-detail candidate with decisions moves the criteria and retires COULD in one run', () => {
+  const dir = couldBacklog({ md: preDetailCould() });
+  fs.rmSync(path.join(dir, 'cand', 'backlog'), { recursive: true });
+  const repo = snapshot(dir, ['.agents']);
+  const r = run(dir, '--candidate', 'cand', '--could-in', 'E2', '--write');
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'cand', 'backlog')).sort(), EPIC_NAMES);
+  assert.equal(cellsOf(candMd(dir), 'E2-2').Scope, 'MUST');
+  const check = checkCand(dir);
+  assert.equal(check.status, 0, check.stdout + check.stderr);
+  assert.deepEqual(snapshot(dir, ['.agents']), repo);
+});
+
+test('could: an out answer that strands an architecture NFR is refused without any R- id', () => {
+  const prd = PRD.replace(/## 5\. Requirements[\s\S]*?(?=## 6\.)/, '');
+  const architecture = ARCHITECTURE.replace('## Decisions', `${QUALITIES}## Decisions`);
+  const rows = { 'E1-1': { traces: 'FL-1.A1' }, 'E1-2': { traces: 'FL-1.A2' }, 'E3-1': { traces: 'NFR-5' } };
+  const r = refused(couldBacklog({ rows, prd, architecture }), 1, ...DECIDE);
+  assert.match(r.out, /NFR-5 loses its last tracer with E3 out — decide E3 in, or \/architect first/);
+});
+
+test('could: an out answer that leaves an R-n or NFR-n untraced is refused by validation', () => {
+  const prd = PRD.replace('| NFR-1 | Performance | sign-in | p95 < 300 ms | k6 |', '| NFR-1 | Performance | sign-in | p95 < 300 ms | k6 |\n| NFR-3 | Security | audit | every write logged | review |');
+  const r = refused(couldBacklog({ rows: { 'E3-1': { traces: 'NFR-3' } }, prd }), 1, ...DECIDE);
+  assert.match(r.out, /NFR-3/);
 });

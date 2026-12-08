@@ -58,8 +58,8 @@ Two marks decide what a Task gets:
      action, a failure path) per `story` Task. Each criterion traceable to a requirement, flow step
      or decision the Task traces, or to a decision that governs its Node (step 3).
 
-   A Task whose requirements the sources still mark as undecided or optional (its Scope is
-   `COULD`, or the PRD line says the behaviour waits for a decision) keeps its **decision gate**:
+   A Task whose requirements the sources still mark as undecided or optional (the PRD line says
+   the behaviour waits for a decision) keeps its **decision gate**:
    one criterion saying the behaviour is unavailable to users and staff until a scope decision
    moves the requirement into the committed scope. Write product criteria for it only as far as
    the sources state the behaviour, each one conditional on that decision.

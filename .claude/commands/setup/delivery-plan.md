@@ -14,7 +14,7 @@ Two things. First the detail of every Epic file `.agents/backlog/E<n>-<slug>.md`
 one `@backlog-epic-author` per Epic, judged per Epic by `@start-critic` and once on the whole set
 by Codex (step 2). Then one generated file: `.agents/backlog/delivery-plan.md` — who builds which
 Task in which order, how long CORE takes for "Tech Lead alone" and "Tech Lead + 1", the day the
-team scales, when the development is done (CORE + MUST) and how long the COULD tail is, each in
+team scales, when the development is done (CORE + MUST), each in
 working days, weeks and sprints at a pessimistic and an optimal velocity.
 `.claude/lib/delivery-plan.mjs` computes it; `@delivery-analyst` writes its `## Analysis` region.
 
@@ -43,7 +43,9 @@ backlog's structure goes through `/update-backlog`.
    continue; step 2's tag pass repairs them and 2.3 must end clean before step 3. A pre-Scope
    backlog (`Wave` / `Slice` columns, no `Scope`) and a backlog with its criteria still in
    `backlog.md` are among those errors: print the checker's message, which names
-   `node .claude/lib/backlog-migrate.mjs --write`, and stop. Warnings → keep them for the report.
+   `node .claude/lib/backlog-migrate.mjs --write`, and stop. `COULD is retired` from the checker →
+   stop: run `/update-backlog` (it retires the COULD Tasks in one reviewed change). Warnings → keep
+   them for the report.
 3. **Review gate.** `node .claude/lib/backlog-check.mjs --review-gate /setup:delivery-plan` (add
    `--unchecked` when the argument has it). Exit 1 → print its output verbatim and stop: the
    review is **none** (no review baseline, a partial review without one, or a `revise` /
@@ -397,7 +399,7 @@ In the project's communication language:
 - the join day;
 - the closing audits' start days and each recurring occurrence's day (pessimistic / optimal), from
   the schedule — none planned → one line saying so;
-- development done (CORE + MUST) and the COULD tail — days / weeks / sprints, pessimistic and
+- development done (CORE + MUST) — days / weeks / sprints, pessimistic and
   optimal;
 - what other teams need to know, from the plan's `## Needed from other teams`: per outside row
   the day it is first needed and the day it can start (none → one line saying so);

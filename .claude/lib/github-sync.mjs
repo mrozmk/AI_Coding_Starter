@@ -11,9 +11,12 @@
 // `reviewState`) is refused unless `--unchecked` is passed; then the first `--apply` records the
 // skip on the `**Last check:**` line (`--preview` writes nothing).
 //
-// Reads `.agents/backlog.md` and its Epic files (`.agents/backlog/E<n>-….md`, the criteria). A
-// selected Task with no acceptance criterion yet (Epic file and approved spec both empty) stops the
-// run before any GitHub call.
+// Reads `.agents/backlog.md` and its Epic files (`.agents/backlog/E<n>-….md`, the criteria). A Task
+// issue carries the full Task: Type / Size / Scope, Node, Traces, Decisions (`AD-n`), Depends on,
+// Summary, Goal, In scope, Out of scope, the current criteria and the admitted mockups — every
+// `[internal]` span cut per source line (titles and Epic cells too). A selected Task with no
+// acceptance criterion yet (Epic file and approved spec both empty), or one missing a prose line or
+// with a criterion that has no public wording, stops the run before any GitHub call.
 // Order: validate the sources and every known issue's identity → plan in memory → preview, or
 // (`--apply --yes`, one Epic group) write → verify. `--preview` and `--apply` without `--yes` make
 // no write call of any kind — not to GitHub, not to the backlog.
@@ -31,8 +34,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  PRE_DETAIL_MESSAGE, PRE_SCOPE_MESSAGE, cleanId, loadInventory, parseBacklog, parseTables, readBacklogFiles, resolveTask,
-  reviewFingerprint, reviewGateMessage, reviewSkipMessage, reviewState, reviewStateMessage, skipReview,
+  PRE_DETAIL_MESSAGE, PRE_SCOPE_MESSAGE, cleanId, isNone, loadInventory, parseBacklog, parseTables, publicWording,
+  readBacklogFiles, resolveTask, reviewFingerprint, reviewGateMessage, reviewSkipMessage, reviewState, reviewStateMessage,
+  skipReview, stripInternal,
 } from './backlog-check.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -108,20 +112,22 @@ function loadRows(root, md, epicFiles) {
   const epicT = tables.find((t) => ['Epic', 'Title', 'Pts', 'Jira'].every((h) => t.header.includes(h)));
   const taskT = tables.find((t) => ['ID', 'Epic', 'Size', 'Pts', 'Jira'].every((h) => t.header.includes(h)));
   if (!epicT || !taskT) throw new Stop(1, 'the backlog has no Epic map / Task table with a Jira column');
-  const appetite = (id) => {
-    const m = new RegExp(`^\\*\\*${id}\\*\\*\\s*[—-]\\s*(.+)$`, 'm').exec(md);
-    return m ? m[1].trim() : null;
-  };
+  // Free text leaves the repo without its `[internal]` span.
+  const pub = (cell) => stripInternal(cleanId(cell)).trim();
   const epics = epicT.rows.filter((r) => cleanId(r.Epic)).map((r) => ({
-    kind: 'epic', id: cleanId(r.Epic), title: cleanId(r.Title), outcome: cleanId(r.Outcome),
-    assumption: cleanId(r['Key assumption']), deps: (backlog.epics.find((e) => e.id === cleanId(r.Epic))?.deps ?? []),
-    appetite: appetite(cleanId(r.Epic)), cell: cleanId(r.Jira), line: r._line, col: epicT.header.indexOf('Jira'),
+    kind: 'epic', id: cleanId(r.Epic), title: pub(r.Title), outcome: pub(r.Outcome),
+    assumption: pub(r['Key assumption']), deps: (backlog.epics.find((e) => e.id === cleanId(r.Epic))?.deps ?? []),
+    cell: cleanId(r.Jira), line: r._line, col: epicT.header.indexOf('Jira'),
   }));
   const tasks = backlog.tasks.filter((t) => !t.withdrawn).map((t) => {
     const raw = taskT.rows.find((r) => r._line === t.line);
+    const detail = backlog.details.get(t.id) ?? {};
+    const outbound = detail.outbound ?? {};
     return {
-      kind: 'task', id: t.id, epic: t.epic, title: t.title, type: t.type, size: t.size, pts: t.pts,
-      scope: t.scope, traces: t.traces, deps: t.deps, ac: resolveTask(root, backlog, t),
+      kind: 'task', id: t.id, epic: t.epic, title: pub(t.title), type: t.type, size: t.size, pts: t.pts,
+      scope: t.scope, node: t.node, traces: t.traces, deps: t.deps, ac: resolveTask(root, backlog, t),
+      prose: { summary: detail.summary, goal: detail.goal, inScope: detail.inScope, outOfScope: detail.outOfScope },
+      outbound,
       cell: cleanId(raw?.Jira ?? ''), line: t.line, col: taskT.header.indexOf('Jira'),
     };
   });
@@ -136,14 +142,19 @@ function renderBody(row, numbers) {
   const tail = `_Mirrored from \`.agents/backlog.md\` (${row.id}) by /github-sync — the backlog is the planning source._`;
   if (row.kind === 'epic') {
     return [`**Outcome:** ${row.outcome || '—'}`, `**Key assumption:** ${row.assumption || '—'}`,
-      ...(row.appetite ? [`**Appetite / cut first:** ${row.appetite}`] : []),
       `**Depends on:** ${depText(row.deps, numbers)}`, '', tail].join('\n');
   }
   const acs = row.ac.current.filter((a) => !a.withdrawn);
+  const o = row.outbound;
+  const decisions = row.traces.filter((id) => /^AD-\d+$/.test(id));
   return [`**Type:** ${row.type} · **Size:** ${row.size} (${row.pts} pts) · **Scope:** ${row.scope}`,
-    `**Traces:** ${row.traces.join(', ') || '—'}`, `**Depends on:** ${depText(row.deps, numbers)}`, '',
-    '## Acceptance criteria', ...(acs.length ? acs.map((a) => `- **${a.id}** — ${a.text}`) : ['- (none yet)']),
-    `(source: \`${row.ac.source}\`)`, '', tail].join('\n');
+    `**Node:** ${row.node ?? '—'}`, `**Traces:** ${row.traces.join(', ') || '—'}`, `**Decisions:** ${decisions.join(', ') || '—'}`,
+    `**Depends on:** ${depText(row.deps, numbers)}`, '',
+    `**Summary:** ${o.summary}`, `**Goal:** ${o.goal}`, `**In scope:** ${o.inScope}`, `**Out of scope:** ${o.outOfScope}`, '',
+    '## Acceptance criteria', ...(acs.length ? acs.map((a) => `- **${a.id}** — ${a.outText}`) : ['- (none yet)']),
+    `(source: \`${row.ac.source}\`)`, '',
+    ...(row.ac.publicMockups.length ? ['## Mockups', ...row.ac.publicMockups.map((p) => `- ${p}`), ''] : []),
+    tail].join('\n');
 }
 
 const hashOf = (row) => crypto.createHash('sha256').update(renderBody(row, {})).digest('hex').slice(0, 12);
@@ -158,7 +169,7 @@ function classify(ns, group, markers) {
   for (const row of group) {
     const hits = (markers[markerOf(ns, row)] ?? []);
     const nums = [...new Set(hits.map((h) => h.number))];
-    if (row.cell === '' || row.cell === '—' || row.cell === '-') {
+    if (isNone(row.cell)) {
       if (nums.length > 1) throw new Stop(1, `${row.id}: marker found on issues ${nums.map((n) => `#${n}`).join(', ')} — resolve the duplicate by hand`);
       row.action = nums.length ? 'recover' : 'create';
       row.number = nums[0] ?? null;
@@ -176,6 +187,37 @@ function classify(ns, group, markers) {
       row.changed = hits[0].hash !== hashOf(row);
     }
   }
+}
+
+/**
+ * A Task is mirrored whole or not at all: every prose line, and public wording in every criterion.
+ * `rows` are the Tasks still to be created — a synced issue is never re-created. Each gap names the
+ * command that repairs it: an absent prose line is written by /setup:delivery-plan (a Summary by
+ * /update-backlog); a line or criterion that is all `[internal]` text already exists, so only
+ * /update-backlog gives it public wording. Returns the refusal message, or null.
+ */
+function incompleteRefusal(rows) {
+  const incomplete = [];
+  const routes = new Set();
+  for (const t of rows) {
+    const o = t.outbound;
+    const missing = [];
+    for (const [label, key] of [['Summary', 'summary'], ['Goal', 'goal'], ['In scope', 'inScope'], ['Out of scope', 'outOfScope']]) {
+      if (o[key]) continue;
+      if (t.prose[key]?.trim()) { missing.push(`${label} ([internal] only)`); routes.add('private'); } else { missing.push(label); routes.add(key === 'summary' ? 'summary' : 'line'); }
+    }
+    for (const ac of t.ac.current.filter((x) => !x.withdrawn)) {
+      if (!publicWording(ac.outText)) { missing.push(`${ac.id} (no public wording)`); routes.add('private'); }
+    }
+    if (missing.length) incomplete.push(`${t.id} (${missing.join(', ')})`);
+  }
+  if (!incomplete.length) return null;
+  const how = [
+    routes.has('line') && 'a missing Goal, In scope or Out of scope line: run /setup:delivery-plan',
+    routes.has('summary') && 'a missing Summary: run /update-backlog (it writes the Summary line)',
+    routes.has('private') && 'a line or criterion with no public wording: run /update-backlog — it gives the line public text before its [internal] span, and withdraws the criterion and adds a public one under a new id',
+  ].filter(Boolean);
+  return `Task(s) ${incomplete.join(', ')} are not complete (the sync is create-only: an issue created now would never get them) — ${how.join('; ')}`;
 }
 
 function capacity(root, tmp, epic, tasks) {
@@ -215,6 +257,17 @@ function run(a) {
   const reason = reviewStateMessage(review);
   if (review.state !== 'fresh' && !a.unchecked) throw new Stop(1, `${reason}\n${reviewGateMessage(review.state, '/github-sync')}`);
   say(reason);
+  const chosenIds = new Set((a.epic ? epics.filter((e) => e.id === a.epic) : epics).map((e) => e.id));
+  if (!chosenIds.size) throw new Stop(1, `no Epic ${a.epic} in the backlog`);
+  // The refusals come before the `--unchecked` skip is recorded: a refused run leaves no record.
+  // Create-only: an issue mirrored before its Task has criteria would never get them. Stop before
+  // any GitHub call (preview and apply alike) — an approved spec in Ref that supplies them passes.
+  const bare = tasks.filter((t) => chosenIds.has(t.epic) && !t.ac.current.some((x) => !x.withdrawn)).map((t) => t.id);
+  if (bare.length) {
+    throw new Stop(1, `Task(s) ${bare.join(', ')} have no acceptance criteria yet — run /setup:delivery-plan (the sync is create-only: an issue created now would never get them)`);
+  }
+  const refusal = incompleteRefusal(tasks.filter((x) => chosenIds.has(x.epic) && isNone(x.cell)));
+  if (refusal) throw new Stop(1, refusal);
   if (review.state !== 'fresh' && a.apply) {
     const r = skipReview(a.root, file, '/github-sync');
     if (!r.ok) throw new Stop(1, r.message);
@@ -227,15 +280,7 @@ function run(a) {
   } else if (review.state !== 'fresh') {
     say(`backlog review: ${review.state} — --unchecked: the skip is recorded at the first apply`);
   }
-  const chosen = a.epic ? epics.filter((e) => e.id === a.epic) : epics;
-  if (!chosen.length) throw new Stop(1, `no Epic ${a.epic} in the backlog`);
-  // Create-only: an issue mirrored before its Task has criteria would never get them. Stop before
-  // any GitHub call (preview and apply alike) — an approved spec in Ref that supplies them passes.
-  const chosenIds = new Set(chosen.map((e) => e.id));
-  const bare = tasks.filter((t) => chosenIds.has(t.epic) && !t.ac.current.some((x) => !x.withdrawn)).map((t) => t.id);
-  if (bare.length) {
-    throw new Stop(1, `Task(s) ${bare.join(', ')} have no acceptance criteria yet — run /setup:delivery-plan (the sync is create-only: an issue created now would never get them)`);
-  }
+  const chosen = epics.filter((e) => chosenIds.has(e.id));
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'github-sync-'));
   try {

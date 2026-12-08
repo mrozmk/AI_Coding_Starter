@@ -49,7 +49,8 @@ code are compared byte for byte; `+` vs `and` is always a content change.
    - **parent:** a Task whose Jira `parent` is not its local Epic's key → "reparented in Jira: <KEY>
      under <other Epic>" with the suggested intent or a manual move back.
 4. **AC drift** (`## AC drift`) — compare the Jira AC section with
-   `node .claude/lib/backlog-check.mjs --next-ids` → `tasks.<row>.current`. Changed text under an id,
+   `node .claude/lib/backlog-check.mjs --next-ids` → `tasks.<row>.current`, each criterion's `id` +
+   `outText` (never `text` — a published criterion with a private `[internal]` span is no drift). Changed text under an id,
    a new or a removed criterion → an entry. Per Task with drift, one `AskUserQuestion`:
    - **(a) adopt** — prepare the `/update-backlog` intent (withdraw the id + a new one, through a
      `D-n`) and set `ops.ac_repair: pending` in the `sent/` file. Run `/update-backlog`, then

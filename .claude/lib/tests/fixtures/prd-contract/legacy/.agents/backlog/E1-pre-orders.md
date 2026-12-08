@@ -46,7 +46,7 @@
 - **E1-5.AC1** — Given three paid orders for today, when staff open the day's orders, then all three are listed.
 
 ## E1-6 — Mark an order ready
-> Size M (4) · Scope COULD · Depends on E1-5 · Traces R-7, FL-2.A2
+> Size M (4) · Scope MUST · Depends on E1-5 · Traces R-7, FL-2.A2
 **Summary:** Staff mark an order ready.
 **Goal:** staff see which orders are left to prepare.
 **In scope:** the ready mark on the order list.
@@ -82,7 +82,7 @@
 - **E1-9.AC1** — Given a completed payment, when the data stores are reviewed, then no card number is found.
 
 ## E1-10 — Fast order list
-> Size M (4) · Scope COULD · Depends on E1-5 · Traces NFR-3, AD-1
+> Size M (4) · Scope MUST · Depends on E1-5 · Traces NFR-3, AD-1
 **Summary:** The day's order list loads quickly.
 **Goal:** staff are not kept waiting at opening time.
 **In scope:** a load test of the order list.

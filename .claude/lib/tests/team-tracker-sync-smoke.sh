@@ -76,29 +76,83 @@ x
 ## Consciously out of scope
 - none
 EOF
-  local e02='### Acceptance criteria
-- **E0-2.AC1** — Given no session, when a protected route is hit, then 401.'
-  [ "$detail" = structure ] && e02='**Summary:** a protected route refuses a caller without a session.'
+  # Every synced Task is complete (Summary, Goal, In scope, Out of scope); structure mode keeps E0-2 without criteria.
+  local e02="$E02_PROSE
+### Acceptance criteria
+- **E0-2.AC1** — Given no session, when a protected route is hit, then 401."
+  [ "$detail" = structure ] && e02="$E02_PROSE"
   cat > "$E0F" <<EOF
 # E0 — Foundation
 
 ## E0-1 — Project scaffold
-### Acceptance criteria
-- **E0-1.AC1** — Given a clean clone, when tests run, then they pass.
+$E01_BLOCK
 
 ## E0-2 — Auth skeleton
 $e02
 EOF
   stamp
 }
+E01_BLOCK='**Summary:** the repo builds and tests from a clean clone.
+**Goal:** a clean clone passes its tests
+**In scope:** the build and the test runner
+**Out of scope:** deployment
+### Acceptance criteria
+- **E0-1.AC1** — Given a clean clone, when tests run, then they pass.'
+E02_PROSE='**Summary:** a protected route refuses a caller without a session.
+**Goal:** callers without a session are refused
+**In scope:** the session check on protected routes
+**Out of scope:** sign-up and password reset'
 stamp() {  # stamp — a whole ship review recorded as /check-backlog records it (line + review baseline)
-  local mode=detail
+  local mode=detail design=skipped n
   grep -q '\*\*Detail:\*\* structure' "$B" && mode=structure
+  # A non-empty design set records a baseline only as reviewed (K13): count it.
+  n="$(cd "$MAIN" && node .claude/lib/backlog-check.mjs --mockups | jq '.mockups | length')" || fail "stamp: --mockups"
+  [ "$n" -gt 0 ] && design="ran:$n"
   # Relative to the cwd, as the other cases call it: through the /var → /private/var symlink of a
   # mktemp path the checker's entry guard does not match and it prints nothing.
   (cd "$MAIN" && node .claude/lib/backlog-check.mjs --review-snapshot --out "$WORK/snap.json" \
-    && node .claude/lib/backlog-check.mjs --record-review --mode "$mode" --scope all --verdict ship --design skipped \
-      --snapshot "$WORK/snap.json" --by /check-backlog) >/dev/null || fail "stamp: record-review"
+    && node .claude/lib/backlog-check.mjs --record-review --mode "$mode" --scope all --verdict ship --design "$design" \
+      --snapshot "$WORK/snap.json" --by /check-backlog) > "$WORK/stamp" 2>&1 || fail "stamp: record-review: $(cat "$WORK/stamp")"
+  grep -q '^Baseline: recorded' "$WORK/stamp" || fail "stamp: no baseline recorded: $(cat "$WORK/stamp")"
+}
+DES="$MAIN/.agents/specs/design/Ready"
+backlog_full() {  # backlog_full — backlog() plus E0-2's Node auth (system.yaml), Traces AD-1 (architecture.md) and two mockup ties, one missing
+  backlog
+  mkdir -p "$MAIN/docs/map" "$DES"
+  cat > "$MAIN/docs/map/system.yaml" <<'EOF'
+schema: 1
+nodes:
+  - id: platform-core
+    name: Platform Core
+    kind: trunk
+  - id: identity
+    name: Identity
+    kind: branch
+    parent: platform-core
+    subdomain: generic
+  - id: auth
+    name: Authentication
+    kind: leaf
+    parent: identity
+EOF
+  cat > "$MAIN/docs/architecture.md" <<'EOF'
+# Architecture — Demo
+
+## Decisions
+
+| AD | Context | Dimension | Decision | Binds | Prevents | Rule | Status | Evidence |
+|---|---|---|---|---|---|---|---|---|
+| AD-1 | all | deployment unit | modular monolith, one deployable | both contexts ship as modules of one application | per-service ops cost before the product has users | A context ships separately only with an `AD-n` naming its reason. | active | — |
+EOF
+  printf '<html></html>\n' > "$DES/login.html"
+  sed -i.bak '/^| E0-2 | /s/| CORE | — | — |/| CORE | auth | AD-1 |/' "$B" && rm -f "$B.bak"
+  awk '{ print } /^\*\*Out of scope:\*\* sign-up and password reset$/ {
+    print "**Mockups:** .agents/specs/design/Ready/login.html, .agents/specs/design/Ready/missing.html" }' "$E0F" > "$E0F.t" \
+    && mv "$E0F.t" "$E0F"
+  stamp
+}
+body_of() {  # body_of <row id> — the stub issue body of that row's cell → $WORK/body
+  jq -r --argjson n "$(cell "$1" | tr -d '#')" '.[] | select(.number == $n) | .body' "$GH_DIR/issues.json" > "$WORK/body"
 }
 cell() {  # cell <row id> — that row's Jira cell (Epic: last column; Task: second to last)
   awk -F'|' -v id="$1" '{ k = $2; gsub(/ /, "", k) }
@@ -299,7 +353,7 @@ awk '{ print }
   /^\*\*E0\*\* — / { print "**E1** — appetite: small · cut first: nothing" }
   /^\| E0-2 \| / { print "| E1-1 | E1 | Invoice stub | tech | M | 4 | E0-2 | MUST | — | — | TODO | — | — |" }' \
   "$B" > "$B.t" && mv "$B.t" "$B"
-printf '# E1 — Billing\n\n## E1-1 — Invoice stub\n### Acceptance criteria\n- **E1-1.AC1** — Given an order, when billed, then one invoice.\n' \
+printf '# E1 — Billing\n\n## E1-1 — Invoice stub\n**Summary:** an order gets one invoice.\n**Goal:** every order is billed once\n**In scope:** the invoice stub\n**Out of scope:** refunds\n### Acceptance criteria\n- **E1-1.AC1** — Given an order, when billed, then one invoice.\n' \
   > "$MAIN/.agents/backlog/E1-billing.md"
 sed -i.bak '/^\*\*Last check:\*\*/d' "$B" && rm -f "$B.bak"; stamp
 run "$MAIN" node .claude/lib/backlog-check.mjs
@@ -420,6 +474,155 @@ has "the sync is create-only: an issue created now would never get them" "$WORK/
 [ "$(creates)" = 0 ] || fail "a criterion-less Task still created an issue"
 [ "$(writes)" = 0 ] || { sed 's/^/  | /' "$GH_LOG"; fail "the criteria guard still wrote to GitHub"; }
 cmp -s "$B" "$WORK/backlog.before" || fail "the criteria guard changed the backlog"
+
+# ================================================================================================
+# (6b) full Task body: the prose lines, Node, Decisions, the criteria and the admitted mockups
+# ================================================================================================
+solo; fx_reset; backlog_full
+run "$MAIN" node .claude/lib/backlog-check.mjs
+expect 0 "" "the full-Task fixture passes the checker"
+FULL_LINES='**Summary:** a protected route refuses a caller without a session.
+**Goal:** callers without a session are refused
+**In scope:** the session check on protected routes
+**Out of scope:** sign-up and password reset
+**Node:** auth
+**Decisions:** AD-1
+- **E0-2.AC1** — Given no session, when a protected route is hit, then 401.
+- .agents/specs/design/Ready/login.html'
+run "$MAIN" $SYNC --preview
+expect 0 "nothing written" "full Task body: preview"
+while IFS= read -r want; do has "$want" "$WORK/out" || fail "full Task body: the preview lacks '$want'"; done <<< "$FULL_LINES"
+! has "missing.html" "$WORK/out" || fail "full Task body: an unadmitted mockup reached the preview"
+run "$MAIN" $SYNC --epic E0 --apply --yes
+expect 0 "apply E0:" "full Task body: apply"
+body_of E0-2
+while IFS= read -r want; do has "$want" "$WORK/body" || fail "full Task body: the created E0-2 lacks '$want'"; done <<< "$FULL_LINES"
+! has "missing.html" "$WORK/body" || fail "full Task body: an unadmitted mockup reached the issue"
+body_of E0
+has "appetite" "$B" || fail "full Task body: the fixture lost its legacy appetite line"
+! grep -qi "appetite" "$WORK/body" || fail "full Task body: the Epic body still mirrors the appetite"
+echo "PASS full Task body"
+
+# ================================================================================================
+# (6c) internal span: [internal] is cut per source line before preview, create and hash
+# ================================================================================================
+solo; fx_reset; backlog_full
+printf '<html></html>\n' > "$DES/private.html"
+sed -i.bak -e 's/^| E0-2 | E0 | Auth skeleton |/| E0-2 | E0 | Auth skeleton [internal] codename |/' \
+  -e 's/^| E0 | Foundation | skeleton | monolith is enough |/| E0 | Foundation | skeleton | monolith is enough [internal] vendor deal |/' \
+  "$B" && rm -f "$B.bak"
+cat > "$E0F" <<EOF
+# E0 — Foundation
+
+## E0-1 — Project scaffold
+$E01_BLOCK
+
+## E0-2 — Auth skeleton
+**Summary:** a protected route refuses a caller without a session.
+**Goal:** callers without a session are refused
+**In scope:** the session check on protected routes
+**Out of scope:** password reset [internal] secret
+continued public
+**Mockups:** ./.agents/specs/design/Ready/login.html, [internal] notes, .agents/specs/design/Ready/private.html
+### Acceptance criteria
+- **E0-2.AC1** — Given no session, when a protected route is hit, then 401 [internal] hidden
+  and the response names the login page.
+EOF
+stamp
+run "$MAIN" $SYNC --epic E0 --apply --yes
+expect 0 "apply E0:" "internal span: apply"
+body_of E0-2
+for want in '**Out of scope:** password reset continued public' 'then 401 and the response names the login page.' \
+  '- .agents/specs/design/Ready/login.html'; do
+  has "$want" "$WORK/body" || fail "internal span: the created E0-2 lacks '$want'"
+done
+for gone in secret hidden private.html ./.agents codename; do
+  ! has "$gone" "$WORK/body" || fail "internal span: '$gone' left the repo in the E0-2 body"
+done
+jq -r --argjson n "$(cell E0-2 | tr -d '#')" '.[] | select(.number == $n) | .title' "$GH_DIR/issues.json" > "$WORK/title"
+! has "codename" "$WORK/title" || fail "internal span: the private title suffix reached the stored title"
+body_of E0
+! has "vendor deal" "$WORK/body" || fail "internal span: the Epic's private Key assumption reached its body"
+T2="$(cell E0-2)"
+sed -i.bak -e 's/\[internal\] secret/[internal] other/' -e 's/\[internal\] hidden/[internal] other/' "$E0F" && rm -f "$E0F.bak"
+stamp
+run "$MAIN" $SYNC --preview
+expect 0 "nothing written" "internal span: a private-only edit previews"
+! has "E0-2 synced ${T2} [changed since sync]" "$WORK/out" || fail "internal span: a private-only edit is reported as drift"
+sed -i.bak 's/^continued public$/continued publicly/' "$E0F" && rm -f "$E0F.bak"
+stamp
+run "$MAIN" $SYNC --preview
+expect 0 "1 changed since sync" "internal span: a public edit is drift"
+has "E0-2 synced ${T2} [changed since sync]" "$WORK/out" || fail "internal span: the public edit is not named"
+echo "PASS internal span"
+
+# ================================================================================================
+# (6d) incomplete Task refused: a missing prose line or no public wording stops before any call
+# ================================================================================================
+solo; fx_reset; backlog
+sed -i.bak '/^\*\*Summary:\*\* a protected route/d' "$E0F" && rm -f "$E0F.bak"; stamp
+: > "$GH_LOG"
+run "$MAIN" $SYNC --preview
+expect 1 "E0-2 (Summary)" "incomplete Task refused: no Summary"
+has "a missing Summary: run /update-backlog" "$WORK/out" || fail "incomplete Task refused: the Summary route is not named"
+[ ! -s "$GH_LOG" ] || fail "incomplete Task refused: a missing Summary still called gh"
+fx_reset; backlog
+sed -i.bak '/^\*\*Goal:\*\* callers without/d' "$E0F" && rm -f "$E0F.bak"; stamp
+: > "$GH_LOG"
+run "$MAIN" $SYNC --preview
+expect 1 "E0-2 (Goal)" "incomplete Task refused: no Goal (preview)"
+has "run /setup:delivery-plan" "$WORK/out" || fail "incomplete Task refused: /setup:delivery-plan is not named"
+[ ! -s "$GH_LOG" ] || fail "incomplete Task refused: the preview called gh"
+run "$MAIN" $SYNC --epic E0 --apply --yes
+expect 1 "E0-2 (Goal)" "incomplete Task refused: no Goal (apply)"
+has "run /setup:delivery-plan" "$WORK/out" || fail "incomplete Task refused: /setup:delivery-plan is not named at apply"
+[ ! -s "$GH_LOG" ] || fail "incomplete Task refused: the apply called gh"
+for private in '[internal] all private' '[reg P0] [internal] all private'; do
+  fx_reset; backlog
+  awk -v c="$private" '/^- \*\*E0-2\.AC1\*\* — / { print "- **E0-2.AC1** — " c; next } { print }' "$E0F" > "$E0F.t" && mv "$E0F.t" "$E0F"
+  stamp
+  run "$MAIN" $SYNC --preview
+  expect 1 "E0-2.AC1 (no public wording)" "incomplete Task refused: '$private' has no public wording"
+  has "no public wording: run /update-backlog" "$WORK/out" || fail "incomplete Task refused: '$private' does not name /update-backlog"
+  ! has "/setup:delivery-plan" "$WORK/out" || fail "incomplete Task refused: '$private' names /setup:delivery-plan, which cannot repair it"
+  [ ! -s "$GH_LOG" ] || fail "incomplete Task refused: '$private' still called gh"
+done
+# A prose line that is all [internal] text exists: only /update-backlog gives it public wording.
+fx_reset; backlog
+sed -i.bak 's/^\*\*Goal:\*\* callers without.*/**Goal:** [internal] all private/' "$E0F" && rm -f "$E0F.bak"; stamp
+: > "$GH_LOG"
+run "$MAIN" $SYNC --preview
+expect 1 "E0-2 (Goal ([internal] only))" "incomplete Task refused: an [internal]-only Goal"
+has "no public wording: run /update-backlog" "$WORK/out" || fail "incomplete Task refused: an [internal]-only Goal does not name /update-backlog"
+! has "/setup:delivery-plan" "$WORK/out" || fail "incomplete Task refused: an [internal]-only Goal names /setup:delivery-plan"
+[ ! -s "$GH_LOG" ] || fail "incomplete Task refused: an [internal]-only Goal still called gh"
+# A synced Task is never re-created: its gap does not stop the Epic's other rows.
+fx_reset; backlog '#41'
+issue 41 $'old body\n<!-- backlog:demo:E0-2 -->'
+sed -i.bak '/^\*\*Summary:\*\* a protected route/d' "$E0F" && rm -f "$E0F.bak"; stamp
+run "$MAIN" $SYNC --preview
+expect 0 "nothing written" "incomplete Task refused: a synced Task's gap does not stop the Epic"
+has "E0-2 synced #41" "$WORK/out" || fail "incomplete Task refused: the synced row is not shown as synced"
+# A refused apply --unchecked on an unreviewed backlog records no skip.
+fx_reset; backlog
+sed -i.bak '/^\*\*Goal:\*\* callers without/d' "$E0F" && rm -f "$E0F.bak"
+sed -i.bak '/^\*\*Last check:\*\*/d' "$B" && rm -f "$B.bak"; cp "$B" "$WORK/backlog.nr"
+rm -f "$MAIN/.agents/backlog/review-baseline.json"
+run "$MAIN" $SYNC --epic E0 --apply --yes --unchecked
+expect 1 "E0-2 (Goal)" "incomplete Task refused: apply --unchecked"
+cmp -s "$B" "$WORK/backlog.nr" || fail "incomplete Task refused: a refused apply --unchecked recorded the skip"
+[ ! -s "$GH_LOG" ] || fail "incomplete Task refused: a refused apply --unchecked called gh"
+echo "PASS incomplete Task refused"
+
+# ================================================================================================
+# (6e) live COULD refused: the retired scope stops the sync at the checker
+# ================================================================================================
+solo; fx_reset; backlog
+sed -i.bak '/^| E0-2 | /s/| CORE |/| COULD |/' "$B" && rm -f "$B.bak"
+run "$MAIN" $SYNC --preview
+expect 1 "COULD is retired" "live COULD refused"
+[ ! -s "$GH_LOG" ] || fail "live COULD refused: the sync called gh"
+echo "PASS live COULD refused"
 
 # ================================================================================================
 # (7) adapter: which / add-labels / set-status --name Todo (/create-task)

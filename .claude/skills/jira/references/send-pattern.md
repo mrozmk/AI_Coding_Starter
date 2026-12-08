@@ -46,7 +46,19 @@ op) — an update with only `fields` wipes them.
   `summary`, Node, `relates`, `chain` match the row (else "re-draft (`/jira draft E<n>`) first");
   duplicate `backlog_row` → stop (the reference/snapshot `_epic.md` pair is not a duplicate); a Task
   file with no `_epic.md` in `inprogress/E<n>/` **and** none in `sent/E<n>/` → stop.
-- **AC vs the resolver** (`node .claude/lib/backlog-check.mjs --next-ids` → `tasks.<row>.current`):
+- **Full Task** — only for an **unkeyed Task draft** (`issue_type: Task`, no `jira_key` yet: the
+  send that creates an issue for it): the machine-owned `## Summary`, `## Goal`, `## Scope` and
+  `## Decisions` sections must exist and equal the backlog (Summary, Goal, the scope lines, the
+  `AD-n` ids), and `## Mockups` must list exactly the Task's `publicMockups` — absent when that
+  list is empty, as the template omits it (`draft-pattern.md` → AC rule), else
+  "re-draft (`/jira draft E<n>`) first"; a Task that is not complete stops with the draft's own
+  refusal (`draft-pattern.md` step 2). An Epic draft, a keyed draft, `--ops-only` and a `sent/`
+  snapshot repair keep the checks above — `/jira draft` skips keyed rows, so a re-draft could never
+  satisfy them.
+- **AC vs the resolver** (`node .claude/lib/backlog-check.mjs --next-ids` → `tasks.<row>.current`,
+  each criterion's `id` + `outText` — never `text`, or a published criterion with a private span
+  reads as drift; the draft's criterion is compared with its own `[internal]` spans cut per source
+  line too, so a draft written before the cut still matches):
   a missing id or an unnumbered criterion → stop; changed text under an id → stop unless the id is
   in `ac_waivers` — "add criteria via `/update-backlog` (new id), then re-draft". **Exception —
   `ops.ac_repair: pending`** (set by resync after the change went through `/update-backlog`): the
@@ -84,12 +96,13 @@ again.
 | `transition` | the issue's status is `initial_jira_status` |
 | `open_questions_comment` | a comment starting `<!-- ops:open_questions:<row id> -->` exists |
 | `links` | sync Step 7 finds no missing link |
-| `ac_repair` | the live AC section equals the resolver's `current` **and** the `sent/` snapshot's `## Acceptance criteria` section equals it too (rewrite the snapshot first when only Jira is repaired) |
+| `ac_repair` | the live AC section equals the resolver's `current` (`id` + `outText`) **and** the `sent/` snapshot's `## Acceptance criteria` section equals it too (rewrite the snapshot first when only Jira is repaired) |
 
 ### 4. Preprocess (in memory)
 
 Strip `## Initial Jira status`, `## Dependencies`, `## Notes`, `## Open questions` (captured for its
-op) and every `[internal]` span (to the end of its line). Replace backlog Task ids in prose by keys
+op) and every `[internal]` span (to the end of its line) — a last guard: the machine-owned sections
+already come without them. An unsent `_epic.md` also drops a legacy `## Appetite` section. Replace backlog Task ids in prose by keys
 where known (ids in `## Chain`, the Epic Scope cell and AC ids are exempt — Style rules → Transport).
 
 ### 5. Metadata
@@ -140,8 +153,8 @@ continue. **Never `jira_batch_create_issues`.**
 - **`links`** — sync Step 7: `Depends on` → Blocks (direction verified after the first link),
   `Relates` → Relates.
 - **`ac_repair`** (only when `pending`) — **branch on the resolver**: when the row's `current`
-  differs from the issue's live AC (the original Task was changed by `/update-backlog`):
-  `jira_update_issue` rewriting the AC section with `current` (components re-asserted); after
+  (`id` + `outText`) differs from the issue's live AC (the original Task was changed by `/update-backlog`):
+  `jira_update_issue` rewriting the AC section with `current`'s `outText` (components re-asserted); after
   verification rewrite **that** `sent/` file's `## Acceptance criteria` section and `scope_rev` —
   the one sanctioned refresh of a `sent/` file — and set `done`. When `current` still equals the old
   criteria because the Task was protected and `/update-backlog` created a `delta-linked` Task: change

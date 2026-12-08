@@ -14,7 +14,7 @@
 | E1-1 | E1 | Add a book | story | M | 4 | — | CORE | — | R-1, FL-1.A1 | DONE | — | — |
 | E1-2 | E1 | Mark a book as read | story | M | 4 | E1-1 | MUST | — | R-2, R-5, FL-1.A2, FL-1.A3 | WIP | — | — |
 | E1-3 | E1 | Private lists | story | M | 4 | E1-1 | MUST | — | R-3 | DONE | — | — |
-| E1-4 | E1 | Export the list | story | M | 4 | E1-1 | COULD | — | R-4, FL-2.A1 | TODO | — | — |
+| E1-4 | E1 | Export the list | story | M | 4 | E1-1 | MUST | — | R-4, FL-2.A1 | TODO | — | — |
 
 ## Story map
 <!-- storymap:begin -->
@@ -24,13 +24,11 @@
 |-------|---|---|---|
 | CORE | E1-1 | — | — |
 | MUST | — | E1-2 | E1-2 |
-| COULD | — | — | — |
 
 ### FL-2 — Export
 
 | Scope | FL-2.A1 Export the list |
 |-------|---|
 | CORE | — |
-| MUST | — |
-| COULD | E1-4 |
+| MUST | E1-4 |
 <!-- storymap:end -->
