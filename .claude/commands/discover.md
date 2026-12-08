@@ -281,8 +281,7 @@ before any question.
       - **none — continue without a design**.
 
       The answers:
-      - a path → Phase 0 **restarts at step 2** with `EXTRA=<path>` for a file, or
-        `DIR=<path>` for a directory (it replaces the mockup directory): a new source list, a new
+      - a path → Phase 0 **restarts at step 2** with `EXTRA=<path>`: a new source list, a new
         `STEP=delta` before any read, every source and design read again; the first delta is
         discarded, nothing has been written yet, and the answer stays in the working state for the
         round record. Exit 3 → say why and ask once more within the round; a second failure
@@ -466,7 +465,8 @@ say so and fall back to assumptions.
    (the table of every design file and design link with its status, the `Design-first brief:`
    acceptance line — written by the run that accepted provisional designs, kept verbatim by every
    later run — `### Screen actions` and
-   `### Requirements with UI and no screen` — written now, after the `R-n` ids exist), flows with
+   `### Requirements with UI and no screen` with one `Q-n` for the list, `blocks slice 1: yes` only
+   for a critical-flow requirement — written now, after the `R-n` ids exist), flows with
    swimlanes, glossary, `BR-n`, entities, `A-n`, `Q-n`, handoff notes for `/architect`, and the
    **Definition of Ready** checklist — ticked honestly, one line naming the `Q-n` behind any item
    satisfied by an "accepted as open by product owner". The `**Runs:**` record is never written
@@ -700,7 +700,7 @@ by a retyped list.
 #   · extra. Every listed path is repo-relative, and its real path lies inside the repo.
 # Prints: `design <path> <sha12> <kind>` per file (by kind, then path); `design-skip <path> — …` for a path the run
 #   record cannot hold (` · ` or a tab); `design-link <url> <file>:<line> figma|url` per distinct URL (first occurrence;
-#   a URL ends at whitespace or one of ) > " ' ` [ ] < *; trailing `.,;:` stripped; a `,` also ends a URL in a .csv); then `designs: <n> files · <m> links`, or
+#   a URL ends at whitespace or one of ) > " ' ` [ ] < *, a line's trailing CR is dropped; trailing `.,;:` stripped; a `,` also ends a URL in a .csv); then `designs: <n> files · <m> links`, or
 #   `designs: none found — searched …` when both are 0.
 # Refuses (stderr `discover:designs: <reason>`, ADD_TO untouched): exit 2 ADD_TO or SOURCES set but not a readable regular
 #   file; exit 3 EXTRA or DIR outside the repo, EXTRA missing, not a regular file or not a design type, DIR not a
@@ -800,7 +800,7 @@ if [ -n "${SOURCES:-}" ]; then
     [ -f "$p" ] && [ -r "$p" ] || continue
     k=$((k + 1)); csv=0; case "$lc" in *.csv) csv=1 ;; esac
     F="$p" awk -v csv="$csv" -v q="'" 'BEGIN { f = ENVIRON["F"]; re = "https?://[^] \t)>\"" q "`[<*" (csv ? "," : "") "]+" }
-      { s = $0
+      { s = $0; sub(/\r$/, "", s)
         while (match(s, re)) {
           u = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH); sub(/[.,;:]+$/, "", u)
           if (u ~ /^https?:\/\/$/) continue

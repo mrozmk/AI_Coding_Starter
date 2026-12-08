@@ -910,7 +910,8 @@ if [ "$DSG_OK" -eq 0 ] && R="$(dfix d43)"; then
   # a Markdown link whose text is the URL, a bare-host link and a bold URL end at ] [ ( and *
   printf '[https://www.figma.com/file/abc/Shop](https://www.figma.com/file/abc/Shop)\n' >> "$R/.agents/sources/brief.md"
   printf '[https://figma.com](https://figma.com) and **https://bold.example/z**\n' >> "$R/.agents/sources/brief.md"
-  printf 'https://www.figma.com/file/csv/Board,Booking\n' > "$R/.agents/sources/links.csv"
+  # CRLF lines: the CR is no part of a URL, so the bare host stays one figma link
+  printf 'https://www.figma.com/file/csv/Board,Booking\r\nhttps://figma.com\r\n' > "$R/.agents/sources/links.csv"
   printf '.agents/sources/brief.md\n.agents/sources/links.csv\n' > "$R/src.txt"
   dsg "$R" SOURCES="$R/src.txt"
   [ "$RC" -eq 0 ] && out_has 'design-link https://www.figma.com/file/abc/Shop .agents/sources/brief.md:2 figma' \
