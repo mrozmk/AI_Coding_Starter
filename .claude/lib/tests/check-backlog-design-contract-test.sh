@@ -3,8 +3,8 @@
 # agent and /update-backlog texts: the design set comes from `backlog-check.mjs --mockups`, an empty
 # set skips the step with one line, the structural calls name K1–K12, the K13 call carries MOCKUPS
 # and its method, the dedup key, the Codex IMAGES handoff, the tie question, the `link` intent and
-# the `design:` field of both **Last check:** writers. Also runs the checker on the
-# check-backlog-design fixture. Text checks only; slices fail closed. Prints `ok: <label>` per case.
+# the `design:` field of the **Last check:** line, K13 in /setup:create-backlog's final review and
+# no review in /setup:delivery-plan. Also runs the checker on the check-backlog-design fixture. Text checks only; slices fail closed. Prints `ok: <label>` per case.
 #
 # Usage: bash .claude/lib/tests/check-backlog-design-contract-test.sh [root]   (default: this checkout)
 set -u
@@ -13,6 +13,7 @@ ROOT="${1:-$(cd "$(dirname "$0")/../../.." && pwd)}"
 CB=.claude/commands/check-backlog.md
 UB=.claude/commands/update-backlog.md
 DP=.claude/commands/setup/delivery-plan.md
+CR=.claude/commands/setup/create-backlog.md
 RB=.claude/skills/backlog/backlog-rubric.md
 DR=.claude/skills/backlog/design-review.md
 SC=.claude/agents/start-critic.md
@@ -35,7 +36,7 @@ slice() {
 }
 in_slice() { printf '%s' "$1" | grep -qF -- "$2"; }
 
-for f in "$CB" "$UB" "$DP" "$RB" "$DR" "$SC" "$BC" "$FX/EXPECTED.md"; do
+for f in "$CB" "$UB" "$DP" "$CR" "$RB" "$DR" "$SC" "$BC" "$FX/EXPECTED.md"; do
   [ -f "$ROOT/$f" ]; check $? "file present: $f"
 done
 
@@ -45,7 +46,7 @@ S5="$(slice "$ROOT/$CB" '## 5. Grill' '## 5a. Upkeep due')"
 S7="$(slice "$ROOT/$CB" '## 7. Post-fix review' '## 8. Cross-model review (Codex) — once')"
 S8="$(slice "$ROOT/$CB" '## 8. Cross-model review (Codex) — once' '## 9. Report')"
 S10="$(slice "$ROOT/$CB" '## 10. Record' '---')"
-D28="$(slice "$ROOT/$DP" '### 2.8 Close' '## 3. Plan')"
+CRF="$(slice "$ROOT/$CR" '### Final review — the one engine' '### Phase 8: Report')"
 
 { in_slice "$S2A" 'Design: skipped — no mockups' && in_slice "$S2A" 'node .claude/lib/backlog-check.mjs --mockups'; }
 check $? 'design step skipped with one line when there are no mockups'
@@ -72,13 +73,11 @@ check $? 'tie proposals asked in one call outside the cap'
 { has "$RB" '| **K13 Mockups against requirements**' && has "$RB" 'K13 is swept only when the spawn carries a non-empty `MOCKUPS`'; }
 check $? 'rubric K13 row and activation'
 
-{ grep -qxF -- 'RULES:    K1,K2,K5,K7,K9,K11,K12   (K12 only when .claude/regression.json exists)' "$ROOT/$DP" \
-  && ! grep -qE -- '^[[:space:]]*RULES:.*K13' "$ROOT/$DP"; }
-check $? 'delivery-plan never sweeps K13'
+{ [ -n "$CRF" ] && in_slice "$CRF" 'K13' && in_slice "$CRF" '--design ran:<n>'; }
+check $? 'create-backlog runs K13 in the final review'
 
-{ in_slice "$D28" 'node .claude/lib/backlog-check.mjs --mockups' && in_slice "$D28" 'design: skipped — no mockups · backlog sha256:' \
-  && in_slice "$D28" 'the design step (K13) — run /check-backlog'; }
-check $? 'delivery-plan records the design field'
+{ ! grep -qE -- '^[[:space:]]*RULES:' "$ROOT/$DP" && ! has "$DP" '--record-review'; }
+check $? 'delivery-plan never reviews'
 
 { in_slice "$S3" 'current view of every live Task' && in_slice "$S3" 'every approved spec named in the Ref cell of a live Task'; }
 check $? 'K13 gets a whole-backlog coverage view'

@@ -25,10 +25,10 @@ on the `**Last check:**` line (at the first apply).
   `.agents/backlog/E<n>-<slug>.md` — the resolver `/brainstorm` uses) · Mockups (admitted paths).
   Titles are `<row id> — <title>`.
 - **A Task without resolved criteria is refused** — a `**Detail:** structure` backlog has none yet;
-  the script names `/setup:delivery-plan`, which details the Epics.
+  the script names `/setup:create-backlog`, which details the Epics.
 - **A Task missing Summary, Goal, In scope or Out of scope is refused**, and so is one whose
   criterion has no public wording — the script names the repair per gap: a missing Goal / scope
-  line `/setup:delivery-plan`; a missing Summary `/update-backlog`, which writes the line; a line
+  line `/setup:create-backlog`; a missing Summary `/update-backlog`, which writes the line; a line
   whose whole content is `[internal]` text (labelled `([internal] only)`) or a criterion with no
   public wording `/update-backlog`, which gives the line public text and withdraws the criterion
   for a public one under a new id. The sync is create-only: a gap would never be repaired.

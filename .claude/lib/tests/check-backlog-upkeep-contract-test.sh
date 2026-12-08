@@ -88,7 +88,7 @@ grep -qF 'BA direct decision (upkeep <id>: Add the Task)' "$ROOT/$CB"; check $? 
 # quality-tasks.md: the reminder marker row and the Reminder Tasks section.
 grep -qF '| `[upkeep:refresh-brief]` | `/maintain:refresh-brief` | reminder | `M` |' "$ROOT/$QT"; check $? "quality-tasks marker row for refresh-brief"
 grep -qx '## Reminder Tasks' "$ROOT/$QT"; check $? "quality-tasks lacks the Reminder Tasks heading"
-SR=$(slice "$ROOT/$QT" '## Reminder Tasks' '## Detail templates (`/setup:delivery-plan` step 2, `/update-backlog` under `**Detail:** full`)')
+SR=$(slice "$ROOT/$QT" '## Reminder Tasks' '## Detail templates (`/setup:create-backlog` stage 2, `/update-backlog` under `**Detail:** full`)')
 [ -n "$SR" ]; check $? "quality-tasks Reminder Tasks slice not found before Detail templates"
 while IFS= read -r n; do
   [ -n "$n" ] || continue; in_slice "$SR" "$n"; check $? "quality-tasks Reminder Tasks lacks: $n"
@@ -97,7 +97,7 @@ done <<'EOF'
 Quality & upkeep
 upkeep: recorded <id> in <path>
 EOF
-DT=$(awk 'f { print } $0 == "## Detail templates (`/setup:delivery-plan` step 2, `/update-backlog` under `**Detail:** full`)" { f = 1 }' "$ROOT/$QT")
+DT=$(awk 'f { print } $0 == "## Detail templates (`/setup:create-backlog` stage 2, `/update-backlog` under `**Detail:** full`)" { f = 1 }' "$ROOT/$QT")
 in_slice "$DT" '- **Reminder Task** — an unnumbered'; check $? "quality-tasks Detail templates lack the Reminder Task bullet"
 
 grep -qF "'upkeep:refresh-brief': { kind: 'reminder', command: '/maintain:refresh-brief', size: 'M', conditional: false, planned: false }" "$ROOT/$BC"; check $? "backlog-check.mjs lacks the reminder-only refresh-brief marker"

@@ -1576,11 +1576,11 @@ test('Detail: structure — a Summary without criteria passes; neither fails; a 
 test('Detail: full — one aggregated warning names the Tasks without Goal / In scope / Out of scope', () => {
   const res = check(shop({ plain: ['E0-1', 'E0-2', 'E1-1', 'E1-2', 'E1-3', 'E2-1'] }));
   assert.deepEqual(res.errors, []);
-  assert.deepEqual(res.warnings.filter((w) => /without Goal/.test(w)), ['6 Task(s) without Goal / In scope / Out of scope (E0-1, E0-2, E1-1, E1-2, E1-3, +1) — /setup:delivery-plan details them']);
+  assert.deepEqual(res.warnings.filter((w) => /without Goal/.test(w)), ['6 Task(s) without Goal / In scope / Out of scope (E0-1, E0-2, E1-1, E1-2, E1-3, +1) — /setup:create-backlog details them']);
   const two = check(shop({ plain: ['E1-2', 'E2-2'] }));
-  assert.deepEqual(two.warnings.filter((w) => /without Goal/.test(w)), ['2 Task(s) without Goal / In scope / Out of scope (E1-2, E2-2) — /setup:delivery-plan details them']);
+  assert.deepEqual(two.warnings.filter((w) => /without Goal/.test(w)), ['2 Task(s) without Goal / In scope / Out of scope (E1-2, E2-2) — /setup:create-backlog details them']);
   const partial = check(shop({ files: (md) => epicFilesFor(md).map((f) => ({ ...f, text: f.text.replace('**Out of scope:** admin tooling.\n### Acceptance criteria\n- **E2-2', '### Acceptance criteria\n- **E2-2') })) }));
-  assert.deepEqual(partial.warnings.filter((w) => /without Goal/.test(w)), ['1 Task(s) without Goal / In scope / Out of scope (E2-2) — /setup:delivery-plan details them']);
+  assert.deepEqual(partial.warnings.filter((w) => /without Goal/.test(w)), ['1 Task(s) without Goal / In scope / Out of scope (E2-2) — /setup:create-backlog details them']);
   assert.ok(!check(project()).warnings.some((w) => /without Goal/.test(w)), 'the base fixture is fully detailed');
 });
 
@@ -2152,7 +2152,7 @@ function regProject({ acs = ACS, backlog, adopted = true, surface, discovery = D
 }
 const regErrors = (res) => res.errors.filter((e) => e.startsWith(REGRESSION_TAG_PREFIX));
 const regWarnings = (res) => res.warnings.filter((w) => /regression|\[reg /.test(w));
-const ZERO_TAGS = 'regression adopted (.claude/regression.json) but no criterion carries a [reg P0|P1|P2] tag — /setup:delivery-plan tags them';
+const ZERO_TAGS = 'regression adopted (.claude/regression.json) but no criterion carries a [reg P0|P1|P2] tag — /setup:create-backlog tags them';
 const FL1_NO_P0 = 'regression tag: FL-1 (critical flow): no [reg P0] criterion on the Tasks that trace it (E1-1, E1-2, E1-3)';
 /** `ACS` with the text after `- **<id>** — ` rewritten by `edits[id](text)`. */
 const regAcs = (edits) => ACS.split('\n').map((line) => {
@@ -2262,7 +2262,7 @@ test('regression: markers planned, ruled out and missing', () => {
   const NOT_PLANNED = 'regression Tasks not planned: [regression:foundation], [regression:baseline] — add them with /update-backlog (.claude/skills/backlog/quality-tasks.md → Regression)';
   const RULED_OUT = 'regression adopted (.claude/regression.json): the rule-out of [regression:foundation] under ## Consciously out of scope does not count — plan the regression Tasks';
   const NEITHER = 'regression neither planned nor ruled out — app_surface web and no .claude/regression.json: plan [regression:foundation] and [regression:baseline], or rule out [regression:foundation] under ## Consciously out of scope (.claude/skills/backlog/quality-tasks.md → Regression)';
-  const ruleOut = ['- [regression:foundation] — regression not adopted (no .claude/regression.json); run /setup:regression, then /setup:delivery-plan tags the criteria and /update-backlog adds the Tasks'];
+  const ruleOut = ['- [regression:foundation] — regression not adopted (no .claude/regression.json); run /setup:regression, then /setup:create-backlog tags the criteria and /update-backlog adds the Tasks'];
   const plain = { epics: [...BASE_EPICS, QUALITY_EPIC] };
 
   const planned = regQuality([...QUALITY_ROWS, FOUNDATION, baseline(1)], { epics: [...BASE_EPICS, qepic(56)] });
@@ -2578,6 +2578,7 @@ test('--mockups: lists the reference dir and tied paths with their live Tasks', 
       { path: `${READY}/a/shot.png`, tasks: [] },
       { path: 'docs/extra/Flow.webp', tasks: ['E1-2'] },
     ],
+    external: [],
     rejected: [],
     skipped: [],
   });
@@ -2600,7 +2601,7 @@ test('--mockups: rejects a missing, escaping, directory or unsupported tied path
     ['../outside.html', 'outside the repo'],
     ['link.html', 'outside the repo'],
     [`${READY}/sub`, 'not a regular file'],
-    ['docs/spec.pdf', 'not a mockup type'],
+    ['docs/spec.pdf', 'a PDF tie needs #page=<n>'],
   ];
   assert.deepEqual(out.rejected, rows.map(([p, reason]) => ({ task: 'E1-2', path: p, reason })));
   assert.deepEqual(out.mockups, []);
@@ -2627,8 +2628,107 @@ test('--mockups: containment holds when a path is typed in another letter case',
 
 test('--mockups: no dir and no tie lines → an empty set, exit 0', () => {
   const dir = project();
-  assert.deepEqual(runJson(dir, '--mockups'), { dir: READY, mockups: [], rejected: [], skipped: [] });
+  assert.deepEqual(runJson(dir, '--mockups'), { dir: READY, mockups: [], external: [], rejected: [], skipped: [] });
   assert.doesNotMatch(run(dir).out, /mockup/);
+});
+
+const snapshotOf = (dir) => {
+  const snap = path.join(dir, 'snap.json');
+  const r = run(dir, '--review-snapshot', '--out', snap);
+  assert.equal(r.code, 0, r.out);
+  return JSON.parse(fs.readFileSync(snap, 'utf8'));
+};
+
+test('--mockups: a PDF page tie is admitted with its page and hashed as its file', () => {
+  const dir = tied({ 'E1-2': 'docs/flows.pdf#page=2', 'E1-3': 'docs/flows.pdf#page=3, docs/flows.pdf#page=2' });
+  touch(dir, 'docs/flows.pdf', '%PDF-1.4\nx\n');
+  const out = runJson(dir, '--mockups');
+  assert.deepEqual(out.mockups, [
+    { path: 'docs/flows.pdf#page=2', tasks: ['E1-2', 'E1-3'] },
+    { path: 'docs/flows.pdf#page=3', tasks: ['E1-3'] },
+  ]);
+  assert.deepEqual(out.rejected, []);
+  assert.deepEqual(runJson(dir, '--mockups', '--dir', 'docs').mockups.map((m) => m.path), ['docs/flows.pdf#page=2', 'docs/flows.pdf#page=3'], 'the dir walk never adds the PDF itself');
+  const inputs = snapshotOf(dir);
+  assert.match(inputs['docs/flows.pdf'], /^[0-9a-f]{12}$/);
+  assert.ok(!Object.keys(inputs).some((k) => k.includes('#page')), JSON.stringify(inputs));
+  const bad = tied({ 'E1-2': 'docs/flows.pdf, docs/flows.pdf#page=0, docs/flows.pdf#p=2' });
+  touch(bad, 'docs/flows.pdf', '%PDF-1.4\nx\n');
+  const rej = runJson(bad, '--mockups');
+  assert.deepEqual(rej.rejected, ['docs/flows.pdf', 'docs/flows.pdf#page=0', 'docs/flows.pdf#p=2']
+    .map((p) => ({ task: 'E1-2', path: p, reason: 'a PDF tie needs #page=<n>' })));
+  assert.deepEqual(rej.mockups, []);
+});
+
+test('--mockups: a Figma frame goes to external in canonical form; a file link or another URL is rejected', () => {
+  const dir = tied({
+    'E1-2': 'https://www.figma.com/design/AbC123/Shop?node-id=12-34&t=x, https://figma.com/file/AbC123/Shop?node-id=12%3A34',
+    'E1-3': 'https://www.figma.com/proto/AbC123/Shop?node-id=5-6',
+    'E2-1': 'https://www.figma.com/file/AbC123/Shop',
+    'E2-2': 'https://example.com/a.html',
+  });
+  const out = runJson(dir, '--mockups');
+  assert.deepEqual(out.external, [
+    { locator: 'https://www.figma.com/design/AbC123?node-id=12-34', tasks: ['E1-2'] },
+    { locator: 'https://www.figma.com/design/AbC123?node-id=5-6', tasks: ['E1-3'] },
+  ]);
+  assert.deepEqual(out.mockups, []);
+  assert.deepEqual(out.rejected, [
+    { task: 'E2-1', path: 'https://www.figma.com/file/AbC123/Shop', reason: 'a Figma tie needs a frame (node-id)' },
+    { task: 'E2-2', path: 'https://example.com/a.html', reason: 'not a mockup type' },
+  ]);
+  const keys = Object.keys(snapshotOf(dir));
+  assert.ok(!keys.some((k) => /figma|example\.com|^https?:/.test(k)), keys.join(', '));
+});
+
+test('--mockups: a Figma link must be https and its canonical locator round-trips', () => {
+  const dir = tied({
+    'E1-2': 'http://www.figma.com/design/AbC123/Shop?node-id=1-2',
+    'E1-3': 'https://www.figma.com/design/AbC123/Shop?node-id=1-2%26x%3Dy',
+    'E2-1': 'https://www.figma.com/design/AbC123?node-id=12-34',
+  });
+  const out = runJson(dir, '--mockups');
+  assert.deepEqual(out.rejected, [
+    { task: 'E1-2', path: 'http://www.figma.com/design/AbC123/Shop?node-id=1-2', reason: 'not a mockup type' },
+    { task: 'E1-3', path: 'https://www.figma.com/design/AbC123/Shop?node-id=1-2%26x%3Dy', reason: 'a Figma tie needs a frame (node-id)' },
+  ]);
+  assert.deepEqual(out.external, [{ locator: 'https://www.figma.com/design/AbC123?node-id=12-34', tasks: ['E2-1'] }]);
+});
+
+test('--mockups: a none line yields no tie, no rejected row and no warning', () => {
+  const dir = tied({ 'E1-2': 'none — R-7 has no screen (Q-5)', 'E1-3': 'none – x', 'E2-1': 'none - x' });
+  const out = runJson(dir, '--mockups');
+  assert.deepEqual(out.rejected, []);
+  assert.deepEqual(out.mockups, []);
+  assert.deepEqual(out.external, []);
+  assert.doesNotMatch(run(dir).out, /mockup/);
+});
+
+test('--mockups: a tie or a dir inside .agents/sources is refused and never hashed', () => {
+  const SRC = 'inside .agents/sources — the backlog never reads the sources';
+  const dir = tied({ 'E1-2': '.agents/sources/a.html', 'E1-3': 'docs/s.html' });
+  touch(dir, '.agents/sources/a.html');
+  fs.symlinkSync(path.join(dir, '.agents', 'sources', 'a.html'), path.join(dir, 'docs', 's.html'));
+  fs.mkdirSync(path.join(dir, READY, 'x'), { recursive: true });
+  fs.symlinkSync(path.join(dir, '.agents', 'sources', 'a.html'), path.join(dir, READY, 'x', 'leak.html'));
+  touch(dir, 'docs/flows.pdf', '%PDF-1.4\nx\n');
+  fs.symlinkSync(path.join(dir, 'docs', 'flows.pdf'), path.join(dir, READY, 'x', 'preview.html'));
+  const out = runJson(dir, '--mockups');
+  assert.deepEqual(out.rejected, [
+    { task: 'E1-2', path: '.agents/sources/a.html', reason: SRC },
+    { task: 'E1-3', path: 'docs/s.html', reason: SRC },
+  ]);
+  assert.deepEqual(out.mockups, [], 'a Ready/ link into the sources or to a PDF is never listed');
+  assert.deepEqual(runJson(dir, '--mockups', '--dir', '.agents/sources').mockups, []);
+  const keys = Object.keys(snapshotOf(dir));
+  assert.ok(!keys.some((k) => k.startsWith('.agents/sources') || k === 'docs/flows.pdf'), keys.join(', '));
+
+  const linked = tied({ 'E1-2': 'docs/raw/a.html' });
+  touch(linked, 'docs/raw/a.html');
+  fs.symlinkSync(path.join(linked, 'docs', 'raw'), path.join(linked, '.agents', 'sources'));
+  const viaLink = runJson(linked, '--mockups', '--dir', 'docs/raw');
+  assert.deepEqual(viaLink.mockups, [], 'a symlinked sources dir is the sources');
+  assert.deepEqual(viaLink.rejected, [{ task: 'E1-2', path: 'docs/raw/a.html', reason: SRC }]);
 });
 
 test('--mockups --candidate: changed lists the mockups of Tasks the candidate changes', () => {
@@ -2669,6 +2769,22 @@ test('--mockups --candidate: changed lists the mockups of Tasks the candidate ch
   assert.deepEqual(runJson(stale, '--mockups', '--candidate', rendered).changed, [], 'a --write re-render is no change');
 });
 
+test('--mockups --candidate: changed lists a Figma frame of a changed, split or untied Task', () => {
+  const FRAME = 'https://www.figma.com/design/AbC123/Shop?node-id=7-8';
+  const CANON = 'https://www.figma.com/design/AbC123?node-id=7-8';
+  const md = backlogMd();
+  const ties = { 'E1-2': FRAME };
+  const want = [{ path: CANON, tasks: ['E1-2'] }];
+  const summary = tied(ties);
+  const edited = tieFiles(epicFilesFor(md), ties).map((f) => ({ ...f, text: f.text.replace('**Summary:** Place order for the shop.', '**Summary:** Place an order from the cart.') }));
+  assert.deepEqual(runJson(summary, '--mockups', '--candidate', writeCandidate(summary, md, edited)).changed, want, 'a changed Summary');
+  const withdrawn = tied(ties);
+  const wMd = backlogMd({ rows: TASK_ROWS.map((r) => (r.startsWith('| E1-2 |') ? r.replace('Place order', 'Place order (withdrawn)') : r)) });
+  assert.deepEqual(runJson(withdrawn, '--mockups', '--candidate', writeCandidate(withdrawn, wMd, tieFiles(epicFilesFor(wMd), ties))).changed, want, 'a withdrawn Task');
+  const untied = tied(ties);
+  assert.deepEqual(runJson(untied, '--mockups', '--candidate', writeCandidate(untied, md, epicFilesFor(md))).changed, want, 'the tie dropped');
+});
+
 test('--next-ids: each Task carries its mockups', () => {
   const md = backlogMd();
   const files = tieFiles(epicFilesFor(md), { 'E1-2': '`docs/m/B.html`, docs/m/A.html', 'E2-1': 'docs/m/C.html' })
@@ -2692,6 +2808,13 @@ test('--next-ids: publicMockups keeps only the admitted ties before an [internal
   assert.ok(!r.out.includes('[internal]'), r.out);
   assert.ok(r.out.includes('mockup docs/m/gone.html not found'), r.out);
   assert.deepEqual(runJson(dir, '--mockups').mockups.map((m) => m.path).sort(), ['docs/m/A.html', 'docs/m/B.html']);
+});
+
+test('--next-ids: publicMockups carries an admitted PDF page and a Figma frame', () => {
+  const dir = tied({ 'E1-2': 'https://www.figma.com/design/AbC123/Shop?node-id=1-2, docs/flows.pdf#page=2, https://www.figma.com/file/AbC123/Shop' });
+  touch(dir, 'docs/flows.pdf', '%PDF-1.4\nx\n');
+  assert.deepEqual(runJson(dir, '--next-ids', 'E1-2').tasks['E1-2'].publicMockups,
+    ['https://www.figma.com/design/AbC123?node-id=1-2', 'docs/flows.pdf#page=2']);
 });
 
 test('review gate: the recorder writes the design field and reads fresh', () => {
@@ -2827,29 +2950,55 @@ test('review baseline: a whole detail ship review is fresh; Status, Jira and Sco
   assert.ok(g.out.includes('changed since the baseline: global'), g.out);
 });
 
-test('review baseline: a structure baseline passes only delivery-plan on a structure backlog', () => {
+test('review baseline: a structure backlog reads none for every consumer and names /setup:create-backlog', () => {
+  const NOT_DETAILED = 'backlog review: none — the backlog is not detailed yet — rerun /setup:create-backlog (it resumes at the criteria)';
   const dir = project({ backlog: backlogMd({ detail: 'structure' }) });
   const r = record(dir, { mode: 'structure' });
   assert.ok(r.out.includes('Baseline: recorded'), r.out);
-  const dp = gate(dir, '/setup:delivery-plan');
-  assert.equal(dp.code, 0, dp.out);
-  assert.ok(dp.out.includes('structure baseline — /setup:delivery-plan details it'), dp.out);
-  for (const cmd of ['/github-sync', '/jira sync', '/jira send']) {
+  for (const cmd of GATED) {
     const g = gate(dir, cmd);
-    assert.equal(g.code, 1, g.out);
-    assert.ok(g.out.includes(`backlog review: stale — the baseline is a structure review; ${cmd} needs a detail review`), g.out);
+    assert.equal(g.code, 1, `${cmd}: ${g.out}`);
+    assert.ok(g.out.includes(NOT_DETAILED), g.out);
+    assert.ok(g.out.includes(`run /setup:create-backlog before ${cmd}`), g.out);
   }
+  const skipped = run(dir, '--review-gate', '/setup:delivery-plan', '--unchecked');
+  assert.equal(skipped.code, 0, skipped.out);
+  assert.match(readBacklog(dir), SKIP_FIELD);
   edit(dir, '.agents/backlog.md', '**Detail:** structure', '**Detail:** full');
   const full = gate(dir, '/setup:delivery-plan');
   assert.equal(full.code, 1, full.out);
-  assert.ok(full.out.includes('needs a detail review'), full.out);
-  // The converse: a detail baseline on a backlog restored to structure names the mode it needs.
+  assert.ok(full.out.includes('backlog review: stale — the baseline is a structure review; /setup:delivery-plan needs a detail review'), full.out);
+  assert.ok(full.out.includes('run /check-backlog before /setup:delivery-plan'), full.out);
+  // The converse: a detail baseline on a backlog restored to structure reads the same none line.
   const back = project();
   assert.ok(record(back).out.includes('Baseline: recorded'));
   edit(back, '.agents/backlog.md', '**Detail:** full', '**Detail:** structure');
   const restored = gate(back, '/setup:delivery-plan');
   assert.equal(restored.code, 1, restored.out);
-  assert.ok(restored.out.includes('backlog review: stale — the baseline is a detail review; /setup:delivery-plan needs a structure review'), restored.out);
+  assert.ok(restored.out.includes(NOT_DETAILED), restored.out);
+});
+
+test('review baseline: --by /setup:create-backlog records; --by /setup:delivery-plan is refused', () => {
+  const dir = project();
+  const r = record(dir, { by: '/setup:create-backlog' });
+  assert.ok(r.out.includes('Baseline: recorded'), r.out);
+  assert.equal(JSON.parse(fs.readFileSync(sidecarFile(dir), 'utf8')).baseline.by, '/setup:create-backlog');
+  const other = project();
+  const refused = record(other, { by: '/setup:delivery-plan' });
+  assert.equal(refused.code, 2, refused.out);
+  assert.ok(refused.out.includes('--by must be one of /check-backlog, /setup:create-backlog'), refused.out);
+  assert.equal(fs.existsSync(sidecarFile(other)), false, 'nothing recorded');
+});
+
+test('review baseline: a stored baseline by /setup:delivery-plan still reads fresh', () => {
+  const dir = project();
+  assert.ok(record(dir).out.includes('Baseline: recorded'));
+  const data = JSON.parse(fs.readFileSync(sidecarFile(dir), 'utf8'));
+  data.baseline.by = '/setup:delivery-plan';
+  fs.writeFileSync(sidecarFile(dir), `${JSON.stringify(data, null, 2)}\n`);
+  const g = gate(dir, '/setup:delivery-plan');
+  assert.equal(g.code, 0, g.out);
+  assert.ok(g.out.includes('backlog review: fresh — baseline '), g.out);
 });
 
 test('review baseline: a changed approved spec or a reordered same-day spec makes it stale', () => {

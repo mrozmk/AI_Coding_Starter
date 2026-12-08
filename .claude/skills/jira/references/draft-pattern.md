@@ -102,12 +102,12 @@ criteria via `/update-backlog` (new id), then re-draft". Drafts never write AC b
    key and **not** withdrawn. Rows that already have a key are skipped (reported). A withdrawn row
    that already has a draft → reported "row withdrawn — discard?" (the file is kept). A Task whose
    `--next-ids` `current` is empty (no acceptance criteria yet) → the draft stops before any file
-   is written: "`<row>` has no acceptance criteria yet — run `/setup:delivery-plan` (details the
+   is written: "`<row>` has no acceptance criteria yet — run `/setup:create-backlog` (details the
    Epics), then re-draft". A Task that is not complete — an empty Summary, Goal, In scope or Out of
    scope line, or a criterion with no public wording (its `outText` is empty, or a regression tag
    alone) — stops the same way: "`<row>` is not complete (<lines>) — <repair>, then re-draft", the
    repair named per gap as `/github-sync` does: a missing Goal / scope line → run
-   `/setup:delivery-plan`; a missing Summary → run `/update-backlog` (it writes the Summary line);
+   `/setup:create-backlog`; a missing Summary → run `/update-backlog` (it writes the Summary line);
    a line whose whole content is `[internal]` text (listed as `<line> ([internal] only)`) or a
    criterion with no public wording → run `/update-backlog` (it gives the line public text before
    its `[internal]` span, and withdraws the criterion and adds a public one under a new id).

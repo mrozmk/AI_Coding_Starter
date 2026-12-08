@@ -3,7 +3,8 @@
 # with a `Next step: /check-backlog` line and ask nothing; the consumers (/setup:delivery-plan,
 # /jira sync, /jira send incl. --ops-only, /github-sync) run `backlog-check.mjs --review-gate` and
 # pass --unchecked through; /check-backlog step 10 replaces its line whole and records nothing after
-# a failed critic; both writers record through `--record-review`; a partial review is refused.
+# a failed critic; both writers (/check-backlog, /setup:create-backlog's final review) record through
+# `--record-review`; /setup:delivery-plan records nothing; a partial review is refused.
 # Text checks only; slices fail closed. Prints `ok: <label>` per passing case.
 #
 # Usage: bash .claude/lib/tests/backlog-review-gate-contract-test.sh [root]   (default: this checkout)
@@ -88,8 +89,8 @@ has "$BC" "'review-gate'"
 check $? 'the gate helper exists'
 
 HG=$(slice "$ROOT/$DP" '<HARD-GATE>' '</HARD-GATE>')
-{ [ -n "$HG" ] && in_slice "$HG" 'the skip field step 0.3 writes under --unchecked'; }
-check $? "delivery-plan's hard gate names the skip write"
+{ [ -n "$HG" ] && in_slice "$HG" 'the skip field step 0.3 writes under --unchecked' && ! in_slice "$HG" 'review-baseline.json'; }
+check $? "delivery-plan's hard gate names the skip write and no baseline"
 
 has "$SE" "the review gate's skip field stays"
 check $? 'jira recovery decline keeps the skip field'
@@ -101,12 +102,13 @@ CB10=$(slice "$ROOT/$CB" '## 10. Record' '## Notes')
 check $? 'check-backlog records the review baseline through the recorder'
 
 DP0=$(slice "$ROOT/$DP" '## 0. Preconditions' '## 1. Team mode')
-DP28=$(slice "$ROOT/$DP" '### 2.8 Close' '## 3. Plan')
-{ [ -n "$DP0" ] && in_slice "$DP0" '--review-snapshot' && [ -n "$DP28" ] && in_slice "$DP28" '--record-review' \
-  && in_slice "$DP28" '--by /setup:delivery-plan' && ! has "$DP" 'say so in one line and continue — no question'; }
-check $? 'delivery-plan refuses a partial review and records through the recorder'
+CRF=$(slice "$ROOT/$CR" '### Final review — the one engine' '### Phase 8: Report')
+{ [ -n "$CRF" ] && in_slice "$CRF" '--review-snapshot' && in_slice "$CRF" '--record-review' \
+  && in_slice "$CRF" '--by /setup:create-backlog' && ! has "$DP" '--review-snapshot' && ! has "$DP" '--record-review' \
+  && ! has "$DP" 'say so in one line and continue — no question'; }
+check $? 'create-backlog records through the recorder; delivery-plan records nothing'
 
-{ has "$CB" 'maintained the baseline leaves it fresh' && has "$DP" 'maintained an existing baseline leaves it fresh' \
+{ has "$CB" 'maintained the baseline leaves it fresh' && [ -n "$DP0" ] && in_slice "$DP0" 'maintained an existing baseline leaves it fresh' \
   && has "$CB" 'the step 2 snapshot stays'; }
 check $? 'a maintained baseline stays fresh and the snapshot is taken once'
 

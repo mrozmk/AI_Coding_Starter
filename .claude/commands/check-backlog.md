@@ -8,7 +8,7 @@ allowed-tools: Bash(node .claude/lib/regression/catalog.mjs:*)
 
 ## Input: $ARGUMENTS
 
-`/setup:create-backlog` ends with the mechanical checker; the judgement calls — is CORE sufficient
+`/setup:create-backlog` ends with one run of this engine; later changes need it again. The judgement calls — is CORE sufficient
 and minimal, is this `H` really an `XH`, are the criteria testable outcomes, is the scope
 developer-only, is a dependency really a soft relation — need an independent reader. This command
 adds one (plus one cross-model Codex review), and, when the project has mockups, a design step (K13) compares them with the requirements; it routes every accepted fix through `/update-backlog` (the backlog's only structural writer).
@@ -20,7 +20,7 @@ Mode: read from the backlog header's `**Detail:**` field. **Structure** (`**Deta
 written by `/setup:create-backlog`): the Epic files carry Summary lines, and criteria may be
 missing — the rules that grade criteria are deferred (K5; the criteria parts of K1, K2, K9), a
 Task's Summary is graded in their place, and criteria that already exist are still graded.
-**Detail** (`**Detail:** full`, written by `/setup:delivery-plan` and the migration): every rule.
+**Detail** (`**Detail:** full`, written by `/setup:create-backlog` stage 2 and the migration): every rule.
 The mode goes into the critic spawn (`MODE: structure | detail`), the Codex prompt, the report and
 the `**Last check:**` line.
 
@@ -66,7 +66,7 @@ mockups elsewhere (the directory `/design-ui` Phase 0 uses, named in `CLAUDE.md`
 `.agents/memory/architecture.md`). Its `mockups[].path` list is the **design set**: every admitted
 mockup, in every scope — the scope selects what is judged, never the evidence (a screen tied to
 nothing, or to a Task outside the scope, still shows a requirement). Its `rejected` rows are checker
-context (the step 1 warnings already name them).
+context (the step 1 warnings already name them). Its `external` list (Figma frames) is never in the set: each locator is reported in step 9 as `<locator> not reviewed — external`.
 
 - **Empty set** → one report line `Design: skipped — no mockups`; no K13 call, no warning, no
   question; everything else runs as without this step.
@@ -301,7 +301,7 @@ re-enter step 7. The step never changes the critic's verdict by itself: an accep
 
 `Mode: structure | detail`; per rule: kept / dropped; fixes applied (with the `D-n`); open findings; checker warnings verbatim;
 `Codex: <n> raised · <a> accepted · <d> dropped | not reviewed — <reason>`;
-`Design: ran — <n> mockups · <k> K13 kept · <t> ties proposed` (round 1's count, and round 2's when step 7 ran a K13 call or skipped it on an empty refreshed set) | `Design: skipped — no mockups`, plus `Design: large set (<n> mockups) — one call` and `<path> unreviewed by Codex` when they apply, and the design actions (`/design-ui <screen>`) the user accepted;
+`Design: ran — <n> mockups · <k> K13 kept · <t> ties proposed` (round 1's count, and round 2's when step 7 ran a K13 call or skipped it on an empty refreshed set) | `Design: skipped — no mockups`, plus `Design: large set (<n> mockups) — one call`, `<path> unreviewed by Codex` and one `<locator> not reviewed — external` per step 2a `external` locator when they apply, and the design actions (`/design-ui <screen>`) the user accepted;
 `Upkeep:` one line per item step 5a reported or asked about (`added as <Task id> (D-n)` · `already planned as <Task id>` · `due, no live Task left — asked next run` · `declined` · `not added — <reason>` · `write pending recovery — rerun /update-backlog` · `decline not recorded — <message>`), or `Upkeep: not checked — <reason>`; nothing when nothing was due;
 `Last check: recorded` | `Last check: not recorded — critic not reviewed` | `Last check: not recorded — write pending recovery, rerun /update-backlog` (step 10); the verdict
 `ship | revise | rethink`.
@@ -341,15 +341,16 @@ baseline.
 
 The consumers read the baseline, not this line: a scoped `ship` review with no baseline authorizes
 nothing, and a scoped review that maintained the baseline leaves it fresh — the `Baseline:` line
-says which. A `structure` check never reads as a detail check — `/setup:delivery-plan` details the
+says which. A `structure` check never reads as a detail check — `/setup:create-backlog` details the
 Epics, and a `/check-backlog` after it records `mode: detail`.
 
 ---
 
 ## Notes
 
-- Not folded into `/setup:create-backlog` — the backlog changes for months after creation; run it
-  after `/setup:create-backlog` and after each `/update-backlog` (the next step both name):
-  `/setup:delivery-plan`, `/jira sync` and `/github-sync` refuse a backlog without a fresh review
-  baseline (`node .claude/lib/backlog-check.mjs --review-gate`).
+- `/setup:create-backlog` runs this command's engine once as its final review (steps 1, 2, 2a, 3,
+  4, 7, 8, 9, 10 — no grill, no upkeep step) and records the baseline itself. Run this command
+  after each `/update-backlog` (its next step), and after a `/setup:create-backlog` whose final
+  review did not record: `/setup:delivery-plan`, `/jira sync` and `/github-sync` refuse a backlog
+  without a fresh review baseline (`node .claude/lib/backlog-check.mjs --review-gate`).
 - The critic never writes; this command never writes outside the `/update-backlog` apply phases, the `**Last check:**` line, the review baseline `.agents/backlog/review-baseline.json` and the step 5a upkeep decline.

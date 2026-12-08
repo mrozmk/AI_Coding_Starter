@@ -1,6 +1,6 @@
 ---
 name: start-critic
-description: Independent, read-only judge of a start-phase artifact (/discover PRD + discovery, /architect architecture + system map, an inventory's regression catalog proposal) — grades it against the rubric it is given and returns schema-shaped JSON findings; never edits. Spawned by /discover, /architect, /check-backlog, /setup:delivery-plan and /setup:regression (inventory step).
+description: Independent, read-only judge of a start-phase artifact (/discover PRD + discovery, /architect architecture + system map, an inventory's regression catalog proposal) — grades it against the rubric it is given and returns schema-shaped JSON findings; never edits. Spawned by /discover, /architect, /check-backlog, /setup:create-backlog and /setup:regression (inventory step).
 tools: Read, Glob, Grep
 model: fable
 effort: high

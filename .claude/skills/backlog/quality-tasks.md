@@ -1,7 +1,7 @@
 # Quality & upkeep Tasks — the closing audits and the recurring upkeep every backlog plans
 
 Read by `/setup:create-backlog` (Phase 4.5), `@backlog-author`, `@backlog-epic-author`,
-`/update-backlog`, `/check-backlog`, `/setup:delivery-plan` and the backlog rubric. The marker
+`/update-backlog`, `/check-backlog` and the backlog rubric. The marker
 table and the regression markers (`## Regression`) are mirrored in code by `QUALITY_MARKERS` in
 `.claude/lib/backlog-check.mjs`; change both together.
 
@@ -122,10 +122,10 @@ writers apply this section; `backlog-check.mjs` checks it (its tag and critical-
 **When.** Only with `.claude/regression.json` (regression adopted, `/setup:regression`): plan the
 Tasks below and tag the criteria. Not adopted and the profile's `app_surface` is `web` → one line
 under `## Consciously out of scope`, which rules out the whole family:
-`- [regression:foundation] — regression not adopted (no .claude/regression.json); run /setup:regression, then /setup:delivery-plan tags the criteria and /update-backlog adds the Tasks`.
+`- [regression:foundation] — regression not adopted (no .claude/regression.json); run /setup:regression, then /setup:create-backlog tags the criteria and /update-backlog adds the Tasks`.
 Otherwise nothing — no Task, no line, no tag. Adopted → a rule-out does not count. The order in
 that line matters: on a `full` backlog the adoption turns every untagged critical flow into a
-`regression tag:` error, which every checker-gated writer refuses except `/setup:delivery-plan`
+`regression tag:` error, which every checker-gated writer refuses except `/setup:create-backlog`'s stage 2
 (its tag pass), so the tags come before `/update-backlog` adds the Tasks.
 
 | Marker | Command | Kind | Size | Planned |
@@ -177,7 +177,7 @@ that is not browser-observable carries no tag. Form: directly after the id separ
 - **Smoke:** *Write the specs of the catalog's `smoke` priorities first, so a P0 smoke set runs
   before the full baseline.*
 
-## Detail templates (`/setup:delivery-plan` step 2, `/update-backlog` under `**Detail:** full`)
+## Detail templates (`/setup:create-backlog` stage 2, `/update-backlog` under `**Detail:** full`)
 
 - **Reminder Task** — an unnumbered `[upkeep:<id>] Run <command>` with `Depends on` `—` (any of the three upkeep ids): Goal, scope lines and criterion from **Reminder Tasks** above, never the occurrence template. (An unnumbered follow-up run `/update-backlog` adds after a protected occurrence has prerequisites and keeps the occurrence template.)
 - **Audit** — Goal: *the committed scope ships with a `<command>` report on the revision that holds

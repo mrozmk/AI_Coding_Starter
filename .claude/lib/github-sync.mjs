@@ -192,7 +192,7 @@ function classify(ns, group, markers) {
 /**
  * A Task is mirrored whole or not at all: every prose line, and public wording in every criterion.
  * `rows` are the Tasks still to be created — a synced issue is never re-created. Each gap names the
- * command that repairs it: an absent prose line is written by /setup:delivery-plan (a Summary by
+ * command that repairs it: an absent prose line is written by /setup:create-backlog (a Summary by
  * /update-backlog); a line or criterion that is all `[internal]` text already exists, so only
  * /update-backlog gives it public wording. Returns the refusal message, or null.
  */
@@ -213,7 +213,7 @@ function incompleteRefusal(rows) {
   }
   if (!incomplete.length) return null;
   const how = [
-    routes.has('line') && 'a missing Goal, In scope or Out of scope line: run /setup:delivery-plan',
+    routes.has('line') && 'a missing Goal, In scope or Out of scope line: run /setup:create-backlog',
     routes.has('summary') && 'a missing Summary: run /update-backlog (it writes the Summary line)',
     routes.has('private') && 'a line or criterion with no public wording: run /update-backlog — it gives the line public text before its [internal] span, and withdraws the criterion and adds a public one under a new id',
   ].filter(Boolean);
@@ -255,7 +255,7 @@ function run(a) {
   let { epics, tasks } = loadRows(a.root, md, epicFiles);
   const review = reviewState(md, epicFiles, { root: a.root, command: '/github-sync' });
   const reason = reviewStateMessage(review);
-  if (review.state !== 'fresh' && !a.unchecked) throw new Stop(1, `${reason}\n${reviewGateMessage(review.state, '/github-sync')}`);
+  if (review.state !== 'fresh' && !a.unchecked) throw new Stop(1, `${reason}\n${reviewGateMessage(review.state, '/github-sync', review.recovery)}`);
   say(reason);
   const chosenIds = new Set((a.epic ? epics.filter((e) => e.id === a.epic) : epics).map((e) => e.id));
   if (!chosenIds.size) throw new Stop(1, `no Epic ${a.epic} in the backlog`);
@@ -264,7 +264,7 @@ function run(a) {
   // any GitHub call (preview and apply alike) — an approved spec in Ref that supplies them passes.
   const bare = tasks.filter((t) => chosenIds.has(t.epic) && !t.ac.current.some((x) => !x.withdrawn)).map((t) => t.id);
   if (bare.length) {
-    throw new Stop(1, `Task(s) ${bare.join(', ')} have no acceptance criteria yet — run /setup:delivery-plan (the sync is create-only: an issue created now would never get them)`);
+    throw new Stop(1, `Task(s) ${bare.join(', ')} have no acceptance criteria yet — run /setup:create-backlog (the sync is create-only: an issue created now would never get them)`);
   }
   const refusal = incompleteRefusal(tasks.filter((x) => chosenIds.has(x.epic) && isNone(x.cell)));
   if (refusal) throw new Stop(1, refusal);

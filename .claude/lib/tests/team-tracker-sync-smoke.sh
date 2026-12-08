@@ -368,7 +368,7 @@ jq -e --argjson t "$(cell E1-1 | tr -d '#')" '[.[].number] | index($t) != null' 
 echo "PASS: the second group applies without --unchecked after the first wrote cells"
 
 # ================================================================================================
-# (5d) the review baseline: partial, rethink, a changed input, a structure baseline
+# (5d) the review baseline: partial, rethink, a changed input, a structure backlog
 # ================================================================================================
 solo; fx_reset; backlog
 record_e0() {  # record_e0 <verdict> — a scoped E0 review run, as /check-backlog --epic E0 records it → $WORK/rec
@@ -452,9 +452,10 @@ echo "PASS: the gate, the sync and prime-ba report one review state"
 
 fx_reset; backlog '' structure
 run "$MAIN" $SYNC --preview
-expect 1 "the baseline is a structure review; /github-sync needs a detail review" "a structure baseline is refused"
+expect 1 "the backlog is not detailed yet — rerun /setup:create-backlog" "a structure backlog is refused"
+has "run /setup:create-backlog before /github-sync" "$WORK/out" || fail "a structure backlog: the refusal does not name /setup:create-backlog"
 [ "$(writes)" = 0 ] || fail "a refused preview wrote to GitHub"
-echo "PASS: a structure baseline is refused"
+echo "PASS: a structure backlog is refused"
 
 # ================================================================================================
 # (6) Detail: structure — a Task with only its Summary line stops the sync before any create
@@ -463,13 +464,13 @@ solo; fx_reset; backlog '' structure
 run "$MAIN" node .claude/lib/backlog-check.mjs
 expect 0 "" "the checker accepts a structure backlog with a Summary-only Task"
 cp "$B" "$WORK/backlog.before"
-# A structure baseline never authorizes the sync; past the gate the criteria guard still stops it.
+# A structure backlog never passes the gate; past the gate the criteria guard still stops it.
 run "$MAIN" $SYNC --preview
-expect 1 "needs a detail review" "preview on a structure baseline is refused"
+expect 1 "the backlog is not detailed yet — rerun /setup:create-backlog" "preview on a structure backlog is refused"
 run "$MAIN" $SYNC --epic E0 --apply --yes
-expect 1 "needs a detail review" "apply on a structure baseline is refused"
+expect 1 "the backlog is not detailed yet — rerun /setup:create-backlog" "apply on a structure backlog is refused"
 run "$MAIN" $SYNC --preview --unchecked
-expect 1 "Task(s) E0-2 have no acceptance criteria yet — run /setup:delivery-plan" "preview of a criterion-less Task is refused"
+expect 1 "Task(s) E0-2 have no acceptance criteria yet — run /setup:create-backlog" "preview of a criterion-less Task is refused"
 has "the sync is create-only: an issue created now would never get them" "$WORK/out" || fail "the criteria guard does not say why"
 [ "$(creates)" = 0 ] || fail "a criterion-less Task still created an issue"
 [ "$(writes)" = 0 ] || { sed 's/^/  | /' "$GH_LOG"; fail "the criteria guard still wrote to GitHub"; }
@@ -502,6 +503,21 @@ body_of E0
 has "appetite" "$B" || fail "full Task body: the fixture lost its legacy appetite line"
 ! grep -qi "appetite" "$WORK/body" || fail "full Task body: the Epic body still mirrors the appetite"
 echo "PASS full Task body"
+
+# A PDF page and a Figma frame tie reach the issue body in canonical form, like files.
+solo; fx_reset; backlog_full
+mkdir -p "$MAIN/docs" && printf '%%PDF-1.4\nx\n' > "$MAIN/docs/flows.pdf"
+awk '/^\*\*Mockups:\*\* / { print "**Mockups:** .agents/specs/design/Ready/login.html, docs/flows.pdf#page=2, https://figma.com/file/AbC123/Shop?node-id=1%3A2"; next } { print }' \
+  "$E0F" > "$E0F.t" && mv "$E0F.t" "$E0F"
+stamp
+run "$MAIN" $SYNC --epic E0 --apply --yes
+expect 0 "apply E0:" "the issue body lists a PDF page and a Figma frame under ## Mockups"
+body_of E0-2
+for want in '## Mockups' '- docs/flows.pdf#page=2' '- https://www.figma.com/design/AbC123?node-id=1-2'; do
+  has "$want" "$WORK/body" || fail "the issue body lists a PDF page and a Figma frame under ## Mockups: the created E0-2 lacks '$want'"
+done
+! has "figma.com/file" "$WORK/body" || fail "the issue body lists a PDF page and a Figma frame under ## Mockups: the raw Figma link reached the issue"
+echo "PASS: the issue body lists a PDF page and a Figma frame under ## Mockups"
 
 # ================================================================================================
 # (6c) internal span: [internal] is cut per source line before preview, create and hash
@@ -571,11 +587,11 @@ sed -i.bak '/^\*\*Goal:\*\* callers without/d' "$E0F" && rm -f "$E0F.bak"; stamp
 : > "$GH_LOG"
 run "$MAIN" $SYNC --preview
 expect 1 "E0-2 (Goal)" "incomplete Task refused: no Goal (preview)"
-has "run /setup:delivery-plan" "$WORK/out" || fail "incomplete Task refused: /setup:delivery-plan is not named"
+has "run /setup:create-backlog" "$WORK/out" || fail "incomplete Task refused: /setup:create-backlog is not named"
 [ ! -s "$GH_LOG" ] || fail "incomplete Task refused: the preview called gh"
 run "$MAIN" $SYNC --epic E0 --apply --yes
 expect 1 "E0-2 (Goal)" "incomplete Task refused: no Goal (apply)"
-has "run /setup:delivery-plan" "$WORK/out" || fail "incomplete Task refused: /setup:delivery-plan is not named at apply"
+has "run /setup:create-backlog" "$WORK/out" || fail "incomplete Task refused: /setup:create-backlog is not named at apply"
 [ ! -s "$GH_LOG" ] || fail "incomplete Task refused: the apply called gh"
 for private in '[internal] all private' '[reg P0] [internal] all private'; do
   fx_reset; backlog
@@ -584,7 +600,7 @@ for private in '[internal] all private' '[reg P0] [internal] all private'; do
   run "$MAIN" $SYNC --preview
   expect 1 "E0-2.AC1 (no public wording)" "incomplete Task refused: '$private' has no public wording"
   has "no public wording: run /update-backlog" "$WORK/out" || fail "incomplete Task refused: '$private' does not name /update-backlog"
-  ! has "/setup:delivery-plan" "$WORK/out" || fail "incomplete Task refused: '$private' names /setup:delivery-plan, which cannot repair it"
+  ! has "/setup:create-backlog" "$WORK/out" || fail "incomplete Task refused: '$private' names /setup:create-backlog, which cannot repair it"
   [ ! -s "$GH_LOG" ] || fail "incomplete Task refused: '$private' still called gh"
 done
 # A prose line that is all [internal] text exists: only /update-backlog gives it public wording.
@@ -594,7 +610,7 @@ sed -i.bak 's/^\*\*Goal:\*\* callers without.*/**Goal:** [internal] all private/
 run "$MAIN" $SYNC --preview
 expect 1 "E0-2 (Goal ([internal] only))" "incomplete Task refused: an [internal]-only Goal"
 has "no public wording: run /update-backlog" "$WORK/out" || fail "incomplete Task refused: an [internal]-only Goal does not name /update-backlog"
-! has "/setup:delivery-plan" "$WORK/out" || fail "incomplete Task refused: an [internal]-only Goal names /setup:delivery-plan"
+! has "/setup:create-backlog" "$WORK/out" || fail "incomplete Task refused: an [internal]-only Goal names /setup:create-backlog"
 [ ! -s "$GH_LOG" ] || fail "incomplete Task refused: an [internal]-only Goal still called gh"
 # A synced Task is never re-created: its gap does not stop the Epic's other rows.
 fx_reset; backlog '#41'

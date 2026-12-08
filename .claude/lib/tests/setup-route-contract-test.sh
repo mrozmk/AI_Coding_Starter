@@ -183,18 +183,18 @@ for x in new legacy; do
     sr=$(sed -n 's/^\*\*Scope rev:\*\* *\(v[0-9.]*\).*/\1/p' "$B")
     cur=$(sed -n 's/.*\*\*Current:\*\* *\(v[0-9.]*\).*/\1/p' docs/PRD.md | head -1)
     [ -n "$sr" ] && [ "$sr" = "$cur" ] || { echo "  $x: Scope rev $sr ≠ PRD Current $cur"; exit 1; }
-    # structure leg — the state /setup:create-backlog leaves
+    # structure leg — an unfinished /setup:create-backlog: no consumer passes, a structure stamp included (#527)
     sed -i.bak 's/^\*\*Detail:\*\* full$/**Detail:** structure/' "$B" && rm -f "$B.bak"
-    gate /setup:delivery-plan 1 'run /check-backlog' || exit 1
+    gate /setup:delivery-plan 1 'run /setup:create-backlog' || exit 1
     stamp structure /check-backlog "$WORK/$x.s.json" || { echo "  $x: structure stamp"; exit 1; }
-    gate /setup:delivery-plan 0 fresh || exit 1
-    gate /github-sync 1 'needs a detail review' || exit 1
-    gate '/jira sync' 1 'needs a detail review' || exit 1
-    # detail leg — the state after /setup:delivery-plan
+    gate /setup:delivery-plan 1 'not detailed yet' || exit 1
+    gate /github-sync 1 'not detailed yet' || exit 1
+    gate '/jira sync' 1 'not detailed yet' || exit 1
+    # detail leg — the state /setup:create-backlog's final review records
     sed -i.bak 's/^\*\*Detail:\*\* structure$/**Detail:** full/' "$B" && rm -f "$B.bak"
     gate /github-sync 1 '' || exit 1
     gate '/jira sync' 1 '' || exit 1
-    stamp detail /setup:delivery-plan "$WORK/$x.d.json" || { echo "  $x: detail stamp"; exit 1; }
+    stamp detail /setup:create-backlog "$WORK/$x.d.json" || { echo "  $x: detail stamp"; exit 1; }
     for c in /setup:delivery-plan /github-sync '/jira sync'; do gate "$c" 0 fresh || exit 1; done
     # the plan's first CORE Task
     node "$ROOT/.claude/lib/delivery-plan.mjs" --root . --mode solo --json > "$WORK/$x.plan.json" 2>/dev/null || { echo "  $x: delivery-plan refused"; exit 1; }
@@ -226,7 +226,7 @@ for x in new legacy; do
     sed -i.bak 's/^- \*\*E1-1\.AC1\*\* — /- **E1-1.AC1** — [reg P0] /' "$EF" && rm -f "$EF.bak"
     out=$(node "$CHECK" 2>&1)
     in_slice "$out" '0 error(s)' || { echo "  $x: $out"; exit 1; }
-    stamp detail /setup:delivery-plan "$WORK/$x.r.json" || { echo "  $x: detail stamp"; exit 1; }
+    stamp detail /setup:create-backlog "$WORK/$x.r.json" || { echo "  $x: detail stamp"; exit 1; }
     gate /github-sync 0 fresh && gate '/jira sync' 0 fresh
   )
   check $? "regression-on leg: $x — catalog stage, untagged critical flow refused, leading [reg P0] tag passes, syncs fresh"

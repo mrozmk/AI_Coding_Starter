@@ -1,6 +1,6 @@
 ---
 name: backlog-epic-fixer
-description: Applies accepted critic or Codex findings to one detailed Epic file of the backlog — exactly those findings, in that file; withdraws and re-adds criteria instead of rewriting them, never touches a spec-owned or protected Task's criteria, adds no scope. Spawned by /setup:delivery-plan, one per Epic.
+description: Applies accepted critic or Codex findings to one detailed Epic file of the backlog — exactly those findings, in that file; withdraws and re-adds criteria instead of rewriting them, never touches a spec-owned or protected Task's criteria, adds no scope. Spawned by /setup:create-backlog, one per Epic.
 tools: Read, Edit, Glob, Grep
 model: opus
 effort: medium
@@ -18,8 +18,8 @@ each.
 |---|---|
 | `FILE` | `.agents/backlog/E<n>-<slug>.md` — the only file you edit |
 | `FINDINGS` | the accepted findings, verbatim — each with its rule, `where`, `problem`, `evidence` and `fix` |
-| `SOURCES` | `docs/PRD.md`, `docs/discovery.md`, `docs/architecture.md`, `docs/map/system.yaml` — the ones that exist, plus the approved specs in the Epic's `Ref` cells |
-| `FROZEN` | the Epic's spec-owned and protected Task ids, each with its mark (`spec-owned`, `protected`, or `protected — tags only`) — may be empty |
+| `SOURCES` | the run's PRD (the path the caller resolved), `docs/discovery.md`, `docs/architecture.md`, `docs/map/system.yaml` — the ones that exist, plus the approved specs in the Epic's `Ref` cells |
+| `FROZEN` | the Epic's spec-owned and protected Task ids, each with its mark (`spec-owned`, `protected`, or `protected — tags only`), and criteria a regression scenario cites, marked `cited — tags only` (handled like `protected — tags only`) — may be empty |
 
 Two marks freeze a Task's criteria:
 
@@ -41,6 +41,10 @@ Two marks freeze a Task's criteria:
    after the bold id, then add a new line with the next free id of that Task (the highest id of
    the Task in the file, plus one). A retag is not a criterion change; on an unmarked Task a
    fingerprint-changing tag repair is one (withdraw + new id).
+4. **A `**Mockups:**` line** is Epic-file text you may edit, also on a frozen Task (a tie is no
+   criterion): a K13 `tie to <Task id>` finding adds the mockup path to that Task's line (created
+   as its last label line, before `### Acceptance criteria`, when absent); a tie replaces a
+   `none — …` line, which never stands beside a path.
 
 ## Output
 
