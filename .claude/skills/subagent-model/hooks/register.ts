@@ -163,7 +163,7 @@ function exempt(e: PolicyFacts, env: Env): string | undefined {
   return undefined
 }
 
-/** Whether a spawn (fresh or resumed) gets a policy effort entry. */
+/** Whether a spawn (fresh or resumed) may get a policy effort entry; a kept cheaper pick is ruled out by its caller. */
 export function eligible(e: PolicyFacts, env: Env): boolean {
   return exempt(e, env) === undefined && !pinned(e) && !marked(e) && !effortLever(env)
 }
@@ -171,10 +171,10 @@ export function eligible(e: PolicyFacts, env: Env): boolean {
 /** A bare alias (one `[1m]` allowed) that `ANTHROPIC_DEFAULT_<ALIAS>_MODEL` points elsewhere; a provider id never is. */
 function redirected(model: string, env: Env): boolean {
   const alias = model.trim().toLowerCase().replace(/\[1m\]$/, '')
-  const target = { haiku: env.defaultHaiku, sonnet: env.defaultSonnet, opus: env.defaultOpus, fable: env.defaultFable }[
-    alias as 'haiku' | 'sonnet' | 'opus' | 'fable'
-  ]
-  return (target ?? '') !== ''
+  const targets: Record<string, string | undefined> = {
+    haiku: env.defaultHaiku, sonnet: env.defaultSonnet, opus: env.defaultOpus, fable: env.defaultFable,
+  }
+  return (targets[alias] ?? '') !== ''
 }
 
 /** The call names a model whose family ranks below the policy model's, with no lever or redirect in force. */
@@ -186,7 +186,7 @@ export function cheaperPick(e: PolicyFacts, policy: Policy, env: Env): boolean {
   return named !== undefined && governing !== undefined && RANK[named] < RANK[governing]
 }
 
-/** A resume passes here; its effort entry is decided by `eligible` in `onSpawn`. */
+/** A resume passes here; its effort entry is decided by `eligible` and the kept set in `onSpawn`. */
 export function decidePolicy(e: PolicyFacts, policy: Policy, env: Env): PolicyDecision {
   const why = exempt(e, env)
   if (why !== undefined) return { pass: why }

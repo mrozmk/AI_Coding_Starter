@@ -26,8 +26,9 @@ off.
 
 ## Policy mode
 
-`workflow.subagent_policy` names one model and effort for every unpinned sub-agent spawn that names no cheaper model. On only
-when `enabled` is exactly `true`; a missing `claude` object or field takes the default below.
+`workflow.subagent_policy` names one model and effort for every unpinned sub-agent spawn
+that names no cheaper model. On only when `enabled` is exactly `true`; a missing `claude` object
+or field takes the default below.
 
 ```json
 "workflow": {
@@ -142,7 +143,8 @@ an older, dearer model is not detected by the mod but shows here.
 - A stalled workflow agent's retry is not raised again: its new id has no effort entry, so its
   effort stays as called.
 - A kept agent's id is held in a bounded set (200, oldest first); a resume after eviction or in a
-  new process takes the policy effort.
+  new process takes the policy effort. A retained kept id stays without the policy effort for the
+  rest of the process, even when the policy model is later lowered to the kept model's family.
 - A first step that outwaits the bounded wait keeps its own effort; on a model that takes effort
   per message that level can persist through the following tool-result steps.
 - The Codex half (`.claude/lib/subagent-policy.sh`) only sets Codex's sub-agent defaults: it
