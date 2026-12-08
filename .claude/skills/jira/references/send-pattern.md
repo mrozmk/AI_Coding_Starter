@@ -49,7 +49,7 @@ op) — an update with only `fields` wipes them.
 - **Full Task** — only for an **unkeyed Task draft** (`issue_type: Task`, no `jira_key` yet: the
   send that creates an issue for it): the machine-owned `## Summary`, `## Goal`, `## Scope`,
   `## Decisions` and `## Mockups` sections must exist and equal the backlog (Summary, Goal, the
-  scope lines, the `AD-n` ids, the admitted mockups — `draft-pattern.md` → AC rule), else
+  scope lines, the `AD-n` ids, the Task's `publicMockups` — `draft-pattern.md` → AC rule), else
   "re-draft (`/jira draft E<n>`) first"; a Task that is not complete stops with the draft's own
   refusal (`draft-pattern.md` step 2). An Epic draft, a keyed draft, `--ops-only` and a `sent/`
   snapshot repair keep the checks above — `/jira draft` skips keyed rows, so a re-draft could never

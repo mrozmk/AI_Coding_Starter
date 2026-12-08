@@ -27,7 +27,7 @@ import {
   AC_BLOCK_HEADING, AC_DEFINITION, AC_SECTION_HEADING, auditGaps, checkAgainstRoot, cleanId, couldRetiredError, EPIC_DIR,
   epicFileName, epicOfFile, fenceMask, fenceScanner,
   findTaskTable, headerLine, liveCould, loadInventory, OUTSIDE_COLUMNS, OUTSIDE_HEADING, parseBacklog, parseTables,
-  readBacklogFiles, realPath, renderEpicFile, renderMeta, renderStoryMap, replaceRegion, REGIONS, SCOPES, splitCells,
+  readBacklogFiles, realPath, relPosix, renderEpicFile, renderMeta, renderStoryMap, replaceRegion, REGIONS, SCOPES, splitCells,
   within, writeAtomic,
 } from './backlog-check.mjs';
 
@@ -166,7 +166,9 @@ function migrateCould(md, parsed, { started, couldIn, couldOut, inventory, epicF
   const byId = new Map(parsed.tasks.map((t) => [t.id, t]));
   const stops = [];
   for (const t of live.filter((x) => !out.has(x.id))) {
-    for (const d of t.deps.filter((x) => out.has(x))) stops.push(`${t.id} (in) depends on ${d} (out) — decide ${byId.get(d).epic} in, or ${t.epic} out`);
+    // Only a not-started COULD Task can go out with its Epic.
+    const alt = open.includes(t) ? `, or ${t.epic} out` : '';
+    for (const d of t.deps.filter((x) => out.has(x))) stops.push(`${t.id} (in) depends on ${d} (out) — decide ${byId.get(d).epic} in${alt}`);
   }
   // The checker's trace coverage runs only when the register has an R- id; an NFR-n needs this guard either way.
   const tracedOutside = new Set(parsed.outside.flatMap((x) => x.traces));
@@ -504,7 +506,7 @@ export function main(argv = process.argv.slice(2)) {
   }
   const file = candidate ? path.join(candidate, 'backlog.md') : path.join(root, '.agents', 'backlog.md');
   const epicDir = candidate ? path.join(candidate, 'backlog') : path.join(root, EPIC_DIR);
-  const where = path.relative(root, path.dirname(file)).split(path.sep).join('/');
+  const where = relPosix(root, path.dirname(file));
   const { md, epicFiles: existing } = readBacklogFiles(file, epicDir);
   if (md === null || md.trim() === '') { console.error(`backlog-migrate: ${where}/backlog.md not found under ${root}\n${USAGE}`); return 2; }
   const inventory = loadInventory(root, candidate ? path.join(candidate, 'PRD.md') : parseBacklog(md).sourcePrd ?? 'docs/PRD.md');
@@ -520,7 +522,6 @@ export function main(argv = process.argv.slice(2)) {
   if (result.summary.alreadyMigrated) { console.log('backlog-migrate: already migrated — nothing to do'); return 0; }
   if (result.summary.could && args.write && !candidate) { console.log(`backlog-migrate: ${COULD_WRITE_ONLY_CANDIDATE}`); return 2; }
 
-  // Validate the set as it will be on disk.
   const parsed = parseBacklog(result.md, { epicFiles: onDisk(existing, result.epicFiles) });
   const checked = checkAgainstRoot(root, parsed, inventory);
   const { warnings } = checked;

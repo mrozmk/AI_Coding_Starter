@@ -1650,7 +1650,7 @@ test('--next-ids: the Epic file is the criteria source, with the Summary line', 
   assert.equal(t.summary, 'Sign in for the shop.');
   assert.deepEqual(t.current.map((a) => a.id), ['E1-1.AC1', 'E1-1.AC2']);
   assert.equal(t.nextAc, 'E1-1.AC3');
-  assert.deepEqual(Object.keys(t), ['current', 'source', 'nextAc', 'summary', 'missing', 'mockups']);
+  assert.deepEqual(Object.keys(t), ['current', 'source', 'nextAc', 'summary', 'missing', 'mockups', 'publicMockups']);
   const owned = runJson(withSpec('Approved'), '--next-ids', 'E1-2').tasks['E1-2'];
   assert.equal(owned.source, '.agents/specs/2026-11-02-place-order.md', 'an approved spec still owns the criteria');
   assert.equal(owned.summary, 'Place order for the shop.');
@@ -2677,6 +2677,16 @@ test('--next-ids: each Task carries its mockups', () => {
   assert.deepEqual(out.tasks['E1-2'].mockups, ['docs/m/B.html', 'docs/m/A.html']);
   assert.deepEqual(out.tasks['E2-1'].mockups, ['docs/m/C.html'], 'a CRLF Epic file');
   assert.deepEqual(out.tasks['E1-1'].mockups, []);
+});
+
+test('--next-ids: publicMockups keeps only the admitted ties before an [internal] span', () => {
+  const dir = tied({ 'E1-2': './docs/m/A.html, docs/m/gone.html, [internal] notes, docs/m/B.html' });
+  touch(dir, 'docs/m/A.html');
+  touch(dir, 'docs/m/B.html');
+  const task = runJson(dir, '--next-ids', 'E1-2').tasks['E1-2'];
+  assert.deepEqual(task.publicMockups, ['docs/m/A.html']);
+  assert.ok(task.mockups.includes('docs/m/B.html'), 'the raw ties keep the private path');
+  assert.deepEqual(runJson(dir, '--next-ids', 'E1-1').tasks['E1-1'].publicMockups, []);
 });
 
 test('review gate: the recorder writes the design field and reads fresh', () => {

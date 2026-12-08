@@ -34,7 +34,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  PRE_DETAIL_MESSAGE, PRE_SCOPE_MESSAGE, cleanId, loadInventory, parseBacklog, parseTables, publicTies, publicWording,
+  PRE_DETAIL_MESSAGE, PRE_SCOPE_MESSAGE, cleanId, isNone, loadInventory, parseBacklog, parseTables, publicTies, publicWording,
   readBacklogFiles, resolveTask, reviewFingerprint, reviewGateMessage, reviewSkipMessage, reviewState, reviewStateMessage,
   skipReview, stripInternal,
 } from './backlog-check.mjs';
@@ -167,7 +167,7 @@ function classify(ns, group, markers) {
   for (const row of group) {
     const hits = (markers[markerOf(ns, row)] ?? []);
     const nums = [...new Set(hits.map((h) => h.number))];
-    if (row.cell === '' || row.cell === '—' || row.cell === '-') {
+    if (isNone(row.cell)) {
       if (nums.length > 1) throw new Stop(1, `${row.id}: marker found on issues ${nums.map((n) => `#${n}`).join(', ')} — resolve the duplicate by hand`);
       row.action = nums.length ? 'recover' : 'create';
       row.number = nums[0] ?? null;
@@ -237,7 +237,7 @@ function run(a) {
   // Only a row still to be created counts — a synced issue is never re-created.
   const incomplete = [];
   let noSummary = false;
-  for (const t of tasks.filter((x) => chosenIds.has(x.epic) && ['', '—', '-'].includes(x.cell))) {
+  for (const t of tasks.filter((x) => chosenIds.has(x.epic) && isNone(x.cell))) {
     const o = t.outbound;
     const missing = [['Summary', o.summary], ['Goal', o.goal], ['In scope', o.inScope], ['Out of scope', o.outOfScope]]
       .filter(([, v]) => !v).map(([label]) => label);

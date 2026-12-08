@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { migrate, MigrateStop, NOTES } from './backlog-migrate.mjs';
-import { parseBacklog, parseTables, renderMeta } from './backlog-check.mjs';
+import { parseBacklog, parseTables, renderMeta, SIZE_POINTS } from './backlog-check.mjs';
 
 const SCRIPT = fileURLToPath(import.meta.url).replace(/\.test\.mjs$/, '.mjs');
 const CHECKER = path.join(path.dirname(SCRIPT), 'backlog-check.mjs');
@@ -622,7 +622,7 @@ const COULD_ROWS = [
   { id: 'E3-1', title: 'Audit trail', type: 'story', size: 'M', deps: 'E0-1', scope: 'COULD', traces: 'BR-1', status: 'TODO', jira: '#41' },
   { id: 'E9-1', title: '[audit:security] Security audit', type: 'tech', size: 'H', deps: 'E1-1, E1-2', scope: 'MUST', traces: '—', status: 'TODO' },
 ];
-const POINTS = { M: 4, H: 8, XH: 16 };
+
 const QUALITIES = `## Qualities
 
 | ID | ISO 25010 characteristic | Requirement | Target | Measured by | Source | Added | Status |
@@ -633,8 +633,8 @@ const QUALITIES = `## Qualities
 
 /** The Scope + `**Detail:** full` backlog of `couldBacklog`; `rows` overrides cells per Task id. */
 function couldMd(rows) {
-  const row = (t) => `| ${t.id} | ${t.id.split('-')[0]} | ${t.title} | ${t.type} | ${t.size} | ${POINTS[t.size]} | ${t.deps} | ${t.scope} | — | ${t.traces} | ${t.status} | ${t.jira ?? '—'} | ${t.ref ?? '—'} |`;
-  const pts = (e) => rows.filter((t) => t.id.startsWith(`${e}-`)).reduce((a, t) => a + POINTS[t.size], 0);
+  const row = (t) => `| ${t.id} | ${t.id.split('-')[0]} | ${t.title} | ${t.type} | ${t.size} | ${SIZE_POINTS[t.size]} | ${t.deps} | ${t.scope} | — | ${t.traces} | ${t.status} | ${t.jira ?? '—'} | ${t.ref ?? '—'} |`;
+  const pts = (e) => rows.filter((t) => t.id.startsWith(`${e}-`)).reduce((a, t) => a + SIZE_POINTS[t.size], 0);
   return `# Shop — Backlog (Epics + Tasks)
 **Date:** 2026-10-10 · **Source PRD:** \`docs/PRD.md\` · **Sizes:** M=4 · H=8 · XH=16 points · **Detail:** full
 
@@ -676,7 +676,7 @@ function couldBacklog({ rows = {}, prd = PRD, architecture = null, md = null } =
   const files = md ? [] : COULD_EPICS.map((e) => {
     const body = tasks.filter((t) => t.id.startsWith(`${e.id}-`)).flatMap((t) => [
       '', `## ${t.id} — ${t.title}`,
-      renderMeta({ size: t.size, pts: POINTS[t.size], scope: t.scope, deps: t.deps === '—' ? [] : t.deps.split(', '), traces: t.traces === '—' ? [] : t.traces.split(', '), withdrawn: false }),
+      renderMeta({ size: t.size, pts: SIZE_POINTS[t.size], scope: t.scope, deps: t.deps === '—' ? [] : t.deps.split(', '), traces: t.traces === '—' ? [] : t.traces.split(', '), withdrawn: false }),
       '### Acceptance criteria', `- **${t.id}.AC1** — Given ${t.title}, when it runs, then it works.`,
     ]);
     return { name: e.file, text: `${[`# ${e.id} — ${e.title}`, ...body].join('\n')}\n` };
@@ -737,6 +737,8 @@ test('could: --started promotes a keyed TODO Task with no decision for it', () =
 test('could: an in Task depending on an out Task is refused', () => {
   const r = refused(couldBacklog({ rows: { 'E2-2': { deps: 'E3-1' } } }), 1, ...DECIDE);
   assert.match(r.out, /E2-2 \(in\) depends on E3-1 \(out\) — decide E3 in, or E2 out/);
+  const begun = refused(couldBacklog({ rows: { 'E1-3': { deps: 'E3-1' } } }), 1, ...DECIDE);
+  assert.match(begun.out, /E1-3 \(in\) depends on E3-1 \(out\) — decide E3 in$/m, 'a started Task cannot go out');
 });
 
 test('could: a TODO closing audit gains the promoted sinks', () => {

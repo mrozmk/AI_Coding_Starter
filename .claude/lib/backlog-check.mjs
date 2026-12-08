@@ -199,7 +199,7 @@ const ARCHITECTURE_DRAFT = /^\*\*Status:\*\*\s*draft\b/im;
 export const splitCells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim());
 const isSeparator = (line) => /^\s*\|?\s*:?-{3,}/.test(line) && !/[^\s|:-]/.test(line);
 export const cleanId = (cell) => (cell ?? '').replace(/[`*]/g, '').trim();
-const isNone = (cell) => { const c = cleanId(cell); return c === '' || c === '—' || c === '-'; };
+export const isNone = (cell) => { const c = cleanId(cell); return c === '' || c === '—' || c === '-'; };
 const listCell = (cell) => (isNone(cell) ? [] : cleanId(cell).split(',').map((s) => s.trim()).filter(Boolean));
 
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
@@ -1878,6 +1878,8 @@ function approvedSpecs(specs) {
  * with every `[internal]` span cut per source line, the only wording a tracker may carry.
  * `summary` is the block's Summary line; `missing` lists what the detail step still owes
  * (`goal`, `inScope`, `outOfScope`, `criteria` = no active resolved criterion from either source).
+ * `mockups` are the block's ties as written; `publicMockups` the ones a tracker may carry — before
+ * any `[internal]` span, admitted, canonical (`publicTies`).
  */
 export function resolveTask(root, backlog, task, specs = refSpecs(root, task)) {
   const fromBacklog = backlog.acs.filter((a) => a.task === task.id && a.inCriteria && a.block === a.task).map((a) => ({ id: a.id, text: a.text, outText: a.outText }));
@@ -1900,6 +1902,7 @@ export function resolveTask(root, backlog, task, specs = refSpecs(root, task)) {
     summary: block?.summary ?? '',
     missing,
     mockups: block?.mockups ?? [],
+    publicMockups: publicTies(root, block?.outbound?.mockups),
   };
 }
 
@@ -1959,7 +1962,7 @@ export const within = (base, p) => { const rel = path.relative(base, p); return 
 // `.native`: the plain call keeps the caller's letter case on a case-insensitive volume, so a
 // containment check would compare two spellings of one path (domain/harness.md, #389).
 export const realPath = (p) => { try { return fs.realpathSync.native(p); } catch { return null; } };
-const relPosix = (base, p) => path.relative(base, p).split(path.sep).join('/');
+export const relPosix = (base, p) => path.relative(base, p).split(path.sep).join('/');
 // A newline would split the IMAGES handoff to Codex, a comma the `**Mockups:**` line.
 const UNSUPPORTED_NAME = /[\x00-\x1f,]/;
 const isMockupType = (p) => MOCKUP_EXT.includes(path.extname(p).toLowerCase());
@@ -2215,7 +2218,7 @@ const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] 
   --json         print { errors, warnings, notes, outsideCovered } instead of text
   --system-only  validate docs/map/system.yaml alone (used by /architect)
   --chains       print { chains: { <token>: { ids, members, problems } } } as JSON — the Depends-on order /jira sync numbers "k of n" by (read-only)
-  --next-ids     print { next, taskNext, tasks: { <id>: { current, source, nextAc, summary, missing, mockups } } } as JSON — next free ids + the AC resolver; optional Task ids as positionals filter tasks (read-only); runs without a backlog (next ids only)
+  --next-ids     print { next, taskNext, tasks: { <id>: { current, source, nextAc, summary, missing, mockups, publicMockups } } } as JSON — next free ids + the AC resolver; optional Task ids as positionals filter tasks (read-only); runs without a backlog (next ids only)
   --impact       print the impact of changing the comma-separated ids (R-/G-/NFR-/AD-/BR-/FL-/Task/X-) as JSON — goals, flows, rules, requirements, tasks (with via), dependents, outside, scopes, epics, jira (read-only)
   --candidate    validate <dir>/PRD.md + <dir>/backlog.md + <dir>/backlog/E*.md instead of the repo's (also checks the storymap region and renders it in memory); with --write, renders inside <dir> only
   --fingerprint  print the review sha256 (12 hex) of .agents/backlog.md (minus its **Last check:** line, the Task table's Status/Jira/Ref and the Epic map's Jira cells) + the Epic files, then exit 0 — any backlog generation; refused with --candidate

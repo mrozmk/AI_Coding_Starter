@@ -84,8 +84,9 @@ no draft — see step 2 of `/jira draft`.
 The machine-owned `## Summary`, `## Goal`, `## Scope` (`**In scope:**` / `**Out of scope:**`
 lines) and `## Decisions` (the `AD-n` ids among the Task's traces) come from the Task's Epic-file
 block with every `[internal]` span cut; `## Mockups` lists only the admitted, public ties of the
-Task — the `mockups` rows of `node .claude/lib/backlog-check.mjs --mockups` that name it, never the
-raw `**Mockups:**` cell.
+Task — its `publicMockups` from `node .claude/lib/backlog-check.mjs --next-ids <row>` (no tie after
+an `[internal]` span), never the raw `**Mockups:**` cell and never the `--mockups` design set, which
+keeps the private ties for the design review.
 
 Prose is the user's to edit; **AC text under an existing id is read-only**. A changed AC text, a
 missing id or a new unnumbered criterion is flagged by `drafts` and refused by `send` with: "add

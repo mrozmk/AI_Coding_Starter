@@ -56,6 +56,8 @@ UB|`Scope` (`CORE` / `MUST`)
 BS|`CORE`, then `MUST`
 RB|**K7 Epic is an outcome** | `Outcome`, `Key assumption`
 DR|`## Goal`, `## Scope`, `## Decisions`, `## Mockups`
+DR|its `publicMockups` from `node .claude/lib/backlog-check.mjs --next-ids <row>`
+SP|the Task's `publicMockups`
 SP|re-draft (`/jira draft E<n>`) first
 GS|Summary · Goal · In scope · Out of scope
 BS|## Appetite & Cut Lines
