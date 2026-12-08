@@ -1,7 +1,10 @@
 <!-- The prompts the /discover split removed (Operator decisions 2026-12-06), put back one at a time
-by discover-split-contract-test.sh: each must turn the scan red. Verbatim from revision a202ec87 of
-mrozmk-Harness-Dev; crafted: the last three `## bank` blocks (priority, never a bank line; a budget bullet, not a
-numbered entry; a budget question about a legacy system) and the `## ask` line. One block per item; blocks are separated by a blank line. -->
+by discover-split-contract-test.sh: each must turn the scan red. Verbatim from the pre-split wording
+of discover.md and its skill files; crafted: the `## ask` line and the last ten `## bank` blocks —
+priority, never a bank line; a budget bullet, not a numbered entry; a budget question about a legacy
+system; then one paraphrase per removed topic in words the original prompts never used (goal,
+stakeholder, quality, time, budget, priority, infrastructure). One block per item; blocks are
+separated by a blank line. -->
 
 ## bank
 
@@ -34,6 +37,20 @@ numbered entry; a budget question about a legacy system) and the `## ask` line. 
 - **Budget.** What is the budget for slice 1?
 
 9. **Legacy system budget.** How much may replacing the legacy system cost? `→ feeds: PRD §4 Scope`
+
+3. **Business objective.** Which business objective should slice 1 move, and to what target value?
+
+2. **Sign-off.** Who has to sign off on slice 1 before it goes out?
+
+6. **Speed.** How fast must a page open for the user on a busy day?
+
+4. **Target date.** When must slice 1 be live?
+
+5. **Spend.** How much can the company spend on slice 1 per month?
+
+6. **What matters most.** Which capability matters most for slice 1?
+
+8. **Where it runs.** Will slice 1 run on-premises or in a rented data centre?
 
 ## coverage
 

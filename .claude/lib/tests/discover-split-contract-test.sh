@@ -74,7 +74,15 @@ records() {
 # BSD awk has no \b: every word boundary is spelled out
 B='(^|[^a-z])'
 E='([^a-z]|$)'
-TOPIC="(^|[^-a-z])goals?$E|success|metric|measurable|${B}kpi|g-(n|[0-9])|stakeholder|who pays|approves it|decision owner|decision rights|money|budget|appetite|pricing|${B}costs?$E|headcount|deadline|by when|why now|timeline|launch date|how much time|priorit|must.?/.?later|must-have|nice-to-have|cut order|cut first|gives first|moscow|qualit|nfr|25010|performance|uptime|availability|latency|response time|${B}slas?$E|${B}rpo$E|${B}rto$E|infrastructure|hosting|cloud|server|deploy|environment|platform|vendor|sandbox"
+# one line per topic — goal, stakeholder, budget, time, priority, quality, infrastructure — with its
+# synonyms, so a removed prompt re-added in new words still hits
+TOPIC="(^|[^-a-z])goals?$E|success|metric|measurable|${B}kpi|g-(n|[0-9])|objective|target value"
+TOPIC="$TOPIC|stakeholder|who pays|approves it|decision owner|decision rights|sign.?off|signs off"
+TOPIC="$TOPIC|money|budget|appetite|pricing|${B}costs?$E|headcount|${B}spend|${B}fund(s|ed|ing)?$E|per month|per year"
+TOPIC="$TOPIC|deadline|by when|why now|timeline|launch date|how much time|${B}dates?$E|go.?live|be live|milestone"
+TOPIC="$TOPIC|priorit|must.?/.?later|must-have|nice-to-have|cut order|cut first|gives first|moscow|matters? most|most important"
+TOPIC="$TOPIC|qualit|nfr|25010|performance|uptime|availability|latency|response time|${B}slas?$E|${B}rpo$E|${B}rto$E|how fast|${B}speed$E"
+TOPIC="$TOPIC|infrastructure|hosting|cloud|server|deploy|environment|platform|vendor|sandbox|on.?prem|data cent|datacent"
 MARK='/architect|handoff notes|never asked|not asked|outside discovery|not discovery'
 # scan <root> — every record naming a removed topic, unchanged (`<surface>\t<line>\t<text>`), nothing else
 scan() {
