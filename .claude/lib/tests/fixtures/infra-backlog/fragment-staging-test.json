@@ -1,0 +1,1 @@
+{"environments":{"staging":{"host":"https://staging.shop.example","kind":"test"},"production":{"host":"https://shop.example","kind":"production"}}}

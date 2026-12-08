@@ -46,7 +46,8 @@ in the files you wrote, then answer as below.
 
 - Write only the files in `OUTPUT`. Never edit the sources, the checker or any other file; never
   run a command.
-- Developer work only: work another team delivers is an `## Outside the dev backlog` row, a
+- Team work only: repository-side infrastructure is a Task (`create-backlog.md` Phase 3 split),
+  account-side work and other teams' work an `## Outside the dev backlog` row with its owner; a
   condition one waits for is an external blocker — never a Task.
 - No acceptance criteria, no `**Goal:**` / `**In scope:**` / `**Out of scope:**`, no `>` meta line
   (the checker generates it), no technical approach — a Summary names what the Task delivers as an

@@ -1,5 +1,5 @@
 ---
-description: Generate .agents/backlog.md — Epics and Tasks (user stories + technical tasks) with sizes M/H/XH, dependency DAG, Scope CORE / MUST / COULD (CORE first, then parallel sessions), developer work only with an outside-the-dev-backlog section, story map, and one Epic file per Epic with a one-line Summary per Task (acceptance criteria come from /setup:delivery-plan) — the delivery map the pipeline and /jira sync consume
+description: Generate .agents/backlog.md — Epics and Tasks (user stories + technical tasks) with sizes M/H/XH, dependency DAG, Scope CORE / MUST / COULD (CORE first, then parallel sessions), team work only — account-side work and other teams' work in an outside-the-dev-backlog section, story map, and one Epic file per Epic with a one-line Summary per Task (acceptance criteria come from /setup:delivery-plan) — the delivery map the pipeline and /jira sync consume
 argument-hint: "[path-to-prd | optional — defaults to docs/PRD.md]"
 ---
 
@@ -16,7 +16,7 @@ There are two levels of "what to build" in this template, and the backlog turns 
 | Level | Artifact | Scope | Read by |
 |-------|----------|-------|---------|
 | Product intent | `docs/PRD.md` (+ `docs/discovery.md`, `docs/architecture.md`) | *what & why*, ids `G-/R-/NFR-/BR-/FL-/AD-` | human, `/brainstorm` |
-| **Delivery map** | **`.agents/backlog.md` + `.agents/backlog/E<n>-<slug>.md` ← this command** | *in what structure to ship it* — Epics, Tasks with sizes, DAG, `Scope` CORE / MUST / COULD (CORE first, then parallel sessions), developer work only, a Summary per Task; criteria come from `/setup:delivery-plan` | human, `/brainstorm` / `/quick-change` (per Task), `/jira sync` |
+| **Delivery map** | **`.agents/backlog.md` + `.agents/backlog/E<n>-<slug>.md` ← this command** | *in what structure to ship it* — Epics, Tasks with sizes, DAG, `Scope` CORE / MUST / COULD (CORE first, then parallel sessions), team work only — account-side work and other teams' work in an outside-the-dev-backlog section, a Summary per Task; criteria come from `/setup:delivery-plan` | human, `/brainstorm` / `/quick-change` (per Task), `/jira sync` |
 
 The PRD says *what & why*. The backlog **operationalizes** it into Epics and Tasks with dependencies and sizes. It **does not** restate the PRD — it traces to its ids. Jira mirrors the backlog 1:1 via `/jira sync` (create-only) and, for synced Tasks, owns workflow status (umbrella D7: a Task with a `Jira` key takes its `Status` from Jira; without one the local cell is authoritative).
 
@@ -104,13 +104,35 @@ The hierarchy is **Epic → Task**, nothing in between. A Task is one of two thi
 
 **Every Task gets a one-line `**Summary:**`** in its Epic file — what the Task delivers, in the PRD's words, as an outcome a user or system can observe; no technical approach. **This command writes no acceptance criteria.** `/setup:delivery-plan` details each Epic later: Goal, In scope, Out of scope and criteria with ids `E<n>-<m>.AC<k>` (Gherkin or EARS), stable from then on — `/brainstorm` copies them into the spec, `/plan-feature` into the plan, `/qa-verify` keys its verdicts by them.
 
-**Developer work only.** Tasks are what developers build: application code, including auth, sessions and RBAC (security *is* a feature here; it goes through `/brainstorm` like any other Task), logging and metrics calls, caching code, queue consumers, and performance work with a concrete deliverable in the code.
+**Team work only.** Tasks are what the team builds and commits: application code, including auth, sessions and RBAC (security *is* a feature here; it goes through `/brainstorm` like any other Task), logging and metrics calls, caching code, queue consumers, performance work with a concrete deliverable in the code, and repository-side infrastructure (rule 2).
 
-1. **Work another team delivers goes to `## Outside the dev backlog`, never to a Task** — CI/CD and deploy pipelines, environments, monitoring / alerting setup, test plans and QA execution, designs. Each is an `X-n` row: `Owner` (the team — DevOps, QA, Design, …), `Item`, `Needed by` (the Task ids that need it, or `—`), `Starts after` (the Task ids the item itself waits for — developer work that must be done before the other team can begin, e.g. the flow an end-to-end run exercises — or `—`), `Traces` (the `R-` / `NFR-` / `AD-` ids it delivers, or `—`), `Notes`. An outside row carries no points and no status and is never scheduled; the delivery plan prints the day its `Needed by` Tasks first start and the day its `Starts after` Tasks end. A requirement it traces counts as covered.
-2. **`E0 Foundation` stays the first Epic, and its scaffold Task (`E0-1`) MUST be the first Task with no dependencies** — on greenfield it is the literal entry point that creates the project skeleton everything else stands on. E0 holds no CI/CD: the pipeline is an outside row. The HARD-GATE still holds: the backlog *describes* `E0-1`, it does not scaffold files — `E0-1` produces the skeleton later, when it runs through the pipeline like any other Task. (Brownfield exception: a mapped codebase already has a skeleton, so `E0-1` is "adopt/normalize existing scaffold" or omitted — record which.)
-3. **Conditions one waits for stay OUTSIDE the DAG in `External blockers`**, not work you implement: a dependency security audit → *blocks release*; a pen-test → *blocks prod*; a legal/product decision → *blocks an Epic*. Record what each one gates ("Security audit → blocks E5+"). You don't "design and implement" an audit — you commission it and wait. An audit the team runs itself with a workflow command (`/audit-security`, `/seo-geo-audit`, `/wcag-audit`) is not such a condition: it is a quality Task (Phase 4.5); only an audit commissioned from outside stays a blocker.
+1. **Work another team delivers goes to `## Outside the dev backlog`, never to a Task** — test plans and QA execution by a QA team, designs, and the account-side infrastructure work of rule 2. Each is an `X-n` row: `Owner` (the team or party — `client-ops`, QA, Design, …), `Item`, `Needed by` (the Task ids that need it, or `—`), `Starts after` (the Task ids the item itself waits for — developer work that must be done before the other team can begin, e.g. the flow an end-to-end run exercises — or `—`), `Traces` (the `R-` / `NFR-` / `AD-` ids it delivers, or `—`), `Notes`. An outside row carries no points and no status and is never scheduled; the delivery plan prints the day its `Needed by` Tasks first start and the day its `Starts after` Tasks end. A requirement it traces counts as covered.
+2. **Infrastructure follows the architecture's owner: repository-side infrastructure is a Task; account-side work is an outside row with its owner** (Operator decision 2026-12-06). Read `docs/architecture.md` → `## Infrastructure and delivery`, one row per item:
 
-> If the PRD has a "Security & Configuration" or "Deployment" section, mine it here: application work becomes Tasks; work another team delivers becomes outside rows; sign-off-style items become external blockers.
+   | `## Infrastructure and delivery` row | Backlog |
+   |---|---|
+   | `Owner` `dev`, `Decided by` an `AD-n` | a `tech` Task traced to that `AD-n`, `Node` = the matching `system.yaml` root (or `—`) |
+   | `Owner` `client-ops` | an `X-n` outside row: `Owner` `client-ops`, `Item` the account action, `Traces` the `AD-n`, `Needed by` the Tasks that use it, `Notes` the party the ownership `AD-n` names |
+   | `Owner` `shared` | cut by the `Note`'s parentheses: the `(dev)` part is a Task, the `(client-ops)` part an outside row naming that Task under `Needed by` or `Starts after`; a `Note` without parentheses → one Task plus an `## Open questions` line asking who does the account part |
+   | `N/A — …` | nothing — the state wins over the owner (also the `delivery pipeline` row of the no-deployment checklist, whose `Note` only records that CI runs the gates) |
+   | `deferred — until <trigger>` | one line under `## Consciously out of scope` with the trigger |
+   | `existing — see …` | nothing — it works today; only a change `AD-n` produces work |
+   | `unknown — …`, or `Owner` `unknown` | one line under `## Open questions` naming the item and its resolver; no Task, no row |
+
+   No such section (an architecture written before the checklist) → the same split judged from the deliverable: what the team commits to the repository (container file, local setup, pipeline file, platform config, infrastructure code, health route) is a Task; what happens in an account (domain, DNS, hosting or monitoring account, secret values, provisioning) is an outside row; a missing owner is an `## Open questions` line.
+
+   **Placement and order:**
+   - repository-side infrastructure Tasks belong to `E0 Foundation` — the pipeline, the staging deploy, operations, backup, the production deploy; when each may start is set by the bullets below.
+   - CORE holds only the local setup — inside `E0-1`, or an `E0-2` that depends only on `E0-1`.
+   - the pipeline Task sits in `E0`, is `MUST` and depends on `E0-1` (its gates are the Validation block). A mapped brownfield backlog that omits `E0-1` (rule 3) → it depends on its actual prerequisites (`—` when none), never on an invented scaffold.
+   - the staging deploy and the build-revision / health route (when the architecture has a test target) are `MUST`; the `[regression:foundation]` Task depends on the staging deploy Task (`quality-tasks.md` → Regression).
+   - operations (logs, uptime, error tracking, alerts), backup with its restore test, the production deploy and its rollback are `MUST`, and the release outside row lists them under `Starts after`.
+   - the account work they need (the hosting account, DNS, secret values, a DNS move) is an outside row whose `Needed by` names the Task that needs it.
+   - nothing deployed (`local only — nothing is deployed`, `.claude/skills/architect/infrastructure.md` §6) → the local setup and its `config and secrets` work are Tasks traced to their `AD-n`; the `delivery pipeline` row is `N/A`, so no pipeline Task comes from it — a gates-only CI Task is written only when an active `AD-n` or `NFR-n` traces it, else the gap is one `## Open questions` line; no outside rows.
+3. **`E0 Foundation` stays the first Epic, and its scaffold Task (`E0-1`) MUST be the first Task with no dependencies** — on greenfield it is the literal entry point that creates the project skeleton everything else stands on. The HARD-GATE still holds: the backlog *describes* `E0-1`, it does not scaffold files — `E0-1` produces the skeleton later, when it runs through the pipeline like any other Task. (Brownfield exception: a mapped codebase already has a skeleton, so `E0-1` is "adopt/normalize existing scaffold" or omitted — record which.)
+4. **Conditions one waits for stay OUTSIDE the DAG in `External blockers`**, not work you implement: a dependency security audit → *blocks release*; a pen-test → *blocks prod*; a legal/product decision → *blocks an Epic*. Record what each one gates ("Security audit → blocks E5+"). You don't "design and implement" an audit — you commission it and wait. An audit the team runs itself with a workflow command (`/audit-security`, `/seo-geo-audit`, `/wcag-audit`) is not such a condition: it is a quality Task (Phase 4.5); only an audit commissioned from outside stays a blocker.
+
+> If the PRD has a "Security & Configuration" or "Deployment" section, mine it here: application work becomes Tasks; infrastructure follows the split above; work another team delivers becomes outside rows; sign-off-style items become external blockers.
 
 ### Phase 4: CORE first — the owner's rule, absolutely key
 
@@ -174,6 +196,7 @@ Create `.agents/` and `.agents/backlog/` if needed. Write `.agents/backlog.md` *
 | ID | Epic | Task | Type | Size | Pts | Depends on | Relates | Chain | Scope | Node | Traces | Status | Jira | Ref |
 |----|------|------|------|------|-----|------------|---------|-------|-------|------|--------|--------|------|-----|
 | E0-1 | E0 | Project scaffold | tech | H | 8 | — | — | — | CORE | platform-core | AD-1 | TODO | — | — |
+| E0-2 | E0 | Delivery pipeline | tech | M | 4 | E0-1 | — | — | MUST | ci-cd | AD-3 | TODO | — | — |
 | E9-5 | E9 | [audit:security] Run /audit-security | tech | H | 8 | E3-4, E5-2 | — | — | MUST | — | — | TODO | — | — |
 
 ## Story map
@@ -184,7 +207,7 @@ Create `.agents/` and `.agents/backlog/` if needed. Write `.agents/backlog.md` *
 ## Outside the dev backlog
 | ID | Owner | Item | Needed by | Starts after | Traces | Notes |
 |----|-------|------|-----------|--------------|--------|-------|
-| X-1 | DevOps | Deployment pipeline | E0-1 | — | NFR-1 | — |
+| X-1 | client-ops | DNS move to the edge provider | E0-3 | — | AD-5 | the client's consent |
 
 ## External blockers · ## Open questions · ## Consciously out of scope
 (`## Consciously out of scope` also holds the rule-out line of a conditional audit, e.g. `- [audit:seo-geo] — no public website (PRD §2)`, and the regression rule-out, e.g. `- [regression:foundation] — regression not adopted (no .claude/regression.json); run /setup:regression, then /setup:delivery-plan tags the criteria and /update-backlog adds the Tasks`)

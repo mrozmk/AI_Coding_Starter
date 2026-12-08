@@ -1,7 +1,7 @@
 ---
 description: Switch regression on in this project — the catalog stage writes .claude/regression.json, the baseline stage adds the runner and environments and copies the runner templates; --inventory catalogs an existing app from its code and a guarded walk; --check lists what the foundation still lacks
 argument-hint: "[--check | --inventory | --visual]"
-allowed-tools: Bash(node .claude/lib/regression/setup.mjs:*), Bash(node .claude/lib/regression/catalog.mjs:*), Bash(node .claude/lib/regression/run.mjs walk:*), Bash(node .claude/lib/regression/inventory.mjs:*), Bash(node .claude/lib/backlog-check.mjs:*), Bash(jq:*), Bash(bash .claude/lib/costs/runtime-mark.sh stage end *), AskUserQuestion, Agent, Read, Write, Edit, Glob, Grep
+allowed-tools: Bash(node .claude/lib/regression/setup.mjs:*), Bash(node .claude/lib/regression/catalog.mjs:*), Bash(node .claude/lib/regression/run.mjs walk:*), Bash(node .claude/lib/regression/inventory.mjs:*), Bash(node .claude/lib/backlog-check.mjs:*), Bash(node .claude/lib/arch-environments.mjs:*), Bash(jq:*), Bash(bash .claude/lib/costs/runtime-mark.sh stage end *), AskUserQuestion, Agent, Read, Write, Edit, Glob, Grep
 ---
 
 # Setup: Regression — switch the regression kit on
@@ -60,14 +60,36 @@ jq 'keys' .claude/regression.json
 
 ## Step 2 — Baseline stage
 
-1. Ask (one `AskUserQuestion`): the e2e directory (default `e2e`), the device names (runner projects
-   for `desktop` and `mobile`), and the environments — for each a name, its host (an `http(s)://` URL
-   without credentials or a trailing slash, or `qa-env` to take `base_url` from `.claude/qa-env.json`;
-   never a local server) and its `kind` — `test`, or production (the default). State the production
-   defaults with the question: `writes: refuse`, one worker, guard allowlist = its own host, every
-   WebSocket closed, a confirmation before every run; and that `default_env` may name only a test
-   environment (regression.md §10). Write only `host`, `kind` and, when the user names one, a
-   test `default_env` — every other policy key keeps its default until the project declares it.
+1. Read the architecture's environments first:
+
+   ```bash
+   node .claude/lib/arch-environments.mjs
+   ```
+
+   It prints JSON (`state`, `regression_environments`, `unresolved`, `no_target_reason`). Then:
+
+   - **`draft` / `absent`, or `unknown` whose environment names are unknown** (the single brownfield
+     `unknown — …` row) → ask as before, in one `AskUserQuestion`: the e2e directory (default `e2e`),
+     the device names (runner projects for `desktop` and `mobile`), and the environments — for each
+     a name, its host (an `http(s)://` URL without credentials or a trailing slash, or `qa-env` to
+     take `base_url` from `.claude/qa-env.json`; never a local server) and its `kind` — `test`, or
+     production (the default).
+   - **`no_target_reason` `nothing deployed`** → no environments question: ask only the e2e
+     directory and the device names, and report that the baseline waits for a deployed environment.
+   - **Otherwise** (`target`, `no-target` `local + production`, `unknown` with known names — even
+     when `regression_environments` is empty because their addresses are unresolved) → the
+     `AskUserQuestion` shows `regression_environments` (name → host, kind; the `test` one named as
+     the known test environment from `docs/architecture.md`) and asks only the e2e directory, the device names and the facts in `unresolved`
+     (an `unknown` set asks which known environment is the test target; an unresolved address asks
+     that address). A `local + production` set adds the accepted loss: no test environment, so every
+     run is a production run with its confirmation.
+
+   State the production defaults with the question: `writes: refuse`, one worker, guard allowlist =
+   its own host, every WebSocket closed, a confirmation before every run. Write only `host` and
+   `kind` — every other policy key keeps its default until the project declares it; a run picks the
+   test environment with `--env` (the baseline writer persists only `runner` and `environments`).
+
+   The fragment's `environments` (step 3) = `regression_environments` plus the answers.
 2. Copy each template of `.claude/templates/regression/` into the e2e directory **only when the target
    is absent** — never overwrite: `playwright.config.ts.template` → `<e2e>/playwright.config.ts`,
    `fixtures.ts.template` → `<e2e>/fixtures.ts`, `spec-header.ts.template` → keep as
@@ -80,12 +102,27 @@ jq 'keys' .claude/regression.json
    (regression.md §11, migration).
 3. Build the fragment with whichever of `runner` / `environments` is absent (shape:
    `.claude/regression.json.example`; every path repo-root-relative) and write it with the Write tool
-   to the session scratchpad, then:
+   to the session scratchpad. When it holds `environments`, check every final `kind: test` entry
+   before anything is written:
+
+   ```bash
+   node .claude/lib/arch-environments.mjs check-environments --fragment <scratchpad>/regression-fragment.json
+   ```
+
+   Exit 0 (`ok`) → write. Exit 3 → its `refused: <name> — <reason>` lines name the entries that are
+   not written (a production name or address as `test`, an unusable host; the value is never
+   printed): ask once more for them, then drop them and check again. When no usable entry remains
+   (nothing deployed, or every candidate dropped), write the fragment **without** an `environments`
+   section — never `{}` (an existing empty map would end the stage for good). Then:
 
    ```bash
    node .claude/lib/regression/setup.mjs baseline --fragment <scratchpad>/regression-fragment.json
    node .claude/lib/regression/setup.mjs check
    ```
+
+   A fragment without `environments` makes the writer print `still missing: environments` and exit 1
+   after adding `runner`: report it as "baseline deferred — the environments wait for a deployed one;
+   rerun `/setup:regression` then", not as a failed write (any `refused:` line is a failure).
 
 4. When `check` reports `@playwright/mcp not pinned` for a server in `.mcp.json`, propose the exact pin
    (`@playwright/mcp@<x.y.z>`, the version the team uses) and make that one edit with the Edit tool

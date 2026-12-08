@@ -1,6 +1,6 @@
 ---
 description: Say which control mechanisms the gates rely on are configured and proven, fill empty launch data of the runtime environment, and prove it once through an environment pool slot
-allowed-tools: Bash(bash .claude/lib/checks-verification.sh:*), Bash(bash .claude/lib/costs/runtime-mark.sh stage end *)
+allowed-tools: Bash(bash .claude/lib/checks-verification.sh:*), Bash(node .claude/lib/arch-environments.mjs:*), Bash(bash .claude/lib/costs/runtime-mark.sh stage end *)
 ---
 
 # /maintain:checks-verification — prove the project side of the control mechanisms
@@ -30,7 +30,10 @@ Only when launch data is missing: the runtime environment reads plain `not confi
 (a contract with empty keys):
 
 1. Read the repo's own launch material: `package.json` scripts, `docker-compose*.yml` / `compose*.yml`,
-   `playwright.config.*` and any existing e2e config, `Makefile`, `Procfile`. Never `.env`.
+   `playwright.config.*` and any existing e2e config, `Makefile`, `Procfile`, and, when
+   `docs/architecture.md` is published, the reader's local block (`node .claude/lib/arch-environments.mjs`
+   → `local.address`, `local.deploy_method`, `local.local_setup_note`; its `state` `draft` or
+   `absent` → no local block, skip it). Name each source the proposal draws on. Never `.env`.
 2. Propose values for the **empty** `env_pool` keys only — `start`, `stop`, `url`, `ready_path`, and
    optionally `proof_path`, `proof_expect`, `contract_files` — following the checklist of
    [local-env-pool.md](../../../.agents/reference/local-env-pool.md) §2 and §5 (per-slot ports from

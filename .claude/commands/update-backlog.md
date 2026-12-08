@@ -179,8 +179,11 @@ open: it is never an intent and never becomes `[Assumption — to verify]` — t
 `open — <owner>`. Always asked, even when the source is clear:
 
 - every removal and withdrawal;
-- placement of a new item: developer work (a Task) or work another team delivers (an `X-n` row in
-  `## Outside the dev backlog`, with `Owner`, `Needed by` and `Starts after` asked here); for a Task: Epic (an
+- placement of a new item: team work (a Task) or account-side work and work another team delivers
+  (an `X-n` row in `## Outside the dev backlog`, with `Owner`, `Needed by` and `Starts after` asked
+  here) — an infrastructure item is placed by the architecture's `Owner` cell
+  (`.claude/commands/setup/create-backlog.md` Phase 3 rule 2: its placement and order bullets set
+  `Scope` and `Depends on`, never on an `E0-1` the backlog omits); for a Task: Epic (an
   existing one, or "new Epic" → next `E<n>` with Title, Outcome, Key assumption asked here),
   `Scope` (`CORE` / `MUST` / `COULD`), Node, Size, `Depends on` / `Relates`;
 - an intent whose impact touches `CORE` or a protected Task: **accept / reject**.

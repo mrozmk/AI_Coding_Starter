@@ -1,0 +1,49 @@
+schema: 1
+nodes:
+  - id: platform-core
+    name: Platform Core
+    kind: trunk
+  - id: identity
+    name: Identity
+    kind: branch
+    parent: platform-core
+    subdomain: generic
+  - id: authn
+    name: Authentication
+    kind: leaf
+    parent: identity
+  - id: business-core
+    name: Business Core
+    kind: branch
+    parent: platform-core
+    subdomain: core
+  - id: orders
+    name: Orders
+    kind: leaf
+    parent: business-core
+    criticality: critical
+  - id: integration
+    name: Integration
+    kind: branch
+    parent: platform-core
+    subdomain: supporting
+  - id: email
+    name: Email
+    kind: leaf
+    parent: integration
+  - id: ci-cd
+    name: CI/CD
+    kind: root
+  - id: edge
+    name: Edge
+    kind: root
+links:
+  - from: orders
+    to: integration
+    kind: events
+flows:
+  - id: place-order
+    name: Place order
+    critical: true
+    fl: FL-1
+    steps: [authn, orders, email]
