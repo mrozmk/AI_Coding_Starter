@@ -197,7 +197,7 @@ for x in new legacy; do
     stamp detail /setup:delivery-plan "$WORK/$x.d.json" || { echo "  $x: detail stamp"; exit 1; }
     for c in /setup:delivery-plan /github-sync '/jira sync'; do gate "$c" 0 fresh || exit 1; done
     # the plan's first CORE Task
-    node "$ROOT/.claude/lib/delivery-plan.mjs" --root . --mode solo --json > "$WORK/$x.plan.json" 2>/dev/null || { echo "  $x: delivery-plan refused"; exit 1; }
+    node "$ROOT/.claude/lib/delivery-plan.mjs" --root . --machines 3 --json > "$WORK/$x.plan.json" 2>/dev/null || { echo "  $x: delivery-plan refused"; exit 1; }
     T=$(jq -r 'first(.schedule[] | select(.scope == "CORE") | .id) // empty' "$WORK/$x.plan.json")
     [ -n "$T" ] && [ "$(jq -r '.phases[0].name' "$WORK/$x.plan.json")" = CORE ] || { echo "  $x: no CORE first phase / Task"; exit 1; }
     # the Task exists in the table and its Epic file
