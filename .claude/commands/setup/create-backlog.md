@@ -56,7 +56,7 @@ This command produces a backlog — never code, never a spec, never a plan. Do N
      > "`.agents/backlog.md` already exists. It is a living artifact with Status/Ref/Jira filled in by the pipeline, and its Epic files in `.agents/backlog/` carry acceptance criteria — regenerating wholesale would discard that progress. To change the structure (new Epic, re-shaped DAG), run `/update-backlog`. Re-run me only to rebuild from scratch: that replaces `.agents/backlog.md` and every `.agents/backlog/E*.md` (never `.agents/backlog/delivery-plan.md`) — confirm you want that."
      Only regenerate if the user explicitly confirms.
 
-   Before the first write on an existing backlog (resume or complete the detail): `.agents/.pending-update/` present → STOP, "an interrupted `/update-backlog` write — rerun `/update-backlog`, its Phase 0 recovers it"; the PRD's `**Current:**` differs from the backlog's `**Scope rev:**` → STOP, "run `/update-backlog` first" (the `/check-backlog` step 0 rule). Nothing is written on either stop. Items 2, 4 and 5 apply on every path.
+   Before the first write on an existing backlog (resume, complete the detail, or a confirmed rebuild — it would replace the files the manifest tracks): `.agents/.pending-update/` present → STOP, "an interrupted `/update-backlog` write — rerun `/update-backlog`, its Phase 0 recovers it"; on resume or complete the detail, the PRD's `**Current:**` differs from the backlog's `**Scope rev:**` → STOP, "run `/update-backlog` first" (the `/check-backlog` step 0 rule). Nothing is written on either stop. Items 2, 4 and 5 apply on every path.
 4. Read `docs/discovery.md`, `docs/architecture.md` and `docs/map/system.yaml` when they exist. Missing ones are not an error: note each gap in "Open questions" (a missing discovery means no story map; a missing architecture means no `AD-n` traces and no `Node` cells).
 5. **Architecture still a draft** (`docs/architecture.md` header carries `**Status:** draft` — `/architect`'s publication gate has not released it) → STOP, do not import its `AD-n` or nodes:
    > "`docs/architecture.md` is a draft — finish `/architect` first (or proceed without architecture by explicit user choice)."
@@ -421,7 +421,10 @@ Then:
 - **step 9** — the report lines, with one `<locator> not reviewed — external` line per step 2a
   external locator.
 - **step 10** — the record, after every write of this run and by step 10's rule (whole, `ship`,
-  design run on a non-empty set, no input changed since the snapshot, nothing pending recovery):
+  design run on a non-empty set, no input changed since the snapshot, nothing pending recovery,
+  and the checker — with `.claude/regression.json` also the catalog — green after the last write;
+  a fixer error still open after its retry → no record, the report says
+  `Last check: not recorded — checker errors` and names them):
   `node .claude/lib/backlog-check.mjs --record-review --mode detail --scope all --verdict <ship|revise|rethink> --design <ran:<n>|skipped> [--dir <path>] --snapshot $SCRATCH/review-snapshot.json --by /setup:create-backlog`
   (`--design ran:<n>` with `<n>` = round 1's set; `--dir` as in step 2). Report its `Baseline:`
   line verbatim.
