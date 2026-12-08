@@ -15,8 +15,8 @@
 # texts (coverage.md §6 on every question path, Q0 printed, the round-record shapes, rubric C1).
 # Cases 40–47 and 43a (#514) run the extracted `# discover:designs` block on scratch git repos (the
 # design inventory, its links, recorded link rows, ADD_TO, EXTRA / DIR, the hashes in the run delta);
-# cases 48–56 read the design intake texts (render rule, a text document is no design, the design
-# question, the brief, ## Designs, S1, the order).
+# cases 48–57 read the design intake texts (render rule, a text document is no design, the design
+# question, continuing without one, the brief, ## Designs, S1, the order).
 # Text checks and checker runs only; slices fail closed. Prints `ok: <label>` per case.
 #
 # Usage: bash .claude/lib/tests/prd-contract-test.sh [root]   (default: this checkout)
@@ -1011,7 +1011,7 @@ if [ "$DSG_OK" -eq 0 ] && [ "$RUNS_OK" -eq 0 ] && R="$(dfix d47)" && mkdir -p "$
 fi
 check $rc 'runs delta hashes design files added through ADD_TO'
 
-# --- 48–56. design intake texts (#514) --------------------------------------------------------------
+# --- 48–57. design intake texts (#514) --------------------------------------------------------------
 # between <file> <start prefix> <end prefix> — the lines from the first one starting <start> up to the
 # next one starting <end>; empty when the end is missing (never a widened slice).
 between() {
@@ -1026,8 +1026,15 @@ check $rc 'discover renders only mockup-dir HTML'
 # a requirements PDF or a wiki export in the sources is a text document, read as a source — never a design
 rc=0
 { in_slice "$S2A" 'is judged first' && in_slice "$S2A" '*text document*' && in_slice "$S2A" 'never counted as a design' \
-  && in_slice "$(between "$DM" '2. **Ingest the sources**' '2a. **Read the designs**')" 'judges a *text document* is read here'; } || rc=1
+  && in_slice "$(between "$DM" '2. **Ingest the sources**' '2a. **Read the designs**')" 'judges a *text document* is read here' \
+  && in_slice "$(between "$DM" '2. **Ingest the sources**' '2a. **Read the designs**')" 'note replaced it — stays unread'; } || rc=1
 check $rc 'discover reads a text document from the sources as a source not a design'
+
+# continuing without a design is the owner's decision: the no-screen list cites its A-n, no blocking Q-n
+rc=0
+in_slice "$(between "$DM" '2. **`docs/discovery.md`**' '3. **Definition of Ready gate**')" \
+  'without a design** (Phase 0 step 7) the list carries one line citing that `A-n` instead of the' || rc=1
+check $rc 'continue without a design cites its A-n for requirements with UI and no screen'
 
 rc=0
 for s in 'Derived: has UI' 'none feeding' 'design first with /design-ui' 'continue without a design' \

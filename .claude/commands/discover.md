@@ -112,7 +112,9 @@ Sources on disk (listing only — read them in step 2):
    inventory lists as a `design` is read only by step 2a, even when it sits in the effective
    source set: its status comes first, and only a feeding design yields requirements or a conflict
    `Q-n`; it stays in the hash list. A listed file step 2a judges a *text document* is read here
-   like any source. Files present → read each as requirement context **on equal footing with the
+   like any source only when the effective source set (item 1's list, before the block appended
+   to it) names it; one the set left out — a `**Coverage:** full` note replaced it — stays unread.
+   Files present → read each as requirement context **on equal footing with the
    conversation**; prefer source content over guesswork. Sources are **immutable** — never edit
    or delete them. A source that conflicts with the conversation or with another source is
    flagged as a `Q-n` with both quotes — never resolved silently — routed by subject first: two
@@ -123,8 +125,8 @@ Sources on disk (listing only — read them in step 2):
    `$SCRATCH/discover-designs.txt`:
    - **Every `sources`, `repo` or `extra` file is judged first**: a *design* (screens — a mockup, a
      screenshot, a UI export) or a *text document* (a requirements PDF, a wiki or contract export).
-     A text document is a source like any other: read under step 2's rules, no `## Designs` row,
-     never counted as a design. A `mockup-dir` or `recorded` file is a design by its place.
+     A text document is a source like any other: read under step 2's rules (only when the
+     effective source set names it), no `## Designs` row, never counted as a design. A `mockup-dir` or `recorded` file is a design by its place.
    - **Pending check.** `docs/design-brief.md` exists and no `Design-first brief:` line
      under `## Designs` in `docs/discovery.md` names its current sha12
      (`shasum -a 256 docs/design-brief.md | cut -c1-12`) → the brief is **pending**. Every listed
@@ -479,7 +481,9 @@ say so and fall back to assumptions.
    acceptance line — written by the run that accepted provisional designs, kept verbatim by every
    later run — `### Screen actions` and
    `### Requirements with UI and no screen` with one `Q-n` for the list, `blocks slice 1: yes` only
-   for a critical-flow requirement — written now, after the `R-n` ids exist), flows with
+   for a critical-flow requirement — written now, after the `R-n` ids exist; after **continue
+   without a design** (Phase 0 step 7) the list carries one line citing that `A-n` instead of the
+   `Q-n`, since the owner already decided it), flows with
    swimlanes, glossary, `BR-n`, entities, `A-n`, `Q-n`, handoff notes for `/architect`, and the
    **Definition of Ready** checklist — ticked honestly, one line naming the `Q-n` behind any item
    satisfied by an "accepted as open by product owner". The `**Runs:**` record is never written
