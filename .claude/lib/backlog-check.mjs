@@ -39,12 +39,15 @@ const EPIC_ID = /^E\d+$/;
 const AC_ID = /^E\d+-\d+\.AC\d+$/;
 export const SCOPES = ['CORE', 'MUST'];
 
+/** The live Tasks whose Scope is still `COULD` (a withdrawn row keeps `COULD` as history). */
+export const liveCould = (tasks) => tasks.filter((t) => !t.withdrawn && t.scope === 'COULD');
+
 /**
  * The one error for every live Task whose Scope is still `COULD` (retired 2026-12-06, #525), or null.
  * A withdrawn row keeps `COULD` as history. Shared by the checker, the review gate and the migrator.
  */
 export function couldRetiredError(tasks) {
-  const ids = tasks.filter((t) => !t.withdrawn && t.scope === 'COULD').map((t) => t.id);
+  const ids = liveCould(tasks).map((t) => t.id);
   if (!ids.length) return null;
   const list = ids.length > 10 ? `${ids.slice(0, 10).join(', ')}, +${ids.length - 10}` : ids.join(', ');
   return `COULD is retired: ${list} — run /update-backlog (started Tasks become MUST; it asks in or out per Epic for the rest)`;
@@ -92,6 +95,7 @@ const REGRESSION_TAG = /^\[reg (P[0-2])\]$/;
 // Anything that reads as a tag (`[reg …]`, `[reg:P0]`, `[reg: P0]`, `[regression P0]`), but not the
 // `[regression:<id>]` marker syntax and not a Markdown link label (`[regression report](…)` is prose).
 const REGRESSION_TAG_TOKEN = /\[\s*(?:regression\b(?!:[a-z0-9-]+\])|reg\b)[^\]]*\](?!\()/gi;
+const LEADING_REGRESSION_TAG = new RegExp(`^(?:${REGRESSION_TAG_TOKEN.source})\\s*`, 'i');
 
 /** The text outside code spans, by the §7c step-5 rule: a run of N backticks is closed only by a run of exactly N; an unclosed run makes the rest a span. */
 function outsideCodeSpans(s) {
@@ -1515,7 +1519,6 @@ function scopeWarnings(live) {
   return core.filter((t) => !needed.has(t.id)).map((t) => `Task ${t.id}: CORE, but nothing outside CORE depends on it — candidate to leave CORE`);
 }
 
-/** Quality Tasks (quality-tasks.md) over a valid DAG: closing audits wait for all product work, the recurring cadence, and nothing left unplanned. */
 /**
  * The closing audits that do not yet wait for every open CORE/MUST product Task: per closing marker
  * the newest live audit (any status — a re-audit supersedes an earlier one), when its Status is TODO
@@ -1547,6 +1550,7 @@ export function auditGaps(live) {
   return gaps;
 }
 
+/** Quality Tasks (quality-tasks.md) over a valid DAG: closing audits wait for all product work, the recurring cadence, and nothing left unplanned. */
 function qualityChecks(b, live, regression) {
   const errors = [];
   const warnings = [];
@@ -1951,10 +1955,11 @@ export function nextIds(root, backlog, inventory) {
 export const MOCKUP_DIR = '.agents/specs/design/Ready';
 export const MOCKUP_EXT = ['.html', '.htm', '.png', '.jpg', '.jpeg', '.webp'];
 // Mirrored from regression/crosscheck.mjs (module-private there).
-const within = (base, p) => { const rel = path.relative(base, p); return rel === '' || (rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel)); };
+export const within = (base, p) => { const rel = path.relative(base, p); return rel === '' || (rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel)); };
 // `.native`: the plain call keeps the caller's letter case on a case-insensitive volume, so a
 // containment check would compare two spellings of one path (domain/harness.md, #389).
-const realPath = (p) => { try { return fs.realpathSync.native(p); } catch { return null; } };
+export const realPath = (p) => { try { return fs.realpathSync.native(p); } catch { return null; } };
+const relPosix = (base, p) => path.relative(base, p).split(path.sep).join('/');
 // A newline would split the IMAGES handoff to Codex, a comma the `**Mockups:**` line.
 const UNSUPPORTED_NAME = /[\x00-\x1f,]/;
 const isMockupType = (p) => MOCKUP_EXT.includes(path.extname(p).toLowerCase());
@@ -1971,7 +1976,6 @@ export function mockupSet(root, parsed, { dir = MOCKUP_DIR } = {}) {
   const realRoot = realPath(root);
   if (!realRoot) return out;
   const set = new Map();
-  const rel = (real) => path.relative(realRoot, real).split(path.sep).join('/');
   const walk = (d) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const full = path.join(d, e.name);
@@ -1979,7 +1983,7 @@ export function mockupSet(root, parsed, { dir = MOCKUP_DIR } = {}) {
       if (!isMockupType(e.name)) continue;
       const real = realPath(full);
       if (!real || !within(realRoot, real) || !fs.statSync(real).isFile()) continue;
-      const p = rel(real);
+      const p = relPosix(realRoot, real);
       if (UNSUPPORTED_NAME.test(p)) out.skipped.push({ path: p, reason: 'unsupported name' });
       else if (!set.has(p)) set.set(p, new Set());
     }
@@ -2006,7 +2010,7 @@ function admitTie(realRoot, root, p) {
   if (!real) return { reason: 'not found' };
   if (!within(realRoot, real)) return { reason: 'outside the repo' };
   if (!fs.statSync(real).isFile()) return { reason: 'not a regular file' };
-  const r = path.relative(realRoot, real).split(path.sep).join('/');
+  const r = relPosix(realRoot, real);
   if (UNSUPPORTED_NAME.test(p) || UNSUPPORTED_NAME.test(r)) return { reason: 'unsupported name' };
   if (!isMockupType(r)) return { reason: 'not a mockup type' };
   return { path: r };
@@ -2021,7 +2025,7 @@ export function publicTies(root, ties) {
 
 /** A criterion's `outText` without a leading regression tag: the public wording; '' = none (a tag alone is no wording). */
 export function publicWording(outText) {
-  return String(outText ?? '').trim().replace(/^\[\s*(?:regression|reg)\b[^\]]*\]\s*/i, '').trim();
+  return String(outText ?? '').trim().replace(LEADING_REGRESSION_TAG, '').trim();
 }
 
 /**

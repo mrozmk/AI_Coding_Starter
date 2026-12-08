@@ -224,6 +224,31 @@ function run(a) {
   const reason = reviewStateMessage(review);
   if (review.state !== 'fresh' && !a.unchecked) throw new Stop(1, `${reason}\n${reviewGateMessage(review.state, '/github-sync')}`);
   say(reason);
+  const chosenIds = new Set((a.epic ? epics.filter((e) => e.id === a.epic) : epics).map((e) => e.id));
+  if (!chosenIds.size) throw new Stop(1, `no Epic ${a.epic} in the backlog`);
+  // The refusals come before the `--unchecked` skip is recorded: a refused run leaves no record.
+  // Create-only: an issue mirrored before its Task has criteria would never get them. Stop before
+  // any GitHub call (preview and apply alike) — an approved spec in Ref that supplies them passes.
+  const bare = tasks.filter((t) => chosenIds.has(t.epic) && !t.ac.current.some((x) => !x.withdrawn)).map((t) => t.id);
+  if (bare.length) {
+    throw new Stop(1, `Task(s) ${bare.join(', ')} have no acceptance criteria yet — run /setup:delivery-plan (the sync is create-only: an issue created now would never get them)`);
+  }
+  // A Task is mirrored whole or not at all: every prose line, and public wording in every criterion.
+  // Only a row still to be created counts — a synced issue is never re-created.
+  const incomplete = [];
+  let noSummary = false;
+  for (const t of tasks.filter((x) => chosenIds.has(x.epic) && ['', '—', '-'].includes(x.cell))) {
+    const o = t.outbound;
+    const missing = [['Summary', o.summary], ['Goal', o.goal], ['In scope', o.inScope], ['Out of scope', o.outOfScope]]
+      .filter(([, v]) => !v).map(([label]) => label);
+    for (const ac of t.ac.current.filter((x) => !x.withdrawn)) if (!publicWording(ac.outText)) missing.push(`${ac.id} (no public wording)`);
+    if (!missing.length) continue;
+    if (!o.summary) noSummary = true;
+    incomplete.push(`${t.id} (${missing.join(', ')})`);
+  }
+  if (incomplete.length) {
+    throw new Stop(1, `Task(s) ${incomplete.join(', ')} are not complete — run /setup:delivery-plan (the sync is create-only: an issue created now would never get them)${noSummary ? '; a missing Summary: run /update-backlog (it writes the Summary line)' : ''}`);
+  }
   if (review.state !== 'fresh' && a.apply) {
     const r = skipReview(a.root, file, '/github-sync');
     if (!r.ok) throw new Stop(1, r.message);
@@ -236,30 +261,7 @@ function run(a) {
   } else if (review.state !== 'fresh') {
     say(`backlog review: ${review.state} — --unchecked: the skip is recorded at the first apply`);
   }
-  const chosen = a.epic ? epics.filter((e) => e.id === a.epic) : epics;
-  if (!chosen.length) throw new Stop(1, `no Epic ${a.epic} in the backlog`);
-  // Create-only: an issue mirrored before its Task has criteria would never get them. Stop before
-  // any GitHub call (preview and apply alike) — an approved spec in Ref that supplies them passes.
-  const chosenIds = new Set(chosen.map((e) => e.id));
-  const bare = tasks.filter((t) => chosenIds.has(t.epic) && !t.ac.current.some((x) => !x.withdrawn)).map((t) => t.id);
-  if (bare.length) {
-    throw new Stop(1, `Task(s) ${bare.join(', ')} have no acceptance criteria yet — run /setup:delivery-plan (the sync is create-only: an issue created now would never get them)`);
-  }
-  // A Task is mirrored whole or not at all: every prose line, and public wording in every criterion.
-  const incomplete = [];
-  let noSummary = false;
-  for (const t of tasks.filter((x) => chosenIds.has(x.epic))) {
-    const o = t.outbound;
-    const missing = [['Summary', o.summary], ['Goal', o.goal], ['In scope', o.inScope], ['Out of scope', o.outOfScope]]
-      .filter(([, v]) => !v).map(([label]) => label);
-    for (const ac of t.ac.current.filter((x) => !x.withdrawn)) if (!publicWording(ac.outText)) missing.push(`${ac.id} (no public wording)`);
-    if (!missing.length) continue;
-    if (!o.summary) noSummary = true;
-    incomplete.push(`${t.id} (${missing.join(', ')})`);
-  }
-  if (incomplete.length) {
-    throw new Stop(1, `Task(s) ${incomplete.join(', ')} are not complete — run /setup:delivery-plan (the sync is create-only: an issue created now would never get them)${noSummary ? '; a missing Summary: run /update-backlog (it writes the Summary line)' : ''}`);
-  }
+  const chosen = epics.filter((e) => chosenIds.has(e.id));
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'github-sync-'));
   try {

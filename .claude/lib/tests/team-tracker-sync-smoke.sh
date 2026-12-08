@@ -585,6 +585,22 @@ for private in '[internal] all private' '[reg P0] [internal] all private'; do
   expect 1 "E0-2.AC1 (no public wording)" "incomplete Task refused: '$private' has no public wording"
   [ ! -s "$GH_LOG" ] || fail "incomplete Task refused: '$private' still called gh"
 done
+# A synced Task is never re-created: its gap does not stop the Epic's other rows.
+fx_reset; backlog '#41'
+issue 41 $'old body\n<!-- backlog:demo:E0-2 -->'
+sed -i.bak '/^\*\*Summary:\*\* a protected route/d' "$E0F" && rm -f "$E0F.bak"; stamp
+run "$MAIN" $SYNC --preview
+expect 0 "nothing written" "incomplete Task refused: a synced Task's gap does not stop the Epic"
+has "E0-2 synced #41" "$WORK/out" || fail "incomplete Task refused: the synced row is not shown as synced"
+# A refused apply --unchecked on an unreviewed backlog records no skip.
+fx_reset; backlog
+sed -i.bak '/^\*\*Goal:\*\* callers without/d' "$E0F" && rm -f "$E0F.bak"
+sed -i.bak '/^\*\*Last check:\*\*/d' "$B" && rm -f "$B.bak"; cp "$B" "$WORK/backlog.nr"
+rm -f "$MAIN/.agents/backlog/review-baseline.json"
+run "$MAIN" $SYNC --epic E0 --apply --yes --unchecked
+expect 1 "E0-2 (Goal)" "incomplete Task refused: apply --unchecked"
+cmp -s "$B" "$WORK/backlog.nr" || fail "incomplete Task refused: a refused apply --unchecked recorded the skip"
+[ ! -s "$GH_LOG" ] || fail "incomplete Task refused: a refused apply --unchecked called gh"
 echo "PASS incomplete Task refused"
 
 # ================================================================================================

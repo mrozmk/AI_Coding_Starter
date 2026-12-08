@@ -26,8 +26,9 @@ import { fileURLToPath } from 'node:url';
 import {
   AC_BLOCK_HEADING, AC_DEFINITION, AC_SECTION_HEADING, auditGaps, checkAgainstRoot, cleanId, couldRetiredError, EPIC_DIR,
   epicFileName, epicOfFile, fenceMask, fenceScanner,
-  findTaskTable, headerLine, loadInventory, OUTSIDE_COLUMNS, OUTSIDE_HEADING, parseBacklog, parseTables, readBacklogFiles,
-  renderEpicFile, renderMeta, renderStoryMap, replaceRegion, REGIONS, SCOPES, splitCells, writeAtomic,
+  findTaskTable, headerLine, liveCould, loadInventory, OUTSIDE_COLUMNS, OUTSIDE_HEADING, parseBacklog, parseTables,
+  readBacklogFiles, realPath, renderEpicFile, renderMeta, renderStoryMap, replaceRegion, REGIONS, SCOPES, splitCells,
+  within, writeAtomic,
 } from './backlog-check.mjs';
 
 const PARALLEL_HEADING = /^##\s+Parallel plan\b/;
@@ -77,7 +78,6 @@ export function migrate(md, { started = [], couldIn = [], couldOut = [], retire 
   const parsed = parseBacklog(md);
   if (parsed.legacy) throw new MigrateStop(1, 'legacy WP backlog — regenerate with /setup:create-backlog');
   const hasSection = (text) => { const lines = text.split('\n'); const fenced = fenceMask(lines); return lines.some((l, i) => !fenced[i] && AC_SECTION_HEADING.test(l)); };
-  const liveCould = (tasks) => tasks.some((t) => !t.withdrawn && t.scope === 'COULD');
   const decided = retire || started.length > 0 || couldIn.length > 0 || couldOut.length > 0;
   if (!parsed.preScope && !hasSection(md)) {
     const table = findTaskTable(parseTables(md));
@@ -85,7 +85,7 @@ export function migrate(md, { started = [], couldIn = [], couldOut = [], retire 
       const problems = parsed.problems?.length ? parsed.problems : ['no pre-Scope Task table found (expected `Wave` / `Slice` columns)'];
       throw new MigrateStop(1, problems);
     }
-    if (!liveCould(parsed.tasks)) return { md, epicFiles: [], summary: { alreadyMigrated: true } };
+    if (!liveCould(parsed.tasks).length) return { md, epicFiles: [], summary: { alreadyMigrated: true } };
   }
   // The Scope transform adds { scopes, removed, added }, the criteria transform `criteria`, the COULD retirement `could`.
   const summary = { alreadyMigrated: false, criteria: null };
@@ -103,10 +103,9 @@ export function migrate(md, { started = [], couldIn = [], couldOut = [], retire 
     summary.criteria = criteria.summary;
   }
   // A pre-detail backlog parses with no Tasks: its COULD rows show only after the criteria move.
-  const producedEpics = new Set(produced.map((f) => f.epic));
-  const set = [...epicFiles.filter((f) => !producedEpics.has(epicOfFile(f.name))), ...produced];
+  const set = onDisk(epicFiles, produced);
   const after = parseBacklog(text, { epicFiles: set });
-  if (liveCould(after.tasks)) {
+  if (liveCould(after.tasks).length) {
     if (!decided && (summary.scopes || summary.criteria)) summary.couldPending = true;
     else {
       const could = migrateCould(text, after, { started, couldIn, couldOut, inventory, epicFiles: set });
@@ -117,6 +116,12 @@ export function migrate(md, { started = [], couldIn = [], couldOut = [], retire 
     }
   }
   return { md: text, epicFiles: produced, summary };
+}
+
+/** The Epic-file set as it will be on disk: the produced files plus every untouched existing one. */
+function onDisk(existing, produced) {
+  const epics = new Set(produced.map((f) => f.epic));
+  return [...existing.filter((f) => !epics.has(epicOfFile(f.name))), ...produced];
 }
 
 /** Rewrites the named cells of one table line (`values`: column → text, or old text → text); the other cells keep their text, a CR stays. */
@@ -142,7 +147,7 @@ function migrateCould(md, parsed, { started, couldIn, couldOut, inventory, epicF
   const live = parsed.tasks.filter((t) => !t.withdrawn);
   const startedSet = new Set(started);
   const begun = (t) => t.status !== 'TODO' || t.ref !== null || startedSet.has(t.id);
-  const could = live.filter((t) => t.scope === 'COULD');
+  const could = liveCould(parsed.tasks);
   const open = could.filter((t) => !begun(t));
   const openEpics = parsed.epics.map((e) => e.id).filter((e) => open.some((t) => t.epic === e));
   const usage = [];
@@ -482,11 +487,8 @@ function parseArgs(argv) {
 /** Why `<candidate>` cannot be migrated (no PRD.md, or it is / holds the installed `.agents/`), or null. */
 function candidateRefusal(root, candidate, named) {
   if (!fs.existsSync(path.join(candidate, 'PRD.md'))) return `--candidate: ${named}/PRD.md not found — a candidate holds backlog.md, backlog/ and PRD.md (/update-backlog builds it)`;
-  // .native: the JS realpathSync keeps the caller's letter case on a case-insensitive macOS volume.
-  const real = fs.realpathSync.native(candidate);
   const agents = path.join(root, '.agents');
-  const installed = fs.existsSync(agents) ? fs.realpathSync.native(agents) : agents;
-  if (real === installed || installed.startsWith(`${real}${path.sep}`)) return `--candidate: ${named} is or holds the installed backlog (.agents/) — build the candidate apart from it`;
+  if (within(realPath(candidate), realPath(agents) ?? agents)) return `--candidate: ${named} is or holds the installed backlog (.agents/) — build the candidate apart from it`;
   return null;
 }
 
@@ -518,10 +520,8 @@ export function main(argv = process.argv.slice(2)) {
   if (result.summary.alreadyMigrated) { console.log('backlog-migrate: already migrated — nothing to do'); return 0; }
   if (result.summary.could && args.write && !candidate) { console.log(`backlog-migrate: ${COULD_WRITE_ONLY_CANDIDATE}`); return 2; }
 
-  // Validate the set as it will be on disk: the produced Epic files plus every untouched one.
-  const producedEpics = new Set(result.epicFiles.map((f) => f.epic));
-  const set = [...existing.filter((f) => !producedEpics.has(epicOfFile(f.name))), ...result.epicFiles];
-  const parsed = parseBacklog(result.md, { epicFiles: set });
+  // Validate the set as it will be on disk.
+  const parsed = parseBacklog(result.md, { epicFiles: onDisk(existing, result.epicFiles) });
   const checked = checkAgainstRoot(root, parsed, inventory);
   const { warnings } = checked;
   // A standalone run leaves COULD for /update-backlog: its retirement error is the pending note.

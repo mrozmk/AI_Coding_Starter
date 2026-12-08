@@ -81,7 +81,8 @@ Questions and the preview in the project's communication language; every artifac
       then the checker's `--candidate --write`. A protected closing audit the migrator names (`closing audit <id> is
       BLOCKED` / `is protected`) → the existing protected-audit question (Quality Tasks below).
    6. **One `D-n`** of kind `scope`: `Decision` = the per-Epic answers, `Tasks` = every retired
-      `COULD` id, `Jira refresh` = the keys of withdrawn keyed Tasks (the migrator prints them as
+      `COULD` id, `Jira refresh` = the keys of every keyed Task the retirement changes — promoted,
+      withdrawn, or a closing audit whose `Depends on` it extends (the migrator prints them as
       `tracker refresh:`).
    **Joint route:** reconciliation pending too (step 2) → both go into one candidate: load the
    pending reconciliation first, collect the retirement decisions against the resulting Task set,
