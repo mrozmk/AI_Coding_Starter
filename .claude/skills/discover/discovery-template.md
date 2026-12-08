@@ -77,8 +77,8 @@ Design-first brief: docs/design-brief.md@<sha12> — accepted in session YYYY-MM
 One row per design file or design link the run found (`/discover` Phase 0 step 2a); a reference
 link never gets a row. Status is one of `current` · `target` · `variant` · `outdated` ·
 `provisional` · `unreachable`; only `target` — and `current` for an extension's as-is — feeds
-requirements. The `Design-first brief:` line is written only when the run accepted designs made
-from a design-first brief. No UI → one line `no UI — <cite>` in place of the table; a design
+requirements. The `Design-first brief:` line is written by the run that accepted designs made
+from a design-first brief, and every later run keeps it verbatim. No UI → one line `no UI — <cite>` in place of the table; a design
 question the gate did not admit → `design question not asked — <reason>` under the table.
 
 ### Screen actions

@@ -73,7 +73,9 @@ kept verbatim in their original language.
 
 ---
 
-## Phase 0 — Intake (no questions yet)
+## Phase 0 — Intake
+
+Steps 1–6 ask nothing; step 7 may ask the design questions.
 
 **Precondition:** `/prime` has run this session (Loader Convention — `CLAUDE.md`, `index.md`,
 `project-brief.md`, `architecture.md` are already in context; do not re-read them).
@@ -238,15 +240,17 @@ lines; the block's source and `Derived:` lines are never cut.
 The derivation file also carries the design lines of step 2a:
 `Derived: has UI → yes | no · source: <cite>` (from the sources and the idea; `app_surface` is
 written later, by `/architect`), or `Derived: has UI → unclear — <what the sources leave open>`.
-Unclear is a gap, asked only through `coverage.md` §6. The answer updates the working state: `no`
-ends the design branch; `yes` makes the design question eligible in the **next** round, when the
-classified inventory and §6 admit it (`coverage.md` §2: a dependent question goes to the next
-round); a choice that changes nothing becomes an `A-n`. Then at least one
+Then at least one
 `Derived: <answer> · source: <path>#<screen>` line per feeding design, so the read is visible
 before any question.
 
 7. **Designs: the questions and the stops** — Phase 0's last step, before Phase 1, first match
    wins. Every question here passes `coverage.md` §6 unchanged (its item 1 names both).
+   An unclear `has UI` of the derivation printout is a gap, asked only through `coverage.md` §6.
+   The answer updates the working state: `no` ends the design branch; `yes` makes the design
+   question eligible in the **next** round, when the classified inventory and §6 admit it
+   (`coverage.md` §2: a dependent question goes to the next round); a choice that changes nothing
+   becomes an `A-n`.
    1. **Design-first pending** (step 2a):
       - **provisional designs listed** → the provisional-acceptance question: one question listing
         each provisional design by path or link, basis a gap quoting the brief's sha12 and the
@@ -275,8 +279,10 @@ before any question.
       - **none — design first with /design-ui** (Recommended otherwise, for a greenfield UI
         product);
       - **none — continue without a design**.
-   3. **The answers:**
-      - a path → Phase 0 **restarts at step 2** with `EXTRA=<path>`: a new source list, a new
+
+      The answers:
+      - a path → Phase 0 **restarts at step 2** with `EXTRA=<path>` for a file, or
+        `DIR=<path>` for a directory (it replaces the mockup directory): a new source list, a new
         `STEP=delta` before any read, every source and design read again; the first delta is
         discarded, nothing has been written yet, and the answer stays in the working state for the
         round record. Exit 3 → say why and ask once more within the round; a second failure
@@ -458,7 +464,8 @@ say so and fall back to assumptions.
 2. **`docs/discovery.md`** from `.claude/skills/discover/discovery-template.md`: header (mode,
    project type, sources), the final coverage table, the full clarifications log, `## Designs`
    (the table of every design file and design link with its status, the `Design-first brief:`
-   acceptance line when this run accepted provisional designs, `### Screen actions` and
+   acceptance line — written by the run that accepted provisional designs, kept verbatim by every
+   later run — `### Screen actions` and
    `### Requirements with UI and no screen` — written now, after the `R-n` ids exist), flows with
    swimlanes, glossary, `BR-n`, entities, `A-n`, `Q-n`, handoff notes for `/architect`, and the
    **Definition of Ready** checklist — ticked honestly, one line naming the `Q-n` behind any item
@@ -693,7 +700,7 @@ by a retyped list.
 #   · extra. Every listed path is repo-relative, and its real path lies inside the repo.
 # Prints: `design <path> <sha12> <kind>` per file (by kind, then path); `design-skip <path> — …` for a path the run
 #   record cannot hold (` · ` or a tab); `design-link <url> <file>:<line> figma|url` per distinct URL (first occurrence;
-#   trailing `.,;:` stripped; a `,` also ends a URL in a .csv); then `designs: <n> files · <m> links`, or
+#   a URL ends at whitespace or one of ) > " ' ` [ ] < *; trailing `.,;:` stripped; a `,` also ends a URL in a .csv); then `designs: <n> files · <m> links`, or
 #   `designs: none found — searched …` when both are 0.
 # Refuses (stderr `discover:designs: <reason>`, ADD_TO untouched): exit 2 ADD_TO or SOURCES set but not a readable regular
 #   file; exit 3 EXTRA or DIR outside the repo, EXTRA missing, not a regular file or not a design type, DIR not a
@@ -744,6 +751,7 @@ if [ -f docs/discovery.md ]; then
       if (c != "" && c != "Design" && c !~ /^:?-+:?$/ && substr(c, 1, 1) != "/") print c }' docs/discovery.md > "$T/rec"
   tr '\n' '\0' < "$T/rec" >> "$T/cand"
 fi
+[ -z "$XP" ] || printf '%s\0' "$XP" >> "$T/cand"
 sort -z -u "$T/cand" > "$T/uniq" || die "sort failed"
 # per design-type candidate: `<I|O inside the repo><M|- inside the mockup dir><F|- regular file>\t<path>` (real paths)
 node -e 'const fs = require("fs");
@@ -760,7 +768,7 @@ node -e 'const fs = require("fs");
     out.push(Buffer.from((r && under(r, root) ? "I" : "O") + (r && under(r, md) ? "M" : "-") + (f ? "F" : "-") + "\t"), p, Buffer.from("\n"));
   }
   process.stdout.write(Buffer.concat(out));' "$ROOT" "$(real "$MD")" < "$T/uniq" > "$T/cls" || die "cannot resolve the candidate paths"
-MD="$MD" awk 'BEGIN { FS = "\t"; md = ENVIRON["MD"] "/" } FILENAME == ARGV[1] { rec[$0] = 1; next }
+MD="$MD" XP="$XP" awk 'BEGIN { FS = "\t"; md = ENVIRON["MD"] "/"; xp = ENVIRON["XP"] } FILENAME == ARGV[1] { rec[$0] = 1; next }
   { f = $1; p = substr($0, 5); k = ""
     if (substr(f, 1, 1) != "I" || substr(f, 3, 1) != "F") next
     if (substr(f, 2, 1) == "M") k = "1\tmockup-dir"
@@ -771,13 +779,10 @@ MD="$MD" awk 'BEGIN { FS = "\t"; md = ENVIRON["MD"] "/" } FILENAME == ARGV[1] { 
       d = tolower(p)
       if (sub(/\/[^\/]*$/, "", d) && ("/" d "/") ~ /\/(design|designs|mockup|mockups|wireframe|wireframes|prototype|prototypes|screens)\//) k = "4\trepo"
     }
+    if (k == "" && xp != "" && p == xp) k = "5\textra"
     if (k == "") next
     if (index(p, "\t") || index(p, " · ")) k = "9\tskip"
     print k "\t" p }' "$T/rec" "$T/cls" | sort -t "$TAB" -k1,1n -k3 > "$T/list" || die "cannot classify the candidates"
-if [ -n "$XP" ] && ! cut -f3- "$T/list" | grep -qxF -- "$XP"; then
-  case "$XP" in *"$TAB"*|*' · '*) printf '9\tskip\t%s\n' "$XP" ;; *) printf '5\textra\t%s\n' "$XP" ;; esac > "$T/x"
-  sort -t "$TAB" -k1,1n -k3 "$T/list" "$T/x" > "$T/list2" && mv "$T/list2" "$T/list" || die "cannot add EXTRA"
-fi
 n=0; : > "$T/out"; : > "$T/add"
 while IFS="$TAB" read -r rank kind p; do
   if [ "$kind" = skip ]; then
@@ -794,7 +799,7 @@ if [ -n "${SOURCES:-}" ]; then
     case "$lc" in *.md|*.txt|*.csv|*.html|*.htm) ;; *) continue ;; esac
     [ -f "$p" ] && [ -r "$p" ] || continue
     k=$((k + 1)); csv=0; case "$lc" in *.csv) csv=1 ;; esac
-    F="$p" awk -v csv="$csv" -v q="'" 'BEGIN { f = ENVIRON["F"]; re = "https?://[^ \t)>\"" q "`" (csv ? "," : "") "]+" }
+    F="$p" awk -v csv="$csv" -v q="'" 'BEGIN { f = ENVIRON["F"]; re = "https?://[^] \t)>\"" q "`[<*" (csv ? "," : "") "]+" }
       { s = $0
         while (match(s, re)) {
           u = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH); sub(/[.,;:]+$/, "", u)

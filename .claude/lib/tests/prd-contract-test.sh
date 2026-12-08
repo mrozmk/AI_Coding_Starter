@@ -846,7 +846,6 @@ dfix() {
     >/dev/null 2>&1 || return 1
   printf '%s' "$d"
 }
-out_count() { printf '%s\n' "$OUT" | grep -cF -- "$1"; }
 DSG_OK=1
 extract "$DM" '# discover:designs' "$WORK/designs.sh" && DSG_OK=0
 DFILE='.agents/specs/design/Ready/orders'
@@ -874,7 +873,7 @@ if [ "$DSG_OK" -eq 0 ] && R="$(dfix d41)"; then
   [ "$RC" -eq 0 ] || ok=1
   for s in .claude/skills/x/report.html .agents/reference/r.html node_modules/p/designs/a.html \
     app/assets/logo.png ignored/designs/x.html "$DFILE/Link.html"; do
-    [ "$(out_count "$s")" -eq 0 ] || ok=1
+    [ "$(count_lines "$OUT" "$s")" -eq 0 ] || ok=1
   done
   [ "$ok" -eq 0 ] && rc=0
 fi
@@ -892,10 +891,10 @@ if [ "$DSG_OK" -eq 0 ] && R="$(dfix d42)" && mkdir -p "$R/docs"; then
   W12="$(s12 "$R/app/designs/drafts/Wip.html")"
   dsg "$R" DIR=app/designs
   { [ "$RC" -eq 0 ] && out_has "design app/designs/Checkout.pdf $(s12 "$R/app/designs/Checkout.pdf") mockup-dir" \
-    && out_has "design app/designs/drafts/Wip.html $W12 mockup-dir" && [ "$(out_count List.html)" -eq 0 ]; } || ok=1
+    && out_has "design app/designs/drafts/Wip.html $W12 mockup-dir" && [ "$(count_lines "$OUT" List.html)" -eq 0 ]; } || ok=1
   ln -s app/designs "$R/mockups-link" || ok=1
   dsg "$R" DIR=mockups-link
-  { [ "$RC" -eq 0 ] && [ "$(out_count Wip.html)" -eq 1 ] && out_has "design app/designs/drafts/Wip.html $W12 mockup-dir"; } || ok=1
+  { [ "$RC" -eq 0 ] && [ "$(count_lines "$OUT" Wip.html)" -eq 1 ] && out_has "design app/designs/drafts/Wip.html $W12 mockup-dir"; } || ok=1
   printf 'keep\n' > "$R/add.txt" && cp "$R/add.txt" "$WORK/d42-add.txt"
   for v in nope ../; do
     dsg "$R" DIR="$v" ADD_TO="$R/add.txt"
@@ -908,15 +907,20 @@ check $rc 'designs block reads recorded Designs paths and a DIR mockup directory
 rc=1
 if [ "$DSG_OK" -eq 0 ] && R="$(dfix d43)"; then
   printf 'Old host https://notfigma.com/x\n' >> "$R/.agents/sources/brief.md"
+  # a Markdown link whose text is the URL, a bare-host link and a bold URL end at ] [ ( and *
+  printf '[https://www.figma.com/file/abc/Shop](https://www.figma.com/file/abc/Shop)\n' >> "$R/.agents/sources/brief.md"
+  printf '[https://figma.com](https://figma.com) and **https://bold.example/z**\n' >> "$R/.agents/sources/brief.md"
   printf 'https://www.figma.com/file/csv/Board,Booking\n' > "$R/.agents/sources/links.csv"
   printf '.agents/sources/brief.md\n.agents/sources/links.csv\n' > "$R/src.txt"
   dsg "$R" SOURCES="$R/src.txt"
   [ "$RC" -eq 0 ] && out_has 'design-link https://www.figma.com/file/abc/Shop .agents/sources/brief.md:2 figma' \
-    && [ "$(out_count 'https://www.figma.com/file/abc/Shop')" -eq 1 ] \
+    && [ "$(count_lines "$OUT" 'https://www.figma.com/file/abc/Shop')" -eq 1 ] \
     && out_has 'design-link https://github.com/x/y/docs .agents/sources/brief.md:2 url' \
     && out_has 'design-link https://www.figma.com/file/csv/Board .agents/sources/links.csv:1 figma' \
     && out_has 'design-link https://notfigma.com/x .agents/sources/brief.md:4 url' \
-    && out_has 'designs: 5 files · 4 links' && rc=0
+    && out_has 'design-link https://figma.com .agents/sources/brief.md:6 figma' \
+    && out_has 'design-link https://bold.example/z .agents/sources/brief.md:6 url' \
+    && out_has 'designs: 5 files · 6 links' && rc=0
 fi
 check $rc 'designs block lists source links with figma and url kinds'
 
@@ -1020,12 +1024,12 @@ rc=0
   && in_slice "$DG" '### Screen actions' && in_slice "$DG" '### Requirements with UI and no screen' \
   && in_slice "$DG" 'Design-first brief: docs/design-brief.md@' \
   && in_slice "$DG" 'FL-1.A2' && in_slice "$DG" 'R-7' && in_slice "$DG" 'Q-5'; } || rc=1
-for f in "$CV" "$DT"; do has "$f" '### Requirements with UI and no screen' || rc=1; done
 in_slice "$(slice_to_next "$ROOT/$CV" '## 4. Definition of Ready for PRD')" '### Requirements with UI and no screen' || rc=1
 in_slice "$(slice_to_next "$WORK/dskel" '## Definition of Ready')" '### Requirements with UI and no screen' || rc=1
 # ## Designs defines no id: backlog-check's inventory is the same with and without it, and a phantom
 # id in its first column would show (the negative control)
-inv() { (cd "$1" && node --input-type=module -e "import { loadInventory } from '$ROOT/$BC'; console.log([...loadInventory('.').ids.keys()].sort().join(' '))"); }
+# the root comes first, as at 13a: with the checker as argv[1] its own main guard would run the CLI
+inv() { node --input-type=module -e 'import path from "node:path"; import { pathToFileURL } from "node:url"; const { loadInventory } = await import(pathToFileURL(path.resolve(process.argv[2])).href); console.log([...loadInventory(process.argv[1]).ids.keys()].sort().join(" "));' "$1" "$ROOT/$BC"; }
 if mkdir -p "$WORK/i51/docs" && : > "$WORK/i51/docs/PRD.md"; then
   printf '# Discovery — x\n\n- **R-1** — a requirement\n' > "$WORK/i51/docs/discovery.md"
   K0="$(inv "$WORK/i51")"
