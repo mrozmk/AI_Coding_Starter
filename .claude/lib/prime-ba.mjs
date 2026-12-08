@@ -107,6 +107,27 @@ export function stripRunRecord(text) {
   return [...lines.slice(0, at), ...lines.slice(end)].join('\n');
 }
 
+/**
+ * `text` without its source-coverage record: the first line that is exactly `## Source coverage`
+ * outside a fence, up to the next unfenced `## ` line (`/discover` Phase 4a's `discover-coverage.mjs
+ * record` writes it); at the end of the file the one blank line before the heading goes too, so both
+ * placements strip back to the bytes before the section existed. Unchanged when no such line or when
+ * backlog-check.mjs (the fence rule) is not loaded.
+ */
+export function stripCoverageRecord(text) {
+  if (!BC) return text;
+  const lines = text.split('\n');
+  const fenced = BC.fenceMask(lines);
+  const at = lines.findIndex((l, i) => !fenced[i] && l === '## Source coverage');
+  if (at < 0) return text;
+  let end = at + 1;
+  while (end < lines.length && !(!fenced[end] && lines[end].startsWith('## '))) end += 1;
+  if (end < lines.length) return [...lines.slice(0, at), ...lines.slice(end)].join('\n');
+  const keep = lines.slice(0, at);
+  if (keep.length && keep[keep.length - 1] === '') keep.pop();
+  return `${keep.join('\n')}\n`;
+}
+
 /** Quote each argument for a POSIX shell unless it is plainly safe. */
 export function shellQuote(argv) {
   return argv.map((a) => (/^[A-Za-z0-9_./:=@%+-]+$/.test(a) ? a : `'${String(a).replace(/'/g, `'\\''`)}'`)).join(' ');
@@ -445,10 +466,13 @@ export function extractCodemap(root, roots) {
 
 const normPath = (p) => p.replace(/`/g, '').trim().replace(/^\.\//, '');
 
-/** The sha12 a `D-n` records for `rel`: `docs/discovery.md` without its run record, any other path as is. */
+/**
+ * The sha12 a `D-n` records for `rel`: `docs/discovery.md` without its run record and its
+ * `## Source coverage` section, any other path as is.
+ */
 export function sourceHash(rel, buf) {
   if (normPath(rel) !== 'docs/discovery.md') return sha12(buf);
-  return sha12(Buffer.from(stripRunRecord(buf.toString('utf8')), 'utf8'));
+  return sha12(Buffer.from(stripCoverageRecord(stripRunRecord(buf.toString('utf8'))), 'utf8'));
 }
 
 /** Processed sources from every `D-n` with a filled `**Tasks:**` line. */
@@ -558,12 +582,22 @@ export function effectiveMeta(root, family) {
   return { meta, errors };
 }
 
-function rawSources(root, metas) {
+/**
+ * The raw sources behind every `**Coverage:** full` note, corrections applied: the `Set` of the
+ * normalised `**Source:**` paths of each such family (an `unresolved` field skipped). Needs
+ * `loadChecker()` first — without the fence rule a fenced `## Metadata` example counts.
+ */
+export function fullNoteSources(root, metas = noteFamilies(root).families.map((f) => effectiveMeta(root, f))) {
   const covered = new Set();
   for (const { meta } of metas) {
     if (meta.Coverage === 'unresolved' || meta.Source === 'unresolved' || !/^full\b/i.test(meta.Coverage)) continue;
     for (const s of meta.Source.split(/[,·]/)) covered.add(normPath(s));
   }
+  return covered;
+}
+
+function rawSources(root, metas) {
+  const covered = fullNoteSources(root, metas);
   const out = [];
   const walk = (rel, depth) => {
     let names;

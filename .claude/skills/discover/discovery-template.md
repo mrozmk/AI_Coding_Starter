@@ -24,6 +24,13 @@ two `**Runs:**` lines (they show the shape); an existing record keeps its bytes.
 fingerprint this file without that block, so a run that only adds its line leaves a processed
 discovery processed.
 
+The `## Source coverage` section is written only by `.claude/lib/discover-coverage.mjs record`,
+after `/discover` appends its run line — never by Phase 5 and never by hand. Phase 5 never copies
+the skeleton's section (it shows the shape); an existing section keeps its bytes. One `read` line
+per file read (a re-read replaces that file's line); statement lines are appended, never
+rewritten; `[internal]` before a quote marks the rest of the line. `prime-ba.mjs` and
+`/update-backlog` fingerprint this file without the section, like the `**Runs:**` block.
+
 The skeleton — copy from the first `---` to the end into `docs/discovery.md`:
 
 ---
@@ -55,6 +62,7 @@ product | internal tool | integration | data / AI | existing codebase extension
 
 - Q: <question as asked> → A: <answer as given> · basis: gap — searched <path>@<sha12>, <path>@<sha12>
 - Q: <question as asked> → A: <answer as given> · basis: conflict — "<quote>" <loc>@<sha12> vs "<quote>" <loc>@<sha12>
+- Q: <question as asked> → A: <answer as given> · basis: source coverage — "<quote>" <path>:<loc>@<sha12>
 - Q: <question as asked> → A: not answered — Q-n · basis: <gap — … | conflict — …>
 - Derived: <Q0 | Tier 0 question> → <answer> · source: <file:line | opening idea: "…" | session YYYY-MM-DD (run <n>): "…">
 - …
@@ -207,6 +215,16 @@ A technical constraint or a quality a source states, quoted — never asked, nev
 with its location.
 
 - "<verbatim statement>" — <file>:<line|row>
+
+## Source coverage
+
+Text sources read by `/discover` Phase 4a and the statements shown or routed, with what was decided — written only by `.claude/lib/discover-coverage.mjs record`; never edited by hand.
+
+**Coverage read:**
+- read <path>@<sha12> · run <n> · first ok · second ok|pending
+
+**Statements:**
+- `<key>` · <path>:<loc> · <kind> · "<quote>" → <disposition>
 
 ## Definition of Ready
 

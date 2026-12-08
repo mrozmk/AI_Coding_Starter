@@ -837,6 +837,41 @@ test('discovery run record does not make processed discovery pending', () => {
   assert.equal(row[4], 'changed since D-2');
 });
 
+test('a Source coverage section alone keeps a processed discovery processed', () => {
+  const d = tmpRepo();
+  frame(d);
+  const S = 'docs/discovery.md';
+  const SECTION = '## Source coverage\n\nText sources read by `/discover` Phase 4a — written only by record.\n\n'
+    + '**Coverage read:**\n- read .agents/sources/a.md@aaaaaaaaaaaa · run 1 · first ok · second pending\n\n'
+    + '**Statements:**\n- `bbbbbbbbbbbb` · .agents/sources/a.md:3 · business-rule · "Refund within 14 days." → dismissed — not a commitment\n';
+  const block = (hash) => `### D-2 — 2026-01-02 — d2\n**Kind:** scope\n**Sources:** \`${S}\` (sha256:${hash})\n**Tasks:** E1-1\n`;
+  const pending = () => rows(plan(d), 'PENDING').find((r) => r[3] === S);
+
+  const withDor = `${DISC_B}\n## Definition of Ready\n- [ ] x\n`;
+  write(d, 'docs/PRD.md', `# PRD\n\n## Change log\n\n${block(sha12(withDor))}`);
+  write(d, S, withDor);
+  assert.ok(!pending());
+  write(d, S, withDor.replace('## Definition of Ready', `${SECTION}\n## Definition of Ready`));
+  assert.ok(!pending(), 'a section before the DoR keeps discovery processed');
+  let r = run(['hash', S], { cwd: d });
+  assert.equal(r.stdout, `${sha12(withDor)}  ${S}\n`);
+  write(d, S, discWithRuns(withDor).replace('## Definition of Ready', `${SECTION}\n## Definition of Ready`));
+  assert.ok(!pending(), 'a section and a Runs block together keep discovery processed');
+  write(d, S, withDor.replace('## Coverage', '## Coverage!').replace('## Definition of Ready', `${SECTION}\n## Definition of Ready`));
+  assert.equal(pending()?.[4], 'changed since D-2', 'an edit outside the section makes discovery pending');
+
+  write(d, 'docs/PRD.md', `# PRD\n\n## Change log\n\n${block(sha12(DISC_B))}`);
+  write(d, S, `${DISC_B}\n${SECTION}`);
+  assert.ok(!pending(), 'a section appended at the end keeps discovery processed');
+  r = run(['hash', S], { cwd: d });
+  assert.equal(r.stdout, `${sha12(DISC_B)}  ${S}\n`);
+
+  const fenced = `# D\n\n\`\`\`md\n${SECTION}\`\`\`\n`;
+  write(d, S, fenced);
+  r = run(['hash', S], { cwd: d });
+  assert.equal(r.stdout, `${sha12(fenced)}  ${S}\n`, 'a fenced Source coverage example is never stripped');
+});
+
 test('hash prints the run-stripped sha12 for docs/discovery.md and the plain sha12 elsewhere', () => {
   const d = tmpRepo();
   const OTHER = 'other text\n';

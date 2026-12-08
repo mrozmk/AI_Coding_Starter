@@ -16,4 +16,5 @@ if [ "$RC" -ne 0 ] || grep -q '^not ok ' "$T" || ! grep -q '^ok ' "$T"; then
   echo "prime-ba-test: FAIL (node exit $RC)"
   exit 1
 fi
+grep '^ok ' "$T"
 echo "prime-ba-test: OK ($(grep -c '^ok ' "$T") checks)"
