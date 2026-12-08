@@ -9,7 +9,7 @@
 #
 # Usage: bash .claude/lib/tests/setup-route-contract-test.sh [root]   (default: this checkout)
 set -u
-ROOT="${1:-$(cd "$(dirname "$0")/../../.." && pwd)}"
+ROOT=$(cd "${1:-$(dirname "$0")/../../..}" && pwd)  # absolute: the chain cases cd into scratch copies
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
@@ -42,33 +42,31 @@ step() { printf '%s' "$1" | awk -v n="$2" '$0 ~ "^" n "\\. " { a = 1; print; nex
 # route_order <start.md> — the leading command of every item (and of the indented /setup:regression
 # line) must be the route, in order; prints the sequence it read on a mismatch.
 route_order() {
-  local g got want="/prime|/discover|/architect|/setup:regression|/maintain:refresh-brief|/prime|/setup:create-backlog|/check-backlog|/setup:delivery-plan|/jira sync|/setup:teams|/start-team|/setup:start --rerun|/setup:create-CLAUDE_MD"
+  local g got want=(/prime /discover /architect /setup:regression /maintain:refresh-brief /prime /setup:create-backlog /check-backlog /setup:delivery-plan '/jira sync' /setup:teams /start-team '/setup:start --rerun' /setup:create-CLAUDE_MD)
   g=$(greenfield "$1")
   [ -n "$g" ] || { echo "  route order: Greenfield slice not found"; return 1; }
   got=$(printf '%s' "$g" | awk '/^ *[0-9]+\. / || /^ +`\/setup:regression`/ {
       if (match($0, /`\/[^`]*`/)) print substr($0, RSTART + 1, RLENGTH - 2) }')
   # Compare the command word(s) only: a route entry matches the span exactly or as its prefix + space.
-  local IFS='|' w i=0 n ok=0 line
-  set -- $want
-  n=$#
+  local w i=0 ok=0 line
   while IFS= read -r line; do
+    w="${want[$i]:-}"
     i=$((i + 1))
-    eval "w=\${$i:-}"
     [ -n "$w" ] && { [ "$line" = "$w" ] || [ "${line#"$w" }" != "$line" ]; } || ok=1
   done <<EOF
 $got
 EOF
-  [ "$i" -eq "$n" ] || ok=1
+  [ "$i" -eq "${#want[@]}" ] || ok=1
   [ "$ok" -eq 0 ] || printf '  route order read: %s\n' "$(printf '%s' "$got" | tr '\n' '|')"
   return "$ok"
 }
 
 # resolves <token> — /a:b → .claude/commands/a/b.md; /a → .claude/commands/a.md or a skill
 resolves() {
-  local t="${1#/}" root="${2:-$ROOT}"
+  local t="${1#/}"
   case "$t" in
-    *:*) [ -f "$root/.claude/commands/${t%%:*}/${t#*:}.md" ] ;;
-    *) [ -f "$root/.claude/commands/$t.md" ] || [ -f "$root/.claude/skills/$t/SKILL.md" ] ;;
+    *:*) [ -f "$ROOT/.claude/commands/${t%%:*}/${t#*:}.md" ] ;;
+    *) [ -f "$ROOT/.claude/commands/$t.md" ] || [ -f "$ROOT/.claude/skills/$t/SKILL.md" ] ;;
   esac
 }
 # tokens <text> — slash commands preceded by start, space, backtick or "(" (never a path segment)
@@ -79,7 +77,9 @@ tokens() {
 prereqs() {
   grep -qF '**Jira namespace:**' "$1/.agents/backlog.md" && grep -qxF '**Detail:** full' "$1/.agents/backlog.md"
 }
-gate() {  # gate <command> <expected rc> <expected text> — run in the current directory
+# gate <command> <expected rc> <expected text> — `node backlog-check.mjs --review-gate <command>` in
+# the current directory: --review-gate /setup:delivery-plan, /github-sync or "/jira sync"
+gate() {
   local out rc
   out=$(node "$CHECK" --review-gate "$1" 2>&1); rc=$?
   [ "$rc" -eq "$2" ] && printf '%s' "$out" | grep -qF -- "$3" && return 0
@@ -183,31 +183,29 @@ for x in new legacy; do
     sr=$(sed -n 's/^\*\*Scope rev:\*\* *\(v[0-9.]*\).*/\1/p' "$B")
     cur=$(sed -n 's/.*\*\*Current:\*\* *\(v[0-9.]*\).*/\1/p' docs/PRD.md | head -1)
     [ -n "$sr" ] && [ "$sr" = "$cur" ] || { echo "  $x: Scope rev $sr ≠ PRD Current $cur"; exit 1; }
-    # (b) structure leg — the state /setup:create-backlog leaves
+    # structure leg — the state /setup:create-backlog leaves
     sed -i.bak 's/^\*\*Detail:\*\* full$/**Detail:** structure/' "$B" && rm -f "$B.bak"
     gate /setup:delivery-plan 1 'run /check-backlog' || exit 1
     stamp structure /check-backlog "$WORK/$x.s.json" || { echo "  $x: structure stamp"; exit 1; }
     gate /setup:delivery-plan 0 fresh || exit 1
     gate /github-sync 1 'needs a detail review' || exit 1
     gate '/jira sync' 1 'needs a detail review' || exit 1
-    # (c) detail leg — the state after /setup:delivery-plan
+    # detail leg — the state after /setup:delivery-plan
     sed -i.bak 's/^\*\*Detail:\*\* structure$/**Detail:** full/' "$B" && rm -f "$B.bak"
     gate /github-sync 1 '' || exit 1
     gate '/jira sync' 1 '' || exit 1
     stamp detail /setup:delivery-plan "$WORK/$x.d.json" || { echo "  $x: detail stamp"; exit 1; }
-    # (d)
     for c in /setup:delivery-plan /github-sync '/jira sync'; do gate "$c" 0 fresh || exit 1; done
-    # (e) the plan's first CORE Task
+    # the plan's first CORE Task
     node "$ROOT/.claude/lib/delivery-plan.mjs" --root . --mode solo --json > "$WORK/$x.plan.json" 2>/dev/null || { echo "  $x: delivery-plan refused"; exit 1; }
     T=$(jq -r 'first(.schedule[] | select(.scope == "CORE") | .id) // empty' "$WORK/$x.plan.json")
     [ -n "$T" ] && [ "$(jq -r '.phases[0].name' "$WORK/$x.plan.json")" = CORE ] || { echo "  $x: no CORE first phase / Task"; exit 1; }
-    # (f) the Task exists in the table and its Epic file
+    # the Task exists in the table and its Epic file
     grep -E "^\| $T \|" "$B" | grep -qF CORE || { echo "  $x: $T not a CORE row"; exit 1; }
     EF=$(grep -lF "## $T — " .agents/backlog/E*.md | head -1)
     [ -n "$EF" ] || { echo "  $x: $T has no Epic-file heading"; exit 1; }
-    # (g) prerequisites
     prereqs . || { echo "  $x: sync / start prerequisites missing"; exit 1; }
-    # (h) the tracker-none brief: that Task's block only
+    # the tracker-none brief: that Task's block only
     BL=$(awk -v h="## $T — " 'index($0, h) == 1 { a = 1; print; next } a && /^## / { exit } a { print }' "$EF")
     [ -n "$BL" ] && in_slice "$BL" '### Acceptance criteria' && [ "$(printf '%s\n' "$BL" | grep -c '^## E')" -eq 1 ] \
       || { echo "  $x: $T brief block"; exit 1; }

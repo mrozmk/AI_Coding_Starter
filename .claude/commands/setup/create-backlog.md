@@ -259,7 +259,7 @@ ends with the line `Next step: /check-backlog`.
 1. Review the backlog — correct the CORE boundary, the MUST / COULD line, sizes or DAG if you disagree (edit the file, then `node .claude/lib/backlog-check.mjs --write`).
 2. `/check-backlog` — required: the structure review; `/setup:delivery-plan`, `/jira sync` and `/github-sync` refuse an unreviewed backlog.
 3. `/setup:delivery-plan` — details the Epics (Goal, scope and acceptance criteria per Task) and computes who builds what in which order and how many working days it takes.
-4. Tracker: `/jira sync` or `/github-sync` mirrors Epics and Tasks (create-only, writes keys back); a Task needs its criteria first.
+4. Tracker: `/jira sync` or `/github-sync` mirrors Epics and Tasks (create-only, writes keys back); a Task needs its criteria first. With mockups, run `/check-backlog` again after `/setup:delivery-plan` (its report names the design step K13 as missing; the syncs refuse a stale review).
 5. Start the first Task: `/start-team <team> <key>` with AI teams (`/setup:teams` once), or `/brainstorm <Task id>` for H/XH Tasks, `/quick-change <Task id>` for M Tasks. The size is a suggestion — the destination command's own guard decides (`/quick-change` Phase 0 may still send an `M` Task to `/brainstorm`).
    When a backlog exists, the pipeline writes `Status`/`Ref` back into it automatically.
 

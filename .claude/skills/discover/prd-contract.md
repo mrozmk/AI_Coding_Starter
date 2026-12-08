@@ -179,7 +179,7 @@ backlog exists needs a Task (the checker reports an untraced active `NFR-n` at o
 `/update-backlog` neither reads `docs/architecture.md` as a source nor triggers on it (it keys on the PRD's version). Rule: publishing a quality never bumps
 the PRD baseline; `/architect` reports the changed `NFR-n` ids; the backlog owner reconciles them
 through `/update-backlog`. Whether that reconciliation's `D-n` is a `scope` one (bumping `Current`
-per today's `/update-backlog` rules, `update-backlog.md:204-210`) or a new kind is the decision of a follow-up of #515 (Operator decision 2026-12-08) —
+per today's `/update-backlog` rules, `update-backlog.md` → Phase 6, **Register:** bullet) or a new kind is the decision of a follow-up of #515 (Operator decision 2026-12-08) —
 this contract does not settle it. Producer #511, consumer: that follow-up (§9).
 
 ## 8. Discovery handoff

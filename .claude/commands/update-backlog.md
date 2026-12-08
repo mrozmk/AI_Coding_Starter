@@ -99,10 +99,14 @@ Read the sources, `docs/PRD.md`, `.agents/backlog.md` and every Epic file in `.a
 `node .claude/lib/backlog-check.mjs --next-ids` and keep the JSON (next free ids; per Task the
 current AC, its source and `nextAc`).
 When `.claude/regression.json` exists, also record the sha256 of every catalog file of `catalog.path` (regression.md §16.5).
-When an intent creates or rewrites an `R-n`, also read the flow, activity and rule definitions of
+When a source asks to create or rewrite an `R-n`, also read the flow, activity and rule definitions of
 `docs/discovery.md` as reference for its `Traces:` (an explicit-note run otherwise never loads
-them). No active `FL-n.Ak` / `FL-n` / `BR-n` fits → hold that intent and
+them). When Phase 3 builds that intent and no active `FL-n.Ak` / `FL-n` / `BR-n` fits → hold that intent and
 hand it to `/discover` update mode (`discover.md` → Phase 0, item 3); never invent a `BR-n` or trace an unrelated one.
+A held intent holds its whole source: none of that source's intents is written and the source stays
+out of the `D-n` `**Sources:**` line, so it stays pending for the run after `/discover`; the Phase 7
+preview and the final report list it as
+`held — no active flow, activity or rule fits; run /discover (update mode)`.
 This is a read and a hand-off, not a new intent.
 
 ## Phase 3 — Intents

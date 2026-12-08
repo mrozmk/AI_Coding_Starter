@@ -103,7 +103,7 @@ This starter supports two distinct roles. Both share the same knowledge layers (
 New chat → /prime → /discover (→ /design-ui → /discover when design first) → /architect → /setup:create-backlog → /check-backlog → /setup:delivery-plan → /jira sync | /github-sync
 ```
 
-`/prime-ba` primes later requirement work (the next line); `/discover` itself needs `/prime` (its precondition).
+`/prime-ba` primes later requirement work (the next line); `/discover` itself needs `/prime` (its precondition). With mockups, `/setup:delivery-plan` names the design step (K13) as missing — run `/check-backlog` again before the sync (the syncs refuse a stale review).
 
 Requirement work later (a client message, a design change, a spike result): New chat → /prime-ba → /brainstorm-ba <input> → /update-backlog <spec> (or the tracker create the command names)
 
