@@ -75,7 +75,7 @@ records() {
 B='(^|[^a-z])'
 E='([^a-z]|$)'
 TOPIC="(^|[^-a-z])goals?$E|success|metric|measurable|${B}kpi|g-(n|[0-9])|stakeholder|who pays|approves it|decision owner|decision rights|money|budget|appetite|pricing|${B}costs?$E|headcount|deadline|by when|why now|timeline|launch date|how much time|priorit|must.?/.?later|must-have|nice-to-have|cut order|cut first|gives first|moscow|qualit|nfr|25010|performance|uptime|availability|latency|response time|${B}slas?$E|${B}rpo$E|${B}rto$E|infrastructure|hosting|cloud|server|deploy|environment|platform|vendor|sandbox"
-MARK='/architect|handoff notes|never asked|not asked|outside discovery|not discovery|legacy'
+MARK='/architect|handoff notes|never asked|not asked|outside discovery|not discovery'
 # scan <root> — every record naming a removed topic, unchanged (`<surface>\t<line>\t<text>`), nothing else
 scan() {
   records "$1" | awk -F '\t' -v t="$TOPIC" -v m="$MARK" '{ l = tolower($3) } l ~ t && l !~ m'
@@ -208,9 +208,9 @@ check $rc 'the old gate G1 or a topic ask line turns the scan red'
 
 # --- the design intake comes first ----------------------------------------------------------------
 # order_ok <root> — in discover.md the design intake (Phase 0 steps 2a and 7) precedes every
-# interview question, and Import mode runs it before its coverage scan
+# interview question, and Import mode runs it before its coverage scan and asks nothing before it
 order_ok() {
-  local f="$1/$DM" p0 s2a dp s7 p1 q h1 h2 h3 id ic
+  local f="$1/$DM" p0 s2a dp s7 p1 q h1 h2 h3 im id ic
   p0="$(line_pre "$f" '## Phase 0 — Intake')"
   s2a="$(line_pre "$f" '2a. **Read the designs** — still no question')"
   dp="$(line_pre "$f" '**Derivation printout')"
@@ -223,9 +223,11 @@ order_ok() {
   h3="$(grep -nF 'options **accept all listed**' "$f" | head -n 1 | cut -d: -f1)"
   for q in "$h1" "$h2" "$h3"; do lt "$s7" "$q" && lt "$q" "$p1" || return 1; done
   sed -n "$p0,$((s7 - 1))p" "$f" | grep -qF -e 'AskUserQuestion' -e 'Recommended' -e 'options **' && return 1
+  im="$(line_pre "$f" '### Import mode')"
   id="$(line_pre "$f" '- **Designs:** the design intake runs as in Phase 0')"
   ic="$(line_pre "$f" '- Then run the **same coverage scan**')"
-  lt "$id" "$ic"
+  lt "$im" "$id" && lt "$id" "$ic" || return 1
+  ! sed -n "$im,$((id - 1))p" "$f" | grep -qF -e 'AskUserQuestion' -e 'Recommended' -e 'options **'
 }
 order_ok "$ROOT"
 check $? 'the design intake precedes the first interview question'
@@ -243,6 +245,10 @@ d="$(mutated order-c)"
 cut_range "$d/$DM" '- **Designs:** the design intake runs as in Phase 0' '' "$WORK/order-c.blk"
 put "$d/$DM" '### Fault-line mode' before "$WORK/order-c.blk"
 order_ok "$d" && { echo '  still ok: the Import mode design intake moved after its coverage scan'; rc=1; }
+d="$(mutated order-d)"
+printf '%s\n' '- Ask the owner which business flow matters first (AskUserQuestion).' > "$WORK/order-d.blk"
+put "$d/$DM" '- **Designs:** the design intake runs as in Phase 0' before "$WORK/order-d.blk"
+order_ok "$d" && { echo '  still ok: an Import mode question before its design intake'; rc=1; }
 check $rc 'a question moved before the design intake turns the order check red'
 
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done

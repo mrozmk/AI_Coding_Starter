@@ -115,18 +115,22 @@ env_last_ok() {
   lt "$q1" "$q3" && lt "$q3" "$q3b" && lt "$q3b" "$q4" || return 1
   # no other phase between 3b and 4, whatever its question says
   awk -v a="$q3b" 'NR > a && /^## / { print NR; exit }' "$ROOT/$AR" | grep -qx "$q4" || return 1
-  section "$AR" '## Phase 3b — Infrastructure and environments' | grep -E '^   [-*] \*\*[^*]+\*\*' | tail -n 1 \
+  # every three-space bullet of Phase 3b is a pool, bold or not
+  section "$AR" '## Phase 3b — Infrastructure and environments' | grep -E '^   [-*] ' | tail -n 1 \
     | grep -q '^   - \*\*Environments\*\* — last' || return 1
   env="$(awk -v a="$q3b" -v b="$q4" 'NR > a && NR < b && index($0, "   - **Environments** — last") == 1 { print NR; exit }' "$ROOT/$AR")"
   [ -n "$env" ] && ! sed -n "$env,$((q4 - 1))p" "$ROOT/$AR" | grep -qF 'AskUserQuestion' || return 1
-  slice_to_next "$IF" '## 6. The question round' | grep -E '^[0-9]+\. \*\*' | tail -n 1 \
-    | grep -qE '^[0-9]+\. \*\*Environments\*\* — last'
+  # §6: every numbered item is a pool, and no question follows the Environments item
+  slice_to_next "$IF" '## 6. The question round' | grep -E '^[0-9]+\. ' | tail -n 1 \
+    | grep -qE '^[0-9]+\. \*\*Environments\*\* — last' || return 1
+  ! slice_to_next "$IF" '## 6. The question round' | awk '/^[0-9]+\. \*\*Environments\*\* — last/ { on = 1 } on' \
+    | grep -qF 'AskUserQuestion'
 }
 env_last_ok
 check $? 'environments is the last question pool in the command and the method'
 # scratch roots with architect.md and infrastructure.md, one mutation each
 rc=0
-for m in a b c d e; do
+for m in a b c d e f g h; do
   mkdir -p "$WORK/env-$m/$(dirname "$AR")" "$WORK/env-$m/$(dirname "$IF")"
   cp "$ROOT/$AR" "$WORK/env-$m/$AR" && cp "$ROOT/$IF" "$WORK/env-$m/$IF"
 done
@@ -145,7 +149,14 @@ awk '$0 == "## Phase 4 — Write the artifacts" && !d { print "## Phase 3c — B
   "$WORK/env-d/$AR" > "$WORK/env-d/$AR.tmp" && mv "$WORK/env-d/$AR.tmp" "$WORK/env-d/$AR"
 awk 'index($0, "Test data, test accounts") == 1 && !d { print "   - **Monitoring**: which alerting service pages the team."; d = 1 } { print }' \
   "$WORK/env-e/$AR" > "$WORK/env-e/$AR.tmp" && mv "$WORK/env-e/$AR.tmp" "$WORK/env-e/$AR"
-for m in a b c d e; do
+# (f) a plain pool bullet in the command; (g) a plain item 4 and (h) a bare AskUserQuestion after §6 item 3
+awk 'index($0, "Test data, test accounts") == 1 && !d { print "   - Monitoring — which alerting service pages the team."; d = 1 } { print }' \
+  "$WORK/env-f/$AR" > "$WORK/env-f/$AR.tmp" && mv "$WORK/env-f/$AR.tmp" "$WORK/env-f/$AR"
+awk '$0 == "Nothing is a fork → no round." && !d { print "4. Monitoring — which alerting service pages the team."; print ""; d = 1 } { print }' \
+  "$WORK/env-g/$IF" > "$WORK/env-g/$IF.tmp" && mv "$WORK/env-g/$IF.tmp" "$WORK/env-g/$IF"
+awk '$0 == "Nothing is a fork → no round." && !d { print "Then one more AskUserQuestion: the monthly budget."; print ""; d = 1 } { print }' \
+  "$WORK/env-h/$IF" > "$WORK/env-h/$IF.tmp" && mv "$WORK/env-h/$IF.tmp" "$WORK/env-h/$IF"
+for m in a b c d e f g h; do
   ( ROOT="$WORK/env-$m"; env_last_ok ) && { echo "  still ok: environments mutation $m"; rc=1; }
 done
 check $rc 'a pool after environments in either text turns the environments check red'

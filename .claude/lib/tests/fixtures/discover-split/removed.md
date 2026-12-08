@@ -1,7 +1,7 @@
 <!-- The prompts the /discover split removed (Operator decisions 2026-12-06), put back one at a time
 by discover-split-contract-test.sh: each must turn the scan red. Verbatim from revision a202ec87 of
-mrozmk-Harness-Dev; crafted: the last two `## bank` blocks (priority, never a bank line; a budget bullet, not a
-numbered entry) and the `## ask` line. One block per item; blocks are separated by a blank line. -->
+mrozmk-Harness-Dev; crafted: the last three `## bank` blocks (priority, never a bank line; a budget bullet, not a
+numbered entry; a budget question about a legacy system) and the `## ask` line. One block per item; blocks are separated by a blank line. -->
 
 ## bank
 
@@ -32,6 +32,8 @@ numbered entry) and the `## ask` line. One block per item; blocks are separated 
 1. **Must / later per capability.** For each capability, is it a must for slice 1 or later? `→ feeds: PRD §4 Scope`
 
 - **Budget.** What is the budget for slice 1?
+
+9. **Legacy system budget.** How much may replacing the legacy system cost? `→ feeds: PRD §4 Scope`
 
 ## coverage
 
