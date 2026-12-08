@@ -1,5 +1,5 @@
 {
   "name": "subagent-model",
   "version": "0.2.0",
-  "description": "Sub-agent spawn policy (workflow.subagent_policy: one model and effort for unpinned spawns) and the legacy lowering table (workflow.subagent_model); off by default"
+  "description": "Sub-agent spawn policy (workflow.subagent_policy: one model and effort for unpinned spawns; a named cheaper model passes) and the legacy lowering table (workflow.subagent_model); off by default"
 }
