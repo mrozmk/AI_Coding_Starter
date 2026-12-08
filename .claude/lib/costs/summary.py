@@ -2,6 +2,7 @@
 
 Python 3.9 stdlib only.
 """
+import os
 from datetime import datetime, timedelta
 
 import bindings
@@ -15,6 +16,10 @@ PROVIDERS = ("claude", "codex")
 SCOPES = (("claude", "team", "Claude zespoły"), ("claude", "supervisor", "Claude supervisor"),
           ("codex", "team", "Codex zespoły"), ("codex", "supervisor", "Codex supervisor"))
 MAIN_KIND = "sesja główna"
+# Team stages in pipeline order; a role outside it follows, then the unnamed rest and Codex.
+STAGES = (("lead", "TeamLead"), ("planner", "Planner"), ("coder", "Coder"), ("qa", "QA"),
+          ("wrapup", "Wrapup"), ("cli", "cli"))
+OTHER_STAGE, CODEX_STAGE = "-", "codex"
 TS_FMT = "%Y-%m-%dT%H:%M:%S.%fZ"
 
 
@@ -74,6 +79,15 @@ def _clone_of(dirs, cwd):
     return best[0] if best and best[1] else None
 
 
+def _team_of(cfg, clone):
+    """A clone `<main>-<team>` names its team; any other clone dir keeps its basename."""
+    for dirs in cfg["projects"].values():
+        if clone in dirs[1:]:
+            main, name = os.path.basename(dirs[0]), os.path.basename(clone)
+            return name[len(main) + 1:] if name.startswith(main + "-") else name
+    return None
+
+
 def _scope(dirs, roles, row):
     """(scope, clone_dir)."""
     clone = _clone_of(dirs, row["cwd"])
@@ -125,11 +139,13 @@ def _facts(conn, cfg, labels, rows):
     out = []
     for row in rows:
         scope, clone = _scope(dirs, labels.roles, row)
-        agent, _, role = labels.agent(row)
+        agent, team, role = labels.agent(row)
         if row["provider"] == "codex":
             role = codex_roles[row["session"]]
+        if clone:
+            team = team or _team_of(cfg, clone)
         out.append({"row": row, "scope": scope, "clone": clone, "role": role or "-",
-                    "kind": _kind(labels, row), "agent": agent})
+                    "team": team or "-", "kind": _kind(labels, row), "agent": agent})
     return out
 
 
@@ -180,6 +196,27 @@ def _roles(facts):
     order = sorted((r for r in groups if r != "-"),
                    key=lambda r: -full(_merged(groups[r].values())))
     return [(r, groups[r]) for r in order + (["-"] if "-" in groups else [])]
+
+
+def _stage_of(fact):
+    """Codex is one column: its role is often unknown, and summing it into a role would hide it."""
+    if fact["row"]["provider"] == "codex":
+        return CODEX_STAGE
+    return fact["role"] if fact["role"] != "-" else OTHER_STAGE
+
+
+def _team_stages(facts):
+    """{"teams": {team: {stage: agg}}, "stages": [stage…] in column order} for team rows."""
+    teams = {}
+    for f in facts:
+        if f["scope"] == "team":
+            _add(teams.setdefault(f["team"], {}).setdefault(_stage_of(f), _agg()), f["row"])
+    seen = {s for stages in teams.values() for s in stages}
+    known = [s for s, _ in STAGES]
+    order = [s for s in known if s in seen] + sorted(
+        s for s in seen if s not in known and s not in (OTHER_STAGE, CODEX_STAGE))
+    order += [s for s in (OTHER_STAGE, CODEX_STAGE) if s in seen]
+    return {"teams": dict(sorted(teams.items())), "stages": order}
 
 
 def _low_cache(facts):
@@ -254,6 +291,7 @@ def build(conn, cfg, since, until):
                          key=lambda kv: -full(kv[1])),
         "kinds": sorted(_group(facts, lambda f: (f["row"]["provider"], f["kind"])).items(),
                         key=lambda kv: -full(kv[1])),
+        "team_stages": _team_stages(facts),
         "low_cache": _low_cache(facts),
         "supervisor": _supervisor(facts, labels),
         "coverage": _coverage(conn, facts, labels, unassigned),
@@ -316,6 +354,40 @@ def _roles_md(roles):
                                           "Codex pełna", "Cache hit"], rows)
 
 
+def _stage_name(stage):
+    names = dict(STAGES, **{OTHER_STAGE: "inne", CODEX_STAGE: "Codex¹"})
+    return names.get(stage, stage)
+
+
+def _share(part, whole):
+    return "-" if not whole else f"{part / whole * 100:.0f}%"
+
+
+def _team_stages_md(data):
+    teams, stages = data["teams"], data["stages"]
+    if not teams:
+        return ["### Zespoły × etap (pełna stawka)", "", "- brak"]
+    sums = {s: _merged(t[s] for t in teams.values() if s in t) for s in stages}
+    grand = full(_merged(sums.values()))
+    rows = [[team] + [_fmt(full(t[s])) if s in t else "-" for s in stages]
+            + [f"**{_fmt(full(_merged(t.values())))}**"] for team, t in teams.items()]
+    rows.append(["**Suma**"] + [f"**{_fmt(full(sums[s]))}**" for s in stages]
+                + [f"**{_fmt(grand)}**"])
+    rows.append(["udział"] + [_share(full(sums[s]), grand) for s in stages] + [""])
+    by_team = ["### Zespoły × etap (pełna stawka)", ""] + _table(
+        ["Zespół"] + [_stage_name(s) for s in stages] + ["Suma"], rows)
+    total_rows = [[_stage_name(s)] + _metrics(sums[s]) + [_share(full(sums[s]), grand)]
+                  for s in stages]
+    all_stages = _merged(sums.values())
+    total_rows.append(["**Razem**"] + _metrics(all_stages) + ["100%"])
+    by_stage = ["### Etapy zespołów — suma", ""] + _table(
+        ["Etap", "Razem", "Pełna stawka", "Cache hit", "Udział (pełna)"], total_rows)
+    note = ["", "¹ Codex jako jedna kolumna — uruchamia go kilka etapów (planner, coder, QA),"
+            " a rola wątku Codex nie zawsze jest znana. Etap = rola sesji zespołu razem z"
+            " uruchomionymi przez nią agentami; *inne* = sesja w klonie bez roli."]
+    return by_team + [""] + by_stage + note
+
+
 def _models_md(models):
     rows = [[p, m or "-", e or "-"] + _metrics(a) + [_fmt(a["output"])]
             for (p, m, e), a in models]
@@ -364,6 +436,7 @@ def render_md(data):
         return "\n".join(out + ["", "no data"]) + "\n"
     sections = [_legend(), _totals_md(data["totals"]), _days_md(data["days"]),
                 _tickets_md(data["tickets"]), _roles_md(data["roles"]),
+                _team_stages_md(data["team_stages"]),
                 _models_md(data["models"]), _kinds_md(data["kinds"]),
                 _low_cache_md(data["low_cache"]), _supervisor_md(data["supervisor"]),
                 _coverage_md(data["coverage"], h)]

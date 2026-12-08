@@ -165,6 +165,28 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(row["duration"], "0:10")
         self.assertIn("| 100 k | 1 | 0:10 |", summary.render_md(self.build()))
 
+    def test_team_stages_split_by_role_with_codex_column(self):
+        helpers.write_jsonl(self.env.claude_file(S, cwd=helpers.ALFA), [
+            helpers.claude_agent_name(S, "alfa-lead"),
+            _a(S, "2026-10-06T10:00:00Z", "r1", inp=10, cache_write=0, cache_read=90, output=0,
+               cwd=helpers.ALFA)])
+        helpers.write_jsonl(self.env.claude_file(S2, cwd=helpers.ALFA), [
+            helpers.claude_agent_name(S2, "alfa-qa"),
+            _a(S2, "2026-10-06T10:00:00Z", "r2", inp=20, cache_write=5, cache_read=0, output=5,
+               cwd=helpers.ALFA)])
+        helpers.write_jsonl(self.env.claude_file(S3), [_a(S3, "2026-10-06T10:00:00Z", "r3")])
+        _codex(self.env, "team", "thread-team", "2026-10-06T11:00:00Z", cwd=helpers.ALFA)
+        self.env.collect()
+        data = self.build()["team_stages"]
+        self.assertEqual(data["stages"], ["lead", "qa", "codex"])
+        self.assertEqual({s: summary.full(a) for s, a in data["teams"]["alfa"].items()},
+                         {"lead": 10, "qa": 30, "codex": 67})
+        md = summary.render_md(self.build())
+        self.assertIn("| Zespół | TeamLead | QA | Codex¹ | Suma |", md)
+        self.assertIn("| alfa | 10 | 30 | 67 | **107** |", md)
+        self.assertIn("| udział | 9% | 28% | 63% |  |", md)
+        self.assertIn("| TeamLead | 100 | 10 | 90.0% | 9% |", md)
+
     def test_low_cache_threshold_and_order(self):
         for session, inp, read in ((S, 200_000, 900_000), (S2, 600_000, 500_000),
                                    (S3, 10, 0)):

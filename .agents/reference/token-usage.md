@@ -245,6 +245,11 @@ configured project. The summary's headings and labels are Polish (`Razem`, `Peł
   latest `team-run` registration in the thread's clone at or before the thread's **earliest own
   usage** `ts` → `<role> (inferred)` (never `sessions.first_ts`, which replayed parent history
   lowers); otherwise `-`.
+- **Team stages** — two tables over the *team* rows: *Zespoły × etap* (Pełna stawka per team
+  and role, with a Suma and an udział row) and *Etapy zespołów — suma* (Razem, Pełna stawka,
+  Cache hit and udział per role). A role is the team session's role (`<team>-lead|planner|coder|
+  qa|wrapup|cli` or its `team-run` registration) with the agents it spawned; Codex is one column
+  of its own; the team is the label's, else the clone dir's `<main>-<team>` suffix.
 - **Tickets** — the same allocation as `report`; a conflicting row counts toward no ticket. `⚠ <n>
   klony` flags a ticket whose team rows span several clones.
 - **Lowest cache hit** — groups (provider, session, agent) with Razem ≥ 1 M only, 10 lowest.

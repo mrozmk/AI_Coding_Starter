@@ -14,7 +14,7 @@ import runtime
 import stages
 import store
 
-ROLE_RE = re.compile(r"^([a-z0-9]+)-(planner|coder|qa|wrapup)$")
+ROLE_RE = re.compile(r"^([a-z0-9]+)-(lead|planner|coder|qa|wrapup|cli)$")
 TOKEN_HEADER = "Input | Cache write | Cache read | Output | Total |"
 Allocation = collections.namedtuple("Allocation",
                                     "groups items seen included unassigned conflicts")
