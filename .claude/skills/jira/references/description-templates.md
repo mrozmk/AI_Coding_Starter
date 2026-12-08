@@ -15,7 +15,7 @@ set has no content — never leave both as placeholders.
 ```markdown
 ## Outcome
 
-The product effect this Epic delivers, traced to the goal it moves — e.g. "Checkout completes
+The product effect this Epic delivers, traced to the flow or PRD section it serves (a legacy PRD's goal) — e.g. "Checkout completes
 without a support call (G-2)."
 
 ## Key assumption

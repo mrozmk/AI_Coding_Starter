@@ -100,8 +100,10 @@ This starter supports two distinct roles. Both share the same knowledge layers (
 ### Business Analyst flow
 
 ```
-New chat → /prime-ba → /discover → /architect → /setup:create-backlog → /check-backlog → /setup:delivery-plan → /jira sync
+New chat → /prime → /discover (→ /design-ui → /discover when design first) → /architect → /setup:create-backlog → /check-backlog → /setup:delivery-plan → /jira sync | /github-sync
 ```
+
+`/prime-ba` primes later requirement work (the next line); `/discover` itself needs `/prime` (its precondition).
 
 Requirement work later (a client message, a design change, a spike result): New chat → /prime-ba → /brainstorm-ba <input> → /update-backlog <spec> (or the tracker create the command names)
 
@@ -110,8 +112,8 @@ Requirement work later (a client message, a design change, a spike result): New 
 | **New chat** | Open a fresh Claude Code session — no history, no leftover context from previous tasks. |
 | **`/prime-ba`** | Loads the BA context on a measured budget (≈ 40k tokens default, 80k with `full`): the memory index and brief, the PRD scope register as an index with the newest `D-n`, discovery / architecture / decisions extracts, the local backlog checked by `backlog-check.mjs`, the pending-source queue and a code map of the configured checkouts (`ba.code_repos`). Specs are listed, not read; the Jira Epics when `mcp-atlassian` is reachable. Implementation details and source code are not read. |
 | **Source files** | Drop briefs, transcripts, sketches, PDFs into [.agents/sources/](../../.agents/sources/). Raw input — never modified by Claude; `/discover` reads it automatically. |
-| **`/discover`** | The BA interview (or `--import` of existing requirements) → `docs/discovery.md` + `docs/PRD.md` with stable ids, judged by an independent critic and one Codex review. |
-| **`/architect`** | Subdomains, per-context decisions and the stack → `docs/architecture.md` + `docs/map/system.yaml`. |
+| **`/discover`** | Business analysis only — the BA interview (or `--import` of existing requirements) for flows, business rules, requirements tracing them and scope in/out; no goals, stakeholders or qualities. A UI product with no design can go design first (`/discover` → `/design-ui` → `/discover`). → `docs/discovery.md` + `docs/PRD.md` with stable ids, judged by an independent critic and one Codex review. |
+| **`/architect`** | Subdomains, per-context decisions, the stack, the qualities (`NFR-n` under `## Qualities`), infrastructure and environments → `docs/architecture.md` + `docs/map/system.yaml`. |
 | **`/setup:create-backlog`** | The structure: Epics and Tasks with sizes, dependencies, Scope CORE / MUST / COULD (team work only — repository-side infrastructure is a Task; account-side work and other teams' work go to an outside-the-dev-backlog section) → `.agents/backlog.md`, and a one-line Summary per Task → one Epic file per Epic in `.agents/backlog/`. No acceptance criteria yet. |
 | **`/check-backlog`** | The independent critic grades the backlog; you decide which fixes to apply. |
 | **`/setup:delivery-plan`** | The Tech Lead's step: details the Epics (Goal, scope and acceptance criteria per Task, one author per Epic, each Epic judged) and computes the plan — the order per person and session, the CORE phase and working days / weeks / sprints → `.agents/backlog/delivery-plan.md`. |
@@ -283,7 +285,7 @@ If you already have briefs, transcripts, sketches, PDFs, or any written material
 /discover --import reqs.csv        # existing requirements become id'd entries; questions only for gaps
 ```
 
-> Run `/prime` first. A business-analysis interview before any design: it derives what it can from `.agents/sources/` and the repo, then asks only the gaps — short rounds of ≤5 questions, each with a **Recommended** answer first — until problem, measurable outcome, appetite and the critical flow are clear. It writes two files: `docs/discovery.md` (coverage, clarifications log, flows, business rules, glossary, entities, assumptions, open questions, risks) and `docs/PRD.md` (goals, EARS requirements, NFRs, scope). Every statement gets a stable id (`G-n`, `R-n`, `NFR-n`, `BR-n`, `FL-n`, `A-n`, `Q-n`) that the backlog, specs and `/qa-verify` trace back to. An independent critic (`start-critic`) grades the result and Codex reviews it once. Architecture and stack are left to step 4.
+> Run `/prime` first. A business-analysis interview before any design: it derives what it can from `.agents/sources/` and the repo, then asks only the gaps — short rounds of ≤5 questions, each with a **Recommended** answer first — until the problem, what is in and out of scope and the critical flow are clear. It writes two files: `docs/discovery.md` (coverage, clarifications log, flows, business rules, glossary, entities, assumptions, open questions, handoff notes for `/architect`) and `docs/PRD.md` (purpose, users & roles, scope, EARS requirements tracing flows and rules). Every statement gets a stable id (`R-n`, `BR-n`, `FL-n`, `A-n`, `Q-n`) that the backlog, specs and `/qa-verify` trace back to. A legacy PRD keeps its `G-n` goals and its §6 `NFR-n` rows; they are still read. An independent critic (`start-critic`) grades the result and Codex reviews it once. Qualities, infrastructure and environments are step 4's.
 
 ### 4. Decide the architecture and the stack
 
@@ -292,7 +294,7 @@ If you already have briefs, transcripts, sketches, PDFs, or any written material
 /architect --stack realtime        # focused stack research on one area
 ```
 
-> Run this **after** `/discover`. Classifies the subdomains (core / supporting / generic) from the discovery evidence, decides each bounded context on fixed dimensions (one `AD-n` row per decision, deferred cells named honestly), and chooses the stack by structured web research over 2–3 candidates. Writes `docs/architecture.md` (subdomains, context map, `## Decisions`, stack + research, NFR map) and `docs/map/system.yaml` (the machine-readable map the backlog's `Node` cells point at); the PRD's architecture and stack sections become a digest of it, and `.agents/memory/decisions.md` gets one pointer per active decision. Judged by the same independent critic + one Codex review.
+> Run this **after** `/discover`. Classifies the subdomains (core / supporting / generic) from the discovery evidence, decides each bounded context on fixed dimensions (one `AD-n` row per decision, deferred cells named honestly), and chooses the stack by structured web research over 2–3 candidates; it derives the qualities (`NFR-n` under `## Qualities` of `docs/architecture.md`), asks the technical questions and ends with the environments (default local + staging + production). Writes `docs/architecture.md` (subdomains, context map, `## Decisions`, stack + research, NFR map) and `docs/map/system.yaml` (the machine-readable map the backlog's `Node` cells point at); the PRD's architecture and stack sections become a digest of it, and `.agents/memory/decisions.md` gets one pointer per active decision. Judged by the same independent critic + one Codex review.
 >
 > **UI product?** `/discover` reads the designs first; with none, it offers a design-first brief: `/discover` → `/design-ui` → `/discover`, then `/architect`.
 
@@ -323,6 +325,8 @@ If you already have briefs, transcripts, sketches, PDFs, or any written material
 > **Brownfield:** run `/setup:map-codebase` first (it reconstructs the PRD), then this. **Maintenance:** when the backlog exists, `/plan-feature` ticks a Task to `WIP` + records the spec/plan `Ref`, and `/execute` or `/quick-change` tick it to `DONE` — automatically and only if the file is present. Re-shaping the DAG is never a pipeline side-effect: structural changes go through `/update-backlog` (a hand edit is allowed, followed by `node .claude/lib/backlog-check.mjs --write`).
 >
 > **Check it before building from it.** `/check-backlog` has the independent critic (`start-critic`) grade the backlog against its rubric and grill the gaps; accepted fixes go through `/update-backlog`. When scope changes later, turn each meeting transcript into a note with `/meeting-notes`, then let `/update-backlog` apply the changes to the PRD and the backlog in one reviewed write that protects work in progress.
+>
+> **With AI teams:** after the tracker sync, run `/setup:teams` once, then `/start-team <team> <key>` on the first CORE Task — see "Team supervision (opt-in)".
 
 ### 6. Initialize project rules (after first scaffolding)
 

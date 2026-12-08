@@ -99,6 +99,11 @@ Read the sources, `docs/PRD.md`, `.agents/backlog.md` and every Epic file in `.a
 `node .claude/lib/backlog-check.mjs --next-ids` and keep the JSON (next free ids; per Task the
 current AC, its source and `nextAc`).
 When `.claude/regression.json` exists, also record the sha256 of every catalog file of `catalog.path` (regression.md §16.5).
+When an intent creates or rewrites an `R-n`, also read the flow, activity and rule definitions of
+`docs/discovery.md` as reference for its `Traces:` (an explicit-note run otherwise never loads
+them). No active `FL-n.Ak` / `FL-n` / `BR-n` fits → hold that intent and
+hand it to `/discover` update mode (`discover.md` → Phase 0, item 3); never invent a `BR-n` or trace an unrelated one.
+This is a read and a hand-off, not a new intent.
 
 ## Phase 3 — Intents
 
@@ -113,13 +118,13 @@ Scan each source for backlog-actionable statements and build
 
 | Kind | Register (`docs/PRD.md`) | Backlog |
 |---|---|---|
-| `add` (story) | new `R-n` (next id, `Added: <new Current>`, `Source` / `Quote`) unless the source names an existing **untraced** active `R-n` | new Task (next id), `Traces` incl. that `R-n`, `Status: TODO`, `Jira: —`, AC from `nextAc` |
-| `add` (tech) | none (traces `AD-n` / `NFR-n`; a quality Task — `.claude/skills/backlog/quality-tasks.md` — traces nothing) | new Task; a quality Task takes its row, Summary and (under `**Detail:** full`) criteria from that file |
+| `add` (story) | new `R-n` (next id, `Added: <new Current>`, `Source` / `Quote`) unless the source names an existing **untraced** active `R-n`; its `Traces:` per `prd-contract.md` §5 — active `FL-n.Ak` / `FL-n` / `BR-n` targets, never a new `G-n` | new Task (next id), `Traces` incl. that `R-n`, `Status: TODO`, `Jira: —`, AC from `nextAc`; a story for a critical activity traces that `FL-n.Ak` too (the same-story pair — a requirement-only story for a global rule stays valid) |
+| `add` (tech) | none (traces `AD-n` / `NFR-n`; a quality Task — `.claude/skills/backlog/quality-tasks.md` — traces nothing by default (a security or accessibility `NFR-n` may be traced)) | new Task; a quality Task takes its row, Summary and (under `**Detail:** full`) criteria from that file |
 | `retag` | none | the AC line's leading tag only, in place — no withdraw / new id, on any Task (protected included) whose criterion lives in its Epic file; a spec-owned criterion is refused with "revise <spec> — /brainstorm <Task id>" |
 | `link` | none | add or remove a path on the Task's `**Mockups:**` line in its Epic file, in place, on any live Task (protected included) — a new line goes after the Task's other label lines, below its `>` meta line; a withdrawn Task → a Phase 4 question (tie to which live Task) |
 | `edit` — same meaning | none, or an `editorial` `D-n` for a register wording fix | **unprotected** Task: prose / AC edited — AC text under an existing id is never edited: withdraw it and add a new id |
-| `edit` — meaning changed | old `R-n` `(superseded by R-m per D-k)`, new `R-m` | unprotected Task: `Traces` → `R-m`, AC withdraw + new; **protected Task untouched** + a `delta-linked` intent |
-| `delta-linked` | the `R-m` from the row above | new Task, `Relates: <protected id>`, `Traces: R-m` (a delta of a delta relates to the original protected Task) |
+| `edit` — meaning changed | old `R-n` `(superseded by R-m per D-k)`, new `R-m` with `Traces:` per `prd-contract.md` §5 (untouched legacy lines stay as written) | unprotected Task: `Traces` → `R-m` (plus its `FL-n.Ak` when the story delivers a critical activity — the same-story pair), AC withdraw + new; **protected Task untouched** + a `delta-linked` intent |
+| `delta-linked` | the `R-m` from the row above | new Task, `Relates: <protected id>`, `Traces: R-m` (plus its `FL-n.Ak` when the new Task delivers a critical activity — the same-story pair; the protected original's trace does not count for it) (a delta of a delta relates to the original protected Task) |
 | `split` | none — replacements **share the original's active traces** | original → `withdraw-task`; k new Tasks with its `Traces`, AC per replacement from `nextAc`; the first replacement takes the original's `Depends on`; every dependent of the original is redirected to the replacement the intent names (default: the last); a redirect touching a protected dependent → question; an `X-n` row naming the original follows it — in `Starts after` → every replacement, in `Needed by` → the first replacement; every replacement takes the original's `**Mockups:**` line |
 | `merge` | none — the union of the originals' active traces | originals → `withdraw-task`; one new Task with the union of their prerequisites; their dependents redirected to it; protected dependents → question; an `X-n` row naming an original in `Needed by` or `Starts after` → the new Task; the new Task takes the union of the originals' `**Mockups:**` paths |
 | `withdraw-task` | none | `Task` cell `(withdrawn)`; `Status` → `DONE` / `BLOCKED` **only when the row has no Jira key**; keyed → `Status` untouched + `Jira refresh: <key> pending`; an `X-n` row naming the Task in `Needed by` or `Starts after` drops the id (the checker warns on a withdrawn id left there — the plan would read it as done) |
@@ -194,7 +199,7 @@ An upkeep reminder intent from `/check-backlog` step 5a arrives placed: its Epic
 
 `node .claude/lib/backlog-check.mjs --impact <ids>` for each intent's targets → tracing Tasks with
 their protection reasons, transitive dependents, `scopes`, the `outside` rows (`X-n`, owner,
-`Needed by`) that trace the id, the goals an `R-n` traces, each Epic's cut line, Jira keys involved
+`Needed by`) that trace the id, the goals (legacy PRD), flows and rules an `R-n` traces, each Epic's cut line, Jira keys involved
 (an `X-n` id is itself a valid target: its `Needed by` Tasks and their dependents; a Task id
 lists the rows that name it in `Needed by` or `Starts after`). Shown per intent
 in the preview — the `outside` rows next to the Tasks; summarised into the `D-n` `**Impact:**`.

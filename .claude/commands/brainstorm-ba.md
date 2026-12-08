@@ -85,8 +85,9 @@ direct command (`/update-backlog`, `/jira update`, a tracker comment); a tool or
 Mandatory, before any question or proposal. Whenever a backlog, a tracker or a code root exists,
 establish **what is already there** for the area the input touches, on four surfaces:
 
-1. **Requirements** — the PRD register (`R-n` / `G-n` / `NFR-n` with their states), discovery flows
-   and open `Q-n`, the brief's non-goals.
+1. **Requirements** — the PRD register (`R-n` with their states and `Traces:`; a legacy PRD's
+   `G-n`), the qualities `NFR-n` (legacy PRD §6 rows and `docs/architecture.md` → `## Qualities`),
+   discovery flows `FL-n`, rules `BR-n` and open `Q-n`, the brief's non-goals.
 2. **Decisions** — the PRD `## Change log` (`D-n`), `.agents/memory/decisions.md`,
    `docs/architecture.md` `AD-n` (binding unless draft or superseded), earlier specs on the same area
    (design and requirements), the effective meeting notes, and in each code root its own recorded

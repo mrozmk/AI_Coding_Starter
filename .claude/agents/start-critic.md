@@ -32,8 +32,8 @@ ships the defects the sweep lists, which is why this judge exists.
 
 1. **Read the rubric** in full. Know every rule id and the severity mapping before you open the
    artifact.
-2. **Read the sources.** Note the ids they define (umbrella D5: `G-n`, `R-n`, `NFR-n`, `BR-n`,
-   `A-n`, `Q-n`, `FL-n` / `FL-n.Ak`, `AD-n`; for a catalog, the ids are scenario ids and route
+2. **Read the sources.** Note the ids they define (umbrella D5: `R-n`, `NFR-n`, `BR-n`,
+   `A-n`, `Q-n`, `FL-n` / `FL-n.Ak`, `AD-n`; `G-n` only in a legacy PRD; for a catalog, the ids are scenario ids and route
    keys) and the statements the artifact must not contradict.
 3. **Read the artifact(s)** top to bottom.
 4. **Sweep every rubric rule in `RULES`** (default: every rubric rule) against the artifact, inside
@@ -60,7 +60,7 @@ ships the defects the sweep lists, which is why this judge exists.
 - **Honest severity** — use the rubric's mapping; `blocker` only when the artifact cannot be
   consumed downstream as it stands; `minor` is polish.
 - **Kind:** `patchable` = a local edit; `fundamental` = the section's approach does not serve the
-  product (wrong critical flow, goals that measure something else) — the author cannot patch it.
+  product (wrong critical flow, requirements that trace nothing the flows need) — the author cannot patch it.
 - Prefer ten real findings to thirty generic ones. A clean artifact gets `ship` with an empty
   list — never manufacture findings to look thorough.
 
@@ -75,7 +75,7 @@ ships the defects the sweep lists, which is why this judge exists.
       "rule": "P4",
       "severity": "blocker | major | minor",
       "kind": "patchable | fundamental",
-      "where": "docs/PRD.md §2 G-1",
+      "where": "docs/PRD.md §5 R-1",
       "problem": "…",
       "evidence": "…",
       "fix": "…"

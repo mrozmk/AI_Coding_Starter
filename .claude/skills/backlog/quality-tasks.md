@@ -19,8 +19,8 @@ A quality Task's `Task` cell **begins** with one marker:
 | `[upkeep:refresh-brief]` | `/maintain:refresh-brief` | reminder | `M` | never planned — only `/check-backlog` adds one, when the PRD changed after the brief (Reminder Tasks) |
 
 Every quality Task: `Type` `tech` · `Scope` `MUST` · `Node` `—` · `Relates` `—` · `Chain` `—` ·
-`Traces` `—` (an `NFR-n` the PRD states for security or accessibility may be traced; never
-required). Sizes are effort budgets — 8 h per audit, 4 h per occurrence — recorded as `H` (8
+`Traces` `—` by default (an `NFR-n` the PRD — or the architecture, under `## Qualities` — states
+for security or accessibility may be traced; never required). Sizes are effort budgets — 8 h per audit, 4 h per occurrence — recorded as `H` (8
 points) and `M` (4 points); the forecast's duration comes from the velocity, never from the hours.
 
 Titles: `[audit:security] Run /audit-security` · `[upkeep:architecture-review] Run

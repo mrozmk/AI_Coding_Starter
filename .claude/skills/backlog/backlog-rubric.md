@@ -29,8 +29,12 @@ criteria in both modes; under structure mode a Task without criteria is judged b
 traces.
 
 **Trace contract** (decisions D-A15): a `story` traces an active `R-n` and/or `FL-n.Ak`; a `tech`
-Task traces an active `AD-n` and/or `NFR-n` (an `R-n` is allowed too). A story tracing only a flow
-activity is valid. A **quality Task** (a marker of `.claude/skills/backlog/quality-tasks.md`) traces nothing: that file justifies it, its criteria come from its templates, and K1 (valuable), K6 and K10 do not grade its missing trace.
+Task traces an active `AD-n` and/or `NFR-n` (an `R-n` is allowed too). **Same-story pair**
+(`prd-contract.md` §6): a story that delivers an activity of a critical flow traces both that
+`FL-n.Ak` and the `R-n` it delivers on the same row — an activity-only story there is a K10 drift
+finding. An activity-only story stays valid off the critical flow, and for an activity no active
+`R-n` delivers (possible only in a legacy or mixed PRD — never invent an `R-n` for it); a
+requirement-only story for a global rule stays valid. A **quality Task** (a marker of `.claude/skills/backlog/quality-tasks.md`) traces nothing by default (it may trace a security or accessibility `NFR-n` — `quality-tasks.md`): that file justifies it, its criteria come from its templates, and K1 (valuable), K6 and K10 do not grade its missing trace.
 
 ---
 

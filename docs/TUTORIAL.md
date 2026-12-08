@@ -111,21 +111,21 @@ or with a description right away — Claude has something to start from:
 | Question | Recommended answer |
 |---|---|
 | What kind of project is this? | Greenfield product (derived from your description) |
-| What number changes, from what to what, by when? | One person adds, lists, completes and deletes tasks through the API — working by the end of the week |
-| How much time is it worth, and what is dropped first when it runs over? | A few evenings; polish goes first, the four operations stay |
+| Who uses it, and in what role? | One person, working through the API |
+| What must it do in this first slice? | Add, list, complete and delete tasks |
 | What will it deliberately **not** do? | No login, no UI, no sharing between users |
 | Which one scenario must work end-to-end? | Add a task → see it in the list → mark it done |
 
-Claude writes your answers back after every round, runs a short pre-mortem ("six months later this failed — why?"), and when the problem, the outcome, the appetite and the critical flow are clear it writes **two files**: `docs/discovery.md` (the questions and answers, flows, business rules, glossary, assumptions, open questions, risks) and `docs/PRD.md` (goals, requirements, non-functional requirements, scope). An independent critic then grades both, Claude fixes what it found, and — if `codex` is installed — a second model reviews them once.
+Claude writes your answers back after every round, and when the problem, what is in and out of scope and the critical flow are clear it writes **two files**: `docs/discovery.md` (the questions and answers, flows, business rules, glossary, assumptions, open questions, handoff notes for `/architect`) and `docs/PRD.md` (purpose, users & roles, scope, requirements tracing the flows and rules). Qualities such as speed or uptime are `/architect`'s, in the next step. An independent critic then grades both, Claude fixes what it found, and — if `codex` is installed — a second model reviews them once.
 
-✅ **How you know it's OK:** `docs/discovery.md` and `docs/PRD.md` exist; the PRD has goals (`G-1`, …), requirements (`R-1`, …) and a scope section whose "out" list contains login and UI; the discovery has a flow `FL-1` marked `**Critical:** yes`.
+✅ **How you know it's OK:** `docs/discovery.md` and `docs/PRD.md` exist; the PRD has requirements (`R-1`, …) tracing the flow (`FL-1`) and a scope section whose "out" list contains login and UI; the discovery has a flow `FL-1` marked `**Critical:** yes`.
 
 ⏭️ **Next:** Step 2.
 
 <details>
 <summary>💡 TIP — what a PRD is and why the ids; what the sources folder is</summary>
 
-A PRD (Product Requirements Document) describes **what** you're building and **why** — not how. It's the foundation everything else flows from: architecture, backlog, plan, code. Every statement carries a stable id (`G-1`, `R-3`, `NFR-1`, `FL-1`) that is never renumbered — the backlog tasks and the acceptance checks later point back to them, so you can always trace a task to the requirement it serves. We deliberately leave the architecture and the technology empty for now — `/architect` decides them in the next step.
+A PRD (Product Requirements Document) describes **what** you're building and **why** — not how. It's the foundation everything else flows from: architecture, backlog, plan, code. Every statement carries a stable id (`R-3`, `BR-2`, `FL-1`) that is never renumbered — the backlog tasks and the acceptance checks later point back to them, so you can always trace a task to the requirement it serves. We deliberately leave the architecture and the technology empty for now — `/architect` decides them in the next step.
 
 Already have the requirements somewhere else (a spreadsheet, a list)? `/discover --import requirements.csv` turns every row into an id'd entry, quotes the original wording, and asks only about what the rows don't answer.
 
@@ -773,16 +773,16 @@ or, when the requirements already exist as a list or a spreadsheet (exported to 
 /discover --import requirements.csv
 ```
 
-💬 **What happens:** Claude reads `.agents/sources/` (and the imported file — every row becomes an entry with an id, its original wording quoted), shows what is already clear, and asks **only about the gaps** (users, measurable goals, scope, what we skip, the one flow that must work) — in short rounds, each question with a **Recommended** answer. It writes `docs/discovery.md` and `docs/PRD.md` — a formal description of *what and why*, every statement with a stable id.
+💬 **What happens:** Claude reads `.agents/sources/` (and the imported file — every row becomes an entry with an id, its original wording quoted), shows what is already clear, and asks **only about the gaps** (users and roles, scope, what we skip, the business rules, the one flow that must work) — in short rounds, each question with a **Recommended** answer. It writes `docs/discovery.md` and `docs/PRD.md` — a formal description of *what and why*, every statement with a stable id.
 
-✅ **How you know it's OK:** `docs/discovery.md` and `docs/PRD.md` were created; the PRD has goals (`G-n`), requirements (`R-n`) and a scope section; contradictions between your materials show up as open questions (`Q-n`) with an owner, not silently resolved.
+✅ **How you know it's OK:** `docs/discovery.md` and `docs/PRD.md` were created; the PRD has requirements (`R-n`) tracing flows and rules and a scope section; contradictions between your materials show up as open questions (`Q-n`) with an owner, not silently resolved.
 
 ⏭️ **Next:** Step 2.
 
 <details>
 <summary>💡 TIP — it's the same discovery as in S1; here you just "polish" it more</summary>
 
-The discovery and the PRD are the common foundation of all scenarios. The difference on the BA path: you usually spend more time here (it's your main work product), you rely heavily on `.agents/sources/`, and you don't move on to code afterward. You can leave the architecture to the team or run `/architect` as a recommendation for them — that's optional.
+The discovery and the PRD are the common foundation of all scenarios. The difference on the BA path: you usually spend more time here (it's your main work product), you rely heavily on `.agents/sources/`, and you don't move on to code afterward. The architecture is not optional before the backlog: the qualities (`NFR-n`) now live in `docs/architecture.md`, so before Step 3 you run `/architect` yourself or wait for the team's reviewed `docs/architecture.md`, then `/maintain:refresh-brief`.
 </details>
 
 ---
@@ -815,7 +815,7 @@ The discovery and the PRD are the common foundation of all scenarios. The differ
 
 ✅ **How you know it's OK:** a `.agents/backlog.md` was created with a table of epics and tasks.
 
-⏭️ **Next:** Step 4 — mirror into Jira.
+⏭️ **Next:** `/check-backlog` (the independent review — `/setup:delivery-plan` and `/jira sync` refuse an unreviewed backlog), then `/setup:delivery-plan`, then Step 4 — mirror into Jira.
 
 > 🔑 **The backlog is the source of truth, Jira is its mirror.** The Jira issues are created **from** the backlog (one-way: backlog → Jira). You don't maintain two parallel lists — the backlog is first and authoritative, Jira is its mirror for the team.
 
@@ -855,7 +855,7 @@ Every issue `/jira sync` creates carries a label `<namespace>:<task id>` (the na
 ## 🎉 Congratulations — you have a ready backlog and tasks for the team!
 
 You went through the analyst path without writing code:
-**materials (`sources/`) → discovery + PRD (`/discover`) → product context (`prime-ba`) → backlog (source of truth) → 🔁 `/jira sync` (mirror).**
+**materials (`sources/`) → discovery + PRD (`/discover`) → product context (`prime-ba`) → backlog (source of truth) → review (`/check-backlog`) → delivery plan (`/setup:delivery-plan`) → 🔁 `/jira sync` (mirror).**
 
 **What's next?** Developers take your backlog and enter the S1–S4 paths: fresh chat → `/prime` → empty `/brainstorm` (which takes the **next free task from the backlog** itself) → `/plan-feature` → `/execute` → … Your structure drives their work without retyping.
 

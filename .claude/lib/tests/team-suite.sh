@@ -89,7 +89,7 @@ STANDALONE=(team-setup-smoke team-profile-smoke team-tracker-smoke team-tracker-
   starter-fork-commit-test team-starter-land-test team-overlap-test team-merge-policy-test team-merge-resolution-test branch-model-test guard-push-protected-test
   guard-jira-transition-test tracker-snapshot-test jira-search-read-test tracker-pointers-test pr-create-open-test pr-merge-github-test tracker-merged-test git-origin-test pr-api-coords-test git-host-contract-test pr-gitlab-test
   guarded-writes-az-test guarded-writes-ops-sql-test local-env-test trunk-trust-test remote-build-test
-  portable-userland-test wcag-audit-test browser-close-test design-gate-live-test seo-geo-audit-test regression-test regression-backlog-contract-test regression-delivery-contract-test)
+  portable-userland-test wcag-audit-test browser-close-test design-gate-live-test seo-geo-audit-test regression-test regression-backlog-contract-test regression-delivery-contract-test setup-route-contract-test)
 # --standalone: the caller's list (the merge check's names read from the revisions under test).
 [ -z "$SA_SET" ] || read -r -a STANDALONE <<<"$SA_NAMES"
 ALL=()
