@@ -366,9 +366,10 @@ with exit 7 (`constraint digest missing — see the Digest section of the TeamLe
 **Sub-agent policy.** With `workflow.subagent_policy` on, the lead's own sub-agents (the digest sub-agent included) run on the policy's model and effort unless pinned (the `subagent-model` mod corrects an unpinned spawn), or unless the call names a model of a cheaper family, which runs as called; spawn by name an agent pinned on purpose, and use the `[operator-override]` description prefix only on the Operator's explicit word.
 The lead's two readers, `teamlead-digest` and `teamlead-blind-check`, are pinned on purpose — so
 the digest sub-agent is pinned, not corrected — and pass the policy. Before each spawn the lead runs `cmp -s .claude/agents/<name>.md <main_root>/.claude/agents/<name>.md`
-and `git log --format=%h <base_sha>..HEAD -- .claude/agents/<name>.md`, and spawns by name only on
-identical files that no commit of this run touched (a session keeps the definition it first
-loaded, so a touched-then-reverted reader may still be the candidate's). Otherwise (differs,
+and `git log --full-history --format=%h <base_sha>..HEAD -- .claude/agents/<name>.md`, and spawns
+by name only on identical files that no commit of this run touched (a session keeps the definition
+it first loaded, so a touched-then-reverted reader may still be the candidate's; `--full-history`
+keeps a merge that took main's bytes back from hiding the touching commit). Otherwise (differs,
 missing, changed in this run, check inconclusive) it spawns `general-purpose` with main's body,
 noted as `reader fallback: <name> — …` in `teamlead-notes.md`; main's body unreadable → no spawn,
 and the gate verdict waits for the Operator; an unknown type despite identical files → one retry

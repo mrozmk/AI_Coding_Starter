@@ -71,7 +71,7 @@ ok=0
 for s in 'subagent_type: teamlead-digest' 'subagent_type: teamlead-blind-check' \
   'cmp -s .claude/agents/teamlead-digest.md' 'cmp -s .claude/agents/teamlead-blind-check.md' \
   'reader fallback:' 'clone differs from main' 'clone lacks it' 'changed in this run' \
-  'git log --format=%h {{BASE_SHA}}..HEAD -- .claude/agents/' 'load failure' 'reader retry due:' \
+  'git log --full-history --format=%h {{BASE_SHA}}..HEAD -- .claude/agents/' 'load failure' 'reader retry due:' \
   'ScheduleWakeup' 'Never pass `model`'; do
   has "$P" "$s" || ok=1
 done
@@ -87,7 +87,7 @@ check $? "prompt names no other agent type"
 s5="$(sed -n '/^## 5\. Project context/,/^## 6\./p' "$ROOT/$L" 2>/dev/null)"
 s8="$(sed -n '/^## 8\. Acceptance/,/^## 9\./p' "$ROOT/$L" 2>/dev/null)"
 ok=0
-for s in teamlead-digest claude-sonnet-5-5 'cmp -s' 'git log --format=%h <base_sha>..HEAD'; do
+for s in teamlead-digest claude-sonnet-5-5 'cmp -s' 'git log --full-history --format=%h <base_sha>..HEAD'; do
   printf '%s' "$s5" | grep -qF -- "$s" || ok=1
 done
 for s in teamlead-blind-check '## Ordered but missing' 'cmp -s'; do

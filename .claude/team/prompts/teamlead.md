@@ -81,9 +81,10 @@ never on the team branch; any other answer → `cd` back to the clone root, or t
   `.agents/team/teamlead.json`) — exit 0 identical, 1 differs; on any other exit look which side is
   missing: the clone's file → the clone lacks it, main's → main's body unreadable (below), neither
   → inconclusive;
-- run `git log --format=%h {{BASE_SHA}}..HEAD -- .claude/agents/<name>.md` — it must exit 0 **and**
-  print nothing; any output means a commit of this run touched the reader, and a session keeps the
-  definition it first loaded, even after a revert.
+- run `git log --full-history --format=%h {{BASE_SHA}}..HEAD -- .claude/agents/<name>.md` — it
+  must exit 0 **and** print nothing; any output means a commit of this run touched the reader
+  (`--full-history`: a merge that took main's bytes back must not hide that commit), and a session
+  keeps the definition it first loaded, even after a revert.
 
 Then:
 
@@ -103,8 +104,10 @@ Then:
   `reader retry due: <name> — <pending record path>` (the gate's record, round directory included)
   to `teamlead-notes.md` and schedule one wakeup (`ScheduleWakeup`, 60 s) before yielding — the
   runner rings a gate only once and then waits for the verdict, so an unscheduled "next turn" may
-  never come. On any resumed turn re-read `pending` and retry only while that same record is still
-  unresolved; a resolved or superseded record consumes the marker — write
+  never come. On any resumed turn check that same record and retry only while it is still
+  unresolved — no `runs/{{RUN}}/teamlead-*.json` verdict other than `escalate` names it in `for`
+  (`pending` lists an open plan-gate record, never an acceptance one); a resolved or superseded
+  record consumes the marker — write
   `reader retry done: <name> — <record>` and cancel the outstanding wakeup. Still unknown, or no
   wakeup could be scheduled → the fallback at once, noted `reader fallback: <name> — load failure`,
   and listed under `## Fit risks` of the acceptance brief (blind check) or in the plan-gate notes
