@@ -33,7 +33,7 @@
 - **E1-3.AC1** — Given a list owned by one reader, when another reader opens it, then access is refused.
 
 ## E1-4 — Export the list
-> Size M (4) · Scope COULD · Depends on E1-1 · Traces R-4, FL-2.A1
+> Size M (4) · Scope MUST · Depends on E1-1 · Traces R-4, FL-2.A1
 **Summary:** A reader exports their reading list as a CSV file.
 **Goal:** readers can take their list to other tools.
 **In scope:** a CSV export of every book on the list.

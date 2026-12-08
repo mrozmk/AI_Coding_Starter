@@ -1,7 +1,7 @@
 // Validator + generator for `.agents/backlog.md` (Epics + Tasks), its Epic files
 // (`.agents/backlog/E<n>-<slug>.md` — per-Task Summary / Goal / scope and acceptance criteria) and
 // `docs/map/system.yaml`. Owns every check a model must not self-grade: ids, DAG, sizes, trace
-// coverage, system-tree integrity, Scope order, quality Tasks, regression markers and criterion tags, the `## Outside the dev backlog` rows, where each
+// coverage, system-tree integrity, Scope (CORE / MUST; a live COULD is retired) and its order, quality Tasks, regression markers and criterion tags, the `## Outside the dev backlog` rows, where each
 // criterion lives, and the derived story map + Epic-file meta lines it writes back (`--write`).
 // Scheduling lives in `delivery-plan.mjs`, not here. Also warns on a Task delivered by a done plan
 // whose Status / Ref was never written back. `--candidate <dir>` validates `<dir>/PRD.md` +
@@ -37,7 +37,29 @@ const TASK_ID = /^E\d+-\d+$/;
 const JIRA_KEY = /^[A-Z]+-\d+/;
 const EPIC_ID = /^E\d+$/;
 const AC_ID = /^E\d+-\d+\.AC\d+$/;
-export const SCOPES = ['CORE', 'MUST', 'COULD'];
+export const SCOPES = ['CORE', 'MUST'];
+
+/** The live Tasks whose Scope is still `COULD` (a withdrawn row keeps `COULD` as history). */
+export const liveCould = (tasks) => tasks.filter((t) => !t.withdrawn && t.scope === 'COULD');
+
+/**
+ * The one error for every live Task whose Scope is still `COULD` (retired 2026-12-06, #525), or null.
+ * A withdrawn row keeps `COULD` as history. Shared by the checker, the review gate and the migrator.
+ */
+export function couldRetiredError(tasks) {
+  const ids = liveCould(tasks).map((t) => t.id);
+  if (!ids.length) return null;
+  const list = ids.length > 10 ? `${ids.slice(0, 10).join(', ')}, +${ids.length - 10}` : ids.join(', ');
+  return `COULD is retired: ${list} — run /update-backlog (started Tasks become MUST; it asks in or out per Epic for the rest)`;
+}
+
+const INTERNAL_TOKEN = '[internal]';
+
+/** One source line without its `[internal]` span (to the end of the line, prd-template.md), trailing whitespace dropped. */
+export function stripInternal(line) {
+  const at = line.indexOf(INTERNAL_TOKEN);
+  return at === -1 ? line : line.slice(0, at).trimEnd();
+}
 export const NO_CORE_WARNING = 'no CORE Task — the delivery plan starts every session on day 0; mark the Tasks that must exist before parallel work';
 // Quality Tasks — .claude/skills/backlog/quality-tasks.md (keep the two tables in step).
 // `planned: false` marks a reminder-only marker: added by /check-backlog when an upkeep item is due, never required on a backlog, never counted.
@@ -73,6 +95,7 @@ const REGRESSION_TAG = /^\[reg (P[0-2])\]$/;
 // Anything that reads as a tag (`[reg …]`, `[reg:P0]`, `[reg: P0]`, `[regression P0]`), but not the
 // `[regression:<id>]` marker syntax and not a Markdown link label (`[regression report](…)` is prose).
 const REGRESSION_TAG_TOKEN = /\[\s*(?:regression\b(?!:[a-z0-9-]+\])|reg\b)[^\]]*\](?!\()/gi;
+const LEADING_REGRESSION_TAG = new RegExp(`^(?:${REGRESSION_TAG_TOKEN.source})\\s*`, 'i');
 
 /** The text outside code spans, by the §7c step-5 rule: a run of N backticks is closed only by a run of exactly N; an unclosed run makes the rest a span. */
 function outsideCodeSpans(s) {
@@ -176,7 +199,7 @@ const ARCHITECTURE_DRAFT = /^\*\*Status:\*\*\s*draft\b/im;
 export const splitCells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim());
 const isSeparator = (line) => /^\s*\|?\s*:?-{3,}/.test(line) && !/[^\s|:-]/.test(line);
 export const cleanId = (cell) => (cell ?? '').replace(/[`*]/g, '').trim();
-const isNone = (cell) => { const c = cleanId(cell); return c === '' || c === '—' || c === '-'; };
+export const isNone = (cell) => { const c = cleanId(cell); return c === '' || c === '—' || c === '-'; };
 const listCell = (cell) => (isNone(cell) ? [] : cleanId(cell).split(',').map((s) => s.trim()).filter(Boolean));
 
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
@@ -306,6 +329,9 @@ function parseEpicFile({ name, text }) {
   const scan = fenceScanner();
   // An indented continuation line belongs to the criterion above it.
   const continues = (line) => last && /^\s+\S/.test(line);
+  // The publishable twin of a folded text: each source line cut at `[internal]` before it joins.
+  const fold = (text, line) => `${text} ${stripInternal(line).trim()}`.trim();
+  const extend = (line) => { last.text = `${last.text} ${line.trim()}`; last.outText = fold(last.outText, line); };
   // The block text `changedMockups` compares: the lines [from, to) up to the next `#` / `##` heading
   // outside a fence, normalised as `renderEpicFile` renders — the run of blank and meta lines right
   // under the heading is dropped, so a `--write` re-render is no change.
@@ -320,7 +346,7 @@ function parseEpicFile({ name, text }) {
     const inFence = scan(line);
     if (idx === first && /^#\s/.test(line)) return;
     if (inFence) {
-      if (continues(line)) last.text = `${last.text} ${line.trim()}`;
+      if (continues(line)) extend(line);
       else { last = null; label = null; }
       return;
     }
@@ -328,7 +354,10 @@ function parseEpicFile({ name, text }) {
     if (t) {
       if (tasks.some((x) => x.id === t[1])) problems.push(`Epic file ${name}: duplicate Task heading ${t[1]} (line ${idx + 1})`);
       close(idx);
-      block = { id: t[1], title: t[2].replace(/^\s*[—-]\s*/, '').trim(), summary: '', goal: '', inScope: '', outOfScope: '', mockups: '' };
+      block = {
+        id: t[1], title: t[2].replace(/^\s*[—-]\s*/, '').trim(), summary: '', goal: '', inScope: '', outOfScope: '', mockups: '',
+        outbound: { summary: '', goal: '', inScope: '', outOfScope: '', mockups: '' },
+      };
       from = idx;
       tasks.push(block);
       inCriteria = false; label = null; last = null;
@@ -345,21 +374,25 @@ function parseEpicFile({ name, text }) {
     if (/^#{4,}\s/.test(line)) { label = null; last = null; return; }
     const d = AC_DEFINITION.exec(line);
     if (d) {
-      last = { id: d[1].trim(), task: d[1].split('.')[0], block: block?.id ?? null, file: name, inCriteria, line: idx + 1, text: acText(line) };
+      last = { id: d[1].trim(), task: d[1].split('.')[0], block: block?.id ?? null, file: name, inCriteria, line: idx + 1, text: acText(line), outText: acText(stripInternal(line)) };
       acs.push(last); label = null;
       return;
     }
-    if (continues(line) && !/^\s*[-*]\s+\*\*/.test(line)) { last.text = `${last.text} ${line.trim()}`; return; }
+    if (continues(line) && !/^\s*[-*]\s+\*\*/.test(line)) { extend(line); return; }
     last = null;
     const l = LABEL_LINE.exec(line);
     if (l && block) {
-      label = LABEL_KEY[l[1]]; block[label] = l[2].trim();
+      label = LABEL_KEY[l[1]]; block[label] = l[2].trim(); block.outbound[label] = stripInternal(l[2]).trim();
       // The Mockups line is one line of paths: never a paragraph.
       if (label === 'mockups') label = null;
       return;
     }
     // A label paragraph runs on over non-blank lines that are no label, heading, list item or `>` line.
-    if (label && line.trim() !== '' && !/^\s*([-*]|\d+\.)\s/.test(line) && !/^>/.test(line)) { block[label] = `${block[label]} ${line.trim()}`.trim(); return; }
+    if (label && line.trim() !== '' && !/^\s*([-*]|\d+\.)\s/.test(line) && !/^>/.test(line)) {
+      block[label] = `${block[label]} ${line.trim()}`.trim();
+      block.outbound[label] = fold(block.outbound[label], line);
+      return;
+    }
     label = null;
   });
   close(lines.length);
@@ -367,9 +400,18 @@ function parseEpicFile({ name, text }) {
   return { name, epic, tasks, acs, problems };
 }
 
-/** The paths of a `**Mockups:**` line, as written: comma-split, one pair of backticks stripped. */
+/**
+ * The paths of a `**Mockups:**` line, as written: comma-split, each entry cut at `[internal]` (its
+ * note is no path; a path in a later entry stays a private tie), one pair of backticks stripped.
+ */
 function mockupPaths(value) {
-  return (value ?? '').split(',').map((s) => s.trim().replace(/^`(.*)`$/, '$1').trim()).filter((s) => s !== '' && s !== '—' && s !== '-');
+  return (value ?? '').split(',').map((s) => stripInternal(s).trim().replace(/^`(.*)`$/, '$1').trim())
+    .filter((s) => s !== '' && s !== '—' && s !== '-');
+}
+
+/** The `**Source PRD:**` path of a backlog header, or null — read from the raw text, any backlog shape. */
+export function sourcePrdOf(md) {
+  return /\*\*Source PRD:\*\*\s*`([^`]+)`/.exec(md)?.[1].trim() ?? null;
 }
 
 /** Parse `.agents/backlog.md` (+ the Epic-file texts) into epics, tasks, criteria and header fields. Pure. */
@@ -428,7 +470,9 @@ export function parseBacklog(md, { epicFiles = [] } = {}) {
       // A Task with a block in its own Epic's file and another elsewhere resolves to its own file.
       const own = f.epic === (epicOf.get(t.id) ?? t.id.split('-')[0]);
       if (details.has(t.id) && !own) continue;
-      details.set(t.id, { file: f.name, summary: t.summary, goal: t.goal, inScope: t.inScope, outOfScope: t.outOfScope, mockups: mockupPaths(t.mockups), text: t.text });
+      // `outbound`: the same lines with every `[internal]` span cut per source line — what a tracker body may carry.
+      const outbound = { ...t.outbound, mockups: mockupPaths(t.outbound.mockups) };
+      details.set(t.id, { file: f.name, summary: t.summary, goal: t.goal, inScope: t.inScope, outOfScope: t.outOfScope, mockups: mockupPaths(t.mockups), text: t.text, outbound });
     }
   }
   const files = parsedFiles.map((f, i) => ({ name: f.name, epic: f.epic, taskIds: f.tasks.map((t) => t.id), text: epicFiles[i].text }));
@@ -451,11 +495,10 @@ export function parseBacklog(md, { epicFiles = [] } = {}) {
   }
   const firstSection = lines.findIndex((l) => l.startsWith('## '));
   const header = (firstSection === -1 ? lines : lines.slice(0, firstSection)).join('\n');
-  const prd = /\*\*Source PRD:\*\*\s*`([^`]+)`/.exec(md);
   return {
     legacy: false, preScope: false, preDetail: false, epics, tasks, acs, strayAcs, outside, problems,
     detail: DETAIL.exec(header)?.[1] ?? null, details, files, ruledOut,
-    sourcePrd: prd ? prd[1].trim() : null, scopeRev: SCOPE_REV.exec(md)?.[1] ?? null, raw: md,
+    sourcePrd: sourcePrdOf(md), scopeRev: SCOPE_REV.exec(md)?.[1] ?? null, raw: md,
   };
 }
 
@@ -601,7 +644,9 @@ export function reviewUnits(root, md, epicFiles, { dir = MOCKUP_DIR } = {}) {
       inputs[s.path] = h;
       return `${s.path}:${h}`;
     }).sort();
-    tasks[t.id] = sha12([row(taskRows, t.line), parsed.details?.get(t.id)?.text ?? '', `source:${r.source}`, JSON.stringify(r.current), ...pairs].join('\n'));
+    // An explicit field list: a field added to `current` later (outText) must not stale stored baselines.
+    const reviewed = r.current.map(({ id, text, withdrawn }) => ({ id, text, withdrawn }));
+    tasks[t.id] = sha12([row(taskRows, t.line), parsed.details?.get(t.id)?.text ?? '', `source:${r.source}`, JSON.stringify(reviewed), ...pairs].join('\n'));
   }
 
   const epics = {};
@@ -921,7 +966,7 @@ function rowState(table, row, id, problems) {
   return { state: 'active' };
 }
 
-const NFR_ID = /^NFR-\d+$/;
+export const NFR_ID = /^NFR-\d+$/;
 
 /**
  * Ids defined by `md` into `ids` (first definition wins). A fenced line never defines (an example
@@ -1264,7 +1309,8 @@ export function checkBacklog({ backlog, inventory, system, regression = { adopte
     if (!TASK_TYPES.has(t.type)) errors.push(`Task ${t.id}: Type ${t.type || '(empty)'} not in story/tech`);
     if (pointsOf(t.size) === undefined) errors.push(`Task ${t.id}: Size ${t.size || '(empty)'} not in M/H/XH`);
     else if (t.pts !== pointsOf(t.size)) errors.push(`Task ${t.id}: Pts ${Number.isNaN(t.pts) ? '(not a number)' : t.pts} ≠ ${pointsOf(t.size)} for Size ${t.size}`);
-    if (!SCOPES.includes(t.scope)) errors.push(`Task ${t.id}: Scope ${t.scope || '(empty)'} must be CORE, MUST or COULD`);
+    // A live COULD goes to the one aggregated retirement error below; a withdrawn one is history.
+    if (!SCOPES.includes(t.scope) && t.scope !== 'COULD') errors.push(`Task ${t.id}: Scope ${t.scope || '(empty)'} must be CORE or MUST`);
     if (!TASK_STATUSES.has(t.status)) errors.push(`Task ${t.id}: Status ${t.status || '(empty)'} not in TODO/WIP/DONE/BLOCKED`);
     if (sys && t.node && !sys.nodes.has(t.node)) errors.push(`Task ${t.id}: unknown Node ${t.node} (not in docs/map/system.yaml)`);
   }
@@ -1277,9 +1323,10 @@ export function checkBacklog({ backlog, inventory, system, regression = { adopte
       const dep = byId.get(d);
       if (t.withdrawn || dep.withdrawn || !SCOPES.includes(t.scope) || !SCOPES.includes(dep.scope)) continue;
       if (t.scope === 'CORE' && dep.scope !== 'CORE') errors.push(`Task ${t.id}: CORE Task depends on ${d} (${dep.scope}) — CORE cannot wait on later work`);
-      if (t.scope === 'MUST' && dep.scope === 'COULD') errors.push(`Task ${t.id}: MUST Task depends on ${d} (COULD) — committed work cannot depend on optional work`);
     }
   }
+  const retired = couldRetiredError(b.tasks);
+  if (retired) errors.push(retired);
   const taskCycle = findCycle(taskIds, (id) => byId.get(id).deps);
   if (taskCycle) errors.push(`dependency cycle: ${taskCycle.join(' → ')}`);
 
@@ -1480,24 +1527,49 @@ function scopeWarnings(live) {
   return core.filter((t) => !needed.has(t.id)).map((t) => `Task ${t.id}: CORE, but nothing outside CORE depends on it — candidate to leave CORE`);
 }
 
-/** Quality Tasks (quality-tasks.md) over a valid DAG: closing audits wait for all product work, the recurring cadence, and nothing left unplanned. */
-function qualityChecks(b, live, regression) {
-  const errors = [];
-  const warnings = [];
+/** The quality marker of every live Task (`q`) and the product Tasks — live CORE/MUST rows that carry no marker. */
+function qualityIndex(live) {
   const q = new Map(live.map((t) => [t.id, qualityMarker(t.title)]));
-  const product = live.filter((t) => !q.get(t.id) && (t.scope === 'CORE' || t.scope === 'MUST'));
-  if (!product.length) return { errors, warnings };
+  return { q, product: live.filter((t) => !q.get(t.id) && (t.scope === 'CORE' || t.scope === 'MUST')) };
+}
+
+/**
+ * The closing audits that do not yet wait for every open CORE/MUST product Task: per closing marker
+ * the newest live audit (any status — a re-audit supersedes an earlier one), when its Status is TODO
+ * or BLOCKED. `[{ id, marker, status, missing }]` in table order, `missing` = the sinks of the
+ * product Tasks it cannot reach. Shared by `qualityChecks` and backlog-migrate.mjs.
+ */
+export function auditGaps(live) {
+  const { q, product } = qualityIndex(live);
+  if (!product.length) return [];
   const byId = new Map(live.map((t) => [t.id, t]));
   // "Waits for" walks open Tasks only, as delivery-plan.mjs does (a DONE Task is dropped there, so a path through it is no wait).
   const open = (t) => t.status !== 'DONE';
   const ancestors = (t) => { const seen = new Set(); const walk = (x) => { for (const d of x.deps) { const y = byId.get(d); if (y && open(y) && !seen.has(d)) { seen.add(d); walk(y); } } }; walk(t); return seen; };
   const sinks = (ids) => [...ids].filter((id) => !product.some((t) => ids.has(t.id) && t.deps.includes(id))).sort(byIdAsc);
-  // Per closing marker the newest live audit (any status) is the one that counts — a re-audit supersedes an earlier one; it must wait only while TODO / BLOCKED.
   const newest = new Map();
   for (const t of live) {
     const m = q.get(t.id);
     if (m?.known && m.kind === 'closing' && (!newest.has(m.marker) || byIdAsc(t.id, newest.get(m.marker)) > 0)) newest.set(m.marker, t.id);
   }
+  const gaps = [];
+  for (const t of live) {
+    const m = q.get(t.id);
+    if (!m?.known || m.kind !== 'closing' || newest.get(m.marker) !== t.id || (t.status !== 'TODO' && t.status !== 'BLOCKED')) continue;
+    const anc = ancestors(t);
+    const missing = new Set(product.filter(open).map((p) => p.id).filter((id) => !anc.has(id)));
+    if (missing.size) gaps.push({ id: t.id, marker: m.marker, status: t.status, missing: sinks(missing) });
+  }
+  return gaps;
+}
+
+/** Quality Tasks (quality-tasks.md) over a valid DAG: closing audits wait for all product work, the recurring cadence, and nothing left unplanned. */
+function qualityChecks(b, live, regression) {
+  const errors = [];
+  const warnings = [];
+  const { q, product } = qualityIndex(live);
+  if (!product.length) return { errors, warnings };
+  const gaps = new Map(auditGaps(live).map((g) => [g.id, g]));
   const points = product.reduce((a, t) => a + (pointsOf(t.size) ?? 0), 0);
   const n = Math.max(QUALITY_MIN_OCCURRENCES, Math.ceil(points / QUALITY_CADENCE_POINTS));
   const known = Object.keys(QUALITY_MARKERS).map((k) => `[${k}]`).join(', ');
@@ -1510,11 +1582,8 @@ function qualityChecks(b, live, regression) {
     if (m.kind === 'regression' && !regression.adopted) continue;
     const sizes = m.sizes ?? [m.size];
     if (t.type !== 'tech' || t.scope !== 'MUST' || !sizes.includes(t.size)) warnings.push(`Task ${t.id} [${m.marker}]: expected tech · ${sizes.join(' or ')} · MUST, found ${t.type} · ${t.size} · ${t.scope}`);
-    if (m.kind === 'closing' && newest.get(m.marker) === t.id && (t.status === 'TODO' || t.status === 'BLOCKED')) {
-      const anc = ancestors(t);
-      const missing = new Set(product.filter(open).map((p) => p.id).filter((id) => !anc.has(id)));
-      if (missing.size) errors.push(`Task ${t.id} [${m.marker}]: a closing audit must wait for every live CORE/MUST product Task — add ${sinks(missing).join(', ')} to Depends on`);
-    }
+    const gap = gaps.get(t.id);
+    if (gap) errors.push(`Task ${t.id} [${m.marker}]: a closing audit must wait for every live CORE/MUST product Task — add ${gap.missing.join(', ')} to Depends on`);
     if (m.kind === 'recurring' && m.occurrence !== null && t.status !== 'DONE' && !t.deps.length) warnings.push(`Task ${t.id} [${m.marker}]: occurrence ${m.occurrence} has no Depends on — it would be free on day one; place it after its share of the product work`);
   }
   for (const [marker, def] of Object.entries(QUALITY_MARKERS)) {
@@ -1787,7 +1856,12 @@ function specCriteria(md, taskId) {
     if (last && /^\s+\S/.test(line) && !/^\s*[-*]\s+\*\*/.test(line)) last.lines.push(line);
     else last = null;
   }
-  return out.map((a) => ({ id: a.id, text: criterionText(a.lines) }));
+  return out.map((a) => ({ id: a.id, text: criterionText(a.lines), outText: outboundText(a.lines) }));
+}
+
+/** `criterionText` of the same lines with each `[internal]` span cut per source line (empty parts add nothing). */
+function outboundText(lines) {
+  return [acText(stripInternal(lines[0])), ...lines.slice(1).map((l) => stripInternal(l).trim())].filter(Boolean).join(' ');
 }
 
 /** The existing `.md` files a Task's `Ref` cell names, in cell order: `{ path, bytes, md }` — each read once. */
@@ -1812,11 +1886,15 @@ function approvedSpecs(specs) {
  * the Task-filtered `## Acceptance Criteria` of the approved spec in `Ref` with the newest
  * `YYYY-MM-DD` filename prefix, else the Task's block in its Epic file; `nextAc` = 1 + the highest
  * AC number in **any** definition the Task ever had (Epic file + every spec in `Ref`, withdrawn
- * included). `summary` is the block's Summary line; `missing` lists what the detail step still owes
+ * included). Each `current` entry is `{ id, text, outText, withdrawn }` — `outText` is the text
+ * with every `[internal]` span cut per source line, the only wording a tracker may carry.
+ * `summary` is the block's Summary line; `missing` lists what the detail step still owes
  * (`goal`, `inScope`, `outOfScope`, `criteria` = no active resolved criterion from either source).
+ * `mockups` are the block's ties as written; `publicMockups` the ones a tracker may carry — before
+ * any `[internal]` span, admitted, canonical (`publicTies`).
  */
 export function resolveTask(root, backlog, task, specs = refSpecs(root, task)) {
-  const fromBacklog = backlog.acs.filter((a) => a.task === task.id && a.inCriteria && a.block === a.task).map((a) => ({ id: a.id, text: a.text }));
+  const fromBacklog = backlog.acs.filter((a) => a.task === task.id && a.inCriteria && a.block === a.task).map((a) => ({ id: a.id, text: a.text, outText: a.outText }));
   const block = backlog.details?.get(task.id) ?? null;
   const approved = approvedSpecs(specs);
   const owner = approved.length ? approved[approved.length - 1] : null;
@@ -1836,6 +1914,7 @@ export function resolveTask(root, backlog, task, specs = refSpecs(root, task)) {
     summary: block?.summary ?? '',
     missing,
     mockups: block?.mockups ?? [],
+    publicMockups: publicTies(root, block?.outbound?.mockups),
   };
 }
 
@@ -1891,10 +1970,11 @@ export function nextIds(root, backlog, inventory) {
 export const MOCKUP_DIR = '.agents/specs/design/Ready';
 export const MOCKUP_EXT = ['.html', '.htm', '.png', '.jpg', '.jpeg', '.webp'];
 // Mirrored from regression/crosscheck.mjs (module-private there).
-const within = (base, p) => { const rel = path.relative(base, p); return rel === '' || (rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel)); };
+export const within = (base, p) => { const rel = path.relative(base, p); return rel === '' || (rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel)); };
 // `.native`: the plain call keeps the caller's letter case on a case-insensitive volume, so a
 // containment check would compare two spellings of one path (domain/harness.md, #389).
-const realPath = (p) => { try { return fs.realpathSync.native(p); } catch { return null; } };
+export const realPath = (p) => { try { return fs.realpathSync.native(p); } catch { return null; } };
+export const relPosix = (base, p) => path.relative(base, p).split(path.sep).join('/');
 // A newline would split the IMAGES handoff to Codex, a comma the `**Mockups:**` line.
 const UNSUPPORTED_NAME = /[\x00-\x1f,]/;
 const isMockupType = (p) => MOCKUP_EXT.includes(path.extname(p).toLowerCase());
@@ -1911,7 +1991,6 @@ export function mockupSet(root, parsed, { dir = MOCKUP_DIR } = {}) {
   const realRoot = realPath(root);
   if (!realRoot) return out;
   const set = new Map();
-  const rel = (real) => path.relative(realRoot, real).split(path.sep).join('/');
   const walk = (d) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const full = path.join(d, e.name);
@@ -1919,7 +1998,7 @@ export function mockupSet(root, parsed, { dir = MOCKUP_DIR } = {}) {
       if (!isMockupType(e.name)) continue;
       const real = realPath(full);
       if (!real || !within(realRoot, real) || !fs.statSync(real).isFile()) continue;
-      const p = rel(real);
+      const p = relPosix(realRoot, real);
       if (UNSUPPORTED_NAME.test(p)) out.skipped.push({ path: p, reason: 'unsupported name' });
       else if (!set.has(p)) set.set(p, new Set());
     }
@@ -1929,15 +2008,8 @@ export function mockupSet(root, parsed, { dir = MOCKUP_DIR } = {}) {
   for (const t of parsed.tasks ?? []) {
     if (t.withdrawn) continue;
     for (const p of parsed.details?.get(t.id)?.mockups ?? []) {
-      const reject = (reason) => out.rejected.push({ task: t.id, path: p, reason });
-      const abs = path.resolve(root, p);
-      const real = realPath(abs);
-      if (!real) { reject('not found'); continue; }
-      if (!within(realRoot, real)) { reject('outside the repo'); continue; }
-      if (!fs.statSync(real).isFile()) { reject('not a regular file'); continue; }
-      const r = rel(real);
-      if (UNSUPPORTED_NAME.test(p) || UNSUPPORTED_NAME.test(r)) { reject('unsupported name'); continue; }
-      if (!isMockupType(r)) { reject('not a mockup type'); continue; }
+      const { path: r, reason } = admitTie(realRoot, root, p);
+      if (reason) { out.rejected.push({ task: t.id, path: p, reason }); continue; }
       if (!set.has(r)) set.set(r, new Set());
       set.get(r).add(t.id);
     }
@@ -1945,6 +2017,30 @@ export function mockupSet(root, parsed, { dir = MOCKUP_DIR } = {}) {
   out.mockups = [...set].map(([p, ids]) => ({ path: p, tasks: [...ids].sort(byIdAsc) })).sort(byPath);
   out.skipped.sort(byPath);
   return out;
+}
+
+/** One `**Mockups:**` tie resolved: `{ path }` = its canonical repo-relative path, or `{ reason }` it is rejected. */
+function admitTie(realRoot, root, p) {
+  const real = realPath(path.resolve(root, p));
+  if (!real) return { reason: 'not found' };
+  if (!within(realRoot, real)) return { reason: 'outside the repo' };
+  if (!fs.statSync(real).isFile()) return { reason: 'not a regular file' };
+  const r = relPosix(realRoot, real);
+  if (UNSUPPORTED_NAME.test(p) || UNSUPPORTED_NAME.test(r)) return { reason: 'unsupported name' };
+  if (!isMockupType(r)) return { reason: 'not a mockup type' };
+  return { path: r };
+}
+
+/** The admitted ties of `ties` (a Task's outbound Mockups paths), canonical and repo-relative, deduplicated in tie order. */
+export function publicTies(root, ties) {
+  const realRoot = realPath(root);
+  if (!realRoot) return [];
+  return [...new Set((ties ?? []).map((p) => admitTie(realRoot, root, p).path).filter(Boolean))];
+}
+
+/** A criterion's `outText` without a leading regression tag: the public wording; '' = none (a tag alone is no wording). */
+export function publicWording(outText) {
+  return String(outText ?? '').trim().replace(LEADING_REGRESSION_TAG, '').trim();
 }
 
 /**
@@ -2000,8 +2096,8 @@ const covers = (x, t) => t.id === x
 
 /**
  * What a change to each id touches: tracing Tasks (+ protection, + `via`: the input id for a direct
- * trace and the requirements it reaches them through), transitive dependents, scopes, goals, Epic
- * cut lines, and the `## Outside the dev backlog` rows tracing it (`outside`) — their `Needed by`
+ * trace and the requirements it reaches them through), transitive dependents, scopes, goals, the
+ * Epics touched (`{ id }`), and the `## Outside the dev backlog` rows tracing it (`outside`) — their `Needed by`
  * Tasks join the affected Tasks. A `BR-n` / `FL-n` / `FL-n.Ak` also reaches the Tasks of the active
  * `R-n` that trace it (`requirements`; a flow covers its activities, an activity a whole-flow
  * `Traces:` but never a legacy `Flow:`); an `R-n` reports its `flows` and `rules`. An `X-n` id
@@ -2018,7 +2114,6 @@ export function impactOf(ids, backlog, prdMd) {
     walk(id);
     return [...out].sort(byIdAsc);
   };
-  const cut = (epic) => new RegExp(`^\\*\\*${epic}\\*\\*\\s*[—-]\\s*(.*)$`, 'm').exec(backlog.raw ?? '')?.[1]?.trim() ?? null;
   const goalsOf = (id) => {
     const line = (prdMd ?? '').split(/\r?\n/).find((l) => new RegExp(`^\\s*[-*]\\s+\\*\\*${id}\\*\\*`).test(l));
     const m = line && /Traces:\s*([^·]+)/.exec(line);
@@ -2072,7 +2167,7 @@ export function impactOf(ids, backlog, prdMd) {
       dependents: deps.map(detail),
       outside: rows.map((x) => ({ id: x.id, owner: x.owner, neededBy: x.neededBy, startsAfter: x.startsAfter ?? [] })),
       scopes: SCOPES.filter((s) => all.some((t) => t.scope === s)),
-      epics: [...new Set(all.map((t) => t.epic))].sort(byIdAsc).map((e) => ({ id: e, cut: cut(e) })),
+      epics: [...new Set(all.map((t) => t.epic))].sort(byIdAsc).map((e) => ({ id: e })),
       jira: [...new Set(all.map((t) => t.jira).filter(Boolean))],
     };
   });
@@ -2135,16 +2230,17 @@ const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] 
   --json         print { errors, warnings, notes, outsideCovered } instead of text
   --system-only  validate docs/map/system.yaml alone (used by /architect)
   --chains       print { chains: { <token>: { ids, members, problems } } } as JSON — the Depends-on order /jira sync numbers "k of n" by (read-only)
-  --next-ids     print { next, taskNext, tasks: { <id>: { current, source, nextAc, summary, missing, mockups } } } as JSON — next free ids + the AC resolver; optional Task ids as positionals filter tasks (read-only); runs without a backlog (next ids only)
+  --next-ids     print { next, taskNext, tasks: { <id>: { current, source, nextAc, summary, missing, mockups, publicMockups } } } as JSON — next free ids + the AC resolver; optional Task ids as positionals filter tasks (read-only); runs without a backlog (next ids only)
   --impact       print the impact of changing the comma-separated ids (R-/G-/NFR-/AD-/BR-/FL-/Task/X-) as JSON — goals, flows, rules, requirements, tasks (with via), dependents, outside, scopes, epics, jira (read-only)
   --candidate    validate <dir>/PRD.md + <dir>/backlog.md + <dir>/backlog/E*.md instead of the repo's (also checks the storymap region and renders it in memory); with --write, renders inside <dir> only
   --fingerprint  print the review sha256 (12 hex) of .agents/backlog.md (minus its **Last check:** line, the Task table's Status/Jira/Ref and the Epic map's Jira cells) + the Epic files, then exit 0 — any backlog generation; refused with --candidate
-  --review-gate <command> [--unchecked]  print "backlog review: <none|stale|fresh> — <reason>"; refuse (exit 1) a backlog without a fresh review baseline (${REVIEW_BASELINE}), naming /check-backlog; fresh → exit 0; --unchecked proceeds and records " · unchecked: <date> by <who> via <command>" on that line; legacy / pre-Scope / pre-detail → their message, exit 1, never writes; <command> is one of ${REVIEW_CONSUMERS.join(', ')}; takes only --root and --unchecked
+  --review-gate <command> [--unchecked]  print "backlog review: <none|stale|fresh> — <reason>"; refuse (exit 1) a backlog without a fresh review baseline (${REVIEW_BASELINE}), naming /check-backlog; fresh → exit 0; --unchecked proceeds and records " · unchecked: <date> by <who> via <command>" on that line; legacy / pre-Scope / pre-detail / a live COULD Task → their message, exit 1, never writes; <command> is one of ${REVIEW_CONSUMERS.join(', ')}; takes only --root and --unchecked
   --mockups [--dir <path>]  print the design set { dir, mockups: [{ path, tasks }], rejected: [{ task, path, reason }], skipped } as JSON — every ${MOCKUP_EXT.join(' ')} regular file under <path> (default ${MOCKUP_DIR}) and every path a live Task ties on its **Mockups:** line, all inside the repo (read-only); with --candidate adds "changed" — the mockups of Tasks the candidate changes; refused with --next-ids, --impact, --write, --fingerprint, --chains, --review-gate
   --review-snapshot  write the hashes of every input a review reads (architecture, system map, design set under --dir, approved specs in Ref) as JSON to --out <file> (/dev/stdout works), then exit 0
   --record-review    record a review run after its last write: the **Last check:** line, and the review baseline when a whole ship review (design set reviewed when non-empty, no input changed since --snapshot) records it, a scoped ship review maintains it, or a revise / rethink review clears it; prints one "Baseline: …" line; --tasks (the --since Task set) only with --scope "since D-<k>"; --by is /check-backlog or /setup:delivery-plan; refused (exit 2) when --mode is not the backlog's **Detail:** level, (exit 1) while an /update-backlog is pending
   --mapped       print { epics, tasks, reason } as JSON — the Epic-map and Task rows of .agents/backlog.md whose Jira cell holds a key (KEY, #n, either with " (unverified)"); reads backlog.md only, never the Epic files; null + reason when the backlog is legacy, pre-Scope, pre-detail or has no table with a Jira column; takes only --root (read-only)
 a pre-Scope backlog (Wave / Slice columns) or one with criteria still in .agents/backlog.md exits 1 in every mode until it is migrated (backlog-migrate.mjs)
+Scope is CORE or MUST; a live COULD Task is an error (retired — /update-backlog migrates it), a withdrawn COULD row is history; --next-ids, --impact and --mockups still answer
 exit 0 = no errors · 1 = errors · 2 = usage / missing input`;
 
 function report(result, { json, notes = [] }) {
@@ -2194,6 +2290,9 @@ function reviewGate(root, backlogPath, md, epicFiles, command, unchecked) {
   if (parsed.legacy) { console.log(`backlog-check: ${LEGACY_MESSAGE}`); return 1; }
   if (parsed.preScope) { console.log(`backlog-check: ${PRE_SCOPE_MESSAGE}`); return 1; }
   if (parsed.preDetail) { console.log(`backlog-check: ${PRE_DETAIL_MESSAGE}`); return 1; }
+  // Before freshness and before --unchecked records a skip: a fresh baseline never lets it through.
+  const retired = couldRetiredError(parsed.tasks);
+  if (retired) { console.log(`backlog-check: ${retired}`); return 1; }
   const review = reviewState(md, epicFiles, { root, command });
   console.log(reviewStateMessage(review));
   if (review.state === 'fresh') return 0;

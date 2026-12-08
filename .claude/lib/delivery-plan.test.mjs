@@ -112,35 +112,21 @@ const planFile = (dir) => path.join(dir, '.agents', 'backlog', 'delivery-plan.md
 // 1. Solo, 3 sessions
 // ---------------------------------------------------------------------------------------------
 
-test('solo: CORE 0.83 d, MUST done 2.5 d (two Tasks share the person), COULD done 4.17 d; pessimistic × 1.5', () => {
-  const p = planOf([T('E1-1', 'CORE', 8), T('E1-2', 'MUST', 8, ['E1-1']), T('E1-3', 'MUST', 8, ['E1-1']), T('E1-4', 'COULD', 16)], { flags: ['--mode', 'solo'] });
+test('solo: CORE 0.83 d, MUST done 2.5 d (two Tasks share the person); pessimistic × 1.5', () => {
+  const p = planOf([T('E1-1', 'CORE', 8), T('E1-2', 'MUST', 8, ['E1-1']), T('E1-3', 'MUST', 8, ['E1-1'])], { flags: ['--mode', 'solo'] });
   assert.equal(p.config.mode, 'solo');
   close(p.summary.optimal.core.days, 0.833);
   close(p.summary.optimal.development.days, 2.5);
-  close(p.summary.optimal.total.days, 4.167);
-  close(p.summary.optimal.couldTail.days, 1.667);
+  close(p.summary.optimal.total.days, 2.5);
   close(p.summary.pessimistic.core.days, 1.25);
   close(p.summary.pessimistic.development.days, 3.75);
-  close(p.summary.pessimistic.total.days, 6.25);
+  close(p.summary.pessimistic.total.days, 3.75);
   // B and C run side by side at 4.8 pts/day each.
   close(entry(p, 'E1-2').optimal.start, 0.833);
   close(entry(p, 'E1-3').optimal.start, 0.833);
   close(entry(p, 'E1-2').optimal.end, 2.5);
   assert.equal(p.summary.core, null);
   assert.equal(p.summary.optimal.join, null);
-});
-
-// ---------------------------------------------------------------------------------------------
-// 2. COULD is a strict tail
-// ---------------------------------------------------------------------------------------------
-
-test('COULD is a strict tail: MUST done is identical with or without COULD rows', () => {
-  const must = [T('E1-1', 'MUST', 16)];
-  const withCould = planOf([...must, T('E2-1', 'COULD', 16), T('E2-2', 'COULD', 16)], { flags: ['--mode', 'solo'] });
-  const without = planOf(must, { flags: ['--mode', 'solo'] });
-  close(withCould.summary.optimal.development.days, 1.667);
-  assert.equal(withCould.summary.optimal.development.days, without.summary.optimal.development.days);
-  for (const s of withCould.schedule.filter((x) => x.scope === 'COULD')) assert.ok(s.optimal.start >= 1.667 - 0.01, `${s.id} starts at ${s.optimal.start}`);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -205,9 +191,9 @@ const TWELVE = [
   T('E2-4', 'MUST', 8, ['E1-3'], { node: 'catalog' }),
   T('E2-5', 'MUST', 4, ['E2-1', 'E2-4']),
   T('E2-6', 'MUST', 8, ['E1-1'], { withdrawn: true }),
-  T('E3-1', 'COULD', 8, ['E2-3'], { node: 'reporting' }),
-  T('E3-2', 'COULD', 4, ['E2-6']),
-  T('E3-3', 'COULD', 16, [], { node: 'reporting' }),
+  T('E3-1', 'MUST', 8, ['E2-3'], { node: 'reporting' }),
+  T('E3-2', 'MUST', 4, ['E2-6']),
+  T('E3-3', 'MUST', 16, [], { node: 'reporting' }),
 ];
 
 test('invariants: dependencies, strict phases, determinism, DONE and withdrawn Tasks, pessimistic = optimal × 1.5', () => {
@@ -229,17 +215,17 @@ test('invariants: dependencies, strict phases, determinism, DONE and withdrawn T
   }
   const coreEnd = p.summary.units.core;
   for (const s of p.schedule.filter((x) => x.scope !== 'CORE')) assert.ok(s.start >= coreEnd - 1e-6, `${s.id} starts before CORE ends`);
-  const mustEnd = p.summary.units.development;
-  for (const s of p.schedule.filter((x) => x.scope === 'COULD')) assert.ok(s.start >= mustEnd - 1e-6, `${s.id} starts before MUST ends`);
   // E2-4 depends only on the DONE E1-3: ready at the join.
   close(byId.get('E2-4').start, coreEnd);
-  // E3-2 depends only on the withdrawn E2-6: ready when COULD opens.
-  close(byId.get('E3-2').start, mustEnd);
+  // E3-2 depends only on the withdrawn E2-6: it starts exactly as it would with no dependency.
+  const free = TWELVE.map((t) => (t.id === 'E3-2' ? { ...t, deps: [] } : t));
+  const q = JSON.parse(run(project({ backlog: backlogMd(free) }), '--json').stdout);
+  close(byId.get('E3-2').start, q.schedule.find((s) => s.id === 'E3-2').start);
   for (const s of p.schedule) {
     close(s.pessimistic.start, s.optimal.start * 1.5, `${s.id} start`);
     close(s.pessimistic.end, s.optimal.end * 1.5, `${s.id} end`);
   }
-  for (const k of ['core', 'development', 'couldTail', 'total']) close(p.summary.pessimistic[k].days, p.summary.optimal[k].days * 1.5, k);
+  for (const k of ['core', 'development', 'total']) close(p.summary.pessimistic[k].days, p.summary.optimal[k].days * 1.5, k);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -375,7 +361,7 @@ test('render: --write creates the file with the headings in order, the analysis 
     T('E1-1', 'CORE', 8, [], { node: 'platform' }),
     T('E2-1', 'MUST', 8, ['E1-1'], { node: 'orders', chain: 'order-flow' }),
     T('E2-2', 'MUST', 4, ['E2-1'], { node: 'orders', chain: 'order-flow' }),
-    T('E2-3', 'COULD', 4, ['E1-1']),
+    T('E2-3', 'MUST', 4, ['E1-1']),
   ];
   const dir = project({ backlog: backlogMd(tasks, { outside: ['| X-1 | DevOps | Deployment pipeline | E1-1 | — | — | — |', '| X-2 | QA | Test data | E2-1 | — | — | — |'] }) });
   const r = run(dir, '--write');
@@ -494,7 +480,7 @@ test('render: renderPlan is pure and lists an outside row only while its Task is
 // ---------------------------------------------------------------------------------------------
 
 test('empty parts: no CORE Task → CORE 0 days and the warning; everything DONE → all zeros', () => {
-  const a = planOf([T('E1-1', 'MUST', 8), T('E1-2', 'COULD', 4)]);
+  const a = planOf([T('E1-1', 'MUST', 8), T('E1-2', 'MUST', 4)]);
   assert.equal(a.summary.units.core, 0);
   assert.equal(a.summary.optimal.core.days, 0);
   assert.equal(a.summary.core.chosen, 'alone');
@@ -502,7 +488,7 @@ test('empty parts: no CORE Task → CORE 0 days and the warning; everything DONE
   close(entry(a, 'E1-1').start, 0);
 
   const b = planOf([T('E1-1', 'CORE', 8, [], { status: 'DONE' }), T('E1-2', 'MUST', 8, ['E1-1'], { status: 'DONE' })]);
-  assert.deepEqual(b.summary.units, { core: 0, development: 0, couldTail: 0, total: 0 });
+  assert.deepEqual(b.summary.units, { core: 0, development: 0, total: 0 });
   for (const v of ['optimal', 'pessimistic']) {
     assert.equal(b.summary[v].total.days, 0);
     assert.deepEqual(b.sprints[v], []);
@@ -546,14 +532,15 @@ test('first scale sprint: time after the plan ends is not idle capacity; a starv
   assert.match(w, /44 % used — progress 56\.0 of capacity 128\.0 pts/);
 });
 
-test('an empty COULD tail ends in no sprint', () => {
+test('plan: two phases and no COULD tail', () => {
   const dir = project({ backlog: backlogMd([T('E1-1', 'CORE', 8), T('E2-1', 'MUST', 8, ['E1-1'])]) });
   const p = JSON.parse(run(dir, '--json').stdout);
-  assert.equal(p.summary.optimal.couldTail.days, 0);
-  assert.equal(p.summary.optimal.couldTail.sprint, 0);
-  assert.equal(p.summary.pessimistic.couldTail.sprint, 0);
-  const tail = run(dir).stdout.split('\n').find((l) => l.startsWith('| COULD tail |'));
-  assert.ok(!/ends in sprint/.test(tail), tail);
+  assert.deepEqual(p.phases.map((x) => x.name), ['CORE', 'MUST']);
+  assert.ok(!('couldTail' in p.summary.units), JSON.stringify(p.summary.units));
+  assert.deepEqual(p.summary.optimal.total, p.summary.optimal.development);
+  const r = run(dir, '--write');
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(fs.readFileSync(planFile(dir), 'utf8'), /COULD tail/);
 });
 
 // ---------------------------------------------------------------------------------------------

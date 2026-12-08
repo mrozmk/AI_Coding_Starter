@@ -17,11 +17,11 @@
 | E1-3 | E1 | Pay for a pre-order | story | M | 4 | E1-1 | MUST | — | R-3, FL-1.A3 | TODO | — | — |
 | E1-4 | E1 | Confirm a paid order | story | M | 4 | E1-3 | MUST | — | R-4, FL-1.A4 | TODO | — | — |
 | E1-5 | E1 | See the day's orders | story | M | 4 | E1-4 | MUST | — | R-6, FL-2.A1 | TODO | — | — |
-| E1-6 | E1 | Mark an order ready | story | M | 4 | E1-5 | COULD | — | R-7, FL-2.A2 | TODO | — | — |
+| E1-6 | E1 | Mark an order ready | story | M | 4 | E1-5 | MUST | — | R-7, FL-2.A2 | TODO | — | — |
 | E1-7 | E1 | Prices with VAT | story | M | 4 | E1-1 | MUST | — | R-8 | TODO | — | — |
 | E1-8 | E1 | Durable paid orders | tech | M | 4 | E1-4 | MUST | — | NFR-1, AD-2 | TODO | — | — |
 | E1-9 | E1 | Card data stays with the provider | tech | M | 4 | E1-3 | MUST | — | NFR-2, AD-3 | TODO | — | — |
-| E1-10 | E1 | Fast order list | tech | M | 4 | E1-5 | COULD | — | NFR-3, AD-1 | TODO | — | — |
+| E1-10 | E1 | Fast order list | tech | M | 4 | E1-5 | MUST | — | NFR-3, AD-1 | TODO | — | — |
 
 ## Story map
 <!-- storymap:begin -->
@@ -31,13 +31,11 @@
 |-------|---|---|---|---|
 | CORE | E1-1 | — | — | — |
 | MUST | — | E1-2 | E1-3 | E1-4 |
-| COULD | — | — | — | — |
 
 ### FL-2 — Prepare orders
 
 | Scope | FL-2.A1 See the day's orders | FL-2.A2 Mark an order ready |
 |-------|---|---|
 | CORE | — | — |
-| MUST | E1-5 | — |
-| COULD | — | E1-6 |
+| MUST | E1-5 | E1-6 |
 <!-- storymap:end -->

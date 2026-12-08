@@ -8,7 +8,7 @@ Use these as **starting points** when generating descriptions during create/upda
 
 ## Epic
 
-`/jira sync` fills **Outcome · Key assumption · Appetite / cut first · Tasks** from the backlog's
+`/jira sync` fills **Outcome · Key assumption · Tasks** from the backlog's
 Epic map; a hand-made Epic uses **Vision / Success Criteria / Out of Scope** instead. Omit whichever
 set has no content — never leave both as placeholders.
 
@@ -21,10 +21,6 @@ without a support call (G-2)."
 ## Key assumption
 
 The most load-bearing thing we are not yet sure of. One sentence.
-
-## Appetite
-
-How much this Epic is worth (the budget, not the estimate) · **Cut first:** what drops when it grows.
 
 ## Tasks
 
@@ -166,10 +162,6 @@ Epic row of the backlog pre-fills it; sections with no content are omitted, neve
 
 - <from the Epic row's Key assumption>
 
-## Appetite
-
-appetite: <…> · cut first if over: <…>
-
 ## Epic Scope
 
 | Feature | Description | Dependencies | Jira link |
@@ -178,7 +170,7 @@ appetite: <…> · cut first if over: <…>
 
 ## Out of Scope
 
-- <explicit exclusions only — never the cut-first items, which are planned work>
+- <explicit exclusions only — never planned work>
 
 ## Links
 
@@ -192,8 +184,9 @@ The `Jira link` cell holds the Task id until `send` replaces it with the issue l
 ## Draft Task
 
 Rendered by `/jira draft` into `.agents/jira/inprogress/E<n>/<Task id>--<slug>.md`. The Task row and
-the AC resolver pre-fill the machine-owned sections (`## Acceptance criteria`, `## Size`,
-`## Traces`, `## Node`, `## Chain`, `## Dependencies`); everything else is the BA's.
+the AC resolver pre-fill the machine-owned sections (`## Summary`, `## Goal`, `## Scope`,
+`## Decisions`, `## Mockups`, `## Acceptance criteria`, `## Size`, `## Traces`, `## Node`,
+`## Chain`, `## Dependencies`); everything else is the BA's.
 
 ```markdown
 ## User story
@@ -201,6 +194,28 @@ the AC resolver pre-fill the machine-owned sections (`## Acceptance criteria`, `
 As a <role>, I want <capability>, so that <outcome>.
 
 (A `tech` row uses `## Description` instead: one paragraph on what the Task delivers and why.)
+
+## Summary
+
+<machine-owned, from the backlog: the Task's **Summary:** line>
+
+## Goal
+
+<machine-owned, from the backlog: the Task's **Goal:** line>
+
+## Scope
+
+<machine-owned, from the backlog>
+**In scope:** <the Task's In scope line>
+**Out of scope:** <the Task's Out of scope line>
+
+## Decisions
+
+<machine-owned, from the backlog: the AD-n ids among the Task's traces, or —>
+
+## Mockups
+
+<machine-owned, from the backlog: the admitted mockup paths, one per line; omitted when none>
 
 ## Requirements details
 

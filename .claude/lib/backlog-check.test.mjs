@@ -12,6 +12,7 @@ import {
   PRE_DETAIL_MESSAGE, EPIC_DIR, readBacklogFiles, backlogFingerprint, epicSlug, epicFileName,
   renderMeta, renderEpicFile, checkAgainstRoot, fenceScanner, QUALITY_MARKERS, regressionTag,
   REGRESSION_TAG_PREFIX, reviewFingerprint, reviewState, reviewGateMessage, recordUnchecked, skipReview,
+  resolveTask,
 } from './backlog-check.mjs';
 
 const SCRIPT = fileURLToPath(import.meta.url).replace(/\.test\.mjs$/, '.mjs');
@@ -147,7 +148,7 @@ const TASK_ROWS = [
   '| E1-2 | E1 | Place order | story | H | 8 | E0-1 | MUST | orders | R-2, FL-1.A2, AD-5 | TODO | — | — |',
   '| E1-3 | E1 | Confirmation email | story | M | 4 | E1-2 | MUST | email | FL-1.A3, G-1 | TODO | — | — |',
   '| E2-1 | E2 | Report view | story | H | 8 | E1-2 | MUST | reporting | FL-2.A1, BR-1 | TODO | — | — |',
-  '| E2-2 | E2 | Report export | story | M | 4 | E0-1 | COULD | — | FL-2.A1 | TODO | — | — |',
+  '| E2-2 | E2 | Report export | story | M | 4 | E0-1 | MUST | — | FL-2.A1 | TODO | — | — |',
 ];
 
 const ACS = `### E0-1 — Project scaffold
@@ -415,7 +416,7 @@ test('parseBacklog reads epics, tasks, the Epic files\' criteria and details, an
   assert.equal(b.acs[2].block, 'E1-1');
   assert.equal(b.acs[2].file, 'E1-ordering.md');
   assert.equal(b.acs[2].inCriteria, true);
-  assert.deepEqual(Object.keys(b.acs[2]).sort(), ['block', 'file', 'id', 'inCriteria', 'line', 'task', 'text']);
+  assert.deepEqual(Object.keys(b.acs[2]).sort(), ['block', 'file', 'id', 'inCriteria', 'line', 'outText', 'task', 'text']);
   assert.equal(b.details.get('E1-1').summary, 'Sign in for the shop.');
   assert.equal(b.details.get('E1-1').file, 'E1-ordering.md');
   assert.equal(b.details.get('E1-1').goal, 'deliver sign in.');
@@ -434,6 +435,28 @@ test('parseEpicFile (through parseBacklog): label paragraphs, continuation lines
   assert.equal(b.details.get('E1-1').goal, 'g');
   assert.equal(b.acs[0].text, 'Given a, When b, Then c.');
   assert.deepEqual(b.problems, []);
+});
+
+test('outbound: an [internal] span is cut per source line before folding', () => {
+  const text = '# E1 — Ordering\n\n## E1-1 — Sign in\n**Goal:** public [internal] secret\ncontinued public\n**In scope:** [internal] all private\n**Out of scope:** none\n';
+  const d = parseBacklog(backlogMd(), { epicFiles: [{ name: 'E1-ordering.md', text }] }).details.get('E1-1');
+  assert.equal(d.outbound.goal, 'public continued public');
+  assert.equal(d.goal, 'public [internal] secret continued public', 'the raw text stays for the local readers');
+  assert.equal(d.outbound.inScope, '', 'a fully private line publishes nothing');
+  assert.equal(d.outbound.outOfScope, 'none');
+});
+
+test('outbound: an [internal] span in a criterion is cut per source line, from the Epic file and from a spec', () => {
+  const crit = (id) => `- **${id}.AC1** — Given x [internal] secret\n  then public`;
+  const fromEpic = shop({ acs: ACS.replace('- **E1-1.AC1** — Given valid credentials, when the user signs in, then a session is issued.', crit('E1-1')) });
+  const fromSpec = withSpec('Approved', '.agents/specs/2026-11-02-place-order.md', crit('E1-2'));
+  for (const [dir, id] of [[fromEpic, 'E1-1'], [fromSpec, 'E1-2']]) {
+    const { md, epicFiles: files } = readBacklogFiles(path.join(dir, '.agents', 'backlog.md'));
+    const parsed = parseBacklog(md, { epicFiles: files });
+    const r = resolveTask(dir, parsed, parsed.tasks.find((t) => t.id === id));
+    assert.equal(r.current[0].outText, 'Given x then public', id);
+    assert.equal(r.current[0].text, 'Given x [internal] secret then public', id);
+  }
 });
 
 test('parseEpicFile: criteria under a #### sub-heading inside ### Acceptance criteria count; the sub-heading ends a continuation', () => {
@@ -502,11 +525,11 @@ test('(1) clean fixture → no errors', () => {
 
 const ERROR_CASES = [
   ['duplicate Epic id', { epics: ['| E0 | Foundation | a | b | 12 | — | — |', '| E0 | Again | a | b | 0 | — | — |', '| E1 | Ordering | a | b | 16 | E0 | — |', '| E2 | Reporting | a | b | 12 | E1 | — |'] }, /duplicate Epic id E0/],
-  ['duplicate Task id', { rows: [...TASK_ROWS, '| E2-2 | E2 | Dup | story | M | 4 | — | COULD | — | FL-2.A1 | TODO | — | — |'] }, /duplicate Task id E2-2/],
-  ['Task epic not in Epic map', { rows: withRow('E2-2', '| E2-2 | E9 | Report export | story | M | 4 | E0-1 | COULD | — | FL-2.A1 | TODO | — | — |') }, /Task E2-2: Epic E9 not in Epic map/],
-  ['unknown dependency', { rows: withRow('E2-2', '| E2-2 | E2 | Report export | story | M | 4 | E7-7 | COULD | — | FL-2.A1 | TODO | — | — |') }, /Task E2-2: unknown dependency E7-7/],
-  ['Size outside M/H/XH', { rows: withRow('E2-2', '| E2-2 | E2 | Report export | story | S | 4 | E0-1 | COULD | — | FL-2.A1 | TODO | — | — |') }, /Task E2-2: Size S not in M\/H\/XH/],
-  ['Pts ≠ size points', { rows: withRow('E2-2', '| E2-2 | E2 | Report export | story | M | 5 | E0-1 | COULD | — | FL-2.A1 | TODO | — | — |') }, /Task E2-2: Pts 5 ≠ 4 for Size M/],
+  ['duplicate Task id', { rows: [...TASK_ROWS, '| E2-2 | E2 | Dup | story | M | 4 | — | MUST | — | FL-2.A1 | TODO | — | — |'] }, /duplicate Task id E2-2/],
+  ['Task epic not in Epic map', { rows: withRow('E2-2', '| E2-2 | E9 | Report export | story | M | 4 | E0-1 | MUST | — | FL-2.A1 | TODO | — | — |') }, /Task E2-2: Epic E9 not in Epic map/],
+  ['unknown dependency', { rows: withRow('E2-2', '| E2-2 | E2 | Report export | story | M | 4 | E7-7 | MUST | — | FL-2.A1 | TODO | — | — |') }, /Task E2-2: unknown dependency E7-7/],
+  ['Size outside M/H/XH', { rows: withRow('E2-2', '| E2-2 | E2 | Report export | story | S | 4 | E0-1 | MUST | — | FL-2.A1 | TODO | — | — |') }, /Task E2-2: Size S not in M\/H\/XH/],
+  ['Pts ≠ size points', { rows: withRow('E2-2', '| E2-2 | E2 | Report export | story | M | 5 | E0-1 | MUST | — | FL-2.A1 | TODO | — | — |') }, /Task E2-2: Pts 5 ≠ 4 for Size M/],
   ['Epic Pts ≠ sum of Tasks', { epics: ['| E0 | Foundation | a | b | 12 | — | — |', '| E1 | Ordering | a | b | 16 | E0 | — |', '| E2 | Reporting | a | b | 8 | E1 | — |'] }, /Epic E2: Pts 8 ≠ 12/],
   ['Task without AC under Detail: full', { acs: ACS.replace(/### E2-2 — Report export\n- \*\*E2-2\.AC1\*\*[^\n]*/, '') }, /^Task E2-2: no acceptance criterion \(expected - \*\*E2-2\.AC1\*\* — … in \.agents\/backlog\/E2-reporting\.md, or an approved spec in Ref\)$/],
   ['AC under the wrong Task heading', { acs: ACS.replace('- **E2-2.AC1**', '- **E2-1.AC2**') }, /^AC E2-1\.AC2 defined under ## E2-2 — expected ## E2-1 \(E2-reporting\.md\)$/],
@@ -527,14 +550,13 @@ const ERROR_CASES = [
   ['a duplicate Task heading in one Epic file', { extra: { E2: '## E2-2 — Report export again\n**Summary:** x' } }, /^Epic file E2-reporting\.md: duplicate Task heading E2-2 \(line \d+\)$/],
   ['**Detail:** missing', { detail: null }, /^backlog header: \*\*Detail:\*\* must be `structure` or `full`$/],
   ['**Detail:** partial', { detail: 'partial' }, /^backlog header: \*\*Detail:\*\* must be `structure` or `full`$/],
-  ['unknown Node', { rows: withRow('E2-2', '| E2-2 | E2 | Report export | story | M | 4 | E0-1 | COULD | exports | FL-2.A1 | TODO | — | — |') }, /Task E2-2: unknown Node exports/],
-  ['unknown trace id', { rows: withRow('E2-2', '| E2-2 | E2 | Report export | story | M | 4 | E0-1 | COULD | — | FL-2.A1, R-99 | TODO | — | — |') }, /Task E2-2: unknown trace R-99/],
+  ['unknown Node', { rows: withRow('E2-2', '| E2-2 | E2 | Report export | story | M | 4 | E0-1 | MUST | exports | FL-2.A1 | TODO | — | — |') }, /Task E2-2: unknown Node exports/],
+  ['unknown trace id', { rows: withRow('E2-2', '| E2-2 | E2 | Report export | story | M | 4 | E0-1 | MUST | — | FL-2.A1, R-99 | TODO | — | — |') }, /Task E2-2: unknown trace R-99/],
   ['active R- with no Task tracing it', { rows: withRow('E1-1', '| E1-1 | E1 | Sign in | story | M | 4 | E0-2 | MUST | authn | FL-1.A1 | TODO | — | — |') }, /^R-1: no Task and no outside row traces it/],
-  ['critical backbone activity without a CORE / MUST Task', { rows: withRow('E1-3', '| E1-3 | E1 | Confirmation email | story | M | 4 | E1-2 | COULD | email | FL-1.A3, G-1 | TODO | — | — |') }, /FL-1\.A3 \(critical flow FL-1\): no CORE or MUST Task traces it/],
+  ['critical backbone activity without a CORE / MUST Task', { rows: withRow('E1-3', '| E1-3 | E1 | Confirmation email (withdrawn) | story | M | 4 | E1-2 | COULD | email | FL-1.A3, G-1 | DONE | — | — |') }, /FL-1\.A3 \(critical flow FL-1\): no CORE or MUST Task traces it/],
   ['CORE Task depending on a MUST Task', { rows: withRow('E0-2', '| E0-2 | E0 | Auth skeleton | tech | M | 4 | E1-1 | CORE | authn | AD-2, NFR-1 | TODO | — | — |') }, /Task E0-2: CORE Task depends on E1-1 \(MUST\) — CORE cannot wait on later work/],
-  ['MUST Task depending on a COULD Task', { rows: withRow('E2-1', '| E2-1 | E2 | Report view | story | H | 8 | E2-2 | MUST | reporting | FL-2.A1, BR-1 | TODO | — | — |') }, /Task E2-1: MUST Task depends on E2-2 \(COULD\) — committed work cannot depend on optional work/],
-  ['Type outside story/tech', { rows: withRow('E2-2', '| E2-2 | E2 | Report export | bug | M | 4 | E0-1 | COULD | — | FL-2.A1 | TODO | — | — |') }, /Task E2-2: Type bug not in story\/tech/],
-  ['Scope outside CORE/MUST/COULD', { rows: withRow('E2-2', '| E2-2 | E2 | Report export | story | M | 4 | E0-1 | MVP | — | FL-2.A1 | TODO | — | — |') }, /Task E2-2: Scope MVP must be CORE, MUST or COULD/],
+  ['Type outside story/tech', { rows: withRow('E2-2', '| E2-2 | E2 | Report export | bug | M | 4 | E0-1 | MUST | — | FL-2.A1 | TODO | — | — |') }, /Task E2-2: Type bug not in story\/tech/],
+  ['Scope outside CORE/MUST', { rows: withRow('E2-2', '| E2-2 | E2 | Report export | story | M | 4 | E0-1 | MVP | — | FL-2.A1 | TODO | — | — |') }, /Task E2-2: Scope MVP must be CORE or MUST/],
   ['outside row: Needed by not a Task', { outside: ['| X-1 | DevOps | Deployment pipeline | E9-9 | — | — | — |'] }, /^outside X-1: Needed by E9-9 is not a Task$/],
   ['outside row: Starts after not a Task', { outside: ['| X-1 | QA | Regression run | — | E9-9 | — | — |'] }, /^outside X-1: Starts after E9-9 is not a Task$/],
   ['outside row: Starts after a Task that is in Needed by', { outside: ['| X-1 | QA | Regression run | E1-2 | E1-2 | — | — |'] }, /^outside rows: wait cycle E1-2 → X-1 → E1-2 — an item and the Tasks around it wait for each other$/],
@@ -557,7 +579,7 @@ for (const [name, mutation, re] of ERROR_CASES) {
 }
 
 test('(3) traces to a withdrawn id and to a superseded AD name the state / successor', () => {
-  const rows = withRow('E2-2', '| E2-2 | E2 | Report export | story | M | 4 | E0-1 | COULD | — | FL-2.A1, R-3, AD-3 | TODO | — | — |');
+  const rows = withRow('E2-2', '| E2-2 | E2 | Report export | story | M | 4 | E0-1 | MUST | — | FL-2.A1, R-3, AD-3 | TODO | — | — |');
   const res = check(project({ backlog: backlogMd({ rows }) }));
   assert.ok(hasError(res, /Task E2-2: traces withdrawn R-3/), res.errors.join('\n'));
   assert.ok(hasError(res, /Task E2-2: traces AD-3, superseded by AD-5 — trace AD-5 instead/), res.errors.join('\n'));
@@ -583,7 +605,7 @@ const REGISTER_PRD = PRD.replace('# PRD — Shop\n', `# PRD — Shop
 **Kind:** scope
 `;
 
-const registerRows = (e22Traces, { e21 = 'FL-2.A1, BR-1, R-5, R-7, NFR-2' } = {}) => withRow('E2-2', `| E2-2 | E2 | Report export | story | M | 4 | E0-1 | COULD | — | ${e22Traces} | TODO | — | — |`)
+const registerRows = (e22Traces, { e21 = 'FL-2.A1, BR-1, R-5, R-7, NFR-2' } = {}) => withRow('E2-2', `| E2-2 | E2 | Report export | story | M | 4 | E0-1 | MUST | — | ${e22Traces} | TODO | — | — |`)
   .map((r) => (r.startsWith('| E2-1 |') ? `| E2-1 | E2 | Report view | story | H | 8 | E1-2 | MUST | reporting | ${e21} | TODO | — | — |` : r));
 const checkRegister = (rows, { prd = REGISTER_PRD, header } = {}) => check(project({ prd, backlog: backlogMd({ rows, header }) }));
 
@@ -792,7 +814,7 @@ test('--candidate rejects a legacy backlog', () => {
   assert.equal(run(dir, '--candidate', cand).code, 1);
 });
 
-test('--impact: tracing Tasks with protection reasons, transitive dependents, scopes, goals and cut lines', () => {
+test('--impact: tracing Tasks with protection reasons, transitive dependents, scopes and goals', () => {
   const dir = withSpec('Approved');
   const { impact } = runJson(dir, '--impact', 'R-2,E0-1');
   const r2 = impact.find((x) => x.id === 'R-2');
@@ -803,7 +825,7 @@ test('--impact: tracing Tasks with protection reasons, transitive dependents, sc
   assert.deepEqual(r2.scopes, ['MUST']);
   assert.equal(r2.tasks[0].scope, 'MUST');
   assert.deepEqual(r2.outside, []);
-  assert.deepEqual(r2.epics[0], { id: 'E1', cut: 'appetite: medium · cut first: E1-3' });
+  assert.deepEqual(r2.epics[0], { id: 'E1' });
   const e01 = impact.find((x) => x.id === 'E0-1');
   assert.ok(e01.dependents.some((d) => d.id === 'E2-2') && e01.dependents.some((d) => d.id === 'E1-3'));
 });
@@ -817,7 +839,7 @@ test('--candidate: validates a set outside the repo and rejects missing markers;
   const r = run(dir, '--candidate', cand);
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /candidate: .*markers? missing/);
-  fs.writeFileSync(path.join(cand, 'backlog.md'), backlogMd({ rows: withRow('E2-2', '| E2-2 | E2 | Report export | story | M | 4 | E7-7 | COULD | — | FL-2.A1 | TODO | — | — |') }));
+  fs.writeFileSync(path.join(cand, 'backlog.md'), backlogMd({ rows: withRow('E2-2', '| E2-2 | E2 | Report export | story | M | 4 | E7-7 | MUST | — | FL-2.A1 | TODO | — | — |') }));
   assert.match(run(dir, '--candidate', cand).out, /unknown dependency E7-7/);
   assert.equal(fs.readFileSync(path.join(dir, '.agents', 'backlog.md'), 'utf8'), backlogMd(), 'the repo backlog is never touched');
   assert.deepEqual(readBacklogFiles(path.join(dir, '.agents', 'backlog.md')).epicFiles, repoEpic, 'nor its Epic files');
@@ -946,10 +968,10 @@ test('(4b) two different criteria both defined as E1-2.AC1 → error and exit 1'
 // ---------------------------------------------------------------------------------------------
 
 test('(5) SCOPES is the fixed order and parseBacklog reads a scope per Task', () => {
-  assert.deepEqual(SCOPES, ['CORE', 'MUST', 'COULD']);
+  assert.deepEqual(SCOPES, ['CORE', 'MUST']);
   const b = parseBacklog(backlogMd());
   assert.equal(b.preScope, false);
-  assert.deepEqual(b.tasks.map((t) => t.scope), ['CORE', 'CORE', 'MUST', 'MUST', 'MUST', 'MUST', 'COULD']);
+  assert.deepEqual(b.tasks.map((t) => t.scope), ['CORE', 'CORE', 'MUST', 'MUST', 'MUST', 'MUST', 'MUST']);
   assert.equal('wave' in b.tasks[0] || 'slice' in b.tasks[0], false);
   assert.deepEqual(b.outside, [{ id: 'X-1', owner: 'DevOps', item: 'Deployment pipeline', neededBy: ['E0-1'], startsAfter: [], traces: [], line: b.outside[0].line }]);
   assert.deepEqual(parseBacklog(backlogMd({ outside: null })).outside, [], 'the section is optional');
@@ -970,6 +992,51 @@ test('(5) a withdrawn dependency or dependent raises no Scope-order error', () =
   assert.ok(!hasError(check(project({ backlog: backlogMd({ rows }) })), /depends on E2-2/));
   const coreDep = withRow('E0-2', '| E0-2 | E0 | Auth skeleton (withdrawn) | tech | M | 4 | E1-2 | CORE | authn | AD-2, NFR-1 | DONE | — | — |');
   assert.ok(!hasError(check(project({ backlog: backlogMd({ rows: coreDep }) })), /CORE Task depends on/));
+});
+
+// --- COULD is retired (#525): CORE and MUST only; a withdrawn COULD row is history
+
+const COULD_RETIRED = 'COULD is retired: E2-2 — run /update-backlog (started Tasks become MUST; it asks in or out per Epic for the rest)';
+const couldRows = (title = 'Report export', status = 'TODO', scope = 'COULD') => withRow('E2-2', `| E2-2 | E2 | ${title} | story | M | 4 | E0-1 | ${scope} | — | FL-2.A1 | ${status} | — | — |`);
+
+test('scope: a live COULD Task is refused with the retirement route', () => {
+  const r = run(shop({ rows: couldRows() }));
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.includes(`error: ${COULD_RETIRED}`), r.out);
+  assert.doesNotMatch(r.out, /Scope COULD must be/, 'one aggregated line, no per-Task scope error');
+});
+
+test('scope: a withdrawn COULD row is history, not an error', () => {
+  const r = run(shop({ rows: couldRows('Report export (withdrawn)', 'DONE') }));
+  assert.doesNotMatch(r.out, /error: .*COULD/, r.out);
+});
+
+test('scope: any other value must be CORE or MUST', () => {
+  const r = run(shop({ rows: couldRows('Report export', 'TODO', 'WONT') }));
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.includes('error: Task E2-2: Scope WONT must be CORE or MUST'), r.out);
+});
+
+test('story map: CORE and MUST rows only', () => {
+  const dir = project();
+  const r = run(dir, '--write');
+  assert.equal(r.code, 0, r.out);
+  const map = readBacklogFiles(path.join(dir, '.agents', 'backlog.md')).md.split('<!-- storymap:begin -->')[1].split('<!-- storymap:end -->')[0];
+  assert.match(map, /^\| CORE \|/m);
+  assert.match(map, /^\| MUST \|/m);
+  assert.doesNotMatch(map, /\| COULD \|/);
+});
+
+test('impact: Epics carry no cut line', () => {
+  const { impact } = runJson(project(), '--impact', 'R-2');
+  assert.ok(impact[0].epics.length > 0);
+  for (const e of impact[0].epics) assert.deepEqual(Object.keys(e), ['id']);
+});
+
+test('queries still answer on a live COULD backlog', () => {
+  const dir = shop({ rows: couldRows() });
+  assert.ok(runJson(dir, '--next-ids', 'E2-2').tasks['E2-2']);
+  assert.ok(runJson(dir, '--impact', 'E2-2').impact[0].tasks.length);
 });
 
 test('outside row: Starts after names the Tasks the item waits for; a later Task may need the item', () => {
@@ -1244,7 +1311,7 @@ test('pre-Scope backlog: parsed as preScope; every CLI mode exits 1 with the mig
 
 test('other warnings: tech without trace, leaf without Task, XH story with >5 ACs', () => {
   const rows = withRow('E0-1', '| E0-1 | E0 | Project scaffold | tech | H | 8 | — | CORE | platform-core | — | TODO | — | — |')
-    .map((r) => (r.startsWith('| E2-2 |') ? '| E2-2 | E2 | Report export | story | XH | 16 | E0-1 | COULD | — | FL-2.A1 | TODO | — | — |' : r));
+    .map((r) => (r.startsWith('| E2-2 |') ? '| E2-2 | E2 | Report export | story | XH | 16 | E0-1 | MUST | — | FL-2.A1 | TODO | — | — |' : r));
   const epics = ['| E0 | Foundation | a | b | 12 | — | — |', '| E1 | Ordering | a | b | 16 | E0 | — |', '| E2 | Reporting | a | b | 24 | E1 | — |'];
   const acs = `${ACS}\n${[2, 3, 4, 5, 6].map((k) => `- **E2-2.AC${k}** — more`).join('\n')}`;
   const res = check(shop({ rows, epics, acs }));
@@ -1262,12 +1329,11 @@ test('(8) renderStoryMap: critical flow first, activities as columns, Scopes as 
   const lines = md.split('\n');
   assert.equal(lines[0], '### FL-1 — Place order (critical)');
   assert.equal(lines[2], '| Scope | FL-1.A1 Sign in | FL-1.A2 Place order | FL-1.A3 Receive confirmation |');
-  assert.deepEqual(lines.slice(4, 7), ['| CORE | — | — | — |', '| MUST | E1-1 | E1-2 | E1-3 |', '| COULD | — | — | — |']);
+  assert.deepEqual(lines.slice(4, 7), ['| CORE | — | — | — |', '| MUST | E1-1 | E1-2 | E1-3 |', '']);
   assert.ok(lines.includes('### FL-2 — Reporting'));
-  assert.ok(lines.includes('| MUST | E2-1 |'));
-  assert.ok(lines.includes('| COULD | E2-2 |'));
-  const noCould = renderStoryMap(tasks.filter((t) => t.scope !== 'COULD'), loadInventory(project()).flows);
-  assert.ok(!/\| COULD \|/.test(noCould), 'only Scopes that occur among planned Tasks become rows');
+  assert.ok(lines.includes('| MUST | E2-1, E2-2 |'));
+  const noCore = renderStoryMap(tasks.filter((t) => t.scope !== 'CORE'), loadInventory(project()).flows);
+  assert.ok(!/\| CORE \|/.test(noCore), 'only Scopes that occur among planned Tasks become rows');
   assert.equal(renderStoryMap(tasks, []), '');
   const noActs = renderStoryMap(tasks, [{ id: 'FL-3', name: 'Later', critical: false, withdrawn: false, activities: [] }]);
   assert.equal(noActs, '### FL-3 — Later\n\n_No backbone activities in docs/discovery.md._');
@@ -1355,7 +1421,7 @@ test('(10) legacy WP backlog → exit 0 with the legacy message, also under --js
 });
 
 test('(11) no system.yaml → Node checks skipped, everything else runs', () => {
-  const rows = withRow('E2-2', '| E2-2 | E2 | Report export | story | M | 4 | E0-1 | COULD | anything | FL-2.A1 | TODO | — | — |');
+  const rows = withRow('E2-2', '| E2-2 | E2 | Report export | story | M | 4 | E0-1 | MUST | anything | FL-2.A1 | TODO | — | — |');
   const res = check(project({ system: null, backlog: backlogMd({ rows }) }));
   assert.deepEqual(res.errors, []);
   assert.ok(!res.warnings.some((w) => /leaf/.test(w)));
@@ -1484,7 +1550,7 @@ const ALL_IDS = ['E0-1', 'E0-2', 'E1-1', 'E1-2', 'E1-3', 'E2-1', 'E2-2'];
 
 test('check(dir, backlog): another backlog text re-derives its Epic files; explicit epicFiles win', () => {
   const dir = project();
-  const extraTask = backlogMd({ rows: [...TASK_ROWS, '| E2-3 | E2 | Report filter | story | M | 4 | E2-1 | COULD | — | FL-2.A1 | TODO | — | — |'], epics: ['| E0 | Foundation | a | b | 12 | — | — |', '| E1 | Ordering | a | b | 16 | E0 | — |', '| E2 | Reporting | a | b | 16 | E1 | — |'] });
+  const extraTask = backlogMd({ rows: [...TASK_ROWS, '| E2-3 | E2 | Report filter | story | M | 4 | E2-1 | MUST | — | FL-2.A1 | TODO | — | — |'], epics: ['| E0 | Foundation | a | b | 12 | — | — |', '| E1 | Ordering | a | b | 16 | E0 | — |', '| E2 | Reporting | a | b | 16 | E1 | — |'] });
   const derived = check(dir, extraTask);
   assert.ok(!hasError(derived, /block in the Epic file/), derived.errors.join('\n'));
   assert.ok(hasError(derived, /^Task E2-3: no acceptance criterion/), 'the derived block has no criterion for the new Task');
@@ -1584,7 +1650,7 @@ test('--next-ids: the Epic file is the criteria source, with the Summary line', 
   assert.equal(t.summary, 'Sign in for the shop.');
   assert.deepEqual(t.current.map((a) => a.id), ['E1-1.AC1', 'E1-1.AC2']);
   assert.equal(t.nextAc, 'E1-1.AC3');
-  assert.deepEqual(Object.keys(t), ['current', 'source', 'nextAc', 'summary', 'missing', 'mockups']);
+  assert.deepEqual(Object.keys(t), ['current', 'source', 'nextAc', 'summary', 'missing', 'mockups', 'publicMockups']);
   const owned = runJson(withSpec('Approved'), '--next-ids', 'E1-2').tasks['E1-2'];
   assert.equal(owned.source, '.agents/specs/2026-11-02-place-order.md', 'an approved spec still owns the criteria');
   assert.equal(owned.summary, 'Place order for the shop.');
@@ -1653,7 +1719,7 @@ test('--write: inserts a missing meta line, replaces a stale one, keeps CRLF, an
   assert.match(e1, /^## E1-2 — Place order\n> Size H \(8\) · Scope MUST · Depends on E0-1 · Traces R-2, FL-1\.A2, AD-5\n\*\*Summary:\*\*/m);
   assert.doesNotMatch(e1, /stale/);
   const e2 = read('E2-reporting.md');
-  assert.match(e2, /## E2-2 — Report export\r\n> Size M \(4\) · Scope COULD · Depends on E0-1 · Traces FL-2\.A1\r\n/);
+  assert.match(e2, /## E2-2 — Report export\r\n> Size M \(4\) · Scope MUST · Depends on E0-1 · Traces FL-2\.A1\r\n/);
   assert.equal(e2.replace(/\r\n/g, '').includes('\n'), false, 'CRLF kept, no bare LF');
   const snapshot = ['E0-foundation.md', 'E1-ordering.md', 'E2-reporting.md'].map(read);
   const backlogAfter = fs.readFileSync(path.join(dir, '.agents', 'backlog.md'), 'utf8');
@@ -1679,7 +1745,9 @@ test('--write with errors in an Epic file writes nothing', () => {
 test('renderMeta and renderEpicFile: table-derived line, withdrawn prefix, unknown headings untouched', () => {
   const { tasks } = parseBacklog(backlogMd());
   assert.equal(renderMeta(tasks[2]), '> Size M (4) · Scope MUST · Depends on E0-2 · Traces R-1, FL-1.A1');
-  assert.equal(renderMeta({ ...tasks[6], withdrawn: true }), '> Withdrawn · Size M (4) · Scope COULD · Depends on E0-1 · Traces FL-2.A1');
+  assert.equal(renderMeta({ ...tasks[6], withdrawn: true }), '> Withdrawn · Size M (4) · Scope MUST · Depends on E0-1 · Traces FL-2.A1');
+  const history = parseBacklog(backlogMd({ rows: withRow('E2-2', '| E2-2 | E2 | Report export (withdrawn) | story | M | 4 | E0-1 | COULD | — | FL-2.A1 | DONE | — | — |') })).tasks[6];
+  assert.equal(renderMeta(history), '> Withdrawn · Size M (4) · Scope COULD · Depends on E0-1 · Traces FL-2.A1', 'a withdrawn COULD row keeps its history');
   assert.equal(renderMeta({ ...tasks[0], deps: [], traces: [] }), '> Size H (8) · Scope CORE · Depends on — · Traces —');
   const text = '# E1 — Ordering\n\n## E1-1 — Sign in\n**Summary:** x\n\n## E1-9 — Unknown\n> keep\n';
   assert.equal(renderEpicFile(text, { tasks }), '# E1 — Ordering\n\n## E1-1 — Sign in\n> Size M (4) · Scope MUST · Depends on E0-2 · Traces R-1, FL-1.A1\n**Summary:** x\n\n## E1-9 — Unknown\n> keep\n');
@@ -1896,15 +1964,15 @@ const BASE_EPICS = [
   '| E2 | Reporting | owners see totals | daily granularity suffices | 12 | E1 | — |',
 ];
 const QUALITY_EPIC = '| E3 | Quality & upkeep | the committed scope ships audited | the audits run against the product as built | 40 | — | — |';
-// Product P = 36 → n = 2; the prefix to 18 is E0-1…E1-2 (sinks E1-1, E1-2); the whole set's sinks are E1-1, E1-3, E2-1.
+// Product P = 40 → n = 2; the prefix to 18 is E0-1…E1-2 (sinks E1-1, E1-2); the whole set's sinks are E1-1, E1-3, E2-1, E2-2.
 const QUALITY_ROWS = [
   '| E3-1 | E3 | [upkeep:architecture-review] Run /architecture-review — occurrence 1 | tech | M | 4 | E1-1, E1-2 | MUST | — | — | TODO | — | — |',
   '| E3-2 | E3 | [upkeep:cleanup-workflow] Run /maintain:cleanup-workflow — occurrence 1 | tech | M | 4 | E1-1, E1-2, E3-1 | MUST | — | — | TODO | — | — |',
   '| E3-3 | E3 | [upkeep:architecture-review] Run /architecture-review — occurrence 2 | tech | M | 4 | E1-1, E1-3, E2-1, E3-2 | MUST | — | — | TODO | — | — |',
   '| E3-4 | E3 | [upkeep:cleanup-workflow] Run /maintain:cleanup-workflow — occurrence 2 | tech | M | 4 | E1-1, E1-3, E2-1, E3-3 | MUST | — | — | TODO | — | — |',
-  '| E3-5 | E3 | [audit:security] Run /audit-security | tech | H | 8 | E1-1, E1-3, E2-1 | MUST | — | — | TODO | — | — |',
-  '| E3-6 | E3 | [audit:seo-geo] Run /seo-geo-audit | tech | H | 8 | E1-1, E1-3, E2-1 | MUST | — | — | TODO | — | — |',
-  '| E3-7 | E3 | [audit:wcag] Run /wcag-audit | tech | H | 8 | E1-1, E1-3, E2-1 | MUST | — | — | TODO | — | — |',
+  '| E3-5 | E3 | [audit:security] Run /audit-security | tech | H | 8 | E1-1, E1-3, E2-1, E2-2 | MUST | — | — | TODO | — | — |',
+  '| E3-6 | E3 | [audit:seo-geo] Run /seo-geo-audit | tech | H | 8 | E1-1, E1-3, E2-1, E2-2 | MUST | — | — | TODO | — | — |',
+  '| E3-7 | E3 | [audit:wcag] Run /wcag-audit | tech | H | 8 | E1-1, E1-3, E2-1, E2-2 | MUST | — | — | TODO | — | — |',
 ];
 const qepic = (pts) => QUALITY_EPIC.replace('| 40 |', `| ${pts} |`);
 /** The backlog text of a quality fixture; `outOfScope` lines are appended under `## Consciously out of scope`. */
@@ -1933,7 +2001,7 @@ test('quality: a fresh backlog with the full quality Epic raises no quality warn
 
 test('quality: an open closing audit that misses a product sink is an error naming the sinks; WIP and DONE audits are not', () => {
   const short = (status) => qrow('E3-5', `| E3-5 | E3 | [audit:security] Run /audit-security | tech | H | 8 | E1-1, E1-3 | MUST | — | — | ${status} | — | — |`);
-  const expected = 'Task E3-5 [audit:security]: a closing audit must wait for every live CORE/MUST product Task — add E2-1 to Depends on';
+  const expected = 'Task E3-5 [audit:security]: a closing audit must wait for every live CORE/MUST product Task — add E2-1, E2-2 to Depends on';
   assert.deepEqual(quality(short('TODO')).errors, [expected]);
   assert.deepEqual(quality(short('BLOCKED')).errors, [expected]);
   assert.deepEqual(quality(short('WIP')).errors, []);
@@ -1951,12 +2019,12 @@ test('quality: an open closing audit that misses a product sink is an error nami
   // A re-audit supersedes the earlier audit of its marker; the newest one is the one that must wait.
   const reaudit = (deps, status = 'TODO') => [...short('TODO'), `| E3-8 | E3 | [audit:security] Run /audit-security | tech | H | 8 | ${deps} | MUST | — | — | ${status} | — | — |`];
   const e48 = [...BASE_EPICS, qepic(48)];
-  assert.deepEqual(quality(reaudit('E1-1, E1-3, E2-1'), { epics: e48 }).errors, []);
+  assert.deepEqual(quality(reaudit('E1-1, E1-3, E2-1, E2-2'), { epics: e48 }).errors, []);
   const late = quality(reaudit('E1-1'), { epics: e48 });
-  assert.deepEqual(late.errors, ['Task E3-8 [audit:security]: a closing audit must wait for every live CORE/MUST product Task — add E1-3, E2-1 to Depends on']);
+  assert.deepEqual(late.errors, ['Task E3-8 [audit:security]: a closing audit must wait for every live CORE/MUST product Task — add E1-3, E2-1, E2-2 to Depends on']);
   const fix = '| E2-3 | E2 | Report fix | story | M | 4 | E1-2 | MUST | reporting | FL-2.A1 | TODO | — | — |';
   const e2 = BASE_EPICS.map((e) => (e.startsWith('| E2 |') ? e.replace('| 12 |', '| 16 |') : e));
-  const closed = quality(reaudit('E1-1, E1-3, E2-1', 'DONE'), { base: [...TASK_ROWS, fix], epics: [...e2, qepic(48)] });
+  const closed = quality(reaudit('E1-1, E1-3, E2-1, E2-2', 'DONE'), { base: [...TASK_ROWS, fix], epics: [...e2, qepic(48)] });
   assert.deepEqual(auditError(closed, 'E3-5'), [], closed.errors.join('\n'));
   assert.deepEqual(auditError(closed, 'E3-8'), [], closed.errors.join('\n'));
 });
@@ -1965,19 +2033,19 @@ test('quality: the occurrence count follows max(2, ceil(P / 160)); unnumbered re
   const noE33 = qdrop(QUALITY_ROWS, 'E3-3').map((r) => (r.startsWith('| E3-4 |') ? r.replace('E2-1, E3-3', 'E2-1, E3-2') : r));
   const one = quality(noE33, { epics: [...BASE_EPICS, qepic(36)] });
   assert.deepEqual(one.errors, []);
-  assert.deepEqual(qw(one), ['[upkeep:architecture-review]: 1 occurrence(s) planned, 2 expected for 36 CORE/MUST product points (one per 160, at least 2) — add or withdraw one with /update-backlog']);
+  assert.deepEqual(qw(one), ['[upkeep:architecture-review]: 1 occurrence(s) planned, 2 expected for 40 CORE/MUST product points (one per 160, at least 2) — add or withdraw one with /update-backlog']);
 
-  // Scaling: 284 bulk points + 36 = 320 → n = 2; one more M (324) → n = 3.
+  // Scaling: 280 bulk points + 40 = 320 → n = 2; one more M (324) → n = 3.
   const occurrences = QUALITY_ROWS.slice(0, 4);
   const bulk = (extraM) => [
     ...Array.from({ length: 17 }, (_, i) => `| E4-${i + 1} | E4 | Bulk ${i + 1} | tech | XH | 16 | E0-1 | MUST | — | AD-1 | TODO | — | — |`),
-    ...Array.from({ length: 3 + extraM }, (_, i) => `| E4-${i + 18} | E4 | Bulk ${i + 18} | tech | M | 4 | E0-1 | MUST | — | AD-1 | TODO | — | — |`),
+    ...Array.from({ length: 2 + extraM }, (_, i) => `| E4-${i + 18} | E4 | Bulk ${i + 18} | tech | M | 4 | E0-1 | MUST | — | AD-1 | TODO | — | — |`),
   ];
   const bulkEpic = (pts) => `| E4 | Bulk | bulk work | none | ${pts} | — | — |`;
-  const at320 = quality(occurrences, { base: [...TASK_ROWS, ...bulk(0)], epics: [...BASE_EPICS, qepic(16), bulkEpic(284)] });
+  const at320 = quality(occurrences, { base: [...TASK_ROWS, ...bulk(0)], epics: [...BASE_EPICS, qepic(16), bulkEpic(280)] });
   assert.deepEqual(at320.errors, []);
   assert.ok(!at320.warnings.some((w) => /occurrence\(s\) planned/.test(w)), at320.warnings.join('\n'));
-  const at324 = quality(occurrences, { base: [...TASK_ROWS, ...bulk(1)], epics: [...BASE_EPICS, qepic(16), bulkEpic(288)] });
+  const at324 = quality(occurrences, { base: [...TASK_ROWS, ...bulk(1)], epics: [...BASE_EPICS, qepic(16), bulkEpic(284)] });
   assert.deepEqual(at324.errors, []);
   assert.ok(at324.warnings.includes('[upkeep:architecture-review]: 2 occurrence(s) planned, 3 expected for 324 CORE/MUST product points (one per 160, at least 2) — add or withdraw one with /update-backlog'), at324.warnings.join('\n'));
 
@@ -2019,10 +2087,10 @@ test('quality: a missing mandatory marker warns even when ruled out; a condition
 });
 
 test('quality: off type/size/scope and unknown markers warn', () => {
-  const resized = quality(qrow('E3-5', '| E3-5 | E3 | [audit:security] Run /audit-security | tech | M | 4 | E1-1, E1-3, E2-1 | MUST | — | — | TODO | — | — |'), { epics: [...BASE_EPICS, qepic(36)] });
+  const resized = quality(qrow('E3-5', '| E3-5 | E3 | [audit:security] Run /audit-security | tech | M | 4 | E1-1, E1-3, E2-1, E2-2 | MUST | — | — | TODO | — | — |'), { epics: [...BASE_EPICS, qepic(36)] });
   assert.deepEqual(resized.errors, []);
   assert.ok(resized.warnings.includes('Task E3-5 [audit:security]: expected tech · H · MUST, found tech · M · MUST'), resized.warnings.join('\n'));
-  const typo = quality(qrow('E3-5', '| E3-5 | E3 | [audit:securty] Run /audit-security | tech | H | 8 | E1-1, E1-3, E2-1 | MUST | — | — | TODO | — | — |'));
+  const typo = quality(qrow('E3-5', '| E3-5 | E3 | [audit:securty] Run /audit-security | tech | H | 8 | E1-1, E1-3, E2-1, E2-2 | MUST | — | — | TODO | — | — |'));
   assert.deepEqual(typo.errors, []);
   assert.ok(typo.warnings.includes('Task E3-5: unknown quality marker [audit:securty] — use one of [audit:security], [audit:seo-geo], [audit:wcag], [upkeep:architecture-review], [upkeep:cleanup-workflow], [upkeep:refresh-brief], [regression:foundation], [regression:baseline], [regression:smoke]'), typo.warnings.join('\n'));
   const clean = quality();
@@ -2032,7 +2100,7 @@ test('quality: off type/size/scope and unknown markers warn', () => {
 test('quality: CORE minimality ignores quality consumers', () => {
   const flags = '| E0-3 | E0 | Feature flags | tech | M | 4 | E0-1 | CORE | platform-core | AD-1 | TODO | — | — |';
   const e0 = BASE_EPICS.map((e) => (e.startsWith('| E0 |') ? e.replace('| 12 |', '| 16 |') : e));
-  const audits = QUALITY_ROWS.map((r) => (/^\| E3-[567] \|/.test(r) ? r.replace('| E1-1, E1-3, E2-1 |', '| E0-3, E1-1, E1-3, E2-1 |') : r));
+  const audits = QUALITY_ROWS.map((r) => (/^\| E3-[567] \|/.test(r) ? r.replace('| E1-1, E1-3, E2-1, E2-2 |', '| E0-3, E1-1, E1-3, E2-1, E2-2 |') : r));
   const res = quality(audits, { base: [...TASK_ROWS, flags], epics: [...e0, QUALITY_EPIC] });
   assert.deepEqual(res.errors, []);
   assert.ok(res.warnings.includes('Task E0-3: CORE, but nothing outside CORE depends on it — candidate to leave CORE'), res.warnings.join('\n'));
@@ -2053,12 +2121,12 @@ test('quality: reminder Tasks for every upkeep id need no trace and raise no qua
 });
 
 test('quality: a tech Task without a marker and no trace still warns', () => {
-  const res = quality([...QUALITY_ROWS, '| E3-8 | E3 | Run the brief refresh | tech | M | 4 | — | COULD | — | — | TODO | — | — |'], { epics: [...BASE_EPICS, qepic(44)] });
+  const res = quality([...QUALITY_ROWS, '| E3-8 | E3 | Run the brief refresh | tech | M | 4 | — | MUST | — | — | TODO | — | — |'], { epics: [...BASE_EPICS, qepic(44)] });
   assert.ok(res.warnings.includes('Task E3-8: tech Task with no trace (AD-n / NFR-n)'), res.warnings.join('\n'));
 });
 
 test('quality: an unknown upkeep id is neither recognized nor trace-exempt', () => {
-  const res = quality([...QUALITY_ROWS, '| E3-8 | E3 | [upkeep:foo] Run /foo | tech | M | 4 | — | COULD | — | — | TODO | — | — |'], { epics: [...BASE_EPICS, qepic(44)] });
+  const res = quality([...QUALITY_ROWS, '| E3-8 | E3 | [upkeep:foo] Run /foo | tech | M | 4 | — | MUST | — | — | TODO | — | — |'], { epics: [...BASE_EPICS, qepic(44)] });
   assert.ok(res.warnings.includes('Task E3-8: unknown quality marker [upkeep:foo] — use one of [audit:security], [audit:seo-geo], [audit:wcag], [upkeep:architecture-review], [upkeep:cleanup-workflow], [upkeep:refresh-brief], [regression:foundation], [regression:baseline], [regression:smoke]'), res.warnings.join('\n'));
   assert.ok(res.warnings.includes('Task E3-8: tech Task with no trace (AD-n / NFR-n)'), res.warnings.join('\n'));
 });
@@ -2092,8 +2160,8 @@ const regAcs = (edits) => ACS.split('\n').map((line) => {
   return m && edits[m[1]] ? `- **${m[1]}** — ${edits[m[1]](m[2])}` : line;
 }).join('\n');
 const lead = (tag) => (text) => `${tag} ${text}`;
-const FOUNDATION = '| E3-8 | E3 | [regression:foundation] Set up the regression run | tech | H | 8 | E1-1, E1-3, E2-1 | MUST | — | — | TODO | — | — |';
-const baseline = (k) => `| E3-${8 + k} | E3 | [regression:baseline] Write the regression baseline — part ${k} | tech | H | 8 | E3-8, E1-1, E1-3, E2-1 | MUST | — | — | TODO | — | — |`;
+const FOUNDATION = '| E3-8 | E3 | [regression:foundation] Set up the regression run | tech | H | 8 | E1-1, E1-3, E2-1, E2-2 | MUST | — | — | TODO | — | — |';
+const baseline = (k) => `| E3-${8 + k} | E3 | [regression:baseline] Write the regression baseline — part ${k} | tech | H | 8 | E3-8, E1-1, E1-3, E2-1, E2-2 | MUST | — | — | TODO | — | — |`;
 /** A structure-mode quality backlog (no criteria checks) in a project with the given regression state. */
 const regQuality = (rows, { adopted = true, surface, ...opts } = {}) => check(regProject({ backlog: qmd(rows, opts), adopted, surface }));
 
@@ -2353,6 +2421,28 @@ test('--review-gate refuses a legacy backlog with its regeneration hint and writ
   assert.ok(pre.out.includes(PRE_SCOPE_MESSAGE), pre.out);
 });
 
+test('review gate: a live COULD backlog is refused before freshness, with or without --unchecked', () => {
+  const dir = shop({ rows: couldRows() });
+  assert.ok(record(dir).out.includes('Baseline: recorded'), 'a fresh baseline for exactly this content');
+  const before = readBacklog(dir);
+  for (const extra of [[], ['--unchecked']]) {
+    const r = run(dir, '--review-gate', '/github-sync', ...extra);
+    assert.equal(r.code, 1, r.out);
+    assert.ok(r.out.includes(COULD_RETIRED), r.out);
+    assert.equal(readBacklog(dir), before, 'no unchecked: record');
+  }
+});
+
+test('review: a baseline recorded before outText stays fresh', () => {
+  // E1-1's criterion carries an [internal] span, so its outText differs from its text. The pinned
+  // unit hash is the one the checker recorded before outText existed: the review hash must not see it.
+  const dir = shop({ acs: ACS.replace('then a session is issued.', 'then a session is issued [internal] see the auth note.') });
+  assert.ok(record(dir).out.includes('Baseline: recorded'));
+  const stored = JSON.parse(fs.readFileSync(path.join(dir, '.agents', 'backlog', 'review-baseline.json'), 'utf8'));
+  assert.equal(stored.units.tasks['E1-1'], 'fede70667b87');
+  assert.equal(run(dir, '--review-gate', '/github-sync').code, 0);
+});
+
 test('--review-gate usage errors', () => {
   const dir = project();
   const before = readBacklog(dir);
@@ -2587,6 +2677,21 @@ test('--next-ids: each Task carries its mockups', () => {
   assert.deepEqual(out.tasks['E1-2'].mockups, ['docs/m/B.html', 'docs/m/A.html']);
   assert.deepEqual(out.tasks['E2-1'].mockups, ['docs/m/C.html'], 'a CRLF Epic file');
   assert.deepEqual(out.tasks['E1-1'].mockups, []);
+});
+
+test('--next-ids: publicMockups keeps only the admitted ties before an [internal] span', () => {
+  const dir = tied({ 'E1-2': './docs/m/A.html, docs/m/gone.html, [internal] notes, docs/m/B.html' });
+  touch(dir, 'docs/m/A.html');
+  touch(dir, 'docs/m/B.html');
+  const task = runJson(dir, '--next-ids', 'E1-2').tasks['E1-2'];
+  assert.deepEqual(task.publicMockups, ['docs/m/A.html']);
+  assert.ok(task.mockups.includes('docs/m/B.html'), 'the raw ties keep the private path');
+  assert.ok(!task.mockups.some((p) => p.includes('[internal]')), 'an [internal] note is no tie');
+  assert.deepEqual(runJson(dir, '--next-ids', 'E1-1').tasks['E1-1'].publicMockups, []);
+  const r = run(dir);
+  assert.ok(!r.out.includes('[internal]'), r.out);
+  assert.ok(r.out.includes('mockup docs/m/gone.html not found'), r.out);
+  assert.deepEqual(runJson(dir, '--mockups').mockups.map((m) => m.path).sort(), ['docs/m/A.html', 'docs/m/B.html']);
 });
 
 test('review gate: the recorder writes the design field and reads fresh', () => {
@@ -2996,9 +3101,11 @@ test('review baseline: a matching partial or rethink line alone no longer passes
 });
 
 test('review baseline: the review fingerprint keeps its value', () => {
-  const lf = project();
+  // The fixture as it was pinned (E2-2 still COULD): the hash algorithm, not the fixture, is under test.
+  const pinned = backlogMd({ rows: withRow('E2-2', '| E2-2 | E2 | Report export | story | M | 4 | E0-1 | COULD | — | FL-2.A1 | TODO | — | — |') });
+  const lf = project({ backlog: pinned });
   assert.equal(run(lf, '--fingerprint').out.trim(), '953a21d77d1e');
-  const crlf = project();
+  const crlf = project({ backlog: pinned });
   fs.writeFileSync(backlogFile(crlf), readBacklog(crlf).replace(/\n/g, '\r\n'));
   assert.equal(run(crlf, '--fingerprint').out.trim(), '502e5aa27d20');
 });

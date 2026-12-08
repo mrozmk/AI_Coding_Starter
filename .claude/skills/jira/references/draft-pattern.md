@@ -77,8 +77,16 @@ the Task's `Ref` with a `## Acceptance Criteria` section and the newest `YYYY-MM
 prefix, filtered to the Task's ids; else the Task's block in its backlog Epic file
 `.agents/backlog/E<n>-<slug>.md` (`brainstorm.md` Step 5, `qa-verify.md`). Read it through
 `node .claude/lib/backlog-check.mjs --next-ids <row>` — its `current` (and `source`, the file it
-came from). A Task with no current criterion (a `**Detail:** structure` backlog) gets no draft —
-see step 2 of `/jira draft`.
+came from); each criterion is drafted from its `outText` (every `[internal]` span cut per source
+line), never from `text`. A Task with no current criterion (a `**Detail:** structure` backlog) gets
+no draft — see step 2 of `/jira draft`.
+
+The machine-owned `## Summary`, `## Goal`, `## Scope` (`**In scope:**` / `**Out of scope:**`
+lines) and `## Decisions` (the `AD-n` ids among the Task's traces) come from the Task's Epic-file
+block with every `[internal]` span cut; `## Mockups` lists only the admitted, public ties of the
+Task — its `publicMockups` from `node .claude/lib/backlog-check.mjs --next-ids <row>` (no tie after
+an `[internal]` span), never the raw `**Mockups:**` cell and never the `--mockups` design set, which
+keeps the private ties for the design review.
 
 Prose is the user's to edit; **AC text under an existing id is read-only**. A changed AC text, a
 missing id or a new unnumbered criterion is flagged by `drafts` and refused by `send` with: "add
@@ -95,7 +103,14 @@ criteria via `/update-backlog` (new id), then re-draft". Drafts never write AC b
    that already has a draft → reported "row withdrawn — discard?" (the file is kept). A Task whose
    `--next-ids` `current` is empty (no acceptance criteria yet) → the draft stops before any file
    is written: "`<row>` has no acceptance criteria yet — run `/setup:delivery-plan` (details the
-   Epics), then re-draft".
+   Epics), then re-draft". A Task that is not complete — an empty Summary, Goal, In scope or Out of
+   scope line, or a criterion with no public wording (its `outText` is empty, or a regression tag
+   alone) — stops the same way: "`<row>` is not complete (<lines>) — <repair>, then re-draft", the
+   repair named per gap as `/github-sync` does: a missing Goal / scope line → run
+   `/setup:delivery-plan`; a missing Summary → run `/update-backlog` (it writes the Summary line);
+   a line whose whole content is `[internal]` text (listed as `<line> ([internal] only)`) or a
+   criterion with no public wording → run `/update-backlog` (it gives the line public text before
+   its `[internal]` span, and withdraws the criterion and adds a public one under a new id).
 3. **Epic file.** `inprogress/E1/_epic.md`: create from **Draft Epic** when absent. When the Epic
    row has a key (already sent) → `status: reference` + `jira_key`, and every new Task gets
    `parent_epic_key` filled.
@@ -105,8 +120,9 @@ criteria via `/update-backlog` (new id), then re-draft". Drafts never write AC b
    survives:
    - machine-owned: frontmatter `summary`, `scope_rev`, `relates`, `chain`, the generated labels
      (type / correlation / chain — user-added labels kept), `parent_epic_key` when it was empty; body
-     sections `## Acceptance criteria`, `## Size`, `## Traces`, `## Node`, `## Chain`,
-     `## Dependencies`; in `_epic.md` the Task ids in the `## Epic Scope` rows;
+     sections `## Summary`, `## Goal`, `## Scope`, `## Decisions`, `## Mockups`,
+     `## Acceptance criteria`, `## Size`, `## Traces`, `## Node`, `## Chain`, `## Dependencies`;
+     in `_epic.md` the Task ids in the `## Epic Scope` rows;
    - user-owned: every other section and field — never touched.
 
    Per changed file show the diff of the machine-owned parts and ask once (`apply all / per file /
