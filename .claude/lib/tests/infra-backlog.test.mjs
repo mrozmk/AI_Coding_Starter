@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { parseTables, findTaskTable } from '../backlog-check.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../..');
@@ -297,27 +298,22 @@ function checker(fixture) {
   assert.equal(r.status, 0, r.stdout + r.stderr);
   return JSON.parse(r.stdout);
 }
-function backlogRows(fixture, heading) {
-  const md = fs.readFileSync(path.join(FIX, fixture, '.agents/backlog.md'), 'utf8');
-  const lines = md.slice(md.indexOf(`## ${heading}`)).split('\n').slice(1);
-  const table = lines.filter((l, i) => l.startsWith('|') && lines.slice(0, i).every((p) => p.startsWith('|') || p.trim() === ''));
-  const split = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
-  const head = split(table[0]);
-  return table.slice(2).map((l) => Object.fromEntries(split(l).map((c, i) => [head[i], c])));
-}
+const backlogTables = (fixture) => parseTables(fs.readFileSync(path.join(FIX, fixture, '.agents/backlog.md'), 'utf8'));
+const taskRows = (fixture) => findTaskTable(backlogTables(fixture)).rows;
+const outsideRows = (fixture) => backlogTables(fixture).find((t) => t.header.includes('Needed by')).rows;
 
 test('checker: pipeline MUST Task in E0 and a client-ops DNS-move outside row pass with no error or warning on them', () => {
   const r = checker('greenfield');
   assert.notEqual(r.legacy, true);
   assert.deepEqual(r.errors, []);
   assert.ok(!r.warnings.some((w) => /\bE0-[1-4]\b|\bX-1\b/.test(w)), JSON.stringify(r.warnings));
-  const tasks = backlogRows('greenfield', 'Task table');
+  const tasks = taskRows('greenfield');
   const pipeline = tasks.find((t) => t.ID === 'E0-2');
   assert.equal(pipeline.Scope, 'MUST');
   assert.equal(pipeline['Depends on'], 'E0-1');
   assert.equal(pipeline.Type, 'tech');
   assert.ok(tasks.filter((t) => t.Scope === 'CORE').every((t) => t.ID === 'E0-1'));
-  const dns = backlogRows('greenfield', 'Outside the dev backlog').find((x) => x.ID === 'X-1');
+  const dns = outsideRows('greenfield').find((x) => x.ID === 'X-1');
   assert.equal(dns.Owner, 'client-ops');
   assert.match(dns['Needed by'], /\bE0-4\b/);
 });
@@ -327,7 +323,7 @@ test('checker: a brownfield backlog without E0-1 and a pipeline Task depending o
   assert.notEqual(r.legacy, true);
   assert.deepEqual(r.errors, []);
   assert.ok(!r.warnings.some((w) => /unknown dependency/.test(w)), JSON.stringify(r.warnings));
-  const tasks = backlogRows('brownfield', 'Task table');
+  const tasks = taskRows('brownfield');
   assert.ok(!tasks.some((t) => t.ID === 'E0-1'));
   assert.equal(tasks.find((t) => t.ID === 'E0-2')['Depends on'], '—');
   assert.deepEqual(checker('brownfield-pre').errors, []);

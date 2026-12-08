@@ -13,7 +13,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { isBaseUrl, isLoopbackHost } from './regression/config.mjs';
+import { isBaseUrl, isLoopbackHost, envKind, QA_ENV_PATH } from './regression/config.mjs';
 
 const SOURCE = 'docs/architecture.md';
 // Same test as ARCHITECTURE_DRAFT in .claude/lib/backlog-check.mjs:170 (the checker stays unchanged).
@@ -49,15 +49,15 @@ function isLocalHost(hostname) {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   // URL canonicalises ::ffff:127.0.0.1 to ::ffff:7f00:1, which isLoopbackHost does not read.
   const mapped = /^::ffff:([0-9a-f]{1,4}):[0-9a-f]{1,4}$/.exec(h);
-  return h === 'localhost' || isLoopbackHost(hostname) || (mapped !== null && parseInt(mapped[1], 16) >> 8 === 127);
+  return isLoopbackHost(hostname) || (mapped !== null && parseInt(mapped[1], 16) >> 8 === 127);
 }
-// Why an address is not usable as a deployed host, or null when it is.
-function unusable(raw) {
+// Why an address is not usable as a deployed host, or null when it is; `shown` names it in the reason.
+function unusable(raw, shown = raw) {
   const u = parse(raw);
   if (u && (u.username || u.password)) return 'carries credentials';
-  if (/<[^>]*>/.test(raw)) return `${raw} holds a placeholder`;
-  if (!isBaseUrl(raw)) return `${raw} is not an http(s) URL without a trailing /`;
-  if (isLocalHost(u.hostname)) return `${raw} is a local host`;
+  if (/<[^>]*>/.test(raw)) return `${shown} holds a placeholder`;
+  if (!isBaseUrl(raw)) return `${shown} is not an http(s) URL without a trailing /`;
+  if (isLocalHost(u.hostname)) return `${shown} is a local host`;
   return null;
 }
 const canon = (s) => {
@@ -142,10 +142,7 @@ function publicEnv(e) {
 
 // Why a value a caller took from the user cannot be a test host, or null.
 function refuseTest(value, prodKeys) {
-  const why = unusable(value);
-  if (why) return /credentials/.test(why) ? why : why.replace(value, 'the address');
-  if (prodKeys.includes(canon(value))) return 'equals a production address';
-  return null;
+  return unusable(value, 'the address') ?? (prodKeys.includes(canon(value)) ? 'equals a production address' : null);
 }
 
 function writeAtomic(file, text) {
@@ -154,10 +151,25 @@ function writeAtomic(file, text) {
   fs.renameSync(tmp, file);
 }
 
+// Replace the empty literals in place so the `_doc` keys, blank lines and order survive; null when
+// a literal is not there exactly once or the result does not read back with the new values.
+function patchEmpty(text, set) {
+  let next = text;
+  for (const [k, v] of Object.entries(set)) {
+    const lit = `"${k}": ""`;
+    if (next.split(lit).length !== 2) return null;
+    next = next.replace(lit, `"${k}": ${JSON.stringify(v)}`);
+  }
+  try {
+    const p = JSON.parse(next);
+    return Object.entries(set).every(([k, v]) => p[k] === v) ? next : null;
+  } catch { return null; }
+}
+
 function fillQaEnv(root, typed) {
-  const file = path.join(root, '.claude/qa-env.json');
+  const file = path.join(root, QA_ENV_PATH);
   let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch { throw new Exit(1, 'no .claude/qa-env.json'); }
+  try { text = fs.readFileSync(file, 'utf8'); } catch { throw new Exit(1, `no ${QA_ENV_PATH}`); }
   const obj = JSON.parse(text);
   const r = read(root);
   const lines = [];
@@ -185,19 +197,7 @@ function fillQaEnv(root, typed) {
       lines.push(`deployed_branch: set ${set.deployed_branch} (from ${SOURCE})`);
     } else lines.push('deployed_branch: empty');
   }
-  if (Object.keys(set).length) {
-    // Replace the empty literals in place so the `_doc` keys, blank lines and order survive.
-    let next = text;
-    for (const [k, v] of Object.entries(set)) {
-      const lit = `"${k}": ""`;
-      next = next.split(lit).length === 2 ? next.replace(lit, `"${k}": ${JSON.stringify(v)}`) : null;
-      if (next === null) break;
-    }
-    let ok = false;
-    try { const p = JSON.parse(next); ok = Object.entries(set).every(([k, v]) => p[k] === v); } catch { ok = false; }
-    if (!ok) next = `${JSON.stringify({ ...obj, ...set }, null, 2)}\n`;
-    writeAtomic(file, next);
-  }
+  if (Object.keys(set).length) writeAtomic(file, patchEmpty(text, set) ?? `${JSON.stringify({ ...obj, ...set }, null, 2)}\n`);
   return `${lines.join('\n')}\n`;
 }
 
@@ -207,19 +207,19 @@ function checkEnvironments(root, fragment) {
   const entries = Object.entries(frag?.environments ?? {});
   const r = read(root);
   const prodKeys = [...r.prodKeys];
-  for (const [, e] of entries) if ((e?.kind ?? 'production') === 'production' && typeof e?.host === 'string' && !unusable(e.host)) prodKeys.push(canon(e.host));
+  for (const [, e] of entries) if (envKind(e) === 'production' && typeof e?.host === 'string' && !unusable(e.host)) prodKeys.push(canon(e.host));
   let qaBase;
-  try { qaBase = JSON.parse(fs.readFileSync(path.join(root, '.claude/qa-env.json'), 'utf8')).base_url; } catch { qaBase = undefined; }
+  try { qaBase = JSON.parse(fs.readFileSync(path.join(root, QA_ENV_PATH), 'utf8')).base_url; } catch { qaBase = undefined; }
   const refusals = [];
   for (const [name, e] of entries) {
     if (e?.kind !== 'test') continue;
     let why;
     if (PROD_NAME.test(name)) why = 'a production environment is never a test target';
-    else if (e.host === 'qa-env') why = qaBase ? refuseTest(qaBase, prodKeys) : '.claude/qa-env.json base_url is empty';
+    else if (e.host === 'qa-env') why = qaBase ? refuseTest(qaBase, prodKeys) : `${QA_ENV_PATH} base_url is empty`;
     else why = typeof e.host === 'string' ? refuseTest(e.host, prodKeys) : 'no host';
     if (why) refusals.push(`refused: ${name} — ${why}`);
   }
-  if (refusals.length) throw new Exit(3, refusals.join('\narch-environments: '));
+  if (refusals.length) throw new Exit(3, refusals.join('\n'));
   return 'ok\n';
 }
 
@@ -246,6 +246,7 @@ function main(argv) {
 try {
   process.stdout.write(main(process.argv.slice(2)));
 } catch (e) {
-  process.stderr.write(`arch-environments: ${e instanceof Exit ? e.message : `error: ${e.message}`}\n`);
+  const msg = e instanceof Exit ? e.message : `error: ${e.message}`;
+  process.stderr.write(`${msg.split('\n').map((l) => `arch-environments: ${l}`).join('\n')}\n`);
   process.exitCode = e instanceof Exit ? e.code : 2;
 }
