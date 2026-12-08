@@ -138,27 +138,42 @@ const decode = (s) => s.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g, 
 const runText = (xml) => norm(decode([...xml.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:(?:tab|br|cr)\b[^>]*\/>/g)]
   .map((m) => m[1] ?? ' ').join('')));
 const PARA = /<w:p(?:\s[^>]*)?(?<!\/)>[\s\S]*?<\/w:p>/g;
+const BOX_REF = /<w:txbxRef n="(\d+)"\/>/g;
+/** A paragraph's own text, then the lines of each text box it anchors. */
+const paraLines = (p, boxes) => [runText(p), ...[...p.matchAll(BOX_REF)].flatMap((b) => blockLines(boxes[b[1]], boxes))]
+  .filter(Boolean);
 /** A table cell's paragraphs, each read on its own and joined by a space, so two never run together. */
-const cellText = (xml) => {
-  const paras = [...xml.matchAll(PARA)].map((p) => runText(p[0])).filter(Boolean);
+const cellText = (xml, boxes) => {
+  const paras = [...xml.matchAll(PARA)].flatMap((p) => paraLines(p[0], boxes));
   return paras.length ? paras.join(' ') : runText(xml);
 };
 
-/** One line per `<w:p>` paragraph and per `<w:tr>` table row (cells joined ` — `), empty ones dropped. */
-function docxLines(xml) {
+function blockLines(xml, boxes) {
   const out = [];
   for (const m of xml.matchAll(/<w:tbl(?:\s[^>]*)?>[\s\S]*?<\/w:tbl>|<w:p(?:\s[^>]*)?(?<!\/)>[\s\S]*?<\/w:p>/g)) {
     if (m[0].startsWith('<w:tbl')) {
       for (const r of m[0].matchAll(/<w:tr(?:\s[^>]*)?(?<!\/)>[\s\S]*?<\/w:tr>/g)) {
-        const cells = [...r[0].matchAll(/<w:tc(?:\s[^>]*)?(?<!\/)>[\s\S]*?<\/w:tc>/g)].map((c) => cellText(c[0])).filter(Boolean);
+        const cells = [...r[0].matchAll(/<w:tc(?:\s[^>]*)?(?<!\/)>[\s\S]*?<\/w:tc>/g)].map((c) => cellText(c[0], boxes)).filter(Boolean);
         if (cells.length) out.push(cells.join(' — '));
       }
     } else {
-      const t = runText(m[0]);
-      if (t) out.push(t);
+      out.push(...paraLines(m[0], boxes));
     }
   }
   return out;
+}
+
+/**
+ * One line per `<w:p>` paragraph and per `<w:tr>` table row (cells joined ` — `), empty ones dropped.
+ * A text box holds paragraphs inside its host paragraph, which would end the host at the box's first
+ * `</w:p>`: each box is cut out first and read as its own lines after its host; the VML fallback, a copy
+ * of the same box, is dropped.
+ */
+function docxLines(xml) {
+  const boxes = [];
+  const body = xml.replace(/<mc:Fallback(?:\s[^>]*)?>[\s\S]*?<\/mc:Fallback>/g, '')
+    .replace(/<w:txbxContent(?:\s[^>]*)?>([\s\S]*?)<\/w:txbxContent>/g, (_, inner) => `<w:txbxRef n="${boxes.push(inner) - 1}"/>`);
+  return blockLines(body, boxes);
 }
 
 /** A correction's line without its annotation: a replacement or addition keeps its new text, a removal is empty. */

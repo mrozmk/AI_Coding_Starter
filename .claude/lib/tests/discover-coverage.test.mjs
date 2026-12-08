@@ -226,6 +226,17 @@ test('reads a docx transcript behind a full note once', () => {
   r = filter(P, [`first:${last.id}=${cand(P, result(last.id, big.sha12, [stmt(20001, DELIVERY)]))}`], { out });
   ok(r);
   assert.ok(has(r.stdout, `raise ${keyOf(DELIVERY)} .agents/sources/big.docx:¶20001 business-rule "${DELIVERY}"`), r.stdout);
+
+  // A text box holds paragraphs of its own inside its host paragraph; its VML fallback repeats them.
+  const box = `<w:txbxContent>${para('Box text.')}</w:txbxContent>`;
+  docx(P, '.agents/sources/box.docx', `<w:p><w:r><w:t>Before box.</w:t></w:r><w:r><mc:AlternateContent><mc:Choice Requires="wps">`
+    + `<w:drawing><wps:txbx>${box}</wps:txbx></w:drawing></mc:Choice><mc:Fallback><w:pict><v:textbox>${box}</v:textbox></w:pict>`
+    + `</mc:Fallback></mc:AlternateContent></w:r><w:r><w:t xml:space="preserve"> ${REFUND}</w:t></w:r></w:p>${para('Next paragraph.')}`);
+  setFile(P, ['.agents/sources/box.docx'], 'set-box.txt');
+  const boxOut = path.join(P.base, 'cov-box');
+  ok(plan(P, { set: 'set-box.txt', out: boxOut }));
+  const boxed = fileOf(P, '.agents/sources/box.docx', boxOut);
+  assert.equal(fs.readFileSync(path.resolve(P.d, boxed.textPath), 'utf8'), `Before box. ${REFUND}\nBox text.\nNext paragraph.\n`);
 });
 
 test('rejects a quote that is not verbatim at its line and a result for an unplanned range', () => {
