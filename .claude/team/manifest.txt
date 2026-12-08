@@ -234,6 +234,8 @@ own .claude/lib/team_settings_diff.py
 own .claude/lib/team_merge_policy.py
 own .claude/lib/team_overlap.py
 own .claude/agents/overlap-reader.md
+own .claude/agents/teamlead-blind-check.md
+own .claude/agents/teamlead-digest.md
 own .claude/team/overlap-reader.schema.json
 own .claude/lib/team_transcript.py
 own .claude/lib/test-gate.sh
