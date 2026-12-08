@@ -362,7 +362,7 @@ domains, so quick never needs one. `team-lead.sh digest-check <team> <plan path>
 `team-verdict.sh` runs it before every plan `approve` and refuses
 with exit 7 (`constraint digest missing — see the Digest section of the TeamLead prompt`).
 
-**Sub-agent policy.** With `workflow.subagent_policy` on, the lead's own sub-agents (the digest sub-agent included) run on the policy's model and effort unless pinned (the `subagent-model` mod corrects an unpinned spawn); spawn by name an agent pinned on purpose, and use the `[operator-override]` description prefix only on the Operator's explicit word.
+**Sub-agent policy.** With `workflow.subagent_policy` on, the lead's own sub-agents (the digest sub-agent included) run on the policy's model and effort unless pinned (the `subagent-model` mod corrects an unpinned spawn), or unless the call names a model of a cheaper family, which runs as called; spawn by name an agent pinned on purpose, and use the `[operator-override]` description prefix only on the Operator's explicit word.
 The lead's two readers, `teamlead-digest` and `teamlead-blind-check`, are pinned and pass the
 policy. Before each spawn the lead runs `cmp -s .claude/agents/<name>.md <main_root>/.claude/agents/<name>.md`
 and `git log --format=%h <base_sha>..HEAD -- .claude/agents/<name>.md`, and spawns by name only on

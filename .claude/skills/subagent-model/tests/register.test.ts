@@ -148,6 +148,7 @@ function harness(over: Partial<Deps> = {}, result: AgentSpawnResult | Error = { 
     pending: new Set(),
     seen: new Set(),
     spawns: new Map(),
+    kept: new Set(),
     sleep: async () => undefined,
     ...over,
   }
@@ -515,4 +516,95 @@ test('policy: the trace is written only when the model changed; a denied overrid
   await onSpawn(denied.deps, spawn({ description: '[operator-override] scan' }), denied.next)
   expect(denied.calls).toHaveLength(1)
   expect(denied.notices).toHaveLength(0)
+})
+
+const KEPT = 'subagent policy (workflow.subagent_policy): sonnet kept (cheaper than opus)'
+
+test('policy: cheaper pick — a named model of a cheaper family passes as called; same, dearer, unreadable, redirected or forced take the policy', async () => {
+  const applied = { model: 'opus', effort: 'medium' }
+  expect(decidePolicy(spawn({ model: 'sonnet' }), POLICY, {})).toEqual({ kept: 'sonnet', under: 'opus' })
+  expect(decidePolicy(spawn({ model: 'haiku' }), POLICY, {})).toEqual({ kept: 'haiku', under: 'opus' })
+  expect(decidePolicy(spawn({ model: 'claude-sonnet-5-5[1m]' }), POLICY, {})).toEqual({ kept: 'claude-sonnet-5-5[1m]', under: 'opus' })
+  expect(decidePolicy(spawn({ ...WORKFLOW, model: 'haiku' }), POLICY, {})).toEqual({ kept: 'haiku', under: 'opus' })
+  for (const model of ['opus', 'claude-opus-5-5', 'fable', 'custom-model-x', 'inherit']) {
+    expect(decidePolicy(spawn({ model }), POLICY, {})).toEqual(applied)
+  }
+  expect(decidePolicy(spawn({ model: 'sonnet' }), { model: 'custom-x', effort: 'medium' }, {})).toEqual({ model: 'custom-x', effort: 'medium' })
+  expect(decidePolicy(spawn({ model: 'haiku' }), { model: 'haiku', effort: 'medium' }, {})).toEqual({ model: 'haiku', effort: 'medium' })
+
+  expect(decidePolicy(spawn({ model: 'sonnet' }), POLICY, { defaultSonnet: 'claude-fable-5-2' })).toEqual(applied)
+  expect(decidePolicy(spawn({ model: 'sonnet' }), POLICY, { defaultOpus: 'claude-fable-5-2' })).toEqual(applied)
+  expect(decidePolicy(spawn({ model: 'claude-sonnet-5-5' }), POLICY, { defaultSonnet: 'x' })).toEqual({ kept: 'claude-sonnet-5-5', under: 'opus' })
+  expect(decidePolicy(spawn({ model: 'sonnet' }), POLICY, { subagentModelForce: '1' })).toEqual({ effort: 'medium' })
+  expect(decidePolicy(spawn({ model: 'sonnet' }), POLICY, { subagentModel: 'fable' })).toEqual({ effort: 'medium' })
+  expect(decidePolicy(spawn({ model: 'sonnet[1m]' }), POLICY, { defaultSonnet: 'x' })).toEqual(applied)
+  expect(decidePolicy(spawn({ model: 'sonnet' }), { model: 'opus[1m]', effort: 'medium' }, { defaultOpus: 'claude-haiku-5-5' }))
+    .toEqual({ model: 'opus[1m]', effort: 'medium' })
+  expect(decidePolicy(spawn({ model: 'sonnet' }), { model: 'fable', effort: 'medium' }, { defaultFable: 'x' }))
+    .toEqual({ model: 'fable', effort: 'medium' })
+  expect(decidePolicy(spawn({ model: 'sonnet' }), { model: 'opus[1m]', effort: 'medium' }, {})).toEqual({ kept: 'sonnet', under: 'opus[1m]' })
+  expect(decidePolicy(spawn({ model: 'haiku' }), { model: 'sonnet', effort: 'medium' }, {})).toEqual({ kept: 'haiku', under: 'sonnet' })
+  expect(decidePolicy(spawn({ model: 'sonnet' }), { model: 'sonnet', effort: 'medium' }, {})).toEqual({ model: 'sonnet', effort: 'medium' })
+
+  const precedence: [AgentSpawnInput, Record<string, string>][] = [
+    [spawn({ model: 'sonnet', subagentType: 'tracker-extractor' }), {}],
+    [spawn({ model: 'sonnet', fork: true }), {}],
+    [spawn({ model: 'sonnet', isTeammate: true }), {}],
+    [spawn({ model: 'sonnet' }), { policyOff: 'off' }],
+  ]
+  for (const [e, env] of precedence) {
+    expect('pass' in decidePolicy(e, POLICY, env)).toBe(true)
+    const h = harness({ read: policyOn, env: async () => env })
+    await onSpawn(h.deps, e, h.next)
+    expect(h.calls[0]?.e).toBe(e)
+    expect(h.deps.kept.size).toBe(0)
+  }
+  const marked = spawn({ model: 'sonnet', description: '[operator-override] scan' })
+  expect(decidePolicy(marked, POLICY, {})).toEqual({ override: 'scan' })
+  const m = harness({ read: policyOn })
+  await onSpawn(m.deps, marked, m.next)
+  expect(m.calls[0]?.e.description).toBe('scan')
+  expect(m.deps.kept.size).toBe(0)
+
+  const h = harness({ read: policyOn }, { model: 'claude-sonnet-5-5', agentId: 'a1' })
+  const e = spawn({ model: 'sonnet' })
+  await onSpawn(h.deps, e, h.next)
+  expect(h.calls).toHaveLength(1)
+  expect(h.calls[0]?.e).toBe(e)
+  expect(h.deps.efforts.size).toBe(0)
+  expect(h.deps.kept.has('a1')).toBe(true)
+  expect(h.notices).toEqual([{ id: 't1', text: KEPT }])
+  expect(stepEffort(step({ agentId: 'a1', effort: 'high' }), h.deps.efforts)).toBe(undefined)
+  await tick()
+  expect(h.traces).toHaveLength(0)
+
+  const wf = harness({ read: policyOn })
+  await onSpawn(wf.deps, spawn({ ...WORKFLOW, tool_use_id: 'wf', model: 'sonnet' }), wf.next)
+  await onSpawn(wf.deps, spawn({ ...WORKFLOW, tool_use_id: 'wf' }), wf.next)
+  expect(wf.notices.map((n) => n.text)).toEqual([KEPT, `${LINE} (2 spawns)`])
+
+  const empty = harness({ read: policyOn })
+  expect(await onSpawn(empty.deps, spawn({ model: 'sonnet', tool_use_id: '' }), empty.next)).toEqual({ model: 'claude-opus-5-5', agentId: 'a1' })
+  expect(empty.notices).toHaveLength(0)
+  expect(empty.deps.kept.has('a1')).toBe(true)
+
+  const denied = harness({ read: policyOn }, { deny: 'no' })
+  await onSpawn(denied.deps, spawn({ model: 'sonnet' }), denied.next)
+  expect(denied.calls).toHaveLength(1)
+  expect(denied.deps.kept.size).toBe(0)
+  expect(denied.notices).toHaveLength(0)
+})
+
+test('policy: resume of a kept agent — keeps its effort while its id is retained; an evicted id falls back to the policy effort', async () => {
+  const h = harness({ read: policyOn })
+  for (let i = 0; i <= 200; i++) {
+    await onSpawn(h.deps, spawn({ model: 'sonnet' }), async () => ({ model: 'claude-sonnet-5-5', agentId: `k${i}` }))
+  }
+  expect(h.deps.kept.size).toBe(200)
+  expect(h.deps.kept.has('k0')).toBe(false)
+  expect(h.deps.kept.has('k200')).toBe(true)
+  await onSpawn(h.deps, spawn({ resume: { agentId: 'k1' } }), h.next)
+  expect(h.deps.efforts.has('k1')).toBe(false)
+  await onSpawn(h.deps, spawn({ resume: { agentId: 'k0' } }), h.next)
+  expect(h.deps.efforts.get('k0')).toBe('medium')
 })

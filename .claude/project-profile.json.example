@@ -57,7 +57,7 @@
       "enabled": false,
       "table": { "general-purpose": "opus", "claude": "opus", "Explore": "opus" }
     },
-    "_subagent_policy_doc": "Opt-in: enabled true → one model and effort for every unpinned sub-agent spawn. claude: the model and effort of the built-ins general-purpose, claude, Explore and Plan and of workflow agents, corrected at the spawn by the subagent-model mod (a named model or a step effort that differs is replaced). codex: the model and effort passed as Codex's sub-agent defaults (-c agents.default_subagent_*) by codex-bg.sh and roles.sh. Pinned agents (project, plugin and pinned built-in agents) keep their pin. SUBAGENT_POLICY=off in a session's environment turns it off for that session. Supersedes subagent_model while on. Default: off.",
+    "_subagent_policy_doc": "Opt-in: enabled true → one model and effort for every unpinned sub-agent spawn. claude: the model and effort of the built-ins general-purpose, claude, Explore and Plan and of workflow agents, corrected at the spawn by the subagent-model mod (a named model of a cheaper family passes as called; any other named model or a step effort that differs is replaced). codex: the model and effort passed as Codex's sub-agent defaults (-c agents.default_subagent_*) by codex-bg.sh and roles.sh. Pinned agents (project, plugin and pinned built-in agents) keep their pin. SUBAGENT_POLICY=off in a session's environment turns it off for that session. Supersedes subagent_model while on. Default: off.",
     "subagent_policy": {
       "enabled": false,
       "claude": { "model": "opus", "effort": "medium" },
