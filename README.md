@@ -50,12 +50,16 @@ the `.claude/` and `.agents/` folders that shape how the AI works.
 ## Step 1 · Before any code: product, architecture, backlog
 
 ```text
-/discover              interview or import your sources
-/architect             bounded contexts, stack choice, decision records
+/prime                 load the project context first
+/discover              business analysis — flows, rules, scope
+/architect             bounded contexts, stack choice, decision records, qualities, infrastructure, environments
 /setup:create-backlog  epics and tasks with sizes, dependencies and a one-line summary each
 /check-backlog         an independent critic grades the backlog before anyone builds from it
 /setup:delivery-plan   acceptance criteria per epic, then the order per person and the working days
 /jira sync             mirror the backlog into Jira epics and tasks
+/github-sync           or into GitHub issues
+/setup:teams           once, to run parallel AI teams (opt-in)
+/start-team            a team takes the first CORE task
 ```
 
 Each document is judged by an independent critic, not by the agent that wrote it. When scope

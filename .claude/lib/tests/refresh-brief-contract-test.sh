@@ -50,6 +50,7 @@ Find each by its heading
 are only a hint
 its §7 can be Tools / Features
 may have no Goals section at all
+Purpose (new shape)
 EOF
 
 while IFS= read -r n; do
@@ -59,7 +60,6 @@ done <<'EOF'
 on the item or on the list's label
 `+<N> more — <PRD path> → <the list's heading>`
 No non-goals list, or an empty one → omit this section and Change test
-no Goals section → from the in-scope list alone
 When the PRD's §3 section — `Users & roles` (new shape) or `Users & stakeholders` (legacy) — has a **Source precedence** block
 **Non-goals about to vanish:**
 this PRD's non-goals list is absent or empty
@@ -69,6 +69,14 @@ Same item = the same excluded thing once list syntax (`- [ ]`), the reason and t
 doubt → treat it as missing
 Never carry an old item over
 EOF
+
+# The Change test falls back goals → purpose → scope; named so the gate sees this case pass.
+ct=0
+for n in 'active goals of the Goals section' 'no Goals section but a Purpose section → from the Purpose and the in-scope list' 'neither → from the in-scope list alone'; do
+  in_slice "$S3" "$n" || ct=1
+done
+check $ct "refresh-brief change test falls back goals, purpose, scope"
+[ "$ct" -eq 0 ] && echo "ok: refresh-brief change test falls back goals, purpose, scope"
 
 ! in_slice "$S3" '`<excluded thing> — <reason>`, in the PRD'"'"'s wording'; check $? "refresh-brief Step 3 still demands a reason for every non-goal"
 in_slice "$S3" '**Hard cap: 60 lines of body content**'; check $? "refresh-brief Step 3 cap is not 60 lines"

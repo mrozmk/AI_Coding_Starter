@@ -1,6 +1,7 @@
 # Bakery pre-orders — Backlog (Epics + Tasks)
 **Date:** 2026-01-07 · **Sizes:** M=4 · H=8 · XH=16 points (currency, not hours)
 **Scope rev:** v1.0
+**Jira namespace:** bakery-pre-orders
 **Detail:** full
 
 ## Epic map

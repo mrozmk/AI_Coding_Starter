@@ -120,13 +120,13 @@ grade on the reverse rule — is traced by its story alone; no `R-n` is invented
 Two layers, stated apart:
 
 - **The checker enforces only the aggregate:** every active activity of a critical flow is traced by some CORE or MUST Task (`checkBacklog` in `backlog-check.mjs`; it never follows an `R-n` to its flow), and, when the register holds at least one `R-n`, every active `R-n` and `NFR-n` by some Task or outside row (the same function).
-- **The same-story pair is a rubric rule:** the activity and its `R-n` on one story row. Today's backlog rubric still accepts an activity-only story (`backlog-rubric.md:31`, D-A15); it stays valid for a story off the critical flow, and aligning the rubric's wording with the pair is #515's.
+- **The same-story pair is a rubric rule:** the activity and its `R-n` on one story row — `backlog-rubric.md` → Trace contract grades it (K10); an activity-only story stays valid off the critical flow.
 
 A tech Task traces `NFR-n` / `AD-n`. A quality Task (a marker of
 `.claude/skills/backlog/quality-tasks.md`) keeps `Traces —` by default; an `NFR-n` the PRD — or now
 the architecture — states for security or accessibility may be traced, never required
-(`.claude/skills/backlog/quality-tasks.md:21-23`). `create-backlog.md:138` and
-`backlog-rubric.md:31-33` state only the default; aligning them is #515's.
+(`.claude/skills/backlog/quality-tasks.md:21-23`); `create-backlog.md` and `backlog-rubric.md`
+→ Trace contract state the same option.
 
 ## 7. Qualities
 
@@ -179,8 +179,8 @@ backlog exists needs a Task (the checker reports an untraced active `NFR-n` at o
 `/update-backlog` neither reads `docs/architecture.md` as a source nor triggers on it (it keys on the PRD's version). Rule: publishing a quality never bumps
 the PRD baseline; `/architect` reports the changed `NFR-n` ids; the backlog owner reconciles them
 through `/update-backlog`. Whether that reconciliation's `D-n` is a `scope` one (bumping `Current`
-per today's `/update-backlog` rules, `update-backlog.md:204-210`) or a new kind is #515's decision —
-this contract does not settle it. Producer #511, consumer #515 (§9).
+per today's `/update-backlog` rules, `update-backlog.md` → Phase 6, **Register:** bullet) or a new kind is the decision of a follow-up of #515 (Operator decision 2026-12-08) —
+this contract does not settle it. Producer #511, consumer: that follow-up (§9).
 
 ## 8. Discovery handoff
 
@@ -205,13 +205,13 @@ nothing). Business promises and legal duties stay `BR-n` with their source and n
 | §5 typed `R-n` → flow / rule edges for `--impact` | `backlog-check.mjs` `requirementEdges`, `impactOf` (`--impact`) | #510 |
 | §6 aggregate: every critical activity traced by a CORE or MUST Task | `backlog-check.mjs` `checkBacklog` | — |
 | §6 aggregate: every active `R-n` / `NFR-n` traced by a Task or outside row | `backlog-check.mjs` `checkBacklog`, when the register holds an `R-n` | — |
-| §6 the same-story pair | nobody — rubric text accepts an activity-only story | #515 (backlog rubric, downstream texts) |
+| §6 the same-story pair | `backlog-rubric.md` Trace contract | #515 (backlog rubric, downstream texts) |
 | §7 one definition: an architecture `NFR-n` shadowed by a PRD row | `backlog-check.mjs` `loadInventory` — the collision is a `checkBacklog` error; `prime-ba.mjs` `extractRegister` prints it as a problem | #510 (collision diagnostic) |
 | §7 one sequence across both files | `backlog-check.mjs` `nfrReservations`, `nextIds` (`--next-ids` allocates the next number); a skipped number: `architecture-rubric.md` A10 | #510 (cross-file allocator) |
 | §7 the map cites, never defines | `backlog-check.mjs` `loadInventory` — a map row defines nothing, a map id defined in neither home is an error; an active `NFR-n` missing from the map: `architecture-rubric.md` A4 | #510 |
 | §7 BA priming reads qualities from both homes | `prime-ba.mjs` `extractRegister` | #510 |
 | §7 the `## Qualities` section and its writer, the re-run hazard, the reported `NFR-n` ids | `architecture-rubric.md` A10 · `architect.md` Phase 1b / 4 / 7 / 10 | #511 (qualities step, template sections) |
-| §7 legacy-row retirement hand-off | `architect.md` Phase 1b and Phase 10 (producer) | #511 (producer), #515 (consumer) |
+| §7 legacy-row retirement hand-off | `architect.md` Phase 1b and Phase 10 (producer) | #511 (producer), a follow-up of #515 (consumer, Operator decision 2026-12-08) |
 | §7 draft architecture defines nothing | `backlog-check.mjs` `ARCHITECTURE_DRAFT`, `loadInventory` | — |
 | §4 new PRD template sections | `prd-template.md` · `prd-contract-test.sh` cases 24–25 | #512 |
 | §8 handoff section written by `/discover`, read by `/architect` | `discovery-template.md` · `discover.md` Phases 0 / 2 / Import (writer) · `architect.md` Phase 0, `architecture-rubric.md` A8 / A10 (reader) | #512 (writer), #511 (reader) |

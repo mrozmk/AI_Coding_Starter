@@ -355,20 +355,26 @@ Print one numbered list. Run nothing. State that the listed commands continue in
 
 **Greenfield:**
 1. `/prime` — this command ran unprimed; `/discover` and `/architect` need the Loader Convention context
-2. `/discover` — interview (or `--import` existing requirements); writes `docs/discovery.md` + `docs/PRD.md`
-3. `/architect` — subdomains, decisions (`AD-n`), stack; writes `docs/architecture.md` + `docs/map/system.yaml`
+2. `/discover` — business analysis only (flows, business rules, requirements tracing them, scope in/out; no goals, stakeholders or qualities); interview (or `--import` existing requirements); reads `.agents/sources/` and the designs first. A UI product with no design gets a choice: on **design first** it writes `docs/design-brief.md` and stops → `/design-ui` → `/discover` (`/design-ui` designs the brief's screens, then `/discover` runs again on them); on **continue without a design** it goes on from the text sources. Writes `docs/discovery.md` + `docs/PRD.md`
+3. `/architect` — subdomains, decisions (`AD-n`), stack, qualities (`NFR-n` under `## Qualities`), infrastructure and environments (default local + staging + production); writes `docs/architecture.md` + `docs/map/system.yaml`
    `/setup:regression` — when `/architect` reported `app_surface: web` (catalog stage, before the backlog)
 4. `/maintain:refresh-brief` — distill the PRD into `project-brief.md`
 5. `/prime` — reload with the new brief
 6. `/setup:create-backlog` — Epics/Tasks, Scope, story map, a Summary per Task *(local plan)*
-7. `/setup:delivery-plan` — details the Epics and computes the plan: order per person and session, working days *(local plan)*
-8. `/jira sync` — when `tracker=jira`; `/github-sync` — when `tracker=github` *(local plan)*
-9. `/brainstorm <Task>` (H/XH) or `/quick-change <Task>` (M)
-10. `/plan-feature` → 11. `/execute`
+7. `/check-backlog` — the independent review; `/setup:delivery-plan` and both syncs refuse an unreviewed backlog *(local plan)*
+8. `/setup:delivery-plan` — time, estimation and ordering: CORE first, then parallel work; details the Epics. When the project has mockups its report names the design step (K13) as missing → run `/check-backlog` again before syncing (the syncs refuse a stale review) *(local plan)*
+9. `/jira sync` — when `tracker=jira`; `/github-sync` — when `tracker=github` *(local plan)*
+10. `/setup:teams <path to the starter clone>` — once, to run parallel AI teams (opt-in, macOS). A team run needs a supported `pr_provider` (not `none`), and the configured profile must be committed and pushed to the trunk before the first `/start-team` (`teams.md` → its closing reminder). With a local plan, the team tracker it asks for must be the tracker step 9 synced the plan to (`teams.tracker` wins over the top-level `tracker`): step 9 skipped and a tracker chosen here → run that tracker's sync now, before `/start-team` (a `jira` group this command pruned is restored first: remove its paths from `.claude/.starter-sync.json` → `excluded`, then `/maintain:sync-from-starter`); a different tracker than step 9 used → stop and resolve the mismatch first (the sync refuses cells another tracker owns); with plan owner `tracker` or `none` there is no local backlog to sync
+11. `/start-team <team> <key>` — the first work item, by plan owner:
+    - local plan: the first Task of the delivery plan's CORE phase (on a fresh product the scaffold `E0-1`)
+    - tracker: the first item the tracker orders
+    - none: the item the Operator picks (ad hoc)
+
+    GitHub only: when the first sync ran with "No Project" or the team configured a different board, add the issue to the team's Project first — `bash .claude/lib/team-tracker.sh project-add <key>` — or `/start-team` releases its claim and exits 4. The invocation follows the **effective tracker**: `jira` / `github` → the synced key; `none` → `--brief-file <file>` holding only that Task's block of its Epic file, from its `## <id> — ` heading up to the next `## ` heading (never the whole Epic file — `team-tracker.sh` takes the whole input as the ticket body), or `--brief "<text>"`. Solo instead, one line per branch:
+    - H/XH: `/brainstorm <Task>` → `/plan-feature` → `/execute`
+    - M: `/quick-change <Task>` — it plans, implements and validates itself; no spec, no further planning step
 12. `/setup:start --rerun` — fills the toolchain block and declares the LSP plugin now that a manifest exists; pass its activation gate (step 6b) **before step 13**
 13. `/setup:create-CLAUDE_MD` — generates `CLAUDE.md`, `architecture.md`, README from the scaffold; detects `app_surface`
-
-UI product: `/discover` reads the designs first; with none, it offers a design-first brief: `/discover` → `/design-ui` → `/discover`, then `/architect`.
 
 **Brownfield** (the manifest exists, so step 6b already ran — pass its activation gate first; `map-codebase` cascades into `/setup:create-CLAUDE_MD` in the same session):
 1. `/prime`
