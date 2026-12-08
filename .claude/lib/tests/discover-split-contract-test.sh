@@ -3,9 +3,10 @@
 # /discover is business analysis only — no measurable goal, stakeholder, quality, time, budget,
 # priority or infrastructure question comes back on any surface that asks or demands an answer
 # (the question bank, the coverage criteria per cell, both Definition of Ready copies, Gate G1,
-# every line that says "ask"), a sentence that routes a topic to /architect or says it is never
-# asked excepted; and the design intake runs before the first interview question. Text checks on
-# the real texts and on scratch copies with one removed prompt put back
+# every line that says "ask"), a record that routes a topic to /architect or says it is never
+# asked excepted (a marker inside its `→ feeds:` target does not count); and the design intake runs
+# before the first interview question, a question being known by its AskUserQuestion, Recommended
+# or `options **` mark (a prose ask with none of them is not seen). Text checks on the real texts and on scratch copies with one removed prompt put back
 # (fixtures/discover-split/removed.md); prints `ok: <label>` per case.
 #
 # Usage: bash .claude/lib/tests/discover-split-contract-test.sh [root]   (default: this checkout)
@@ -60,7 +61,7 @@ asks() {
 }
 tag() { awk -v s="$1" '{ print s "\t" $0 }'; }
 # start EREs reach awk through -v, which eats backslashes: bracket expressions only
-BANK_ST='^([0-9]+[.] [*][*]|[*][*]Q0|#|[|] |[*][*]Gate G1[*][*])'
+BANK_ST='^([0-9]+[.] |[*][*]Q0|#|[|] |[*][*]Gate G1[*][*])'
 DOR_ST='^- [[][ x][]] '
 # records <root> — every prompt surface, `<surface>\t<line>\t<text>`
 records() {
@@ -84,14 +85,13 @@ TOPIC="$TOPIC|priorit|must.?/.?later|must-have|nice-to-have|cut order|cut first|
 TOPIC="$TOPIC|qualit|nfr|25010|performance|uptime|availability|latency|response time|${B}slas?$E|${B}rpo$E|${B}rto$E|how fast|${B}speed$E"
 TOPIC="$TOPIC|infrastructure|hosting|cloud|server|deploy|environment|platform|vendor|sandbox|on.?prem|data cent|datacent"
 MARK='/architect|handoff notes|never asked|not asked|outside discovery|not discovery'
-# scan <root> — every record naming a removed topic, unchanged (`<surface>\t<line>\t<text>`), nothing else
+# scan <root> — every record naming a removed topic, unchanged (`<surface>\t<line>\t<text>`), nothing
+# else; a routing marker counts only outside the record's `→ feeds:` target
 scan() {
-  records "$1" | awk -F '\t' -v t="$TOPIC" -v m="$MARK" '{ l = tolower($3) } l ~ t && l !~ m'
-}
-# hit_in <hits> <surface> <from> <to> [word] — a hit on that surface starting in the line range
-hit_in() {
-  printf '%s\n' "$1" | awk -F '\t' -v s="$2" -v a="$3" -v b="$4" -v w="${5:-}" '
-    $1 == s && $2 + 0 >= a + 0 && $2 + 0 <= b + 0 && (w == "" || index($3, w)) { f = 1 } END { exit !f }'
+  records "$1" | awk -F '\t' -v t="$TOPIC" -v m="$MARK" '
+    { l = tolower($3); x = l; p = index(x, "→ feeds:")
+      if (p) { r = substr(x, p); q = index(r, "`"); x = substr(x, 1, p - 1) (q ? substr(r, q) : "") } }
+    l ~ t && x !~ m'
 }
 
 # --- fixture blocks and scratch copies ------------------------------------------------------------
@@ -159,11 +159,12 @@ check $? 'gate G1 asks only for the problem and the must-work scenario'
 
 # --- negatives: one removed prompt put back -------------------------------------------------------
 split_fixture
-# expect_hit <root> <surface> <from> <to> [word] <what> — the scan of the copy names the injection
+# expect_hit <root> <surface> <from> <to> <word|''> <what> — the scan of the copy has a hit on that
+# surface starting in the line range (and holding the word, when one is given)
 expect_hit() {
-  local h
-  h="$(scan "$1")"
-  hit_in "$h" "$2" "$3" "$4" "${5:-}" && return 0
+  scan "$1" | awk -F '\t' -v s="$2" -v a="$3" -v b="$4" -v w="$5" '
+    $1 == s && $2 + 0 >= a + 0 && $2 + 0 <= b + 0 && (w == "" || index($3, w)) { f = 1 } END { exit !f }' \
+    && return 0
   echo "  no hit for: $6"
   return 1
 }
@@ -175,6 +176,13 @@ for b in "$WORK"/fx/bank/*; do
   put "$d/$QB" '**Gate G1**' before "$b"
   expect_hit "$d" bank "$at" "$((at + $(lines_of "$b") - 1))" '' "bank block $(basename "$b")" || rc=1
 done
+# a plain numbered question with no blank line after an entry that names a marker (Tier 0 item 3
+# says "never asked"), so only its own record can carry the hit
+d="$(mutated bank-adjacent)"
+at="$(awk 'index($0, "3. **The one end-to-end scenario that must work.**") == 1 { f = 1 } f && $0 == "" { print NR; exit }' "$d/$QB")"
+awk -v n="$at" 'NR == n { print "4. What budget is fixed for slice 1?" } { print }' "$d/$QB" > "$d/$QB.tmp" \
+  && mv "$d/$QB.tmp" "$d/$QB"
+expect_hit "$d" bank "$at" "$at" '' 'a plain numbered question right after an exempt entry' || rc=1
 check $rc 'a removed question re-added to the bank turns the scan red'
 
 rc=0
@@ -215,16 +223,18 @@ expect_hit "$d" "ask@$DM" "$((at + 1))" "$((at + 1))" '' 'a topic ask line' || r
 check $rc 'the old gate G1 or a topic ask line turns the scan red'
 
 # --- the design intake comes first ----------------------------------------------------------------
-# order_ok <root> — in discover.md the design intake (Phase 0 steps 2a and 7) precedes every
-# interview question, and Import mode runs it before its coverage scan and asks nothing before it
+# order_ok <root> — in discover.md the design intake (the design-inventory run of Phase 0 step 2,
+# steps 2a and 7) precedes every interview question, and Import mode runs it before its coverage
+# scan and asks nothing before it
 order_ok() {
-  local f="$1/$DM" p0 s2a dp s7 p1 q h1 h2 h3 im id ic
+  local f="$1/$DM" p0 inv s2a dp s7 p1 q h1 h2 h3 im id ic
   p0="$(line_pre "$f" '## Phase 0 — Intake')"
+  inv="$(line_pre "$f" '   2. run the design-inventory block')"
   s2a="$(line_pre "$f" '2a. **Read the designs** — still no question')"
   dp="$(line_pre "$f" '**Derivation printout')"
   s7="$(line_pre "$f" '7. **Designs: the questions and the stops**')"
   p1="$(line_pre "$f" '## Phase 1 — Frame (Tier 0)')"
-  lt "$p0" "$s2a" && lt "$s2a" "$dp" && lt "$dp" "$s7" && lt "$s7" "$p1" || return 1
+  lt "$p0" "$inv" && lt "$inv" "$s2a" && lt "$s2a" "$dp" && lt "$dp" "$s7" && lt "$s7" "$p1" || return 1
   grep -qxF 'Steps 1–6 ask nothing; step 7 may ask the design questions.' "$f" || return 1
   h1="$(line_pre "$f" '   2. **Has UI, and the classified inventory')"
   h2="$(line_pre "$f" '      - **none — design first with /design-ui**')"
@@ -257,6 +267,10 @@ d="$(mutated order-d)"
 printf '%s\n' '- Ask the owner which business flow matters first (AskUserQuestion).' > "$WORK/order-d.blk"
 put "$d/$DM" '- **Designs:** the design intake runs as in Phase 0' before "$WORK/order-d.blk"
 order_ok "$d" && { echo '  still ok: an Import mode question before its design intake'; rc=1; }
+d="$(mutated order-e)"
+cut_range "$d/$DM" '   2. run the design-inventory block' '   3. run the run-record block' "$WORK/order-e.blk"
+put "$d/$DM" '## Phase 1 — Frame (Tier 0)' before "$WORK/order-e.blk"
+order_ok "$d" && { echo '  still ok: the design inventory run moved after the design questions'; rc=1; }
 check $rc 'a question moved before the design intake turns the order check red'
 
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done

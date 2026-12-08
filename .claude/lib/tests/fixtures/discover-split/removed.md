@@ -1,10 +1,11 @@
 <!-- The prompts the /discover split removed (Operator decisions 2026-12-06), put back one at a time
 by discover-split-contract-test.sh: each must turn the scan red. Verbatim from the pre-split wording
-of discover.md and its skill files; crafted: the `## ask` line and the last ten `## bank` blocks —
+of discover.md and its skill files; crafted: the `## ask` line and the last eleven `## bank` blocks —
 priority, never a bank line; a budget bullet, not a numbered entry; a budget question about a legacy
 system; then one paraphrase per removed topic in words the original prompts never used (goal,
-stakeholder, quality, time, budget, priority, infrastructure). One block per item; blocks are
-separated by a blank line. -->
+stakeholder, quality, time, budget, priority, infrastructure); then a budget question whose
+`→ feeds:` target names the handoff notes. One block per item; blocks are separated by a blank
+line. -->
 
 ## bank
 
@@ -51,6 +52,9 @@ separated by a blank line. -->
 6. **What matters most.** Which capability matters most for slice 1?
 
 8. **Where it runs.** Will slice 1 run on-premises or in a rented data centre?
+
+4. **Fixed figures.** What budget and launch date are fixed regardless of design? `→ feeds:
+   discovery Handoff notes for /architect`
 
 ## coverage
 
