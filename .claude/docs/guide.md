@@ -496,7 +496,7 @@ Two commands do heavy multi-step work. They use **two different mechanisms** and
 
 ### Model & effort strategy (shared across the pipeline)
 
-**Model and effort are chosen per role**, pinned in each agent's frontmatter (`model:` + `effort:`). Effort cannot be passed at spawn time (the `Agent` tool takes `model`, not `effort`), so it lives in each agent's frontmatter. The rule is **lower the effort for doers, never below `high` for gates**: a false "pass" from a weakened audit lets a defect onto `main` and costs more than every token it saved. The correctness finder runs at `high` (Operator decision 2026-11-23, #296).
+**Model and effort are chosen per role**, pinned in each agent's frontmatter (`model:` + `effort:`). Effort cannot be passed at spawn time (the `Agent` tool takes `model`, not `effort`), so it lives in each agent's frontmatter. The rule is **lower the effort for doers, never below `high` for gates**: a false "pass" from a weakened audit lets a defect onto `main` and costs more than every token it saved. The correctness finder is the measured exception: Fable 5.2 at `medium` (Operator decision 2026-12-08, #559 — a replay of recorded reviews scored it at 41% key recall against 21% for Opus 5.5 at `high`).
 
 | Role | Agent | Model · effort | Mutates? | Why |
 |------|-------|----------------|----------|-----|
@@ -507,9 +507,9 @@ Two commands do heavy multi-step work. They use **two different mechanisms** and
 | Epic detail | `backlog-epic-author` | Opus · **`high`** (`acceptEdits`) | ✅ one Epic file | `/setup:delivery-plan`: one per Epic, in parallel — Goal, In scope, Out of scope and acceptance criteria |
 | Epic fixes | `backlog-epic-fixer` | Opus · `medium` (`acceptEdits`) | ✅ one Epic file | `/setup:delivery-plan`: applies the findings the Tech Lead accepted to one Epic file |
 | Delivery-plan reading | `delivery-analyst` | Opus · `medium` | ❌ read-only | `/setup:delivery-plan`: reads the computed plan JSON and writes the analysis the command inserts — the script schedules, the agent only explains |
-| Correctness finder | `correctness-reviewer` | Opus 5.5 · **`high`** | ❌ read-only | `/check-implementation` Step 1ab: runs `/code-review` and reports confirmed bugs; the main session applies fixes |
+| Correctness finder | `correctness-reviewer` | Fable 5.2 · **`medium`** | ❌ read-only | `/check-implementation` Step 1ab: runs `/code-review` and reports confirmed bugs; the main session applies fixes |
 | Structure finder | `structure-reviewer` | Fable 5.2 · **`high`** | ❌ read-only | runs `/deep-review report-only` in parallel with the correctness finder |
-| Finder fallbacks | `correctness-reviewer-fallback`, `structure-reviewer-fallback` | the session's model (`inherit`) · same effort as their finder | ❌ read-only | only after a finder's pinned model failed twice on a rate/usage limit or was unavailable, unless `workflow.finder_fallback` is `off`; same contract, named in the report |
+| Finder fallbacks | `correctness-reviewer-fallback`, `structure-reviewer-fallback` | the session's model (`inherit`) · same effort as their finder (`medium` / `high`) | ❌ read-only | only after a finder's pinned model failed twice on a rate/usage limit or was unavailable, unless `workflow.finder_fallback` is `off`; same contract, named in the report |
 | Architecture sweep | `architecture-sweeper` | Opus 5.5 · `medium` | ❌ read-only | `/architecture-review`: one area (or group of small areas) per instance in Phase 1, returning depth + risk + coverage; one interface variant per instance in Phase 3 |
 | Security audit | `audit-threat-modeler`, `audit-control-verifier`, `audit-finding-validator` | Opus 5 · **`high`** | ❌ read-only | threat model, invariant checks and a falsifier pass for `/audit-security` |
 | Accessibility judge | `wcag-judge` | Opus 5 · **`high`** | ❌ read-only (Read confined to the pack) | semantic judgement and disproof for `/wcag-audit` |
@@ -526,7 +526,7 @@ Two commands do heavy multi-step work. They use **two different mechanisms** and
 
 ### `/check-implementation` — in-context quality loop (no fleet)
 
-Drives freshly-written code to **commit-ready**, then stops. Runs **in your own session** (you see every step) — it does *not* spawn an executor fleet; it spawns the two read-only finders each round (their reports come back, your session applies them), the design gate (to isolate visual-tool output) and, when installed, the Codex cross-model review. It **applies fixes** but never commits. **Cost:** two subagents per iteration (Opus 5.5 `high` + Fable 5.2 `high`, up to 3 iterations) instead of one inline pass of each skill — faster wall-clock, more tokens.
+Drives freshly-written code to **commit-ready**, then stops. Runs **in your own session** (you see every step) — it does *not* spawn an executor fleet; it spawns the two read-only finders each round (their reports come back, your session applies them), the design gate (to isolate visual-tool output) and, when installed, the Codex cross-model review. It **applies fixes** but never commits. **Cost:** two subagents per iteration (on the models and efforts pinned in their agent files — see the table above — up to 3 iterations) instead of one inline pass of each skill — faster wall-clock, more tokens.
 
 `/check-implementation codex` swaps the fixer: Codex (effort `high`, workspace-write) becomes the only thing that edits code, the review steps run report-only, and Claude stays the judge. It needs a clean tree and a plan, and takes `--base <rev>` to set the diff base.
 

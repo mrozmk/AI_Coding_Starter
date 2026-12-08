@@ -14,7 +14,7 @@ The pieces it composes (each a distinct role — see CLAUDE.md / the command doc
 
 | Step | Skill / Agent | Role | Mutates? |
 |------|---------------|------|----------|
-| Correctness finder | `@correctness-reviewer` (pinned in its agent file) → `/code-review high` | find logic bugs in `SCOPE_FILES`; **report only**, in both modes. Spawned in the same message as the structure finder | ❌ read-only |
+| Correctness finder | `@correctness-reviewer` (pinned in its agent file) → `/code-review medium` | find logic bugs in `SCOPE_FILES`; **report only**, in both modes. Spawned in the same message as the structure finder | ❌ read-only |
 | Structure finder | `@structure-reviewer` (pinned in its agent file) → `/deep-review report-only` | audit structure/maintainability (code-judo, file-size, spaghetti, layering, atomicity); **report only**, in both modes | ❌ read-only |
 | Finder fallback *(conditional)* | `@correctness-reviewer-fallback` / `@structure-reviewer-fallback` (`model: inherit` — the session's model, same effort) | the same finder contract, spawned only after its pinned finder failed twice on a rate/usage limit or an unavailable model, and only while `workflow.finder_fallback` is not `off` | ❌ read-only |
 | Apply *(normal mode)* | the main session (1ab-apply) | the **only mutator**: correctness findings first, then structural ones re-checked against the fixed code | ✅ yes |
