@@ -65,6 +65,39 @@ question and no new derivation writes no session block. A conversation location 
 `Derived:` line is written the first time an answer is derived or when it changes. A line the critic
 found answered by the material carries ` · source states it: <cite>` (`prd-rubric.md` C1).
 
+## Designs
+
+| Design | sha12 | Status | Screen | Serves | States seen |
+|---|---|---|---|---|---|
+| `.agents/specs/design/Ready/orders/List.html` | 3f2a9c1b0d4e | target | Order list | FL-1.A1, FL-1.A2 | empty, error |
+| https://www.figma.com/file/… | — | unreachable — export asked | — | — | — |
+
+Design-first brief: docs/design-brief.md@<sha12> — accepted in session YYYY-MM-DD (run <n>): <path>@<sha12>, …
+
+One row per design file or design link the run found (`/discover` Phase 0 step 2a); a reference
+link never gets a row. Status is one of `current` · `target` · `variant` · `outdated` ·
+`provisional` · `unreachable`; only `target` — and `current` for an extension's as-is — feeds
+requirements. The `Design-first brief:` line is written only when the run accepted designs made
+from a design-first brief. No UI → one line `no UI — <cite>` in place of the table; a design
+question the gate did not admit → `design question not asked — <reason>` under the table.
+
+### Screen actions
+
+| Screen | Element or action | Maps to |
+|---|---|---|
+| Order list | row click → order detail | FL-1.A2 |
+| Order list | "Archive" link | non-goal (PRD §4: archiving) |
+
+One row per visible element group or action of a feeding design; `Maps to` is an `FL-n.Ak`, an
+`R-n`, `non-goal (PRD §4: <item>)` or a `Q-n`.
+
+### Requirements with UI and no screen
+
+- R-7, R-9 → Q-5   (or: none)
+
+No first cell and no bold list item in this section is an id, so `backlog-check.mjs` reads no
+definition from it.
+
 ## Flows
 
 One `### FL-n` per flow. The critical flow is the one end-to-end scenario that must work. When the
@@ -192,6 +225,10 @@ by an owner accepting an open question names that `Q-n`.
       resolved or an owned `Q-n`.
 - [ ] Every technical constraint or quality a source states is quoted under
       `## Handoff notes for /architect`.
+- [ ] Every design is classified; every element or action of a feeding design maps to a flow step,
+      a requirement, a non-goal or a `Q-n`; every requirement with UI names its screen (`Design:`)
+      or is listed under `### Requirements with UI and no screen` — a product with no UI, or one
+      continuing without a design, says so in one line.
 - [ ] No critical category (★) is Missing.
 - [ ] Every open question is an owned `Q-n` (owner product owner), and none blocks slice 1 unless
       `accepted as open by product owner` — a legacy `Q-n` reported `not asked — outside

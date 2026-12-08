@@ -368,7 +368,7 @@ Print one numbered list. Run nothing. State that the listed commands continue in
 12. `/setup:start --rerun` — fills the toolchain block and declares the LSP plugin now that a manifest exists; pass its activation gate (step 6b) **before step 13**
 13. `/setup:create-CLAUDE_MD` — generates `CLAUDE.md`, `architecture.md`, README from the scaffold; detects `app_surface`
 
-UI-heavy product: `/design-ui` after `/architect` for the critical flow's key screens — optional, never a gate.
+UI product: `/discover` reads the designs first; with none, it offers a design-first brief: `/discover` → `/design-ui` → `/discover`, then `/architect`.
 
 **Brownfield** (the manifest exists, so step 6b already ran — pass its activation gate first; `map-codebase` cascades into `/setup:create-CLAUDE_MD` in the same session):
 1. `/prime`

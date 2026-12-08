@@ -156,7 +156,7 @@ Already past discovery, or brought an existing codebase in through `/setup:map-c
 
 Choosing the structure and the technology is a decision worth making deliberately and **recording**, so future Claude sessions don't second-guess it. That's why `/architect` not only picks but also saves each decision with its rationale — the backlog tasks later point at the parts of `system.yaml` they touch. Need focused research on one area later? `/architect --stack realtime`. Stack-agnosticism is a feature of this template — the commands work the same regardless of whether you choose Node, Python, or anything else.
 
-**Product with a lot of UI?** You can run `/design-ui` after `/architect` for the key screens of the critical flow — optional, never required.
+**Product with a lot of UI?** `/discover` reads your designs first; with none, it offers a short design brief: `/discover` → `/design-ui` → `/discover`, then `/architect`.
 </details>
 
 ---

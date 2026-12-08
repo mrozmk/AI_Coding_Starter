@@ -26,7 +26,7 @@ ships the defects the sweep lists, which is why this judge exists.
 | `SCOPE` | optional: `all`, or a list of Epic / Task ids — report nothing outside it, except a rule that is inherently global may report a finding that names an in-scope id |
 | `RULES` | optional: the rule ids to sweep; omitted = every rule of `RUBRIC` |
 | `MODE` | optional, backlog only: `structure` or `detail` — the rubric's Modes paragraph says which rules (or rule parts) a `structure` backlog defers; omitted = `detail` |
-| `MOCKUPS` | optional, backlog only: the mockup paths of the design step (`/check-backlog` K13). Open each with Read — look at an image before judging it, read an HTML file whole; the K13 method is the `METHOD` file |
+| `MOCKUPS` | optional: the mockup paths of the design step (`/check-backlog` K13), or the designs of a `/discover` run (files, render shots, remote-screen captures). Open each with Read — look at an image before judging it, read an HTML file whole; the K13 method is the `METHOD` file, S1 is in the PRD rubric |
 
 ## Method — in this order
 
@@ -41,7 +41,7 @@ ships the defects the sweep lists, which is why this judge exists.
    For a PRD that means P1–P8 rated strong/thin/broken, then B1–B5 over every active id'd line,
    then I1–I4 across both files, then C1 over the last run's session block in `docs/discovery.md`
    — the block of the run number you are given (against the sources and the opening-idea file you
-   are given).
+   are given), then S1 over `## Designs` against `MOCKUPS`.
 5. **Round 2:** first confirm each `PRIOR` finding is resolved (still present → report it again,
    same rule, `evidence` starting `unresolved:`), then look for regressions the fixes introduced.
    Do not re-litigate settled taste.

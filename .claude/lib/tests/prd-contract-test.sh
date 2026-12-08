@@ -13,6 +13,9 @@
 # Cases 27–39 (#513) run /discover's extracted `# discover:runs` block on scratch projects (the run
 # delta, the derivation printout, the run-line append) and read the question gate's
 # texts (coverage.md §6 on every question path, Q0 printed, the round-record shapes, rubric C1).
+# Cases 40–47 (#514) run the extracted `# discover:designs` block on scratch git repos (the design
+# inventory, its links, ADD_TO, EXTRA / DIR, the hashes in the run delta); cases 48–55 read the
+# design intake texts (render rule, the design question, the brief, ## Designs, S1, the order).
 # Text checks and checker runs only; slices fail closed. Prints `ok: <label>` per case.
 #
 # Usage: bash .claude/lib/tests/prd-contract-test.sh [root]   (default: this checkout)
@@ -32,6 +35,10 @@ AR=.claude/commands/architect.md
 AT=.claude/skills/architect/architecture-template.md
 BC=.claude/lib/backlog-check.mjs
 PB=.claude/lib/prime-ba.mjs
+DB=.claude/skills/discover/design-brief-template.md
+DU=.claude/skills/design-ui/SKILL.md
+GS=.claude/commands/setup/start.md
+GD=.claude/docs/guide.md
 FX=.claude/lib/tests/fixtures/prd-contract
 L=$FX/legacy
 N=$FX/new
@@ -808,6 +815,257 @@ rc=0
 { grep -qxF '## C — clarification checks' "$ROOT/$RB" && has "$RB" '**C1 Asked though the material states it**' \
   && grep '^|' "$ROOT/$RB" | grep -q 'C1' && has "$SC" 'C1' && has "$DM" 'C1'; } || rc=1
 check $rc 'rubric C1 is defined, mapped and swept'
+
+# --- 40–47. the design intake block (#514) ----------------------------------------------------------
+# dsg <dir> <VAR=value>… → OUT, ERR, RC — one run of the extracted discover:designs block.
+dsg() {
+  local d="$1"; shift
+  OUT="$( (cd "$d" && env -u SOURCES -u ADD_TO -u EXTRA -u DIR \
+    TMPDIR="$WORK/tmp" "$@" \
+    bash "$WORK/designs.sh" < /dev/null) 2>"$WORK/err")"; RC=$?
+  ERR="$(cat "$WORK/err")"
+}
+# dfix <name> — a scratch git repo $WORK/<name>: designs in the mockup dir (one non-ASCII name, one
+# symlink out of it), in .agents/sources/ and in a design-named directory, a brief with links, and
+# the negatives the search skips (harness paths, node_modules, no design segment, git-ignored).
+dfix() {
+  local d="$WORK/$1" f
+  mkdir -p "$d" || return 1
+  for f in .agents/specs/design/Ready/orders/List.html .agents/specs/design/Ready/orders/Zamówienia.html \
+    .agents/sources/remote.html .agents/sources/screen.png app/designs/Checkout.pdf \
+    .claude/skills/x/report.html .agents/reference/r.html node_modules/p/designs/a.html \
+    app/assets/logo.png ignored/designs/x.html; do
+    mkdir -p "$d/$(dirname "$f")" && printf '%s\n' "$f" > "$d/$f" || return 1
+  done
+  ln -s ../../../../sources/remote.html "$d/.agents/specs/design/Ready/orders/Link.html" || return 1
+  printf '# Brief\nSee https://www.figma.com/file/abc/Shop and https://github.com/x/y/docs.\nAgain: https://www.figma.com/file/abc/Shop\n' \
+    > "$d/.agents/sources/brief.md" || return 1
+  printf 'ignored/\n' > "$d/.gitignore" || return 1
+  (cd "$d" && git init -q && git add -A \
+    && git -c user.email=t@t -c user.name=t -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm fixture) \
+    >/dev/null 2>&1 || return 1
+  printf '%s' "$d"
+}
+out_count() { printf '%s\n' "$OUT" | grep -cF -- "$1"; }
+DSG_OK=1
+extract "$DM" '# discover:designs' "$WORK/designs.sh" && DSG_OK=0
+DFILE='.agents/specs/design/Ready/orders'
+
+rc=1
+if [ "$DSG_OK" -eq 0 ] && R="$(dfix d40)"; then
+  dsg "$R"
+  want="design $DFILE/List.html $(s12 "$R/$DFILE/List.html") mockup-dir
+design $DFILE/Zamówienia.html $(s12 "$R/$DFILE/Zamówienia.html") mockup-dir
+design .agents/sources/remote.html $(s12 "$R/.agents/sources/remote.html") sources
+design .agents/sources/screen.png $(s12 "$R/.agents/sources/screen.png") sources
+design app/designs/Checkout.pdf $(s12 "$R/app/designs/Checkout.pdf") repo
+designs: 5 files · 0 links"
+  # the design types: MOCKUP_EXT of backlog-check.mjs plus .pdf, restated in the block
+  [ "$RC" -eq 0 ] && [ "$OUT" = "$want" ] \
+    && has "$BC" "MOCKUP_EXT = ['.html', '.htm', '.png', '.jpg', '.jpeg', '.webp'];" \
+    && grep -qF 'html|htm|png|jpg|jpeg|webp|pdf' "$WORK/designs.sh" && rc=0
+fi
+check $rc 'designs block lists mockup-dir sources and design-named repo files with sha and kind'
+
+rc=1
+if [ "$DSG_OK" -eq 0 ] && R="$(dfix d41)"; then
+  dsg "$R"
+  ok=0
+  [ "$RC" -eq 0 ] || ok=1
+  for s in .claude/skills/x/report.html .agents/reference/r.html node_modules/p/designs/a.html \
+    app/assets/logo.png ignored/designs/x.html "$DFILE/Link.html"; do
+    [ "$(out_count "$s")" -eq 0 ] || ok=1
+  done
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'designs block skips harness paths node_modules and ignored files'
+
+rc=1
+if [ "$DSG_OK" -eq 0 ] && R="$(dfix d42)" && mkdir -p "$R/docs"; then
+  ok=0
+  printf '# Discovery — x\n\n## Designs\n\n| Design | sha12 | Status | Screen | Serves | States seen |\n|---|---|---|---|---|---|\n| `ignored/designs/x.html` | aaaaaaaaaaaa | target | X | FL-1.A1 | empty |\n\n## Flows\n' \
+    > "$R/docs/discovery.md"
+  dsg "$R"
+  { [ "$RC" -eq 0 ] && out_has "design ignored/designs/x.html $(s12 "$R/ignored/designs/x.html") recorded"; } || ok=1
+  mkdir -p "$R/app/designs/drafts" && printf 'wip\n' > "$R/app/designs/drafts/Wip.html" \
+    && printf 'app/designs/drafts/\n' >> "$R/.gitignore" || ok=1
+  W12="$(s12 "$R/app/designs/drafts/Wip.html")"
+  dsg "$R" DIR=app/designs
+  { [ "$RC" -eq 0 ] && out_has "design app/designs/Checkout.pdf $(s12 "$R/app/designs/Checkout.pdf") mockup-dir" \
+    && out_has "design app/designs/drafts/Wip.html $W12 mockup-dir" && [ "$(out_count List.html)" -eq 0 ]; } || ok=1
+  ln -s app/designs "$R/mockups-link" || ok=1
+  dsg "$R" DIR=mockups-link
+  { [ "$RC" -eq 0 ] && [ "$(out_count Wip.html)" -eq 1 ] && out_has "design app/designs/drafts/Wip.html $W12 mockup-dir"; } || ok=1
+  printf 'keep\n' > "$R/add.txt" && cp "$R/add.txt" "$WORK/d42-add.txt"
+  for v in nope ../; do
+    dsg "$R" DIR="$v" ADD_TO="$R/add.txt"
+    { [ "$RC" -eq 3 ] && in_slice "$ERR" 'discover:designs: ' && cmp -s "$R/add.txt" "$WORK/d42-add.txt"; } || ok=1
+  done
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'designs block reads recorded Designs paths and a DIR mockup directory'
+
+rc=1
+if [ "$DSG_OK" -eq 0 ] && R="$(dfix d43)"; then
+  printf 'Old host https://notfigma.com/x\n' >> "$R/.agents/sources/brief.md"
+  printf 'https://www.figma.com/file/csv/Board,Booking\n' > "$R/.agents/sources/links.csv"
+  printf '.agents/sources/brief.md\n.agents/sources/links.csv\n' > "$R/src.txt"
+  dsg "$R" SOURCES="$R/src.txt"
+  [ "$RC" -eq 0 ] && out_has 'design-link https://www.figma.com/file/abc/Shop .agents/sources/brief.md:2 figma' \
+    && [ "$(out_count 'https://www.figma.com/file/abc/Shop')" -eq 1 ] \
+    && out_has 'design-link https://github.com/x/y/docs .agents/sources/brief.md:2 url' \
+    && out_has 'design-link https://www.figma.com/file/csv/Board .agents/sources/links.csv:1 figma' \
+    && out_has 'design-link https://notfigma.com/x .agents/sources/brief.md:4 url' \
+    && out_has 'designs: 5 files · 4 links' && rc=0
+fi
+check $rc 'designs block lists source links with figma and url kinds'
+
+rc=1
+if [ "$DSG_OK" -eq 0 ] && R="$(dfix d44)"; then
+  ok=0
+  printf '.agents/sources/screen.png\n' > "$R/add.txt"
+  printf 'booking\n' > "$R/app/designs/Booking · Mobile.html"
+  dsg "$R" ADD_TO="$R/add.txt"
+  [ "$RC" -eq 0 ] || ok=1
+  out_has 'design-skip app/designs/Booking · Mobile.html — the run record cannot hold " · " or a tab in a path; rename the file' || ok=1
+  for p in .agents/sources/screen.png "$DFILE/List.html" "$DFILE/Zamówienia.html" .agents/sources/remote.html \
+    app/designs/Checkout.pdf; do
+    [ "$(grep -cxF -- "$p" "$R/add.txt")" -eq 1 ] || ok=1
+  done
+  { [ "$(wc -l < "$R/add.txt")" -eq 5 ] && ! grep -qF 'Booking' "$R/add.txt"; } || ok=1
+  cp "$R/add.txt" "$WORK/d44-add.txt"
+  dsg "$R" ADD_TO="$R/add.txt"
+  { [ "$RC" -eq 0 ] && cmp -s "$R/add.txt" "$WORK/d44-add.txt"; } || ok=1
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'designs block appends design paths to ADD_TO once'
+
+rc=1
+if [ "$DSG_OK" -eq 0 ] && R="$(dfix d45)"; then
+  ok=0
+  printf 'outside\n' > "$WORK/x.png"
+  dsg "$R" EXTRA=app/assets/logo.png
+  { [ "$RC" -eq 0 ] && out_has "design app/assets/logo.png $(s12 "$R/app/assets/logo.png") extra"; } || ok=1
+  printf 'keep\n' > "$R/add.txt" && cp "$R/add.txt" "$WORK/d45-add.txt"
+  for e in ../x.png nope.png .agents/sources/brief.md; do
+    dsg "$R" EXTRA="$e" ADD_TO="$R/add.txt"
+    { [ "$RC" -eq 3 ] && in_slice "$ERR" 'discover:designs: ' && cmp -s "$R/add.txt" "$WORK/d45-add.txt"; } || ok=1
+  done
+  dsg "$R" ADD_TO=/nonexistent; [ "$RC" -eq 2 ] || ok=1
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'designs block accepts a valid EXTRA and refuses an invalid one'
+
+rc=1
+if [ "$DSG_OK" -eq 0 ] && mkdir -p "$WORK/d46" && (cd "$WORK/d46" && git init -q) >/dev/null 2>&1; then
+  dsg "$WORK/d46"
+  [ "$RC" -eq 0 ] \
+    && [ "$OUT" = 'designs: none found — searched .agents/specs/design/Ready, recorded designs, .agents/sources/, design-named directories; links of 0 sources' ] \
+    && rc=0
+fi
+check $rc 'designs block prints none found'
+
+rc=1
+if [ "$DSG_OK" -eq 0 ] && [ "$RUNS_OK" -eq 0 ] && R="$(dfix d47)" && mkdir -p "$R/docs" \
+  && printf '%s' "$DHEAD" > "$R/docs/discovery.md"; then
+  ok=0
+  printf '.agents/sources/brief.md\n' > "$R/sources.txt"
+  dsg "$R" SOURCES="$R/sources.txt" ADD_TO="$R/sources.txt"
+  [ "$RC" -eq 0 ] || ok=1
+  delta "$R" "$WORK/d47.txt"
+  { [ "$RC" -eq 0 ] && out_has "source $DFILE/List.html $(s12 "$R/$DFILE/List.html") added"; } || ok=1
+  runs "$R" STEP=append DELTA="$WORK/d47.txt" SOURCES="$R/sources.txt" MODE=interview AFTER=none OUTCOME='PRD written'
+  [ "$RC" -eq 0 ] || ok=1
+  printf 'edited\n' >> "$R/$DFILE/List.html"
+  delta "$R" "$WORK/d47b.txt"
+  { [ "$RC" -eq 0 ] && out_has "source $DFILE/List.html $(s12 "$R/$DFILE/List.html") changed"; } || ok=1
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'runs delta hashes design files added through ADD_TO'
+
+# --- 48–55. design intake texts (#514) --------------------------------------------------------------
+# between <file> <start prefix> <end prefix> — the lines from the first one starting <start> up to the
+# next one starting <end>; empty when the end is missing (never a widened slice).
+between() {
+  awk -v s="$2" -v e="$3" 'a && index($0, e) == 1 { f = 1; exit } !a && index($0, s) == 1 { a = 1 }
+    a { b = b $0 "\n" } END { if (f) printf "%s", b }' "$ROOT/$1"
+}
+S2A="$(between "$DM" '2a. **Read the designs**' '3. **Existing artifacts')"
+rc=0
+{ in_slice "$S2A" 'design-render.sh' && in_slice "$S2A" 'mockup-dir' && in_slice "$S2A" 'never opened in a browser'; } || rc=1
+check $rc 'discover renders only mockup-dir HTML'
+
+rc=0
+for s in 'Derived: has UI' 'none feeding' 'design first with /design-ui' 'continue without a design' \
+  'restarts at step 2' 'UI requirements come from the text sources only'; do
+  has "$DM" "$s" || rc=1
+done
+CV1="$(between "$CV" '1. **Scope.**' '2. **Search space.**')"
+{ in_slice "$CV1" 'design question' && in_slice "$CV1" 'provisional-acceptance question'; } || rc=1
+check $rc 'design question decides on the classified inventory under coverage §6'
+
+BS="$(skeleton "$ROOT/$DB" 2>/dev/null)"
+rc=0
+[ -n "$BS" ] || rc=1
+printf '%s\n' "$BS" > "$WORK/bskel"
+for h in '## Users' '## Tasks' '## Screens and states' '## Unknowns' '## Source map' '## Recommendations'; do
+  grep -qxF -- "$h" "$WORK/bskel" || rc=1
+done
+in_slice "$BS" 'provisional' || rc=1
+check $rc 'design-first brief template carries the D3 sections'
+
+DG="$(slice "$WORK/dskel" '## Designs' '## Flows')"
+rc=0
+{ [ -n "$DG" ] && [ -n "$(slice "$WORK/dskel" '## Clarifications' '## Designs')" ] \
+  && in_slice "$DG" '### Screen actions' && in_slice "$DG" '### Requirements with UI and no screen' \
+  && in_slice "$DG" 'Design-first brief: docs/design-brief.md@' \
+  && in_slice "$DG" 'FL-1.A2' && in_slice "$DG" 'R-7' && in_slice "$DG" 'Q-5'; } || rc=1
+for f in "$CV" "$DT"; do has "$f" '### Requirements with UI and no screen' || rc=1; done
+in_slice "$(slice_to_next "$ROOT/$CV" '## 4. Definition of Ready for PRD')" '### Requirements with UI and no screen' || rc=1
+in_slice "$(slice_to_next "$WORK/dskel" '## Definition of Ready')" '### Requirements with UI and no screen' || rc=1
+# ## Designs defines no id: backlog-check's inventory is the same with and without it, and a phantom
+# id in its first column would show (the negative control)
+inv() { (cd "$1" && node --input-type=module -e "import { loadInventory } from '$ROOT/$BC'; console.log([...loadInventory('.').ids.keys()].sort().join(' '))"); }
+if mkdir -p "$WORK/i51/docs" && : > "$WORK/i51/docs/PRD.md"; then
+  printf '# Discovery — x\n\n- **R-1** — a requirement\n' > "$WORK/i51/docs/discovery.md"
+  K0="$(inv "$WORK/i51")"
+  printf '# Discovery — x\n\n- **R-1** — a requirement\n\n## Designs\n%s\n' "$DG" > "$WORK/i51/docs/discovery.md"
+  K1="$(inv "$WORK/i51")"
+  printf '# Discovery — x\n\n- **R-1** — a requirement\n\n## Designs\n%s\n' \
+    "$(printf '%s\n' "$DG" | sed 's#^| `[^`]*List\.html` |#| `R-9` |#')" > "$WORK/i51/docs/discovery.md"
+  K2="$(inv "$WORK/i51")"
+  { [ "$K0" = 'R-1' ] && [ "$K1" = "$K0" ] && [ "$K2" = 'R-1 R-9' ]; } || rc=1
+else rc=1; fi
+check $rc 'discovery template carries Designs and both DoR copies carry the design item'
+
+rc=0
+{ grep -qxF '## S — screen checks' "$ROOT/$RB" && has "$RB" '**S1 A visible action produced nothing**' \
+  && grep '^|' "$ROOT/$RB" | grep -q 'S1' && has "$SC" 'S1' && has "$DM" 'S1' \
+  && in_slice "$(section "$DM" '## Phase 6 — Critic loop (max 2 rounds)')" 'MOCKUPS:' \
+  && in_slice "$(section "$DM" '## Phase 7 — Cross-model review (Codex) — once')" 'IMAGES' \
+  && grep -F '| `MOCKUPS` |' "$ROOT/$SC" | grep -qF '/discover'; } || rc=1
+check $rc 'rubric S1 is defined mapped and swept and the critic takes designs'
+
+P01="$(section "$DU" '## Phase 0.1 — Screen brief')"
+rc=0
+for s in 'docs/design-brief.md' 'Source map' 'Recommendations' 'provisional'; do in_slice "$P01" "$s" || rc=1; done
+check $rc 'design-ui accepts the design-first brief'
+
+rc=0
+ORDER="$DM $AR $GS $GD"
+[ -f "$ROOT/docs/TUTORIAL.md" ] && ORDER="$ORDER docs/TUTORIAL.md"
+for f in $ORDER; do
+  { has "$f" '`/design-ui` after `/architect`' || has "$f" '`/design-ui` is available after `/architect`'; } && { rc=1; echo "  design-ui after architect in: $f"; }
+  has "$f" '→ `/design-ui` → `/discover`' || { rc=1; echo "  no design-first order in: $f"; }
+done
+has "$AR" '`/setup:create-backlog` (Tasks get `Node`' || rc=1
+check $rc 'no text places design-ui only after architect'
+
+HG="$(awk '/^\*\*HARD GATE/ { a = 1 } a && /^$/ { exit } a { print }' "$ROOT/$DM")"
+rc=0
+{ in_slice "$HG" 'docs/design-brief.md' && has "$DM" 'Design-first brief:' && has "$DM" 'provisional' \
+  && has "$DM" 'no design was made from it yet'; } || rc=1
+check $rc 'discover writes the brief alone and records the acceptance line'
 
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done
 [ "${#FAILS[@]}" -eq 0 ] || exit 1

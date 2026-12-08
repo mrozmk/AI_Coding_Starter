@@ -72,6 +72,14 @@ Write `$RUN/brief.md` before any pixel. It is what the critic judges against, so
 makes a vague critique. Derive it from the request, the spec/PRD and the existing screens; ask the
 user only when the task itself is unclear (who uses this screen, or what they must accomplish).
 
+**From a design-first brief.** When the request names `docs/design-brief.md`, or the file exists
+and the request asks for its screens, derive `$RUN/brief.md` from it (`/discover` wrote it before
+any PRD): User & task from its `## Users` and `## Tasks`; Content rank and the states from
+`## Screens and states`; its `## Unknowns` listed under Constraints. Build from every source part
+its `## Source map` names, and leave out only the parts its `## Recommendations` name (the source
+map wins where they overlap). Tell the user, when you read the brief, that a design made from it is
+provisional until the product owner accepts it in the next `/discover` run.
+
 ```markdown
 # Brief — {Name}
 Surface: <page | section | component> · Device priority: <mobile-first | desktop-first | both>

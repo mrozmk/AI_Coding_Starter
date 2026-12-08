@@ -931,8 +931,10 @@ unresolved blocker needs its evidence quoted, which is never compressed:
    for `app_surface` `web`, `/setup:regression` (catalog stage — before the backlog, so it plans
    the regression Tasks and the delivery plan tags the criteria) →
    `/setup:create-backlog` (Tasks get `Node` and `AD-n` traces from these files). For a UI-heavy
-   product add one line: `/design-ui` is available now for the key screens of the critical flow
-   (`FL-n` with `**Critical:** yes`) — optional, never a gate.
+   product: `/discover` read its designs, or, when it had none and the owner chose design first,
+   it went `/discover` → `/design-ui` → `/discover` before this run (an owner who continued
+   without a design has text-only UI requirements); `/design-ui` designs further screens per
+   feature — optional, never a gate.
 
 ---
 
