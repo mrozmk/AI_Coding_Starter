@@ -19,7 +19,7 @@ Id syntax is umbrella D5 exactly:
 Ids are never renumbered; a retired id keeps its line with `(withdrawn)` appended.
 
 The `**Runs:**` record in the header is written only by `/discover`'s `# discover:runs` block — one
-line per full run, at its end (`--fault-lines` writes none). Phase 5 never copies the skeleton's
+line per full run, at its end or where it stops (`--fault-lines` writes none). Phase 5 never copies the skeleton's
 two `**Runs:**` lines (they show the shape); an existing record keeps its bytes. `prime-ba.mjs` and `/update-backlog`
 fingerprint this file without that block, so a run that only adds its line leaves a processed
 discovery processed.
@@ -34,7 +34,7 @@ The skeleton — copy from the first `---` to the end into `docs/discovery.md`:
 product | internal tool | integration | data / AI | existing codebase extension
 **Sources:** <`.agents/sources/<file>`, imported `<path>` (rows n), or "conversation only">
 **Runs:**
-- run 1 · YYYY-MM-DD · interview | import · PRD written | PRD not written — DoR · reviewed | review skipped — unchanged since run <m> | not reviewed — <reason> · <path>@<sha12> · … · argument@<sha12> · artifact:docs/discovery.md@<sha12> · artifact:docs/PRD.md@<sha12|absent>
+- run 1 · YYYY-MM-DD · interview | import · PRD written | PRD not written — DoR | PRD not written — G1 · <path>@<sha12> · … · argument@<sha12>
 
 ## Coverage
 

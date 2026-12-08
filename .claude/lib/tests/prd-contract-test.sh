@@ -10,8 +10,8 @@
 # name existing checker and priming functions, never a checker line number. Cases 24–26 read the
 # /discover template skeletons: the PRD one is the v2 shape and its §9/§10 classify `placeholder`
 # under /architect's `# architect:prd-section` block; the discovery one carries the handoff notes.
-# Cases 27–38 (#513) run /discover's extracted `# discover:runs` block on scratch projects (the run
-# delta, the derivation printout, the review skip, the run-line append) and read the question gate's
+# Cases 27–37 (#513) run /discover's extracted `# discover:runs` block on scratch projects (the run
+# delta, the derivation printout, the run-line append) and read the question gate's
 # texts (coverage.md §6 on every question path, Q0 printed, the round-record shapes, rubric C1).
 # Text checks and checker runs only; slices fail closed. Prints `ok: <label>` per case.
 #
@@ -504,23 +504,21 @@ grep -qxF -e '## Stakeholders' -e '## Risks & pre-mortem' "$WORK/dskel" && rc=1
 for s in 'G-n' 'NFR-n' 'Decision latency' 'Appetite'; do in_slice "$DS" "$s" && rc=1; done
 check $rc 'discovery template carries the handoff notes and no stakeholder or risk section'
 
-# --- 27–38. the run record and the question gate (#513) ---------------------------------------------
+# --- 27–37. the run record and the question gate (#513) ---------------------------------------------
 # runs <dir> <VAR=value>… → OUT, ERR, RC — one run of the extracted discover:runs block.
 runs() {
   local d="$1"; shift
   OUT="$( (cd "$d" && env -u STEP -u SOURCES -u ARG -u MODE -u DERIVED -u DELTA -u AFTER -u OUTCOME \
-    -u REVIEW -u DISCOVER_PRIME_BA TMPDIR="$WORK/tmp" "$@" \
+    TMPDIR="$WORK/tmp" "$@" \
     bash "$WORK/runs.sh" < /dev/null) 2>"$WORK/err")"; RC=$?
   ERR="$(cat "$WORK/err")"
 }
-# rfix <name> — a scratch project $WORK/<name> with sources a.md and b.md, a SOURCES list naming
-# both and the libs `prime-ba.mjs hash` needs; prints its path.
+# rfix <name> — a scratch project $WORK/<name> with sources a.md and b.md and a SOURCES list naming
+# both; prints its path.
 rfix() {
   local d="$WORK/$1"
-  mkdir -p "$d/.agents/sources" "$d/.claude/lib" || return 1
+  mkdir -p "$d/.agents/sources" || return 1
   printf 'brief A\n' > "$d/.agents/sources/a.md" && printf 'brief B\n' > "$d/.agents/sources/b.md" || return 1
-  cp "$ROOT/.claude/lib/prime-ba.mjs" "$ROOT/.claude/lib/backlog-check.mjs" "$ROOT/.claude/lib/yaml-subset.mjs" \
-    "$d/.claude/lib/" || return 1
   printf '.agents/sources/a.md\n.agents/sources/b.md\n' > "$d/sources.txt" || return 1
   printf '%s' "$d"
 }
@@ -528,7 +526,6 @@ s12() { shasum -a 256 "$1" | cut -c1-12; }
 a12() { printf '%s' "$1" | shasum -a 256 | cut -c1-12; }
 out_has() { printf '%s\n' "$OUT" | grep -qxF -- "$1"; }
 out_re() { printf '%s\n' "$OUT" | grep -Eq -- "$1"; }
-fp() { node "$ROOT/.claude/lib/prime-ba.mjs" hash --root "$1" "$2" | cut -d' ' -f1; }
 DAY='[0-9]{4}-[0-9]{2}-[0-9]{2}'
 DHEAD='# Discovery — x
 
@@ -548,9 +545,9 @@ if [ "$RUNS_OK" -eq 0 ] && R="$(rfix r27)"; then
   runs "$R" STEP=delta MODE=interview SOURCES="$R/sources.txt"
   [ "$RC" -eq 0 ] && out_has 'run-delta: first run' && out_has "source .agents/sources/a.md $A added" \
     && out_has "source .agents/sources/b.md $B added" && out_has 'last-outcome: none' && out_has 'last-run: none' \
-    && out_has 'open: none' && out_has 'last-review: none' && out_has 'last-artifacts: none' \
+    && out_has 'open: none' && ! printf '%s\n' "$OUT" | grep -q '^last-review: \|^last-artifacts: ' \
     && ! printf '%s\n' "$OUT" | grep -q '^argument ' \
-    && out_re "^runs-line: - run 1 · $DAY · interview · <outcome> · <review> · \\.agents/sources/a\\.md@$A · \\.agents/sources/b\\.md@$B\$" \
+    && out_re "^runs-line: - run 1 · $DAY · interview · <outcome> · \\.agents/sources/a\\.md@$A · \\.agents/sources/b\\.md@$B\$" \
     && rc=0
 fi
 check $rc 'runs block reports a first run'
@@ -568,9 +565,9 @@ if [ "$RUNS_OK" -eq 0 ] && R="$(rfix r28)" && mkdir -p "$R/docs"; then
   mv "$R/docs/discovery.md" "$WORK/r28-disc.md" && printf '# PRD\n' > "$R/docs/PRD.md"; norec || ok=1
   mv "$R/docs/PRD.md" "$WORK/r28-prd.md"
   printf '%s**Runs:**\n\n## More\n' "$DHEAD" > "$R/docs/discovery.md"; norec || ok=1
-  printf '%s\n```\n**Runs:**\n- run 1 · 2026-12-01 · interview · PRD written · reviewed · a.md@aaaaaaaaaaaa\n```\n' \
+  printf '%s\n```\n**Runs:**\n- run 1 · 2026-12-01 · interview · PRD written · a.md@aaaaaaaaaaaa\n```\n' \
     "$DHEAD" > "$R/docs/discovery.md"; norec || ok=1
-  printf '%s\n````\n```\n**Runs:**\n- run 1 · 2026-12-01 · interview · PRD written · reviewed · a.md@aaaaaaaaaaaa\n````\n' \
+  printf '%s\n````\n```\n**Runs:**\n- run 1 · 2026-12-01 · interview · PRD written · a.md@aaaaaaaaaaaa\n````\n' \
     "$DHEAD" > "$R/docs/discovery.md"; norec || ok=1
   [ "$ok" -eq 0 ] && rc=0
 fi
@@ -578,7 +575,7 @@ check $rc 'runs block reports no run record for a discovery without one'
 
 # run1 <dir> — writes a discovery whose run 1 line records a.md, b.md and the argument "idea".
 run1() {
-  printf '# Discovery — x\n\n**Date:** 2026-12-01 · **Mode:** interview\n**Sources:** a, b\n**Runs:**\n- run 1 · 2026-12-07 · interview · PRD written · reviewed · .agents/sources/a.md@%s · .agents/sources/b.md@%s · argument@%s · artifact:docs/discovery.md@aaaaaaaaaaaa · artifact:docs/PRD.md@bbbbbbbbbbbb\n\n## Coverage\n' \
+  printf '# Discovery — x\n\n**Date:** 2026-12-01 · **Mode:** interview\n**Sources:** a, b\n**Runs:**\n- run 1 · 2026-12-07 · interview · PRD written · .agents/sources/a.md@%s · .agents/sources/b.md@%s · argument@%s\n\n## Coverage\n' \
     "$(s12 "$1/.agents/sources/a.md")" "$(s12 "$1/.agents/sources/b.md")" "$(a12 idea)" > "$1/docs/discovery.md"
 }
 rc=1
@@ -588,8 +585,7 @@ if [ "$RUNS_OK" -eq 0 ] && R="$(rfix r29)" && mkdir -p "$R/docs" && run1 "$R"; t
     && out_has "source .agents/sources/b.md $(s12 "$R/.agents/sources/b.md") unchanged" \
     && out_has "argument $(a12 idea) unchanged" && ! printf '%s\n' "$OUT" | grep -q '^source artifact:' \
     && out_has 'run-delta: no new material (since run 1)' && out_has 'last-outcome: PRD written' \
-    && out_has 'last-run: 1' && out_has 'last-review: reviewed' \
-    && out_has 'last-artifacts: discovery aaaaaaaaaaaa PRD bbbbbbbbbbbb' && out_re '^runs-line: - run 2 · ' && rc=0
+    && out_has 'last-run: 1' && out_re '^runs-line: - run 2 · ' && rc=0
 fi
 check $rc 'runs block reports no new material on an identical second run'
 
@@ -614,7 +610,7 @@ if [ "$RUNS_OK" -eq 0 ] && R="$(rfix r31)" && mkdir -p "$R/docs"; then
 **Date:** 2026-12-01 · **Mode:** interview
 **Sources:** a
 **Runs:**
-- run 1 · 2026-12-07 · interview · PRD not written — DoR · not reviewed — DoR stop · .agents/sources/a.md@aaaaaaaaaaaa · artifact:docs/discovery.md@aaaaaaaaaaaa · artifact:docs/PRD.md@absent
+- run 1 · 2026-12-07 · interview · PRD not written — DoR · .agents/sources/a.md@aaaaaaaaaaaa
 
 ## Assumptions
 
@@ -642,8 +638,7 @@ if [ "$RUNS_OK" -eq 0 ] && R="$(rfix r31)" && mkdir -p "$R/docs"; then
 EOF
   runs "$R" STEP=delta MODE=interview SOURCES="$R/sources.txt"
   [ "$RC" -eq 0 ] && out_has 'open: Q-1, Q-3, Q-6, Q-10, Q-11' && out_has 'last-outcome: PRD not written — DoR' \
-    && out_has 'last-review: not reviewed — DoR stop' && out_has 'last-artifacts: discovery aaaaaaaaaaaa PRD absent' \
-    && rc=0
+    && out_has "source .agents/sources/a.md $(s12 "$R/.agents/sources/a.md") changed" && rc=0
 fi
 check $rc 'runs block lists open questions and the stopped outcome'
 
@@ -682,81 +677,55 @@ if [ "$RUNS_OK" -eq 0 ] && R="$(rfix r37)" && mkdir -p "$R/docs" && printf '%s' 
   printf '%s' "$DHEAD" > "$WORK/r37-orig.md"
   delta "$R" "$WORK/d37.txt"
   app() { runs "$R" STEP=append DELTA="$WORK/d37.txt" SOURCES="$R/sources.txt" MODE=interview "$@"; }
-  app AFTER=none OUTCOME='PRD written' REVIEW=reviewed
-  FD="$(fp "$R" docs/discovery.md)"; FP="$(fp "$R" docs/PRD.md)"
+  app AFTER=none OUTCOME='PRD written'
   { [ "$RC" -eq 0 ] && out_has 'appended: run 1' \
     && awk 'p == 1 { if ($0 != "**Runs:**") exit 1; p = 2; next } p == 2 { exit !/^- run 1 · / } /^\*\*Sources:\*\*/ { p = 1 }' "$R/docs/discovery.md" \
-    && grep -Eq "^- run 1 · $DAY · interview · PRD written · reviewed · \\.agents/sources/a\\.md@$A · \\.agents/sources/b\\.md@$B · artifact:docs/discovery\\.md@$FD · artifact:docs/PRD\\.md@$FP\$" "$R/docs/discovery.md" \
-    && [ "$FD" = "$(s12 "$WORK/r37-orig.md")" ] \
+    && grep -Eq "^- run 1 · $DAY · interview · PRD written · \\.agents/sources/a\\.md@$A · \\.agents/sources/b\\.md@$B\$" "$R/docs/discovery.md" \
     && grep -vxF '**Runs:**' "$R/docs/discovery.md" | grep -v '^- run ' > "$WORK/r37-strip.md" \
     && cmp -s "$WORK/r37-strip.md" "$WORK/r37-orig.md"; } || ok=1
   cp "$R/docs/discovery.md" "$WORK/r37-one.md"
-  app AFTER=none OUTCOME='PRD written' REVIEW=reviewed
+  app AFTER=none OUTCOME='PRD written'
   { [ "$RC" -eq 4 ] && cmp -s "$R/docs/discovery.md" "$WORK/r37-one.md"; } || ok=1
-  mv "$R/docs/PRD.md" "$WORK/r37-prd.md"
-  app AFTER=1 OUTCOME='PRD not written — DoR' REVIEW='not reviewed — DoR stop'
+  app AFTER=1 OUTCOME='PRD not written — DoR'
   { [ "$RC" -eq 0 ] && out_has 'appended: run 2' \
-    && awk '/^- run 1 · / { getline n; exit !(n ~ /^- run 2 · .* · PRD not written — DoR · not reviewed — DoR stop · .* · artifact:docs\/PRD\.md@absent$/) }' "$R/docs/discovery.md"; } || ok=1
+    && awk '/^- run 1 · / { getline n; exit !(n ~ /^- run 2 · .* · PRD not written — DoR · \.agents\/sources\/a\.md@/) }' "$R/docs/discovery.md"; } || ok=1
+  app AFTER=2 OUTCOME='PRD not written — G1'
+  { [ "$RC" -eq 0 ] && out_has 'appended: run 3' \
+    && awk '/^- run 2 · / { getline n; exit !(n ~ /^- run 3 · .* · PRD not written — G1 · \.agents\/sources\/a\.md@/) }' "$R/docs/discovery.md"; } || ok=1
   cp "$R/docs/discovery.md" "$WORK/r37-two.md"
-  app AFTER=2 OUTCOME='PRD written' REVIEW=maybe; [ "$RC" -eq 2 ] || ok=1
-  runs "$R" STEP=append DELTA="$WORK/d37.txt" SOURCES="$R/sources.txt" MODE=fault-lines AFTER=2 OUTCOME='PRD written' REVIEW=reviewed
+  app AFTER=3 OUTCOME=maybe; [ "$RC" -eq 2 ] || ok=1
+  runs "$R" STEP=append DELTA="$WORK/d37.txt" SOURCES="$R/sources.txt" MODE=fault-lines AFTER=3 OUTCOME='PRD written'
   [ "$RC" -eq 2 ] || ok=1
   mkdir "$R/docs/.discover-runs.lock"
-  app AFTER=2 OUTCOME='PRD written' REVIEW=reviewed
+  app AFTER=3 OUTCOME='PRD written'
   { [ "$RC" -eq 3 ] && [ -d "$R/docs/.discover-runs.lock" ] && cmp -s "$R/docs/discovery.md" "$WORK/r37-two.md"; } || ok=1
   rmdir "$R/docs/.discover-runs.lock"
   printf 'more\n' >> "$R/.agents/sources/a.md"
-  app AFTER=2 OUTCOME='PRD written' REVIEW=reviewed
+  app AFTER=3 OUTCOME='PRD written'
   { [ "$RC" -eq 4 ] && in_slice "$ERR" '.agents/sources/a.md changed since intake' \
     && cmp -s "$R/docs/discovery.md" "$WORK/r37-two.md"; } || ok=1
   # docs a symlink to a directory outside the project, and discovery.md a symlink
   if R2="$(rfix r37b)" && mkdir -p "$WORK/r37-out" && printf '%s' "$DHEAD" > "$WORK/r37-out/discovery.md" \
     && ln -s "$WORK/r37-out" "$R2/docs"; then
     delta "$R2" "$WORK/d37b.txt"
-    runs "$R2" STEP=append DELTA="$WORK/d37b.txt" SOURCES="$R2/sources.txt" MODE=interview AFTER=none OUTCOME='PRD written' REVIEW=reviewed
+    runs "$R2" STEP=append DELTA="$WORK/d37b.txt" SOURCES="$R2/sources.txt" MODE=interview AFTER=none OUTCOME='PRD written'
     { [ "$RC" -eq 3 ] && cmp -s "$WORK/r37-out/discovery.md" "$WORK/r37-orig.md"; } || ok=1
   else ok=1; fi
   if R3="$(rfix r37c)" && mkdir -p "$R3/docs" && printf '%s' "$DHEAD" > "$WORK/r37-out.md" \
     && ln -s "$WORK/r37-out.md" "$R3/docs/discovery.md"; then
     delta "$R3" "$WORK/d37c.txt"
-    runs "$R3" STEP=append DELTA="$WORK/d37c.txt" SOURCES="$R3/sources.txt" MODE=interview AFTER=none OUTCOME='PRD written' REVIEW=reviewed
+    runs "$R3" STEP=append DELTA="$WORK/d37c.txt" SOURCES="$R3/sources.txt" MODE=interview AFTER=none OUTCOME='PRD written'
     { [ "$RC" -eq 3 ] && cmp -s "$WORK/r37-out.md" "$WORK/r37-orig.md"; } || ok=1
   else ok=1; fi
   if R4="$(rfix r37d)" && mkdir -p "$R4/docs" && printf '%s' "$DHEAD" > "$R4/docs/discovery.md" \
     && chmod 644 "$R4/docs/discovery.md"; then
     delta "$R4" "$WORK/d37d.txt"
-    runs "$R4" STEP=append DELTA="$WORK/d37d.txt" SOURCES="$R4/sources.txt" MODE=interview AFTER=none OUTCOME='PRD written' REVIEW=reviewed
+    runs "$R4" STEP=append DELTA="$WORK/d37d.txt" SOURCES="$R4/sources.txt" MODE=interview AFTER=none OUTCOME='PRD written'
     { [ "$RC" -eq 0 ] && [ "$(mode_of "$R4/docs/discovery.md")" = 644 ]; } || ok=1
   else ok=1; fi
   [ "$ok" -eq 0 ] && rc=0
 fi
 check $rc 'runs append refuses a moved record and writes one line'
-
-rc=1
-if [ "$RUNS_OK" -eq 0 ] && R="$(rfix r38)" && mkdir -p "$R/docs" && printf '%s' "$DHEAD" > "$R/docs/discovery.md" \
-  && printf '# PRD\n' > "$R/docs/PRD.md"; then
-  ok=0
-  # step <after> <review> — appends one run line with its own fresh delta, then saves the next delta
-  step() {
-    delta "$R" "$WORK/d38.txt"
-    runs "$R" STEP=append DELTA="$WORK/d38.txt" SOURCES="$R/sources.txt" MODE=interview AFTER="$1" OUTCOME='PRD written' REVIEW="$2"
-    [ "$RC" -eq 0 ] || return 1
-    delta "$R" "$WORK/d38.txt"
-  }
-  skip_is() { runs "$R" STEP=skip DELTA="$WORK/d38.txt"; [ "$RC" -eq 0 ] && [ "$OUT" = "$1" ]; }
-  delta "$R" "$WORK/d38.txt"; skip_is 'review-skip: no — no run record' || ok=1
-  step none reviewed && skip_is 'review-skip: yes (run 1)' || ok=1
-  step 1 'review skipped — unchanged since run 1' && skip_is 'review-skip: yes (run 1)' || ok=1
-  step 2 'not reviewed — critic unavailable' && skip_is 'review-skip: no — run 3 not reviewed' || ok=1
-  step 3 reviewed && skip_is 'review-skip: yes (run 4)' || ok=1
-  printf '# PRD\nedited by fault-lines\n' > "$R/docs/PRD.md"
-  skip_is 'review-skip: no — artifacts changed since run 4' || ok=1
-  printf '# PRD\n' > "$R/docs/PRD.md"
-  replace_in "$R/docs/discovery.md" 's/^- run 1 · /- run 1 · edited · /'
-  skip_is 'review-skip: yes (run 4)' || ok=1
-  [ "$ok" -eq 0 ] && rc=0
-fi
-check $rc 'runs skip reviews only after a reviewed run with unchanged artifacts'
 
 # section <file> <heading> — the lines after a whole-line heading up to the next heading of the same
 # or a higher level; empty when the heading is missing.
@@ -792,6 +761,9 @@ rc=0
   && printf '%s\n' "$CL" | grep '^- Q: ' | grep -F '· basis: conflict — "' | grep -q '@<sha12>.* vs .*@<sha12>' \
   && in_slice "$CL" '→ A: not answered — Q-n' && printf '%s\n' "$CL" | grep -q '^- Derived: '; } || rc=1
 in_slice "$DS" 'Recommended accepted' && rc=1
+# the run line carries no review field and no artifact fingerprints, and /discover skips no review
+grep '^- run 1 · ' "$WORK/dskel" | grep -q 'review\|artifact:' && rc=1
+{ has "$DM" 'STEP=skip' || has "$DM" 'review-skip' || has "$DM" 'artifact:docs/'; } && rc=1
 check $rc 'discovery template carries the run record and the round-record shapes'
 
 rc=0

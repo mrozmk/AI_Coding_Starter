@@ -269,8 +269,10 @@ After every round: write the answers back immediately — the `- Q: … → A: �
 text) — then update the coverage table.
 
 **Gate G1:** *problem* and the *must-work scenario* are Clear. Not yet → another Tier 0 round.
-Still not after the second → stop and say which of the two the user needs to decide; do not
-start Phase 2 on a project whose problem is unknown.
+Still not after the second → append the run line (Phase 5 → **The run line**) with
+`OUTCOME='PRD not written — G1'`, so a retry gets its own run number and session block; then stop
+and say which of the two the user needs to decide; do not start Phase 2 on a project whose problem
+is unknown.
 
 ## Phase 2 — Explore (Tier 1 + flagged Tier 2)
 
@@ -340,8 +342,7 @@ say so and fall back to assumptions.
    must have said so — you may not accept on their behalf) and tick the item citing it. A ★
    category still Missing with no owner acceptance → stop, report the gap, leave `docs/PRD.md`
    unwritten (an existing one untouched) — after `docs/discovery.md` is written and before
-   stopping, append the run line (below) with `OUTCOME='PRD not written — DoR'
-   REVIEW='not reviewed — DoR stop'`.
+   stopping, append the run line (below) with `OUTCOME='PRD not written — DoR'`.
 4. **`docs/PRD.md`** from `.claude/skills/discover/prd-template.md`: §1; §2 Purpose (prose); §3
    Users & roles (a **Source precedence** block only when a source states one); §4 capabilities
    `— serves FL-n` and non-goals with rationale; `R-n` as EARS sentences grouped by capability,
@@ -354,24 +355,16 @@ say so and fall back to assumptions.
    one exception is a requested retirement of a legacy §6 `NFR-n` before a backlog exists
    (contract §7) — that row's `Status` cell and its `D-n` only.
 
-**The run line** is written only by the block's `STEP=append`, at one of two points: on the step 3
-DoR stop (above), or at the run's end — after Phase 7 (or the review skip) and before the Phase 8
-report — with `OUTCOME='PRD written'` and `REVIEW` = `reviewed` (the Phase 6 critic returned a
-verdict), `review skipped — unchanged since run <m>` (the `STEP=skip` line said yes) or
-`not reviewed — <reason>` (critic unavailable or failed). A failed PRD write stops the run and
-appends nothing. The call:
-`STEP=append AFTER=<the last-run: value of discover-delta.txt> OUTCOME=… REVIEW=… DELTA=$SCRATCH/discover-delta.txt SOURCES=$SCRATCH/discover-sources.txt [ARG=<the argument text>] MODE=<interview|import>`.
+**The run line** is written only by the block's `STEP=append`, at one of three points: on the
+Phase 1 Gate G1 stop (`OUTCOME='PRD not written — G1'`), on the step 3 DoR stop (above), or at the
+run's end — after Phase 7 and before the Phase 8 report — with `OUTCOME='PRD written'`. A failed
+PRD write stops the run and appends nothing. The call:
+`STEP=append AFTER=<the last-run: value of discover-delta.txt> OUTCOME=… DELTA=$SCRATCH/discover-delta.txt SOURCES=$SCRATCH/discover-sources.txt [ARG=<the argument text>] MODE=<interview|import>`.
 Phase 8 quotes its `appended: run <n>` line. Exit 4 (the record moved, or a source changed since
 intake) or exit 3 (another write holds the lock) → stop and report the block's message; never
 hand-edit the line.
 
 ## Phase 6 — Critic loop (max 2 rounds)
-
-**Review skip first** (`coverage.md` §6 admits no fix question on an identical run, and the
-artifacts were reviewed when written): run the block `STEP=skip DELTA=$SCRATCH/discover-delta.txt`.
-`review-skip: yes (run <m>)` → skip Phases 6–7, print `artifacts unchanged since run <m>, reviewed
-then`, and record `REVIEW='review skipped — unchanged since run <m>'`; `review-skip: no — …` →
-review, quoting the reason.
 
 Round `N = 1, 2`. Spawn `@start-critic` (read-only, Fable, high) with:
 
@@ -503,10 +496,9 @@ In chat, in the project's communication language, ≤40 lines:
    block's `appended: run <n>` line (or why none was written); every `Q-n` left open with the reason
    it was not asked (`open — no new material since run <n>`, `not asked — outside discovery`);
    every kept finding parked as `kept — owner decision, not asked: …`.
-5. **Review** — critic verdict per round and the kept/dropped tally, or `artifacts unchanged since
-   run <m>, reviewed then`; every dropped blocker/major with its evidence; every kept C1 finding by
-   its line; every `kept — protected body` finding and every parked finding; Codex verdict or the
-   skip reason; any 🔶 rethink signal.
+5. **Review** — critic verdict per round and the kept/dropped tally; every dropped blocker/major
+   with its evidence; every kept C1 finding by its line; every `kept — protected body` finding and
+   every parked finding; Codex verdict or the skip reason; any 🔶 rethink signal.
 6. **Next steps**, in order: `/architect` (subdomains, contexts, `AD-n` decisions, fills PRD §7–§10)
    → `/maintain:refresh-brief` → `/prime` → `/setup:create-backlog`. For a UI-heavy product add
    one line: `/design-ui` is available after `/architect` for the key screens of the critical flow
@@ -535,28 +527,24 @@ from.
 ```bash
 # discover:runs
 # The run record: the first line of docs/discovery.md that is exactly `**Runs:**` outside a fence, plus the contiguous
-#   lines after it that start `- run `. A run line: `- run <n> · <date> · <mode> · <outcome> · <review> · <path>@<sha12>
-#   · … [· argument@<sha12>] · artifact:docs/discovery.md@<fp> · artifact:docs/PRD.md@<fp|absent>`; a source field splits
-#   at its last `@` (a ` · ` inside a path is not supported); <fp> is `prime-ba.mjs hash` (discovery without the record).
+#   lines after it that start `- run `. A run line: `- run <n> · <date> · <mode> · <outcome> · <path>@<sha12> · …
+#   [· argument@<sha12>]`; a source field splits at its last `@` (a ` · ` inside a path is not supported).
 # STEP=delta SOURCES=<file, one path per line> [ARG=<argument text>] MODE=<interview|import|fault-lines> → reads only;
 #   prints `source <path> <sha12> added|changed|unchanged` | `source <path> removed`, `argument <sha12>
 #   added|changed|unchanged` | `argument removed`, `run-delta: first run | no run record | no new material (since run <n>)
-#   | new material <k> (since run <n>)`, `open: <Q-ids | none>`, `last-run: <n | none>`, `last-outcome: …`,
-#   `last-review: …`, `last-artifacts: discovery <fp> PRD <fp> | none` and `runs-line: - run <n+1> · …`
+#   | new material <k> (since run <n>)`, `open: <Q-ids | none>`, `last-run: <n | none>`, `last-outcome: …` and
+#   `runs-line: - run <n+1> · …`
 # STEP=print DERIVED=<file> DELTA=<saved delta> → prints the delta, then the derivation (Q0, Derived:, Questions:)
-# STEP=skip DELTA=<saved delta> → one line `review-skip: yes (run <m>)` | `review-skip: no — <reason>`; exit 0
-# STEP=append AFTER=<n|none> OUTCOME=<PRD written | PRD not written — DoR> REVIEW=<reviewed | review skipped — unchanged
-#   since run <m> | not reviewed — <reason>> DELTA=<intake delta> SOURCES=<file> [ARG=] MODE=<interview|import> → under
-#   docs/.discover-runs.lock, from one snapshot, appends this run's line (creating `**Runs:**` after the header's
+# STEP=append AFTER=<n|none> OUTCOME=<PRD written | PRD not written — DoR | PRD not written — G1> DELTA=<intake delta>
+#   SOURCES=<file> [ARG=] MODE=<interview|import> → under docs/.discover-runs.lock, from one snapshot, appends this run's line (creating `**Runs:**` after the header's
 #   `**Sources:**` line, else its `**Date:**` line); every other byte and the file mode unchanged; prints `appended: run <n>`
 # Refuses: exit 2 a missing or malformed parameter; exit 3 an unreadable source, a malformed run line, a derivation
 #   without a `Q0:` or `Questions:` line, a symlinked or non-regular docs / docs/discovery.md, no `**Sources:**` or
 #   `**Date:**` header line, a write already running; exit 4 a record that moved since intake (last run not AFTER), a
 #   source or the argument changed since the intake delta, docs/discovery.md changed during the write. Exit 1: shasum
-#   or node missing, a failed write — docs/discovery.md untouched in every case.
+#   missing, a failed write — docs/discovery.md untouched in every case.
 set -u
 F=docs/discovery.md; P=docs/PRD.md; L=docs/.discover-runs.lock
-PBA="${DISCOVER_PRIME_BA:-.claude/lib/prime-ba.mjs}"
 TAB="$(printf '\t')"
 die() { echo "discover:runs: $1" >&2; exit "${2:-1}"; }
 command -v shasum >/dev/null 2>&1 || die "shasum missing"
@@ -581,18 +569,16 @@ record() {  # of file $1: `H <line no>` for the `**Runs:**` line, `R <line no> <
     h { if (substr($0, 1, 6) == "- run ") { print "R " NR " " $0; next } d = 1; next }
     !fenced($0) && $0 == "**Runs:**" { h = 1; print "H " NR }' "$1"
 }
-parse() {  # the last run line of file $1 → $T/last: `n`, `outcome`, `review`, `src <path> <sha>`, `arg`, `artd`, `artp`
+parse() {  # the last run line of file $1 → $T/last: `n`, `outcome`, `src <path> <sha>`, `arg`
   : > "$T/last"
   l="$(record "$1" | awk '$1 == "R" { l = $0 } END { if (l != "") { sub(/^R [0-9]+ /, "", l); print l } }')"
   [ -n "$l" ] || return 0
   printf '%s\n' "$l" | awk -F ' · ' '{
-    n = $1; sub(/^- run /, "", n); print "n\t" n; print "outcome\t" $4; print "review\t" $5
-    for (i = 6; i <= NF; i++) {
+    n = $1; sub(/^- run /, "", n); print "n\t" n; print "outcome\t" $4
+    for (i = 5; i <= NF; i++) {
       k = $i; v = ""; j = match(k, /@[^@]*$/)
       if (j) { v = substr(k, j + 1); k = substr(k, 1, j - 1) }
       if (k == "argument") print "arg\t" v
-      else if (k == "artifact:docs/discovery.md") print "artd\t" v
-      else if (k == "artifact:docs/PRD.md") print "artp\t" v
       else print "src\t" k "\t" v
     } }' > "$T/last"
   case "$(get n)" in ''|*[!0-9]*) die "malformed run line in $1: $l" 3 ;; esac
@@ -607,8 +593,8 @@ current() {  # $T/cur: `<path>\t<sha12>` per listed source
     printf '%s\t%s\n' "$p" "$(sha "$p")" >> "$T/cur"
   done < "$SOURCES"
 }
-runline() {  # $rl: `- run <$1> · <date> · <mode> · <$2> · <$3> · <path>@<sha12> … [· argument@<sha12>]`
-  rl="- run $1 · $(date +%F) · $MODE · $2 · $3"
+runline() {  # $rl: `- run <$1> · <date> · <mode> · <$2> · <path>@<sha12> … [· argument@<sha12>]`
+  rl="- run $1 · $(date +%F) · $MODE · $2"
   while IFS="$TAB" read -r p s; do rl="$rl · $p@$s"; done < "$T/cur"
   [ -z "$ARGSHA" ] || rl="$rl · argument@$ARGSHA"
 }
@@ -628,12 +614,6 @@ open_q() {  # the open Q-n of the `## Open questions` section, by number; an ent
     s && /^- \*\*Q-[0-9]+\*\* — / { e = $0; id = $0; sub(/^- \*\*Q-/, "", id); sub(/\*\*.*/, "", id) }
     END { flush() }' "$F" | sort -n | awk '{ printf "%sQ-%s", (NR > 1 ? ", " : ""), $0 } END { if (!NR) printf "none"; print "" }'
 }
-fingerprints() {  # `discovery <fp> PRD <fp|absent>` of the live artifacts
-  command -v node >/dev/null 2>&1 || return 1
-  node "$PBA" hash "$F" "$P" > "$T/fp" 2>/dev/null || return 1
-  awk 'NR == 1 { d = $1 } NR == 2 { p = $1 } END { if (NR != 2) exit 1; print "discovery " d " PRD " p }' "$T/fp"
-}
-dv() { sed -n "s/^$1: //p" "$DELTA" | head -n 1; }
 need_delta() { [ -f "${DELTA:-}" ] && [ -r "$DELTA" ] || die "DELTA must be the saved STEP=delta output" 2; }
 case "${STEP:-}" in
 delta)
@@ -658,10 +638,7 @@ delta)
   echo "open: $(open_q)"
   echo "last-run: ${n:-none}"
   o="$(get outcome)"; echo "last-outcome: ${o:-none}"
-  r="$(get review)"; echo "last-review: ${r:-none}"
-  ad="$(get artd)"; ap="$(get artp)"
-  if [ -n "$ad$ap" ]; then echo "last-artifacts: discovery ${ad:-absent} PRD ${ap:-absent}"; else echo "last-artifacts: none"; fi
-  runline "$(( ${n:-0} + 1 ))" '<outcome>' '<review>'
+  runline "$(( ${n:-0} + 1 ))" '<outcome>'
   echo "runs-line: $rl" ;;
 print)
   need_delta
@@ -669,25 +646,10 @@ print)
   grep -q '^Q0: ' "$DERIVED" || die "the derivation has no Q0: line" 3
   grep -q '^Questions: ' "$DERIVED" || die "the derivation has no Questions: line" 3
   cat "$DELTA" "$DERIVED" ;;
-skip)
-  need_delta
-  n="$(dv last-run)"; rv="$(dv last-review)"; ar="$(dv last-artifacts)"
-  case "$n" in ''|none) echo "review-skip: no — no run record"; exit 0 ;; esac
-  case "$rv" in
-    reviewed) m="$n" ;;
-    'review skipped — unchanged since run '*) m="${rv##* }" ;;
-    *) echo "review-skip: no — run $n not reviewed"; exit 0 ;;
-  esac
-  h="$(fingerprints)" || { echo "review-skip: no — cannot fingerprint the artifacts"; exit 0; }
-  if [ "$h" = "$ar" ]; then echo "review-skip: yes (run $m)"; else echo "review-skip: no — artifacts changed since run $n"; fi ;;
 append)
   case "${MODE:-}" in interview|import) ;; *) die "MODE must be interview or import (--fault-lines writes no run line)" 2 ;; esac
-  case "${OUTCOME:-}" in 'PRD written'|'PRD not written — DoR') ;; *) die "OUTCOME must be 'PRD written' or 'PRD not written — DoR'" 2 ;; esac
-  case "${REVIEW:-}" in
-    reviewed|'not reviewed — '?*) ;;
-    'review skipped — unchanged since run '[0-9]*) case "${REVIEW##* }" in *[!0-9]*) die "REVIEW: malformed run number" 2 ;; esac ;;
-    *) die "REVIEW must be 'reviewed', 'review skipped — unchanged since run <m>' or 'not reviewed — <reason>'" 2 ;;
-  esac
+  case "${OUTCOME:-}" in 'PRD written'|'PRD not written — DoR'|'PRD not written — G1') ;;
+    *) die "OUTCOME must be 'PRD written', 'PRD not written — DoR' or 'PRD not written — G1'" 2 ;; esac
   case "${AFTER:-}" in none) ;; ''|*[!0-9]*) die "AFTER must be a run number or none" 2 ;; esac
   need_delta
   for p in docs "$F"; do [ ! -L "$p" ] || die "$p is a symlink" 3; done
@@ -707,15 +669,12 @@ append)
   [ -z "$bad" ] || die "$bad changed since intake — run /discover again" 4
   wa="$(awk '/^argument / && NF == 3 && $3 != "removed" { print $2; exit }' "$DELTA")"
   [ "$wa" = "$ARGSHA" ] || die "the argument changed since intake — run /discover again" 4
-  fp="$(fingerprints)" || die "cannot fingerprint the artifacts — node and $PBA are required"
-  set -- $fp
   if [ "$n" = none ]; then next=1; else next=$((n + 1)); fi
-  runline "$next" "$OUTCOME" "$REVIEW"
-  line="$rl · artifact:$F@$2 · artifact:$P@$4"
-  at="$(record "$T/disc" | awk '{ l = $2 } END { print l }')"; ins="$line"
+  runline "$next" "$OUTCOME"
+  at="$(record "$T/disc" | awk '{ l = $2 } END { print l }')"; ins="$rl"
   if [ -z "$at" ]; then
     ins="**Runs:**
-$line"
+$rl"
     at="$(awk "$AWK_FENCE"'!fenced($0) && /^\*\*Sources:\*\*/ { print NR; exit }' "$T/disc")"
     [ -n "$at" ] || at="$(awk "$AWK_FENCE"'!fenced($0) && /^\*\*Date:\*\*/ { print NR; exit }' "$T/disc")"
     [ -n "$at" ] || die "$F has no **Sources:** or **Date:** header line" 3
@@ -727,7 +686,7 @@ $line"
   cmp -s "$F" "$T/disc" || { mv "$t" "$T/"; die "$F changed during the write — run /discover again" 4; }
   mv "$t" "$F" || { mv "$t" "$T/" 2>/dev/null; die "cannot write $F"; }
   echo "appended: run $next" ;;
-*) die "STEP must be delta, print, skip or append" 2 ;;
+*) die "STEP must be delta, print or append" 2 ;;
 esac
 ```
 
