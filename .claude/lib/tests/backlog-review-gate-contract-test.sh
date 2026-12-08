@@ -101,7 +101,7 @@ CB10=$(slice "$ROOT/$CB" '## 10. Record' '## Notes')
   && in_slice "$CB10" '--by /check-backlog' && has "$CB" 'review-baseline.json'; }
 check $? 'check-backlog records the review baseline through the recorder'
 
-DP0=$(slice "$ROOT/$DP" '## 0. Preconditions' '## 1. Team mode')
+DP0=$(slice "$ROOT/$DP" '## 0. Preconditions' '## 1. Machines and teams')
 CRF=$(slice "$ROOT/$CR" '### Final review — the one engine' '### Phase 8: Report')
 { [ -n "$CRF" ] && in_slice "$CRF" '--review-snapshot' && in_slice "$CRF" '--record-review' \
   && in_slice "$CRF" '--by /setup:create-backlog' && ! has "$DP" '--review-snapshot' && ! has "$DP" '--record-review' \

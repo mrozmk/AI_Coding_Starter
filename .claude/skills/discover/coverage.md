@@ -235,7 +235,8 @@ before §2's ranking. §2 is unchanged; `/architect` keeps §2 alone.
 
 1. **Scope.** Every question `/discover` can show: the Phase 0 design question and
    provisional-acceptance question (`/discover` Phase 0 step 7), the Phase 1–2 rounds, the
-   Phase 3–4 rounds (walkthrough `Q-n` and the clarify loop), the Phase 5 DoR round, the Phase 6
+   Phase 3–4 rounds (walkthrough `Q-n` and the clarify loop), the Phase 4a source-coverage round
+   (item 13), the Phase 5 DoR round, the Phase 6
    critic-fix question and the rethink stop, the Phase 7 Codex-fix question, Import mode and
    `--fault-lines` step 4.
 2. **Search space.** Everything `/discover` already treats as material: the effective source set
@@ -297,3 +298,14 @@ before §2's ranking. §2 is unchanged; `/architect` keeps §2 alone.
     material the stopped run never reached past Phase 1 is still new; nothing else is re-admitted.
 12. **Round record.** Every shown question and every new derivation is logged in the run's session
     block; the line shapes are `.claude/skills/discover/discovery-template.md` → Clarifications.
+13. **Source coverage.** A `/discover` Phase 4a question's basis is the quote with its location
+    (`source coverage — "<quote>" <path>:<loc>@<sha12>`), after searching the drafted PRD and
+    discovery and the item 2 search space. It is *new* when the record (`docs/discovery.md` →
+    `## Source coverage`) holds no statement with that key for that file, and a pass the record
+    has not marked `ok` for that file found it — a file never read at that sha12, or the second
+    extraction of a file whose read line says `second pending`. A statement the record already
+    disposes of for that file is an existing record and is never shown again; the same quote from
+    another file, or an overlapping one, goes to the judge (`/discover` Phase 4a step 8). Item 10
+    does not hold back a file the record never read at its sha12 — a project's first coverage
+    run, or a transcript behind a `**Coverage:** full` note. A technical constraint or a quality is
+    quoted under `## Handoff notes for /architect`, never asked (§5 item 2.4).

@@ -362,7 +362,7 @@ Print one numbered list. Run nothing. State that the listed commands continue in
 5. `/prime` — reload with the new brief
 6. `/setup:create-backlog` — Epics/Tasks, Scope, story map, then the criteria and design ties per Task, then one review recorded as the baseline *(local plan)*
 7. `/check-backlog` — only when step 6 did not record a review (its last line says so) or the backlog changed since; `/setup:delivery-plan` and both syncs refuse an unreviewed backlog *(local plan)*
-8. `/setup:delivery-plan` — computes the plan: order per person and session, working days — CORE first, then parallel work; after a later backlog change run `/check-backlog` first (it and the syncs refuse a stale review) *(local plan)*
+8. `/setup:delivery-plan` — computes the plan: waves per machine and team, working days — CORE first, then parallel work; after a later backlog change run `/check-backlog` first (it and the syncs refuse a stale review) *(local plan)*
 9. `/jira sync` — when `tracker=jira`; `/github-sync` — when `tracker=github` *(local plan)*
 10. `/setup:teams <path to the starter clone>` — once, to run parallel AI teams (opt-in, macOS). A team run needs a supported `pr_provider` (not `none`), and the configured profile must be committed and pushed to the trunk before the first `/start-team` (`teams.md` → its closing reminder). With a local plan, the team tracker it asks for must be the tracker step 9 synced the plan to (`teams.tracker` wins over the top-level `tracker`): step 9 skipped and a tracker chosen here → run that tracker's sync now, before `/start-team` (a `jira` group this command pruned is restored first: remove its paths from `.claude/.starter-sync.json` → `excluded`, then `/maintain:sync-from-starter`); a different tracker than step 9 used → stop and resolve the mismatch first (the sync refuses cells another tracker owns); with plan owner `tracker` or `none` there is no local backlog to sync
 11. `/start-team <team> <key>` — the first work item, by plan owner:
@@ -381,7 +381,7 @@ Print one numbered list. Run nothing. State that the listed commands continue in
 2. `/setup:map-codebase` — architecture map + reconstructed PRD, then its own cascade
 3. `/discover --import <your requirements>` — when discovery exists outside the repo
 4. `/setup:create-backlog` — optional *(local plan)*
-5. `/setup:delivery-plan` — computes the plan: order per person and session, working days (after the backlog) *(local plan)*
+5. `/setup:delivery-plan` — computes the plan: waves per machine and team, working days (after the backlog) *(local plan)*
 
 **Suggestions — printed, never executed.** `/setup:start` installs no packages and adds no MCP servers (the LSP plugin in step 6b is *declared*, its install stays a printed human step); these are for the human to copy if wanted:
 
