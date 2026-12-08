@@ -21,8 +21,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadInventory, fenceMask } from './backlog-check.mjs';
-import { fullNoteSources, loadChecker } from './prime-ba.mjs';
+import { loadInventory, fenceMask, within, realPath, relPosix } from './backlog-check.mjs';
+import { fullNoteSources, loadChecker, normPath, COVERAGE_HEADING as HEADING, coverageBounds } from './prime-ba.mjs';
 
 export const KINDS = ['behaviour', 'business-rule', 'constraint', 'data', 'integration', 'exclusion'];
 const TEXT_EXT = new Set(['.md', '.txt', '.csv', '.vtt', '.srt']);
@@ -34,7 +34,6 @@ const ID = /\b(?:G|R|NFR|BR|A|Q|AD|FL|D)-\d+(?:\.A\d+)?\b/g;
 const READ_LINE = /^- read (.+)@([0-9a-f]{12}) · run (\d+) · first ok · second (ok|pending)$/;
 const STMT_LINE = /^- `([0-9a-f]{12})` · (.+?):((?:¶)?\d+) · ([a-z-]+) · (?:\[internal\] )?"(.*)" → (.+)$/;
 const CORRECTION_NAME = /^.*-correction(?:-\d+)?\.md$/;
-const HEADING = '## Source coverage';
 const NOTE = 'Text sources read by `/discover` Phase 4a and the statements shown or routed, with what was decided — written only by `.claude/lib/discover-coverage.mjs record`; never edited by hand.';
 const WINDOW = 20;
 
@@ -45,9 +44,7 @@ const die = (code, msg) => { throw new Exit(code, msg); };
 
 const sha12 = (buf) => crypto.createHash('sha256').update(buf).digest('hex').slice(0, 12);
 export const norm = (s) => String(s).normalize('NFC').replace(/\s+/g, ' ').trim();
-const normPath = (p) => p.replace(/`/g, '').trim().replace(/^\.\//, '');
 const posix = (p) => p.split(path.sep).join('/');
-const outside = (rel) => rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
 const textLines = (text) => {
   const l = text.split('\n');
   if (l[l.length - 1] === '') l.pop();
@@ -80,12 +77,9 @@ function readDiscovery(abs) {
 export function parseRecord(text) {
   const lines = text.split('\n');
   const fenced = fenceMask(lines);
-  const start = lines.findIndex((l, i) => !fenced[i] && l === HEADING);
-  const rec = { lines, fenced, start, end: -1, readAt: -1, stmtAt: -1, reads: [], stmts: [] };
+  const [start, end] = coverageBounds(lines, fenced) ?? [-1, -1];
+  const rec = { lines, fenced, start, end, readAt: -1, stmtAt: -1, reads: [], stmts: [] };
   if (start < 0) return rec;
-  let end = start + 1;
-  while (end < lines.length && !(!fenced[end] && lines[end].startsWith('## '))) end += 1;
-  rec.end = end;
   for (let i = start + 1; i < end; i += 1) {
     if (fenced[i]) continue;
     const l = lines[i];
@@ -173,12 +167,11 @@ const stripAnnotation = (l) => (/⟵\s*removed:/.test(l) ? '' : l.replace(/\s*�
 /** Real-path containment of one set path; `{ abs, buf }` or `{ reason }`. */
 function contain(root, realRoot, rel) {
   const lexical = path.resolve(root, rel);
-  if (outside(path.relative(root, lexical))) return { reason: 'outside the project' };
-  let real;
-  try { real = fs.realpathSync.native(lexical); } catch { return { reason: 'not a readable file' }; }
-  const inRoot = path.relative(realRoot, real);
-  if (outside(inRoot)) return { reason: 'outside the project' };
-  const p = posix(inRoot);
+  if (!within(root, lexical)) return { reason: 'outside the project' };
+  const real = realPath(lexical);
+  if (!real) return { reason: 'not a readable file' };
+  if (!within(realRoot, real)) return { reason: 'outside the project' };
+  const p = relPosix(realRoot, real);
   if (p === 'docs' || p.startsWith('docs/')) return { reason: 'outside the project' };
   try {
     if (!fs.statSync(real).isFile()) return { reason: 'not a readable file' };

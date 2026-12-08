@@ -107,21 +107,33 @@ export function stripRunRecord(text) {
   return [...lines.slice(0, at), ...lines.slice(end)].join('\n');
 }
 
+export const COVERAGE_HEADING = '## Source coverage';
+
 /**
- * `text` without its source-coverage record: the first line that is exactly `## Source coverage`
- * outside a fence, up to the next unfenced `## ` line (`/discover` Phase 4a's `discover-coverage.mjs
- * record` writes it); at the end of the file the one blank line before the heading goes too, so both
- * placements strip back to the bytes before the section existed. Unchanged when no such line or when
- * backlog-check.mjs (the fence rule) is not loaded.
+ * The bounds `[start, end)` of the source-coverage record in `lines`: the first line that is exactly
+ * `## Source coverage` outside a fence, up to the next unfenced `## ` line; null when there is none.
+ * The one definition `stripCoverageRecord` (the hash) and `discover-coverage.mjs` (the writer) share.
+ */
+export function coverageBounds(lines, fenced) {
+  const at = lines.findIndex((l, i) => !fenced[i] && l === COVERAGE_HEADING);
+  if (at < 0) return null;
+  let end = at + 1;
+  while (end < lines.length && !(!fenced[end] && lines[end].startsWith('## '))) end += 1;
+  return [at, end];
+}
+
+/**
+ * `text` without its source-coverage record (`coverageBounds`; `/discover` Phase 4a's
+ * `discover-coverage.mjs record` writes it); at the end of the file the one blank line before the
+ * heading goes too, so both placements strip back to the bytes before the section existed.
+ * Unchanged when no such line or when backlog-check.mjs (the fence rule) is not loaded.
  */
 export function stripCoverageRecord(text) {
   if (!BC) return text;
   const lines = text.split('\n');
-  const fenced = BC.fenceMask(lines);
-  const at = lines.findIndex((l, i) => !fenced[i] && l === '## Source coverage');
-  if (at < 0) return text;
-  let end = at + 1;
-  while (end < lines.length && !(!fenced[end] && lines[end].startsWith('## '))) end += 1;
+  const bounds = coverageBounds(lines, BC.fenceMask(lines));
+  if (!bounds) return text;
+  const [at, end] = bounds;
   if (end < lines.length) return [...lines.slice(0, at), ...lines.slice(end)].join('\n');
   const keep = lines.slice(0, at);
   if (keep.length && keep[keep.length - 1] === '') keep.pop();
@@ -464,7 +476,7 @@ export function extractCodemap(root, roots) {
 // Pending queue, note families, raw sources
 // ---------------------------------------------------------------------------------------------
 
-const normPath = (p) => p.replace(/`/g, '').trim().replace(/^\.\//, '');
+export const normPath = (p) => p.replace(/`/g, '').trim().replace(/^\.\//, '');
 
 /**
  * The sha12 a `D-n` records for `rel`: `docs/discovery.md` without its run record and its

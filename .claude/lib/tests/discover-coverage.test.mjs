@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { KINDS } from '../discover-coverage.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.resolve(HERE, '..', 'discover-coverage.mjs');
@@ -634,4 +635,5 @@ test('the extractor schema closes every object', () => {
     assert.deepEqual([...o.required].sort(), Object.keys(o.properties).sort(), `${name}: required`);
   }
   assert.deepEqual([...st.properties.kind.enum].sort(), ['behaviour', 'business-rule', 'constraint', 'data', 'exclusion', 'integration']);
+  assert.deepEqual([...st.properties.kind.enum].sort(), [...KINDS].sort(), 'the schema and the filter accept the same kinds');
 });
