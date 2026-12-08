@@ -104,7 +104,7 @@ fi
 check $rc 'phase 3b infrastructure and environments is the last authoring question before phase 4'
 
 # env_last_ok — Environments is the last question pool in architect.md Phase 3b and in
-# infrastructure.md §6, and no question follows it before Phase 4; reads $ROOT, so a scratch copy
+# infrastructure.md §6, and no question or phase follows it before Phase 4; reads $ROOT, so a scratch copy
 # is checked as `( ROOT=<dir>; env_last_ok )`
 env_last_ok() {
   local q1 q3 q3b q4 env
@@ -113,7 +113,9 @@ env_last_ok() {
   q3b="$(line_of "$AR" '## Phase 3b — Infrastructure and environments')"
   q4="$(line_of "$AR" '## Phase 4 — Write the artifacts')"
   lt "$q1" "$q3" && lt "$q3" "$q3b" && lt "$q3b" "$q4" || return 1
-  section "$AR" '## Phase 3b — Infrastructure and environments' | grep -E '^   - \*\*[^*]+\*\* — ' | tail -n 1 \
+  # no other phase between 3b and 4, whatever its question says
+  awk -v a="$q3b" 'NR > a && /^## / { print NR; exit }' "$ROOT/$AR" | grep -qx "$q4" || return 1
+  section "$AR" '## Phase 3b — Infrastructure and environments' | grep -E '^   [-*] \*\*[^*]+\*\*' | tail -n 1 \
     | grep -q '^   - \*\*Environments\*\* — last' || return 1
   env="$(awk -v a="$q3b" -v b="$q4" 'NR > a && NR < b && index($0, "   - **Environments** — last") == 1 { print NR; exit }' "$ROOT/$AR")"
   [ -n "$env" ] && ! sed -n "$env,$((q4 - 1))p" "$ROOT/$AR" | grep -qF 'AskUserQuestion' || return 1
@@ -124,7 +126,7 @@ env_last_ok
 check $? 'environments is the last question pool in the command and the method'
 # scratch roots with architect.md and infrastructure.md, one mutation each
 rc=0
-for m in a b c; do
+for m in a b c d e; do
   mkdir -p "$WORK/env-$m/$(dirname "$AR")" "$WORK/env-$m/$(dirname "$IF")"
   cp "$ROOT/$AR" "$WORK/env-$m/$AR" && cp "$ROOT/$IF" "$WORK/env-$m/$IF"
 done
@@ -138,7 +140,12 @@ awk '/^## 6\. / { s = 1 } s && /^## / && !/^## 6\. / { s = 0 }
   { print }' "$WORK/env-b/$IF" > "$WORK/env-b/$IF.tmp" && mv "$WORK/env-b/$IF.tmp" "$WORK/env-b/$IF"
 awk '$0 == "## Phase 4 — Write the artifacts" && !d { print "## Phase 3c — Budget"; print ""; print "One AskUserQuestion: the monthly budget."; print ""; d = 1 } { print }' \
   "$WORK/env-c/$AR" > "$WORK/env-c/$AR.tmp" && mv "$WORK/env-c/$AR.tmp" "$WORK/env-c/$AR"
-for m in a b c; do
+# (d) a phase after 3b whose question does not say AskUserQuestion; (e) a pool bullet with a colon
+awk '$0 == "## Phase 4 — Write the artifacts" && !d { print "## Phase 3c — Budget"; print ""; print "One question: the monthly budget."; print ""; d = 1 } { print }' \
+  "$WORK/env-d/$AR" > "$WORK/env-d/$AR.tmp" && mv "$WORK/env-d/$AR.tmp" "$WORK/env-d/$AR"
+awk 'index($0, "Test data, test accounts") == 1 && !d { print "   - **Monitoring**: which alerting service pages the team."; d = 1 } { print }' \
+  "$WORK/env-e/$AR" > "$WORK/env-e/$AR.tmp" && mv "$WORK/env-e/$AR.tmp" "$WORK/env-e/$AR"
+for m in a b c d e; do
   ( ROOT="$WORK/env-$m"; env_last_ok ) && { echo "  still ok: environments mutation $m"; rc=1; }
 done
 check $rc 'a pool after environments in either text turns the environments check red'

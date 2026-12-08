@@ -31,17 +31,19 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/discover-split-contract.XXXXXX")" && [ -n "$W
 trap 'rm -rf "$WORK"' EXIT
 
 # --- the scanner ----------------------------------------------------------------------------------
-# Records are `<line>\t<text>`. blocks <path> <from prefix|''> <to prefix|''> <start ERE> <para|indent>:
+# Records are `<line>\t<text>`. blocks <path> <from prefix|''> <to prefix|''> <start ERE> <para|indent|all>:
 # inside the range, a record starts at a start line and takes the following lines (a blank line
-# ends it; `indent` also ends it at a line not starting with a space), joined with one space.
+# ends it; `indent` also ends it at a line not starting with a space), joined with one space;
+# `all` is `para` where the first line after a blank line starts a record too, so no paragraph of
+# the range (a bullet, plain prose) goes unscanned.
 blocks() {
   awk -v from="$2" -v to="$3" -v st="$4" -v cm="$5" '
     function flush() { if (rec != "") print rl "\t" rec; rec = "" }
     BEGIN { on = (from == "") }
     !on { if (index($0, from) == 1) on = 1; next }
     to != "" && index($0, to) == 1 { exit }
-    $0 ~ st { flush(); rl = NR; rec = $0; next }
-    rec != "" && $0 != "" && (cm == "para" || $0 ~ /^ /) { sub(/^ +/, ""); rec = rec " " $0; next }
+    $0 ~ st || (cm == "all" && rec == "" && $0 != "") { flush(); rl = NR; rec = $0; next }
+    rec != "" && $0 != "" && (cm != "indent" || $0 ~ /^ /) { sub(/^ +/, ""); rec = rec " " $0; next }
     { flush() }
     END { flush() }' "$1" 2>/dev/null
 }
@@ -62,7 +64,7 @@ BANK_ST='^([0-9]+[.] [*][*]|[*][*]Q0|#|[|] |[*][*]Gate G1[*][*])'
 DOR_ST='^- [[][ x][]] '
 # records <root> — every prompt surface, `<surface>\t<line>\t<text>`
 records() {
-  blocks "$1/$QB" '## Tier 0' '## Walkthrough' "$BANK_ST" para | tag bank
+  blocks "$1/$QB" '## Tier 0' '## Walkthrough' "$BANK_ST" all | tag bank
   cells "$1/$CV" | tag coverage
   blocks "$1/$CV" '## 4. ' '## 5. ' "$DOR_ST" indent | tag dor
   blocks "$1/$DT" '## Definition of Ready' '' "$DOR_ST" indent | tag dor-copy
@@ -74,15 +76,14 @@ B='(^|[^a-z])'
 E='([^a-z]|$)'
 TOPIC="(^|[^-a-z])goals?$E|success|metric|measurable|${B}kpi|g-(n|[0-9])|stakeholder|who pays|approves it|decision owner|decision rights|money|budget|appetite|pricing|${B}costs?$E|headcount|deadline|by when|why now|timeline|launch date|how much time|priorit|must.?/.?later|must-have|nice-to-have|cut order|cut first|gives first|moscow|qualit|nfr|25010|performance|uptime|availability|latency|response time|${B}slas?$E|${B}rpo$E|${B}rto$E|infrastructure|hosting|cloud|server|deploy|environment|platform|vendor|sandbox"
 MARK='/architect|handoff notes|never asked|not asked|outside discovery|not discovery|legacy'
-# scan <root> — one `<surface>:<line>: <record>` per record naming a removed topic, nothing else
+# scan <root> — every record naming a removed topic, unchanged (`<surface>\t<line>\t<text>`), nothing else
 scan() {
-  records "$1" | awk -F '\t' -v t="$TOPIC" -v m="$MARK" '{ l = tolower($3) } l ~ t && l !~ m { print $1 ":" $2 ": " $3 }'
+  records "$1" | awk -F '\t' -v t="$TOPIC" -v m="$MARK" '{ l = tolower($3) } l ~ t && l !~ m'
 }
 # hit_in <hits> <surface> <from> <to> [word] — a hit on that surface starting in the line range
 hit_in() {
-  printf '%s\n' "$1" | awk -v s="$2" -v a="$3" -v b="$4" -v w="${5:-}" '
-    { i = index($0, ":"); sf = substr($0, 1, i - 1); r = substr($0, i + 1); j = index(r, ":"); n = substr(r, 1, j - 1) + 0 }
-    sf == s && n >= a && n <= b && (w == "" || index($0, w)) { f = 1 } END { exit !f }'
+  printf '%s\n' "$1" | awk -F '\t' -v s="$2" -v a="$3" -v b="$4" -v w="${5:-}" '
+    $1 == s && $2 + 0 >= a + 0 && $2 + 0 <= b + 0 && (w == "" || index($3, w)) { f = 1 } END { exit !f }'
 }
 
 # --- fixture blocks and scratch copies ------------------------------------------------------------
@@ -141,7 +142,7 @@ check $rc 'the scanner sees every prompt surface'
 # --- the scan on the real texts -------------------------------------------------------------------
 HITS="$(scan "$ROOT")"
 rc=0
-if [ -n "$HITS" ]; then rc=1; printf '%s\n' "$HITS" | sed 's/^/  hit: /'; fi
+if [ -n "$HITS" ]; then rc=1; printf '%s\n' "$HITS" | awk -F '\t' '{ print "  hit: " $1 ":" $2 ": " $3 }'; fi
 check $rc 'no removed-topic prompt on the discover prompt surfaces'
 
 has "$DM" '**Gate G1:** *problem* and the *must-work scenario* are Clear.' \

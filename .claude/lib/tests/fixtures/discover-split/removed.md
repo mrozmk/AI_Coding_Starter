@@ -1,7 +1,7 @@
 <!-- The prompts the /discover split removed (Operator decisions 2026-12-06), put back one at a time
 by discover-split-contract-test.sh: each must turn the scan red. Verbatim from revision a202ec87 of
-mrozmk-Harness-Dev; crafted: the last `## bank` block (priority, never a bank line) and the `## ask`
-line. One block per item; blocks are separated by a blank line. -->
+mrozmk-Harness-Dev; crafted: the last two `## bank` blocks (priority, never a bank line; a budget bullet, not a
+numbered entry) and the `## ask` line. One block per item; blocks are separated by a blank line. -->
 
 ## bank
 
@@ -30,6 +30,8 @@ line. One block per item; blocks are separated by a blank line. -->
    Scope (appetite), discovery Stakeholders`
 
 1. **Must / later per capability.** For each capability, is it a must for slice 1 or later? `→ feeds: PRD §4 Scope`
+
+- **Budget.** What is the budget for slice 1?
 
 ## coverage
 
