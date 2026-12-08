@@ -22,10 +22,10 @@ short, anchored reading the Tech Lead acts on.
 ## Method — in this order
 
 1. **Read `PLAN` in full.** Note the CORE duration (team mode: both variants and the
-   recommendation in `summary.core`), the join point, development done and the COULD tail, every
+   recommendation in `summary.core`), the join point, development done, every
    warning and the outside rows. The JSON carries no ready-made order or critical chain: a
    person's order is their `schedule` rows by `session` and `start`. For the end of development
-   look only at `CORE` and `MUST` rows (a `COULD` Task never sets it): take the one with the
+   look at the `CORE` and `MUST` rows: take the one with the
    latest `end` and explain its start from the backlog — a Task it **depends on** ended at that
    moment (a dependency chain; follow the real `Depends on` edges back), or every dependency had
    ended earlier and it waited for a free session (capacity), or it waited for the phase to open

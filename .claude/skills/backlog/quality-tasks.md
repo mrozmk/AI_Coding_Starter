@@ -31,8 +31,7 @@ rules below do not count it.
 They live in one Epic, last in the Epic map: **`Quality & upkeep`** — Outcome: *the committed scope
 ships audited, and its architecture and workflow stay maintained while it is built*; Key
 assumption: *the audit commands run against the product as built, before release*; `Depends on`
-`—`; below the map: `appetite: fixed by the workflow · cut first: a recurring occurrence, never a
-closing audit`.
+`—`.
 
 ## Planned or ruled out
 
@@ -108,7 +107,7 @@ through its status owner (the local `Status` cell, or Jira for a synced Task).
 answers **Add the Task** (`refresh-brief`, `cleanup-workflow` or `architecture-review`):
 
 - Row: `Task` `[upkeep:<id>] Run <command>` (unnumbered — the cadence never counts it) · `Type` `tech` · `Size` `M` · `Scope` `MUST` · `Depends on` `—` · `Node` `—` · `Relates` `—` · `Chain` `—` · `Traces` `—` · `Status` `TODO` · `Jira` `—`.
-- Epic: `Quality & upkeep`; absent → created with the Epic fields above (Outcome, Key assumption, `Depends on` `—`, the appetite line), last in the Epic map.
+- Epic: `Quality & upkeep`; absent → created with the Epic fields above (Outcome, Key assumption, `Depends on` `—`), last in the Epic map.
 - Summary: the **Upkeep occurrence** line above; `architecture-review` adds its sentence; when the item's `home` is not `.`, add *Run it from `<home>`.*
 - Under `**Detail:** full` — Goal: *the brief matches the current PRD* (`refresh-brief`), *the architecture is reviewed* (`architecture-review`), *the workflow is cleaned up* (`cleanup-workflow`). In scope: *one run of `<command>` and acting on its report.* Out of scope: *the refactors or cleanups it proposes beyond its own commit — each becomes its own Task.* Criterion:
   - *Given this Task is open, when a whole-codebase run of `<command>` in `<home checkout>` finishes and prints `upkeep: recorded <id> in <path>`, where `<path>` resolved from `<home checkout>` is `<record>`, then `<record>` holds that run as the item's `last_run` and the run's result is committed.* (`<record>` is the item's `record` from `upkeep.sh due --format json`, relative to the checkout that ran `/check-backlog` — e.g. `../review-home/.agents/upkeep.json` — while the run in the home checkout prints the path relative to itself, `.agents/upkeep.json`; both name one file.)

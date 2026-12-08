@@ -11,9 +11,12 @@
 // `reviewState`) is refused unless `--unchecked` is passed; then the first `--apply` records the
 // skip on the `**Last check:**` line (`--preview` writes nothing).
 //
-// Reads `.agents/backlog.md` and its Epic files (`.agents/backlog/E<n>-….md`, the criteria). A
-// selected Task with no acceptance criterion yet (Epic file and approved spec both empty) stops the
-// run before any GitHub call.
+// Reads `.agents/backlog.md` and its Epic files (`.agents/backlog/E<n>-….md`, the criteria). A Task
+// issue carries the full Task: Type / Size / Scope, Node, Traces, Decisions (`AD-n`), Depends on,
+// Summary, Goal, In scope, Out of scope, the current criteria and the admitted mockups — every
+// `[internal]` span cut per source line (titles and Epic cells too). A selected Task with no
+// acceptance criterion yet (Epic file and approved spec both empty), or one missing a prose line or
+// with a criterion that has no public wording, stops the run before any GitHub call.
 // Order: validate the sources and every known issue's identity → plan in memory → preview, or
 // (`--apply --yes`, one Epic group) write → verify. `--preview` and `--apply` without `--yes` make
 // no write call of any kind — not to GitHub, not to the backlog.
@@ -31,8 +34,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  PRE_DETAIL_MESSAGE, PRE_SCOPE_MESSAGE, cleanId, loadInventory, parseBacklog, parseTables, readBacklogFiles, resolveTask,
-  reviewFingerprint, reviewGateMessage, reviewSkipMessage, reviewState, reviewStateMessage, skipReview,
+  PRE_DETAIL_MESSAGE, PRE_SCOPE_MESSAGE, cleanId, loadInventory, parseBacklog, parseTables, publicTies, publicWording,
+  readBacklogFiles, resolveTask, reviewFingerprint, reviewGateMessage, reviewSkipMessage, reviewState, reviewStateMessage,
+  skipReview, stripInternal,
 } from './backlog-check.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -108,20 +112,20 @@ function loadRows(root, md, epicFiles) {
   const epicT = tables.find((t) => ['Epic', 'Title', 'Pts', 'Jira'].every((h) => t.header.includes(h)));
   const taskT = tables.find((t) => ['ID', 'Epic', 'Size', 'Pts', 'Jira'].every((h) => t.header.includes(h)));
   if (!epicT || !taskT) throw new Stop(1, 'the backlog has no Epic map / Task table with a Jira column');
-  const appetite = (id) => {
-    const m = new RegExp(`^\\*\\*${id}\\*\\*\\s*[—-]\\s*(.+)$`, 'm').exec(md);
-    return m ? m[1].trim() : null;
-  };
+  // Free text leaves the repo without its `[internal]` span.
+  const pub = (cell) => stripInternal(cleanId(cell)).trim();
   const epics = epicT.rows.filter((r) => cleanId(r.Epic)).map((r) => ({
-    kind: 'epic', id: cleanId(r.Epic), title: cleanId(r.Title), outcome: cleanId(r.Outcome),
-    assumption: cleanId(r['Key assumption']), deps: (backlog.epics.find((e) => e.id === cleanId(r.Epic))?.deps ?? []),
-    appetite: appetite(cleanId(r.Epic)), cell: cleanId(r.Jira), line: r._line, col: epicT.header.indexOf('Jira'),
+    kind: 'epic', id: cleanId(r.Epic), title: pub(r.Title), outcome: pub(r.Outcome),
+    assumption: pub(r['Key assumption']), deps: (backlog.epics.find((e) => e.id === cleanId(r.Epic))?.deps ?? []),
+    cell: cleanId(r.Jira), line: r._line, col: epicT.header.indexOf('Jira'),
   }));
   const tasks = backlog.tasks.filter((t) => !t.withdrawn).map((t) => {
     const raw = taskT.rows.find((r) => r._line === t.line);
+    const outbound = backlog.details.get(t.id)?.outbound ?? {};
     return {
-      kind: 'task', id: t.id, epic: t.epic, title: t.title, type: t.type, size: t.size, pts: t.pts,
-      scope: t.scope, traces: t.traces, deps: t.deps, ac: resolveTask(root, backlog, t),
+      kind: 'task', id: t.id, epic: t.epic, title: pub(t.title), type: t.type, size: t.size, pts: t.pts,
+      scope: t.scope, node: t.node, traces: t.traces, deps: t.deps, ac: resolveTask(root, backlog, t),
+      outbound, mockups: publicTies(root, outbound.mockups),
       cell: cleanId(raw?.Jira ?? ''), line: t.line, col: taskT.header.indexOf('Jira'),
     };
   });
@@ -136,14 +140,19 @@ function renderBody(row, numbers) {
   const tail = `_Mirrored from \`.agents/backlog.md\` (${row.id}) by /github-sync — the backlog is the planning source._`;
   if (row.kind === 'epic') {
     return [`**Outcome:** ${row.outcome || '—'}`, `**Key assumption:** ${row.assumption || '—'}`,
-      ...(row.appetite ? [`**Appetite / cut first:** ${row.appetite}`] : []),
       `**Depends on:** ${depText(row.deps, numbers)}`, '', tail].join('\n');
   }
   const acs = row.ac.current.filter((a) => !a.withdrawn);
+  const o = row.outbound;
+  const decisions = row.traces.filter((id) => /^AD-\d+$/.test(id));
   return [`**Type:** ${row.type} · **Size:** ${row.size} (${row.pts} pts) · **Scope:** ${row.scope}`,
-    `**Traces:** ${row.traces.join(', ') || '—'}`, `**Depends on:** ${depText(row.deps, numbers)}`, '',
-    '## Acceptance criteria', ...(acs.length ? acs.map((a) => `- **${a.id}** — ${a.text}`) : ['- (none yet)']),
-    `(source: \`${row.ac.source}\`)`, '', tail].join('\n');
+    `**Node:** ${row.node ?? '—'}`, `**Traces:** ${row.traces.join(', ') || '—'}`, `**Decisions:** ${decisions.join(', ') || '—'}`,
+    `**Depends on:** ${depText(row.deps, numbers)}`, '',
+    `**Summary:** ${o.summary}`, `**Goal:** ${o.goal}`, `**In scope:** ${o.inScope}`, `**Out of scope:** ${o.outOfScope}`, '',
+    '## Acceptance criteria', ...(acs.length ? acs.map((a) => `- **${a.id}** — ${a.outText}`) : ['- (none yet)']),
+    `(source: \`${row.ac.source}\`)`, '',
+    ...(row.mockups.length ? ['## Mockups', ...row.mockups.map((p) => `- ${p}`), ''] : []),
+    tail].join('\n');
 }
 
 const hashOf = (row) => crypto.createHash('sha256').update(renderBody(row, {})).digest('hex').slice(0, 12);
@@ -235,6 +244,21 @@ function run(a) {
   const bare = tasks.filter((t) => chosenIds.has(t.epic) && !t.ac.current.some((x) => !x.withdrawn)).map((t) => t.id);
   if (bare.length) {
     throw new Stop(1, `Task(s) ${bare.join(', ')} have no acceptance criteria yet — run /setup:delivery-plan (the sync is create-only: an issue created now would never get them)`);
+  }
+  // A Task is mirrored whole or not at all: every prose line, and public wording in every criterion.
+  const incomplete = [];
+  let noSummary = false;
+  for (const t of tasks.filter((x) => chosenIds.has(x.epic))) {
+    const o = t.outbound;
+    const missing = [['Summary', o.summary], ['Goal', o.goal], ['In scope', o.inScope], ['Out of scope', o.outOfScope]]
+      .filter(([, v]) => !v).map(([label]) => label);
+    for (const ac of t.ac.current.filter((x) => !x.withdrawn)) if (!publicWording(ac.outText)) missing.push(`${ac.id} (no public wording)`);
+    if (!missing.length) continue;
+    if (!o.summary) noSummary = true;
+    incomplete.push(`${t.id} (${missing.join(', ')})`);
+  }
+  if (incomplete.length) {
+    throw new Stop(1, `Task(s) ${incomplete.join(', ')} are not complete — run /setup:delivery-plan (the sync is create-only: an issue created now would never get them)${noSummary ? '; a missing Summary: run /update-backlog (it writes the Summary line)' : ''}`);
   }
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'github-sync-'));

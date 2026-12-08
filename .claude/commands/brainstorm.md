@@ -60,7 +60,7 @@ Decide where the topic comes from, in this priority order. Resolve it **before**
    - its `Task` cell does **not** begin with a quality marker (`[audit:` or `[upkeep:` — `.claude/skills/backlog/quality-tasks.md`): such a Task is run with its command, not designed — skip it; when its `Depends on` are all `DONE` say "`<id>` is a quality Task — run `<command>`", else nothing, **and**
    - **every** Task id in its `Depends on` column has `Status: DONE` (the DAG's source of truth is `Depends on`, not the `Scope` column — never pick a Task whose dependencies are unmet). Legacy backlog: the column is `Dependencies`.
 
-   Among all free Tasks, pick by **`Scope` rank — `CORE`, then `MUST`, then `COULD`** — and break ties by **table order (topmost first)**. On a fresh backlog this is `E0-1` (the scaffold), which is dependency-free by construction.
+   Among all free Tasks, pick by **`Scope` rank — `CORE`, then `MUST`** — and break ties by **table order (topmost first)**. On a fresh backlog this is `E0-1` (the scaffold), which is dependency-free by construction.
 
    **c. Verify it is *genuinely* not already done** (guard against stale status — a prior `/plan-feature` or `/execute` run may have completed work but left the `Status`/`Ref` write uncommitted or unwritten, so the table can lie). Before committing to the Task, cross-check for completion evidence:
    - Is there a plan in `.agents/plans/done/` whose header `**Tasks:**` line lists this Task id? **Whole-Task rule (umbrella D8):** a Task split across two plans with one still active is **in progress**, not done — the active-plan check in (b) already excluded it, so any Task reaching (c) has no active plan and its done-plan counts as evidence. Legacy backlog: match done-plans by task id / work-package name as before — the legacy branch has no `**Tasks:**` convention.
@@ -70,7 +70,7 @@ Decide where the topic comes from, in this priority order. Resolve it **before**
 
      If the evidence says the Task is effectively **done** despite a `TODO` status → treat it as done: note the discrepancy, **skip to the next free Task**, and tell the user the backlog status looked stale (so they can correct it). If evidence is ambiguous (some signal but not conclusive) → **ask the user** whether to design it or move on, rather than silently redoing finished work.
 
-   **d. Announce the resolved Task** before designing: *"No topic given — taking the next free backlog Task: `<ID> — <title>` (Scope `<CORE|MUST|COULD>`, Size `<M|H|XH>`, deps all DONE). Designing this; say otherwise to pick a different one."* (Legacy backlog: omit `Size`.) Then proceed with that Task as the topic.
+   **d. Announce the resolved Task** before designing: *"No topic given — taking the next free backlog Task: `<ID> — <title>` (Scope `<CORE|MUST>`, Size `<M|H|XH>`, deps all DONE). Designing this; say otherwise to pick a different one."* (Legacy backlog: omit `Size`.) Then proceed with that Task as the topic.
 
 **M-size lane note (any path that resolved a backlog Task).** If the resolved Task has `Size: M`, add one line before continuing: "M Task — `/quick-change <id>` is the default lane; continuing with `/brainstorm` because you invoked it." Do not switch lanes on the user's behalf.
 

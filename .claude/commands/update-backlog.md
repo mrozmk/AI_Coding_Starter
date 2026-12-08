@@ -1,7 +1,7 @@
 ---
 description: Apply post-baseline scope changes (meeting notes, specs, discovery, decisions said in chat) to the PRD register AND .agents/backlog.md in one reviewed, validated write — protects work in progress, shows impact before acceptance, records one D-n
 argument-hint: "[<note | spec | docs/discovery.md> …] — empty = every pending source"
-allowed-tools: Bash(node .claude/lib/regression/catalog.mjs:*)
+allowed-tools: Bash(node .claude/lib/regression/catalog.mjs:*), Bash(node .claude/lib/backlog-migrate.mjs:*)
 ---
 
 # Update Backlog: Scope Change → Register + Backlog
@@ -11,7 +11,8 @@ allowed-tools: Bash(node .claude/lib/regression/catalog.mjs:*)
 <HARD-GATE>
 No file is written until (a) the clarification loop resolved every intent, (b) the user approved
 the preview, (c) the candidate set passed `node .claude/lib/backlog-check.mjs --candidate
-.agents/.pending-update --write`, and (d) every target's original hash (or absence) is unchanged
+.agents/.pending-update --write` (the COULD retirement's `backlog-migrate.mjs` runs only on that
+candidate, never on the installed backlog), and (d) every target's original hash (or absence) is unchanged
 since it was read. Cancel at any gate deletes `.agents/.pending-update/` and writes nothing else.
 When `.claude/regression.json` exists, condition (c) also needs `node .claude/lib/regression/catalog.mjs --backlog --candidate .agents/.pending-update` to pass (regression.md §16.5).
 </HARD-GATE>
@@ -56,6 +57,36 @@ Questions and the preview in the project's communication language; every artifac
    ahead → **reconcile mode** (below) runs first.
 3. **Pending Jira refreshes.** List every `**Jira refresh:** <key> pending` entry in the PRD
    `## Change log` (informational — closed by `/jira send` / `/jira update`, never here).
+4. **COULD retirement.** The checker prints `COULD is retired` (a live Task still has `Scope`
+   `COULD`; the scope is retired — Scope is `CORE` or `MUST`) → this route runs before any source:
+   1. **Protection first**, by the Protection rule below, for every live `COULD` Task and every
+      open closing audit — the live status read by key form: a Jira key through the `brainstorm.md`
+      Step 0 a′ refresh; a GitHub `#n` cell (with or without ` (unverified)`) through
+      `bash .claude/lib/team-tracker.sh item-status <key> --out <file>` (read-only; `state`
+      `CLOSED` → protected whatever the board `status` says). A status that cannot be read → the
+      Task counts as started / protected. Every protected id goes into `--started`.
+   2. **Dry run:** `node .claude/lib/backlog-migrate.mjs --started <ids>` (no `--write`) lists the
+      Epics still to decide, one line each (`E2: E2-3, E2-4 — decide in or out per Epic with
+      /update-backlog`). The started Tasks become `MUST` with no question; list them.
+   3. Ask **one question per Epic** with not-started `COULD` Tasks — **in** (every one becomes `MUST`)
+      or **out** (every one is withdrawn). Recommend **in** when one of the Epic's Tasks is the only
+      live tracer of an active `R-n` or `NFR-n`, **out** otherwise.
+   4. **Coverage over all answers at once** (every surviving Task and outside row): an `R-n` an out
+      answer leaves untraced → the `withdraw-requirement` question; withdrawn, the requirement goes
+      to the PRD's non-goals with `dropped per D-k (COULD retirement)`. An `NFR-n` left untraced
+      (an architecture quality — this command never writes one) → re-ask that Epic with the
+      consequence named: in, or stop with "needs `/architect` first".
+   5. **Phase 6 order:** the register edits, then
+      `node .claude/lib/backlog-migrate.mjs --candidate .agents/.pending-update --started … --could-in … --could-out … --write`,
+      then the checker's `--candidate --write`. A protected closing audit the migrator names (`closing audit <id> is
+      BLOCKED` / `is protected`) → the existing protected-audit question (Quality Tasks below).
+   6. **One `D-n`** of kind `scope`: `Decision` = the per-Epic answers, `Tasks` = every retired
+      `COULD` id, `Jira refresh` = the keys of withdrawn keyed Tasks (the migrator prints them as
+      `tracker refresh:`).
+   **Joint route:** reconciliation pending too (step 2) → both go into one candidate: load the
+   pending reconciliation first, collect the retirement decisions against the resulting Task set,
+   fill the reconcile-mode `D-n` and add the retirement `D-n`; one validation, one install (a
+   reconcile candidate that keeps a live `COULD` row fails the checker).
 
 ### Reconcile mode
 
@@ -136,6 +167,9 @@ later). A new Epic gets a new Epic file `<id>-<slug>.md`, the slug by the rule o
 characters); an existing file is never renamed, even when its Epic's title changes.
 `withdraw-task` and `move-outside` keep the Task's block — the table row marks it; nothing is
 deleted from an Epic file.
+A Task block without its `**Summary:**` line (a criteria-migrated backlog; `/github-sync` and
+`/jira` refuse such a Task and point here) takes one as an in-place edit of an unprotected Task —
+one line in the intents table, written from the Task title and its traces.
 
 **Outside rows and requirement edits.** An `X-n` row's `Traces` follow the same register edits as a
 Task's: a superseded `R-n` → the row re-traces to the successor `R-m` (an outside row has no build
@@ -185,7 +219,7 @@ open: it is never an intent and never becomes `[Assumption — to verify]` — t
   (`.claude/commands/setup/create-backlog.md` Phase 3 rule 2: its placement and order bullets set
   `Scope` and `Depends on`, never on an `E0-1` the backlog omits); for a Task: Epic (an
   existing one, or "new Epic" → next `E<n>` with Title, Outcome, Key assumption asked here),
-  `Scope` (`CORE` / `MUST` / `COULD`), Node, Size, `Depends on` / `Relates`;
+  `Scope` (`CORE` / `MUST`), Node, Size, `Depends on` / `Relates`;
 - an intent whose impact touches `CORE` or a protected Task: **accept / reject**.
 
 An upkeep reminder intent from `/check-backlog` step 5a arrives placed: its Epic, `Scope`, `Size`, `Node` and `Depends on` come from `.claude/skills/backlog/quality-tasks.md` → Reminder Tasks, and a missing `Quality & upkeep` Epic takes that file's Epic fields — the placement questions above are not asked for it (the **Add the Task** answer was that decision). Each time Phase 6 builds or rebuilds the candidate (a Phase 7 patch included), after the cadence placement, the intent is left out of that candidate when it already holds another Task with the same marker that step 5a counts as covering — its `Task` cell contains `[upkeep:<id>]`, does not contain `(withdrawn)`, and its `Status` is not `DONE` (a DONE occurrence never covers; the checker's own "live" includes DONE rows) — e.g. a numbered occurrence this run adds because the product points moved `n`; kept otherwise; the decision is remade on every rebuild, and `/check-backlog` reports `upkeep <id>: already planned as <Task id>` only after Phase 8 verified the write.
@@ -194,7 +228,7 @@ An upkeep reminder intent from `/check-backlog` step 5a arrives placed: its Epic
 
 `node .claude/lib/backlog-check.mjs --impact <ids>` for each intent's targets → tracing Tasks with
 their protection reasons, transitive dependents, `scopes`, the `outside` rows (`X-n`, owner,
-`Needed by`) that trace the id, the goals an `R-n` traces, each Epic's cut line, Jira keys involved
+`Needed by`) that trace the id, the goals an `R-n` traces, Jira keys involved
 (an `X-n` id is itself a valid target: its `Needed by` Tasks and their dependents; a Task id
 lists the rows that name it in `Needed by` or `Starts after`). Shown per intent
 in the preview — the `outside` rows next to the Tasks; summarised into the `D-n` `**Impact:**`.

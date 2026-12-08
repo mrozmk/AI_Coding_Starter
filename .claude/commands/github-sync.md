@@ -18,13 +18,21 @@ on the `**Last check:**` line (at the first apply).
 
 ## What it does
 
-- **Bodies are generated, not written by hand.** Epic: Outcome · Key assumption · appetite / cut
-  first · Depends on. Task: Type · Size/Pts · Scope · Traces · Depends on (issue numbers when
-  known) · the Task's **current** acceptance criteria verbatim (the approved spec named in `Ref`,
-  else the Task's block in its Epic file `.agents/backlog/E<n>-<slug>.md` — the resolver
-  `/brainstorm` uses). Titles are `<row id> — <title>`.
+- **Bodies are generated, not written by hand.** Epic: Outcome · Key assumption · Depends on.
+  Task: Type · Size/Pts · Scope · Node · Traces · Decisions (`AD-n`) · Depends on (issue numbers
+  when known) · Summary · Goal · In scope · Out of scope · the Task's **current** acceptance
+  criteria verbatim (the approved spec named in `Ref`, else the Task's block in its Epic file
+  `.agents/backlog/E<n>-<slug>.md` — the resolver `/brainstorm` uses) · Mockups (admitted paths).
+  Titles are `<row id> — <title>`.
 - **A Task without resolved criteria is refused** — a `**Detail:** structure` backlog has none yet;
   the script names `/setup:delivery-plan`, which details the Epics.
+- **A Task missing Summary, Goal, In scope or Out of scope is refused**, and so is one whose
+  criterion has no public wording — the script names `/setup:delivery-plan` (a missing Summary:
+  `/update-backlog`, which writes the line). The sync is create-only: a gap would never be repaired.
+- **`[internal]` spans are cut** per source line before preview, create and hash — titles, Epic
+  cells, prose lines, criteria and the `**Mockups:**` line alike.
+- **Issues synced before this change report "changed since sync"** — the body gained the full
+  Task; expected, the sync stays create-only.
 - **Identity** — every body carries `<!-- backlog:<namespace>:<row id> -->` on a line of its own
   (any position: a note added under it on GitHub does not break it) and the hash of what was
   mirrored. The namespace is the backlog header's `**Jira namespace:**`.

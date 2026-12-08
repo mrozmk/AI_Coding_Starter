@@ -1,5 +1,5 @@
 // Delivery plan for `.agents/backlog.md`: the only scheduler of the harness. Simulates the strict
-// phases CORE → MUST → COULD once, event-driven, in velocity-independent units (1 unit = the time a
+// phases CORE → MUST once, event-driven, in velocity-independent units (1 unit = the time a
 // full-share person needs for 1 point), then scales the result to a pessimistic and an optimal
 // velocity. Writes `.agents/backlog/delivery-plan.md` (or prints it). No calendar dates, no money.
 // Node builtins only — ships to every downstream.
@@ -246,7 +246,7 @@ function phaseSets(work, critical) {
   return sets;
 }
 
-/** The teams, the two CORE variants (team mode) and the three simulated phases. */
+/** The teams, the two CORE variants (team mode) and the two simulated phases. */
 function runPhases(sets, config) {
   const { velocity, team } = config;
   const dev = (i) => ({ name: `Dev ${i}`, share: 1, sessions: team.developer_sessions });
@@ -280,8 +280,7 @@ function runPhases(sets, config) {
   }
   const laterTeam = solo ? soloTeam : scaleTeam;
   const mustRun = simulate(sets.MUST.tasks, laterTeam, coreRun.end);
-  const couldRun = simulate(sets.COULD.tasks, laterTeam, mustRun.end);
-  return { solo, core, coreTeam, laterTeam, runs: { CORE: coreRun, MUST: mustRun, COULD: couldRun } };
+  return { solo, core, coreTeam, laterTeam, runs: { CORE: coreRun, MUST: mustRun } };
 }
 
 /** One row per Task: who runs it, when (units and days per velocity). Sorted by start, then id. */
@@ -407,11 +406,10 @@ export function buildPlan({ backlog, flows, config }) {
   const { solo, core, coreTeam, laterTeam, runs } = runPhases(sets, config);
   const coreEnd = runs.CORE.end;
   const mustEnd = runs.MUST.end;
-  const couldEnd = runs.COULD.end;
   const daysOf = (units) => perVariant(velocity, (v) => round3(scaleDays(units, v, sd)));
 
-  const teams = { CORE: coreTeam, MUST: laterTeam, COULD: laterTeam };
-  const starts = { CORE: 0, MUST: coreEnd, COULD: mustEnd };
+  const teams = { CORE: coreTeam, MUST: laterTeam };
+  const starts = { CORE: 0, MUST: coreEnd };
   const phases = SCOPES.map((name) => ({
     name,
     team: teams[name].map((p) => ({ ...p })),
@@ -429,16 +427,14 @@ export function buildPlan({ backlog, flows, config }) {
   const membership = solo
     ? laterTeam.map((p) => ({ share: p.share, from: 0, to: Infinity }))
     : [...coreTeam.map((p) => ({ share: p.share, from: 0, to: coreEnd })), ...laterTeam.map((p) => ({ share: p.share, from: coreEnd, to: Infinity }))];
-  const sprints = sprintsOf({ membership, intervals: SCOPES.flatMap((name) => runs[name].intervals), records, byId, velocity, end: couldEnd });
+  const sprints = sprintsOf({ membership, intervals: SCOPES.flatMap((name) => runs[name].intervals), records, byId, velocity, end: mustEnd });
   const outside = outsideRows(backlog.outside ?? [], schedule, byId, solo, daysOf);
-  const warnings = planWarnings({ live, work, byId, outside, sets, phases, sprints, membership, laterTeam, solo, velocity, coreEnd, planEnd: couldEnd });
+  const warnings = planWarnings({ live, work, byId, outside, sets, phases, sprints, membership, laterTeam, solo, velocity, coreEnd, planEnd: mustEnd });
 
-  const hasTail = couldEnd - mustEnd > EPS;
-  const summary = { mode: config.mode, units: { core: round3(coreEnd), development: round3(mustEnd), couldTail: round3(couldEnd - mustEnd), total: round3(couldEnd) }, core };
+  const summary = { mode: config.mode, units: { core: round3(coreEnd), development: round3(mustEnd), total: round3(mustEnd) }, core };
   Object.assign(summary, perVariant(velocity, (v) => ({
     core: scaled(coreEnd, v, sd), development: scaled(mustEnd, v, sd),
-    // An empty tail ends in no sprint.
-    couldTail: scaled(couldEnd - mustEnd, v, sd, hasTail ? couldEnd : 0), total: scaled(couldEnd, v, sd),
+    total: scaled(mustEnd, v, sd),
     join: solo ? null : scaled(coreEnd, v, sd),
   })));
 
@@ -475,7 +471,7 @@ export const planJson = (plan) => {
 
 const cellText = (s) => String(s ?? '').replace(/\|/g, '\\|');
 const teamText = (team) => team.map((p) => `${p.name}${p.share !== 1 ? ` at share ${p.share}` : ''} × ${p.sessions} session${p.sessions > 1 ? 's' : ''}`).join(' · ');
-const durText = (d, tail = false) => `${fmt1(d.days)} d · ${fmt1(d.weeks)} wk · ${fmt1(d.sprints)} sprints${d.sprint ? ` (${tail ? 'ends in ' : ''}sprint ${d.sprint})` : ''}`;
+const durText = (d) => `${fmt1(d.days)} d · ${fmt1(d.weeks)} wk · ${fmt1(d.sprints)} sprints${d.sprint ? ` (sprint ${d.sprint})` : ''}`;
 const span = (x) => `${fmt1(x.start)}–${fmt1(x.end)}`;
 
 /** Markdown of `.agents/backlog/delivery-plan.md`. */
@@ -494,7 +490,6 @@ export function renderPlan(plan) {
   out.push('## Summary', '', `| | Pessimistic (${v.pessimistic}) | Optimal (${v.optimal}) |`, '|---|---|---|');
   out.push(`| CORE | ${durText(summary.pessimistic.core)} | ${durText(summary.optimal.core)} |`);
   out.push(`| Development done (CORE + MUST) | ${durText(summary.pessimistic.development)} | ${durText(summary.optimal.development)} |`);
-  out.push(`| COULD tail | ${durText(summary.pessimistic.couldTail, true)} | ${durText(summary.optimal.couldTail, true)} |`);
   if (!solo) {
     out.push(`| CORE — Tech Lead alone | ${durText(summary.core.alone.pessimistic)} | ${durText(summary.core.alone.optimal)} |`);
     out.push(`| CORE — Tech Lead + 1 | ${durText(summary.core.plusOne.pessimistic)} | ${durText(summary.core.plusOne.optimal)} |`);

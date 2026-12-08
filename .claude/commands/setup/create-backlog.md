@@ -1,5 +1,5 @@
 ---
-description: Generate .agents/backlog.md — Epics and Tasks (user stories + technical tasks) with sizes M/H/XH, dependency DAG, Scope CORE / MUST / COULD (CORE first, then parallel sessions), team work only — account-side work and other teams' work in an outside-the-dev-backlog section, story map, and one Epic file per Epic with a one-line Summary per Task (acceptance criteria come from /setup:delivery-plan) — the delivery map the pipeline and /jira sync consume
+description: Generate .agents/backlog.md — Epics and Tasks (user stories + technical tasks) with sizes M/H/XH, dependency DAG, Scope CORE / MUST (CORE first, then parallel sessions), team work only — account-side work and other teams' work in an outside-the-dev-backlog section, story map, and one Epic file per Epic with a one-line Summary per Task (acceptance criteria come from /setup:delivery-plan) — the delivery map the pipeline and /jira sync consume
 argument-hint: "[path-to-prd | optional — defaults to docs/PRD.md]"
 ---
 
@@ -16,11 +16,11 @@ There are two levels of "what to build" in this template, and the backlog turns 
 | Level | Artifact | Scope | Read by |
 |-------|----------|-------|---------|
 | Product intent | `docs/PRD.md` (+ `docs/discovery.md`, `docs/architecture.md`) | *what & why*, ids `G-/R-/NFR-/BR-/FL-/AD-` | human, `/brainstorm` |
-| **Delivery map** | **`.agents/backlog.md` + `.agents/backlog/E<n>-<slug>.md` ← this command** | *in what structure to ship it* — Epics, Tasks with sizes, DAG, `Scope` CORE / MUST / COULD (CORE first, then parallel sessions), team work only — account-side work and other teams' work in an outside-the-dev-backlog section, a Summary per Task; criteria come from `/setup:delivery-plan` | human, `/brainstorm` / `/quick-change` (per Task), `/jira sync` |
+| **Delivery map** | **`.agents/backlog.md` + `.agents/backlog/E<n>-<slug>.md` ← this command** | *in what structure to ship it* — Epics, Tasks with sizes, DAG, `Scope` CORE / MUST (CORE first, then parallel sessions), team work only — account-side work and other teams' work in an outside-the-dev-backlog section, a Summary per Task; criteria come from `/setup:delivery-plan` | human, `/brainstorm` / `/quick-change` (per Task), `/jira sync` |
 
 The PRD says *what & why*. The backlog **operationalizes** it into Epics and Tasks with dependencies and sizes. It **does not** restate the PRD — it traces to its ids. Jira mirrors the backlog 1:1 via `/jira sync` (create-only) and, for synced Tasks, owns workflow status (umbrella D7: a Task with a `Jira` key takes its `Status` from Jira; without one the local cell is authoritative).
 
-> **The backlog is the input to `/brainstorm`, not the output.** `/brainstorm` designs ONE Task (or an explicitly listed few); the backlog decides *which* Tasks exist, how big they are, what must be built first (`CORE`) before several sessions can work at once, and what is committed (`MUST`) or optional (`COULD`). Who builds what in which order is `/setup:delivery-plan`'s job.
+> **The backlog is the input to `/brainstorm`, not the output.** `/brainstorm` designs ONE Task (or an explicitly listed few); the backlog decides *which* Tasks exist, how big they are, what must be built first (`CORE`) before several sessions can work at once, and what is committed (`MUST`). Who builds what in which order is `/setup:delivery-plan`'s job.
 
 <HARD-GATE>
 This command produces a backlog — never code, never a spec, never a plan. Do NOT scaffold files, write implementation, or call `/brainstorm`, `/plan-feature`, `/quick-change` or `/jira`. It stops at `.agents/backlog.md` and the Epic files (plus the `backlog-check.mjs --write` gate on them). The backlog is **opt-in**: a project that never runs this command has an untouched pipeline.
@@ -70,7 +70,7 @@ Also load, on demand (per `index.md` → When to Read), only the domain memory t
 
 Concretely, the forks worth a question here are usually:
 - **The CORE boundary** — which Tasks must exist before several sessions can build at once. (Lead with your recommendation: "I'd make CORE: X, Y, Z — what must exist before several sessions can build at once — agree?")
-- **The MUST / COULD line** where the PRD leaves a requirement optional.
+- **A requirement the PRD leaves optional** — in → a `MUST` Task; out → not in the backlog, and the PRD should list it as a non-goal (`/discover` or `/update-backlog`).
 - **Epic decomposition** when the PRD bundles independent subsystems and there's more than one reasonable cut.
 
 Everything else (Task granularity, sizes, naming, the `Scope` of Tasks the sources settle) — decide and write the assumption into the backlog. One question per message, multiple choice via `AskUserQuestion`, lead with your pick. Zero questions is the right count for a PRD with an obvious critical flow and a clean phase breakdown.
@@ -141,8 +141,8 @@ The hierarchy is **Epic → Task**, nothing in between. A Task is one of two thi
 1. **A CORE Task depends only on CORE Tasks** (checker error otherwise).
 2. **Keep CORE sufficient** — after it, enough independent Tasks are ready for every session; `/setup:delivery-plan` measures it. **Keep CORE small** — every CORE Task delays the moment the team scales. A CORE Task nothing outside CORE depends on is not CORE (the checker warns).
 3. **After CORE, cut for parallel work.** One Task per `Node` (bounded context / leaf of `system.yaml`) where possible, so two developers never edit the same module at the same time. **Contracts first:** when a producer and a consumer must both change, make the contract its own `tech` Task; it unblocks both sides to run in parallel. Prefer two `M` Tasks on different nodes over one `H` Task spanning both.
-4. **`MUST` = committed scope, `COULD` = optional scope awaiting a decision.** A `MUST` Task never depends on a `COULD` Task (checker error). `Scope` is not an order inside a phase: Tasks with no mutual dependency run in parallel; encode every ordering need in `Depends on`.
-5. **Each Epic carries its *why*** — **Outcome** (the product effect, traced to a `G-n` / PRD section) and **Key assumption** (the most load-bearing thing you're *not yet sure of*). One sentence each. Below the Epic map, each Epic also gets **appetite** (how much it is *worth* — the budget, not the estimate) and **cut first** (what drops first when the Epic grows). An AI agent has no "that's enough" instinct; the cut line is the hand-brake.
+4. **`MUST` = committed scope; there is no optional scope — what is not committed is out of the backlog.** Scope `CORE|MUST` is not an order inside a phase: Tasks with no mutual dependency run in parallel; encode every ordering need in `Depends on`.
+5. **Each Epic carries its *why*** — **Outcome** (the product effect, traced to a `G-n` / PRD section) and **Key assumption** (the most load-bearing thing you're *not yet sure of*). One sentence each.
 6. **The DAG is the only order.** `Chain` names a sequence for a human; nothing schedules by it. Encode a real ordering need in `Depends on`.
 
 ### Phase 4.5: Quality & upkeep — on every backlog
@@ -174,8 +174,8 @@ apply it; do not restate it here. In short:
 ### Phase 5: Story map
 
 - **Backbone** = the `FL-n.Ak` activities of the critical flow(s), left to right. Every `story` Task that realises an activity traces it (`Traces: FL-1.A2`).
-- **Every backbone activity of a critical flow is traced by a `CORE` or `MUST` Task.** A critical activity covered only by `COULD` Tasks (or by none) is a checker error.
-- The story map's rows are the `Scope` values (`CORE`, `MUST`, `COULD`); the checker generates it.
+- **Every backbone activity of a critical flow is traced by a `CORE` or `MUST` Task.** A critical activity covered by none is a checker error.
+- The story map's rows are the `Scope` values (`CORE`, `MUST`); the checker generates it.
 
 ### Phase 6: Write `.agents/backlog.md` and the Epic files
 
@@ -190,7 +190,6 @@ Create `.agents/` and `.agents/backlog/` if needed. Write `.agents/backlog.md` *
 | Epic | Title | Outcome | Key assumption | Pts | Depends on | Jira |
 |------|-------|---------|----------------|-----|------------|------|
 | E0 | Foundation | … | … | 24 | — | — |
-(each Epic below the table: `**E1** — appetite: … · cut first: …`)
 
 ## Task table
 | ID | Epic | Task | Type | Size | Pts | Depends on | Relates | Chain | Scope | Node | Traces | Status | Jira | Ref |
@@ -213,7 +212,7 @@ Create `.agents/` and `.agents/backlog/` if needed. Write `.agents/backlog.md` *
 (`## Consciously out of scope` also holds the rule-out line of a conditional audit, e.g. `- [audit:seo-geo] — no public website (PRD §2)`, and the regression rule-out, e.g. `- [regression:foundation] — regression not adopted (no .claude/regression.json); run /setup:regression, then /setup:delivery-plan tags the criteria and /update-backlog adds the Tasks`)
 ```
 
-**Cell rules** (the checker enforces them): `Depends on` / `Traces` — comma-separated ids or `—`; `Relates` — Task ids or `—`, not itself, not a pair already in `Depends on` (either direction); `Chain` — a kebab token or `—`, members one linear `Depends on` path within one Epic and one `Node` (the two columns are optional for older backlogs — absent reads as `—`); `Type` `story|tech`; `Size` `M|H|XH`; `Pts` = size points; `Scope` `CORE|MUST|COULD`; `Node` a `system.yaml` node id or `—`; `Traces` — `G-/R-/NFR-/BR-/FL-n.Ak/AD-` ids from the sources (every active `R-`/`NFR-` must be traced by some Task or outside row); `Status` `TODO|WIP|DONE|BLOCKED`; `Jira` key or `—`; `Ref` spec/plan paths or `—`. Ids are case-sensitive and never renumbered. Outside rows: `ID` `X-n`; `Needed by` — Task ids or `—`; `Starts after` — Task ids or `—`, never closing a wait cycle: a Task waits for its `Depends on` Tasks and for the items that list it under `Needed by`, an item for its `Starts after` Tasks (so not a Task named in the row's own `Needed by`, nor one that depends on such a Task); `Traces` — active `R-`/`NFR-`/`AD-` ids or `—` (an active `R-`/`NFR-` traced only here counts as covered). The section is optional for the checker, but write it — with an empty table when nothing falls outside. The last three headings are separate `##` sections in the real file (one line each when empty). `**Detail:** structure` says the Epic files carry Summary lines only; `/setup:delivery-plan` sets it to `full` once every live Task has criteria.
+**Cell rules** (the checker enforces them): `Depends on` / `Traces` — comma-separated ids or `—`; `Relates` — Task ids or `—`, not itself, not a pair already in `Depends on` (either direction); `Chain` — a kebab token or `—`, members one linear `Depends on` path within one Epic and one `Node` (the two columns are optional for older backlogs — absent reads as `—`); `Type` `story|tech`; `Size` `M|H|XH`; `Pts` = size points; `Scope` `CORE|MUST`; `Node` a `system.yaml` node id or `—`; `Traces` — `G-/R-/NFR-/BR-/FL-n.Ak/AD-` ids from the sources (every active `R-`/`NFR-` must be traced by some Task or outside row); `Status` `TODO|WIP|DONE|BLOCKED`; `Jira` key or `—`; `Ref` spec/plan paths or `—`. Ids are case-sensitive and never renumbered. Outside rows: `ID` `X-n`; `Needed by` — Task ids or `—`; `Starts after` — Task ids or `—`, never closing a wait cycle: a Task waits for its `Depends on` Tasks and for the items that list it under `Needed by`, an item for its `Starts after` Tasks (so not a Task named in the row's own `Needed by`, nor one that depends on such a Task); `Traces` — active `R-`/`NFR-`/`AD-` ids or `—` (an active `R-`/`NFR-` traced only here counts as covered). The section is optional for the checker, but write it — with an empty table when nothing falls outside. The last three headings are separate `##` sections in the real file (one line each when empty). `**Detail:** structure` says the Epic files carry Summary lines only; `/setup:delivery-plan` sets it to `full` once every live Task has criteria.
 
 Then write **one Epic file per Epic**, `.agents/backlog/E<n>-<slug>.md` — the slug is the Epic title in lowercase kebab-case ASCII (diacritics dropped, at most 40 characters, cut at a `-`), written once and never renamed; the file's identity is its `E<n>` prefix. Per Task: its heading and a one-line `**Summary:**`, in Task-table order, nothing else:
 
@@ -249,14 +248,14 @@ ends with the line `Next step: /check-backlog`.
 **Source PRD:** `<path>` · **Written:** `.agents/backlog.md` + <N> Epic files in `.agents/backlog/` · **Detail:** structure
 **Author:** @backlog-author <or "main session — @backlog-author unavailable">
 **Epics:** <N> · **Tasks:** <K> (<stories> story · <tech> tech) · **Points:** E0 <p> · E1 <p> · … · total <P>
-**Scope:** CORE <T> Tasks / <p> pts · MUST <p> pts · COULD <p> pts
+**Scope:** CORE <T> Tasks / <p> pts · MUST <p> pts
 **Outside the dev backlog:** <N> rows (<owners>)
 **Chains:** <token: E1-2 → E1-3 (12 pts), … — or "none">
 **Quality & upkeep:** <E<n>> — audits <ids> · <n> occurrences of each recurring command (<P> product pts) · ruled out: <marker — reason, or "none">
 **backlog-check warnings:** <each one verbatim, or "none">
 
 **Next steps:**
-1. Review the backlog — correct the CORE boundary, the MUST / COULD line, sizes or DAG if you disagree (edit the file, then `node .claude/lib/backlog-check.mjs --write`).
+1. Review the backlog — correct the CORE boundary, sizes or DAG if you disagree (edit the file, then `node .claude/lib/backlog-check.mjs --write`).
 2. `/check-backlog` — required: the structure review; `/setup:delivery-plan`, `/jira sync` and `/github-sync` refuse an unreviewed backlog.
 3. `/setup:delivery-plan` — details the Epics (Goal, scope and acceptance criteria per Task) and computes who builds what in which order and how many working days it takes.
 4. Jira project? `/jira sync` mirrors Epics and Tasks (create-only, writes keys back); a Task needs its criteria first.

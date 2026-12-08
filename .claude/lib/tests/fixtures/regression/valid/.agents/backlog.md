@@ -11,4 +11,4 @@
 | ID | Epic | Task | Type | Size | Pts | Depends on | Scope | Node | Traces | Status | Jira | Ref |
 |----|------|------|------|------|-----|------------|-------|------|--------|--------|------|-----|
 | E1-1 | E1 | Change quantity | story | M | 4 | — | MUST | — | — | TODO | — | — |
-| E1-2 | E1 | Vouchers | story | M | 4 | E1-1 | COULD | — | — | TODO | — | — |
+| E1-2 | E1 | Vouchers | story | M | 4 | E1-1 | MUST | — | — | TODO | — | — |
