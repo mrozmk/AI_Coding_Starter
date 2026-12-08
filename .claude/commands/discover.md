@@ -251,16 +251,20 @@ before any question.
    question eligible in the **next** round, when the classified inventory and §6 admit it
    (`coverage.md` §2: a dependent question goes to the next round); a choice that changes nothing
    becomes an `A-n`.
-   1. **Design-first pending** (step 2a):
-      - **provisional designs listed** → the provisional-acceptance question: one question listing
+   1. **Design-first pending** (step 2a). Its two stops are not questions: they hold whatever
+      `coverage.md` §6 admits, an update run with no new material included.
+      - **provisional designs listed** (the designs the pending check made `provisional` — those
+        with no `## Designs` row; a design with a row is never offered again, whatever status its
+        row records) → the provisional-acceptance question: one question listing
         each provisional design by path or link, basis a gap quoting the brief's sha12 and the
         missing acceptance line, options **accept all listed** (Recommended) · **not yet**, or a
         free answer. Accept all → each becomes `target`, the run goes back to step 2a's derivation
         for them, then the printout above is repeated. A free answer naming some of them (by path
         or screen name, matched against the listed paths; an unmatched name → ask once more)
         accepts only those, and only their revisions go on the acceptance line; the rest keep
-        their evidence-based status (the owner not accepting them is evidence against `target`)
-        and get a row, so they are never offered again. Phase 5 writes
+        their evidence-based status (the owner not accepting them is evidence against `target`;
+        `variant` when nothing else settles it, never `provisional`) and get a row, so they are
+        never offered again. Phase 5 writes
         `Design-first brief: docs/design-brief.md@<sha12 of the brief> — accepted in session <date> (run <n>): <path>@<sha12>, …`
         under the `## Designs` table. Not yet → stop, writing nothing, with
         `acceptance deferred — <n> provisional designs listed; docs/design-brief.md stays pending; run /discover again to accept them`;
