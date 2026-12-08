@@ -60,9 +60,6 @@ done <<'EOF'
 on the item or on the list's label
 `+<N> more — <PRD path> → <the list's heading>`
 No non-goals list, or an empty one → omit this section and Change test
-active goals of the Goals section
-no Goals section but a Purpose section → from the Purpose and the in-scope list
-neither → from the in-scope list alone
 When the PRD's §3 section — `Users & roles` (new shape) or `Users & stakeholders` (legacy) — has a **Source precedence** block
 **Non-goals about to vanish:**
 this PRD's non-goals list is absent or empty

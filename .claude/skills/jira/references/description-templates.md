@@ -16,7 +16,7 @@ set has no content — never leave both as placeholders.
 ## Outcome
 
 The product effect this Epic delivers, traced to the flow or PRD section it serves (a legacy PRD's goal) — e.g. "Checkout completes
-without a support call (G-2)."
+without a support call (FL-2)."
 
 ## Key assumption
 

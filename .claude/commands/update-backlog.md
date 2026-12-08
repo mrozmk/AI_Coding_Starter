@@ -135,13 +135,7 @@ current AC, its source and `nextAc`).
 When `.claude/regression.json` exists, also record the sha256 of every catalog file of `catalog.path` (regression.md §16.5).
 When a source asks to create or rewrite an `R-n`, also read the flow, activity and rule definitions of
 `docs/discovery.md` as reference for its `Traces:` (an explicit-note run otherwise never loads
-them). When Phase 3 builds that intent and no active `FL-n.Ak` / `FL-n` / `BR-n` fits → hold that intent and
-hand it to `/discover` update mode (`discover.md` → Phase 0, item 3); never invent a `BR-n` or trace an unrelated one.
-A held intent holds its whole source: none of that source's intents is written and the source stays
-out of the `D-n` `**Sources:**` line, so it stays pending for the run after `/discover`; the Phase 7
-preview and the final report list it as
-`held — no active flow, activity or rule fits; run /discover (update mode)`.
-This is a read and a hand-off, not a new intent.
+them).
 
 ## Phase 3 — Intents
 
@@ -182,6 +176,16 @@ deleted from an Epic file.
 A Task block without its `**Summary:**` line (a criteria-migrated backlog; `/github-sync` and
 `/jira` refuse such a Task and point here) takes one as an in-place edit of an unprotected Task —
 one line in the intents table, written from the Task title and its traces.
+
+**Held intents.** When an intent creates or rewrites an `R-n` and no active `FL-n.Ak` / `FL-n` / `BR-n` fits → hold that intent and
+hand it to `/discover` update mode (`discover.md` → Phase 0, item 3); never invent a `BR-n` or trace an unrelated one.
+A held intent holds its whole source: none of that source's intents is written and the source stays
+out of the `D-n` `**Sources:**` line, so it stays pending for the run after `/discover`; the Phase 7
+preview and the final report list it as
+`held — no active flow, activity or rule fits; run /discover (update mode)`.
+This is a read and a hand-off, not a new intent. Every source held and nothing else to process (no
+missing quality Tasks, no COULD retirement) → report the `held — …` lines and stop: no candidate,
+no `D-n`, nothing written.
 
 **Outside rows and requirement edits.** An `X-n` row's `Traces` follow the same register edits as a
 Task's: a superseded `R-n` → the row re-traces to the successor `R-m` (an outside row has no build
@@ -279,7 +283,7 @@ of every Epic file** — changed or not; an Epic file the run removes is absent,
 ## Phase 7 — Preview and review gate
 
 Show: the `D-n`; each changed register line (old → new); each changed Task row; per Epic file
-(new files by name), each changed Task block; each changed `X-n` row; the impact table; checker warnings verbatim; the Epics left untouched, by name; `Mockups — update or confirm` — each `mockups.json` row as `<path> (<Task ids>)`, the section left out when the list is empty. Approve → Phase 8.
+(new files by name), each changed Task block; each changed `X-n` row; the impact table; checker warnings verbatim; the Epics left untouched, by name; each held source's `held — …` line (Phase 3 → Held intents); `Mockups — update or confirm` — each `mockups.json` row as `<path> (<Task ids>)`, the section left out when the list is empty. Approve → Phase 8.
 When `.claude/regression.json` exists, also each changed scenario block (regression.md §16.5).
 Patch → rebuild the candidate (Phase 6) and show again. Cancel → delete `.agents/.pending-update/`,
 nothing else written.
@@ -303,7 +307,7 @@ then rename it over the target.
    name the target or print the errors, keep the dir (Phase 0 resumes from it).
    When `.claude/regression.json` exists, also run `node .claude/lib/regression/catalog.mjs --backlog` (read-only; regression.md §16.5).
 6. Read `.agents/.pending-update/mockups.json` for step 7, then remove `.agents/.pending-update/` — only after step 5 passed.
-7. Only after the writes returned, report: counts per intent kind, the `D-n`, pending Jira refreshes,
+7. Only after the writes returned, report: counts per intent kind, the `D-n`, each held source's `held — …` line, pending Jira refreshes,
    drafted-but-unsent Tasks that changed ("draft stale — `/jira draft E<n>` refreshes it"), and
    `Mockups to update or confirm: <path> (<Task ids>), …` from `mockups.json` (the line left out
    when the list is empty) — a list, no critic, no question; the full review is the `Next step:`
