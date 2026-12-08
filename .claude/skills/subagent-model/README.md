@@ -26,7 +26,7 @@ off.
 
 ## Policy mode
 
-`workflow.subagent_policy` names one model and effort for every unpinned sub-agent spawn. On only
+`workflow.subagent_policy` names one model and effort for every unpinned sub-agent spawn that names no cheaper model. On only
 when `enabled` is exactly `true`; a missing `claude` object or field takes the default below.
 
 ```json
@@ -60,7 +60,12 @@ Decision order for an `agent.spawn` (first match wins; "pass" = dispatched untou
 5. Request override: a `description` starting with `[operator-override]` → dispatched with the
    marker stripped, model and effort as called. Write it only on the Operator's explicit word; a
    workflow agent has no description of its own, so it cannot carry the marker.
-6. Otherwise the policy applies: the spawn is dispatched with the policy model (a named model
+6. Cheaper pick: the call names a model (not `inherit`) whose family ranks below the policy
+   model's (`haiku` < `sonnet` < `opus` < `fable` = `mythos`) → dispatched as called, model and
+   effort, no policy effort. It does not apply while a model lever is in force or when either side
+   is an alias redirected by `ANTHROPIC_DEFAULT_<ALIAS>_MODEL`; a same, dearer or unreadable family
+   takes step 7.
+7. Otherwise the policy applies: the spawn is dispatched with the policy model (a named model
    that differs is corrected), and once it has started every model request of that subagent
    carries the policy effort (a `turn.step` hook; a step with no effort stays without one).
 
@@ -70,8 +75,10 @@ Environment levers win over the policy: `CLAUDE_CODE_SUBAGENT_MODEL` (anything b
 
 Each applied spawn draws one line under its call's transcript row:
 `subagent policy (workflow.subagent_policy): <model>/<effort>` (`env` where a lever is in force,
-`resume` for a resumed agent's model). Parallel workflow agents share one call row; from the
-second applied spawn on the line reads `… (<n> spawns)`. It is a `ui.render` hook on the
+`resume` for a resumed agent's model); a cheaper pick draws
+`subagent policy (workflow.subagent_policy): <model> kept (cheaper than <policy model>)`. Parallel
+workflow agents share one call row; from the second spawn on the line reads `… (<n> spawns)` and
+shows the latest spawn's decision. It is a `ui.render` hook on the
 `ToolUse` row, not `$.ui.notice`, which shows only under an open permission dialog.
 
 A child's first step can reach `turn.step` before its spawn has resolved. Such a step waits on
@@ -134,6 +141,8 @@ an older, dearer model is not detected by the mod but shows here.
   draw the policy line under; it gets none.
 - A stalled workflow agent's retry is not raised again: its new id has no effort entry, so its
   effort stays as called.
+- A kept agent's id is held in a bounded set (200, oldest first); a resume after eviction or in a
+  new process takes the policy effort.
 - A first step that outwaits the bounded wait keeps its own effort; on a model that takes effort
   per message that level can persist through the following tool-result steps.
 - The Codex half (`.claude/lib/subagent-policy.sh`) only sets Codex's sub-agent defaults: it

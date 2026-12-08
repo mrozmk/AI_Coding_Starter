@@ -18,6 +18,7 @@ export type Env = {
   defaultHaiku?: string
   defaultSonnet?: string
   defaultOpus?: string
+  defaultFable?: string
   subagentEffort?: string
   effortLevel?: string
   policyOff?: string
@@ -111,7 +112,11 @@ export async function findRoot(
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type Policy = { model: string; effort: Effort }
-export type PolicyDecision = { pass: string } | { override: string } | { model?: string; effort?: Effort }
+export type PolicyDecision =
+  | { pass: string }
+  | { override: string }
+  | { kept: string; under: string }
+  | { model?: string; effort?: Effort }
 export type PolicyFacts = SpawnFacts & Pick<AgentSpawnInput, 'description'>
 
 // The type a workflow agent() without an agentType runs; verified in engine 2.1.332; re-verify on
@@ -163,6 +168,24 @@ export function eligible(e: PolicyFacts, env: Env): boolean {
   return exempt(e, env) === undefined && !pinned(e) && !marked(e) && !effortLever(env)
 }
 
+/** A bare alias (one `[1m]` allowed) that `ANTHROPIC_DEFAULT_<ALIAS>_MODEL` points elsewhere; a provider id never is. */
+function redirected(model: string, env: Env): boolean {
+  const alias = model.trim().toLowerCase().replace(/\[1m\]$/, '')
+  const target = { haiku: env.defaultHaiku, sonnet: env.defaultSonnet, opus: env.defaultOpus, fable: env.defaultFable }[
+    alias as 'haiku' | 'sonnet' | 'opus' | 'fable'
+  ]
+  return (target ?? '') !== ''
+}
+
+/** The call names a model whose family ranks below the policy model's, with no lever or redirect in force. */
+export function cheaperPick(e: PolicyFacts, policy: Policy, env: Env): boolean {
+  if (e.model === undefined || e.model === 'inherit') return false
+  if (modelLever(env) || redirected(e.model, env) || redirected(policy.model, env)) return false
+  const named = family(e.model)
+  const governing = family(policy.model)
+  return named !== undefined && governing !== undefined && RANK[named] < RANK[governing]
+}
+
 /** A resume passes here; its effort entry is decided by `eligible` in `onSpawn`. */
 export function decidePolicy(e: PolicyFacts, policy: Policy, env: Env): PolicyDecision {
   const why = exempt(e, env)
@@ -170,6 +193,7 @@ export function decidePolicy(e: PolicyFacts, policy: Policy, env: Env): PolicyDe
   if (e.resume) return { pass: 'resume' }
   if (pinned(e)) return { pass: 'pinned' }
   if (marked(e)) return { override: e.description.slice(OVERRIDE_MARKER.length).trim() }
+  if (cheaperPick(e, policy, env)) return { kept: e.model as string, under: policy.model }
   const applied: { model?: string; effort?: Effort } = {}
   if (!modelLever(env)) applied.model = policy.model
   if (!effortLever(env)) applied.effort = policy.effort
@@ -212,6 +236,7 @@ export type Deps = StepDeps & {
   trace(argv: readonly string[], cwd: string): Promise<unknown>
   notice(toolUseId: string, text: string): void
   spawns: Map<string, number>
+  kept: Set<string>
 }
 
 function bound<K>(c: { size: number; keys(): Iterable<K>; delete(k: K): boolean }): void {
@@ -281,11 +306,11 @@ function notify(deps: Deps, toolUseId: string, text: () => string): void {
   }
 }
 
-function policyLine(deps: Deps, toolUseId: string, model: string, effort: string): string {
+function policyLine(deps: Deps, toolUseId: string, body: string): string {
   const n = (deps.spawns.get(toolUseId) ?? 0) + 1
   deps.spawns.set(toolUseId, n)
   bound(deps.spawns)
-  return `${LINE_PREFIX}: ${model}/${effort}${n > 1 ? ` (${n} spawns)` : ''}`
+  return `${LINE_PREFIX}: ${body}${n > 1 ? ` (${n} spawns)` : ''}`
 }
 
 async function legacySpawn(
@@ -313,7 +338,7 @@ async function resumeSpawn(
   const level: Effort = effort
   deps.efforts.set(agentId, level)
   const result = await next(e)
-  if (applied(result)) notify(deps, e.tool_use_id, () => policyLine(deps, e.tool_use_id, 'resume', level))
+  if (applied(result)) notify(deps, e.tool_use_id, () => policyLine(deps, e.tool_use_id, `resume/${level}`))
   return result
 }
 
@@ -330,13 +355,22 @@ async function policySpawn(
     if (applied(result)) notify(deps, e.tool_use_id, () => 'subagent policy: operator override')
     return result
   }
+  if ('kept' in d) {
+    const result = await next(e)
+    if (applied(result)) {
+      deps.kept.add(result.agentId)
+      bound(deps.kept)
+      notify(deps, e.tool_use_id, () => policyLine(deps, e.tool_use_id, `${d.kept} kept (cheaper than ${d.under})`))
+    }
+    return result
+  }
   const wait = d.effort === undefined ? undefined : deferred()
   if (wait !== undefined) deps.pending.add(wait)
   try {
     const result = await next(d.model === undefined ? e : { ...e, model: d.model })
     if (applied(result)) {
       if (d.effort !== undefined) deps.efforts.set(result.agentId, d.effort)
-      notify(deps, e.tool_use_id, () => policyLine(deps, e.tool_use_id, d.model ?? 'env', d.effort ?? 'env'))
+      notify(deps, e.tool_use_id, () => policyLine(deps, e.tool_use_id, `${d.model ?? 'env'}/${d.effort ?? 'env'}`))
       // An inherited call ran on the parent's model: traced only when the dispatched one differs.
       const inherited = e.model === undefined || e.model === 'inherit'
       const changed = inherited ? result.model !== e.parentModel : d.model !== e.model
@@ -373,7 +407,7 @@ export async function onSpawn(
       invalid = parsed === null ? undefined : parsed.invalid
       legacy = decide(e, parseConfig(text), env)
     } else if (e.resume) {
-      plan = { resume: e.resume.agentId, effort: eligible(e, env) ? parsed.effort : undefined }
+      plan = { resume: e.resume.agentId, effort: eligible(e, env) && !deps.kept.has(e.resume.agentId) ? parsed.effort : undefined }
     } else {
       plan = { decision: decidePolicy(e, parsed, env) }
     }
@@ -393,6 +427,7 @@ export async function onSpawn(
 const EFFORTS_BY_AGENT = new Map<string, Effort>()
 const PENDING = new Set<Pending>()
 const SEEN_UNGOVERNED = new Set<string>()
+const KEPT = new Set<string>()
 const SPAWNS = new Map<string, number>()
 const LINES = new Map<string, string>()
 
@@ -410,7 +445,7 @@ export const register: Register = (on) => {
         read: (p) => $.fs.read(p),
         env: async () => {
           const [
-            subagentModel, subagentModelForce, defaultHaiku, defaultSonnet, defaultOpus,
+            subagentModel, subagentModelForce, defaultHaiku, defaultSonnet, defaultOpus, defaultFable,
             subagentEffort, effortLevel, policyOff,
           ] = await Promise.all([
             $.env.get('CLAUDE_CODE_SUBAGENT_MODEL'),
@@ -418,12 +453,13 @@ export const register: Register = (on) => {
             $.env.get('ANTHROPIC_DEFAULT_HAIKU_MODEL'),
             $.env.get('ANTHROPIC_DEFAULT_SONNET_MODEL'),
             $.env.get('ANTHROPIC_DEFAULT_OPUS_MODEL'),
+            $.env.get('ANTHROPIC_DEFAULT_FABLE_MODEL'),
             $.env.get('CLAUDE_CODE_SUBAGENT_EFFORT'),
             $.env.get('CLAUDE_CODE_EFFORT_LEVEL'),
             $.env.get('SUBAGENT_POLICY'),
           ])
           return {
-            subagentModel, subagentModelForce, defaultHaiku, defaultSonnet, defaultOpus,
+            subagentModel, subagentModelForce, defaultHaiku, defaultSonnet, defaultOpus, defaultFable,
             subagentEffort, effortLevel, policyOff,
           }
         },
@@ -439,6 +475,7 @@ export const register: Register = (on) => {
         pending: PENDING,
         seen: SEEN_UNGOVERNED,
         spawns: SPAWNS,
+        kept: KEPT,
         sleep: (ms) => $.clock.sleep(ms),
       },
       e,
