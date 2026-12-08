@@ -144,7 +144,10 @@ Sources on disk (listing only — read them in step 2):
      yet. An unreachable design link is never "no design".
    - **Every link is judged first**: a *design link* (a Figma file, a prototype, a live product the
      sources point to as the screens) or a *reference* (documentation, a library, a standard).
-     References are counted in the report and never get a `## Designs` row.
+     References are counted in the report and never get a `## Designs` row. A `design-link` line
+     citing `docs/discovery.md` is a link row of `## Designs` (an earlier answer to the design
+     question, say): a design link, never judged a reference, and read again like any link — a
+     tool reads and captures it, none keeps `unreachable — export asked`.
    - **Classify** each design file and design link — one status: `current` (today's product: a
      screenshot or URL of the live product, a source saying so) · `target` (the accepted design) ·
      `variant` (not selected) · `outdated` (a newer design or a source replaces it) ·
@@ -704,7 +707,9 @@ by a retyped list.
 #   · extra. Every listed path is repo-relative, and its real path lies inside the repo.
 # Prints: `design <path> <sha12> <kind>` per file (by kind, then path); `design-skip <path> — …` for a path the run
 #   record cannot hold (` · ` or a tab); `design-link <url> <file>:<line> figma|url` per distinct URL (first occurrence;
-#   a URL ends at whitespace or one of ) > " ' ` [ ] < *, a line's trailing CR is dropped; trailing `.,;:` stripped; a `,` also ends a URL in a .csv); then `designs: <n> files · <m> links`, or
+#   a URL ends at whitespace or one of ) > " ' ` [ ] < *, a line's trailing CR is dropped; trailing `.,;:` stripped; a `,` also ends a URL in a .csv),
+#   the sources first, then every link row of `## Designs` (a first column starting http:// or https://, up to whitespace)
+#   as `docs/discovery.md:<line>`; then `designs: <n> files · <m> links`, or
 #   `designs: none found — searched …` when both are 0.
 # Refuses (stderr `discover:designs: <reason>`, ADD_TO untouched): exit 2 ADD_TO or SOURCES set but not a readable regular
 #   file; exit 3 EXTRA or DIR outside the repo, EXTRA missing, not a regular file or not a design type, DIR not a
@@ -748,11 +753,15 @@ else
   while IFS= read -r -d '' p; do printf '%s\0' "${p#./}"; done < "$T/found" > "$T/cand"
 fi
 [ -z "${DIR:-}" ] || find -H "$MD" -type f -print0 >> "$T/cand" || die "find failed"
-: > "$T/rec"
+: > "$T/rec"; : > "$T/reclinks"
 if [ -f docs/discovery.md ]; then
-  awk '/^## / { s = ($0 == "## Designs"); next } /^#/ { s = 0; next }
+  L="$T/reclinks" awk 'BEGIN { l = ENVIRON["L"] } /^## / { s = ($0 == "## Designs"); next } /^#/ { s = 0; next }
     s && /^\|/ { c = $0; sub(/^\|[ \t]*/, "", c); sub(/[ \t]*\|.*$/, "", c); gsub(/`/, "", c); sub(/^\.\//, "", c)
-      if (c != "" && c != "Design" && c !~ /^:?-+:?$/ && substr(c, 1, 1) != "/") print c }' docs/discovery.md > "$T/rec"
+      if (c ~ /^https?:\/\/[^ \t]/) { sub(/[ \t].*$/, "", c)
+        h = c; sub(/^https?:\/\//, "", h); sub(/[\/?#].*$/, "", h); sub(/^.*@/, "", h); sub(/:[0-9]*$/, "", h); h = tolower(h)
+        print "design-link " c " docs/discovery.md:" NR " " ((h == "figma.com" || h ~ /\.figma\.com$/) ? "figma" : "url") > l; next }
+      if (c != "" && c != "Design" && c !~ /^:?-+:?$/ && substr(c, 1, 1) != "/") print c }' docs/discovery.md > "$T/rec" \
+    || die "cannot read docs/discovery.md"
   tr '\n' '\0' < "$T/rec" >> "$T/cand"
 fi
 [ -z "$XP" ] || printf '%s\0' "$XP" >> "$T/cand"
@@ -813,6 +822,7 @@ if [ -n "${SOURCES:-}" ]; then
         } }' < "$p" >> "$T/links" || die "cannot read $p"
   done < "$SOURCES"
 fi
+cat "$T/reclinks" >> "$T/links" || die "cannot write the link list"
 awk '!seen[$2]++' "$T/links" > "$T/link1"
 m="$(wc -l < "$T/link1" | tr -d ' ')"
 # validated above, so ADD_TO is written only now, and only with paths it does not hold yet

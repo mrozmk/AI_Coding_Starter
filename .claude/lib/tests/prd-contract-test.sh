@@ -925,6 +925,28 @@ if [ "$DSG_OK" -eq 0 ] && R="$(dfix d43)"; then
 fi
 check $rc 'designs block lists source links with figma and url kinds'
 
+# a link the owner answered is recorded only as a `## Designs` row: a later run still lists it, a source
+# occurrence of the same URL wins, and a URL outside the table is no design link
+rc=1
+if [ "$DSG_OK" -eq 0 ] && R="$(dfix d48)" && mkdir -p "$R/docs"; then
+  ok=0
+  printf '# Discovery — x\n\n## Designs\n\n| Design | sha12 | Status | Screen | Serves | States seen |\n|---|---|---|---|---|---|\n| https://www.figma.com/file/rec/Board | — | unreachable — export asked | — | — | — |\n| `https://app.example.com/orders` | — | current | Orders | FL-1.A1 | — |\n| https://www.figma.com/file/abc/Shop | — | target | Shop | — | — |\n\n## Flows\n\nSee https://elsewhere.example/x\n' \
+    > "$R/docs/discovery.md"
+  dsg "$R"
+  { [ "$RC" -eq 0 ] && out_has 'design-link https://www.figma.com/file/rec/Board docs/discovery.md:7 figma' \
+    && out_has 'design-link https://app.example.com/orders docs/discovery.md:8 url' \
+    && out_has 'design-link https://www.figma.com/file/abc/Shop docs/discovery.md:9 figma' \
+    && [ "$(count_lines "$OUT" elsewhere.example)" -eq 0 ] && out_has 'designs: 5 files · 3 links'; } || ok=1
+  printf '.agents/sources/brief.md\n' > "$R/src.txt"
+  dsg "$R" SOURCES="$R/src.txt"
+  { [ "$RC" -eq 0 ] && out_has 'design-link https://www.figma.com/file/abc/Shop .agents/sources/brief.md:2 figma' \
+    && [ "$(count_lines "$OUT" 'https://www.figma.com/file/abc/Shop')" -eq 1 ] \
+    && out_has 'design-link https://www.figma.com/file/rec/Board docs/discovery.md:7 figma' \
+    && out_has 'designs: 5 files · 4 links'; } || ok=1
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'designs block lists recorded Designs link rows'
+
 rc=1
 if [ "$DSG_OK" -eq 0 ] && R="$(dfix d44)"; then
   ok=0
