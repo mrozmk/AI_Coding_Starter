@@ -15,7 +15,8 @@ existing system `SOURCES` also names the facts file `.agents/memory/domain/infra
 
 Companion files: `.claude/skills/architect/subdomains.md` (A1, A6), `decision-dimensions.md` (A2,
 A3, A5), `system-schema.md` (A6, A7), `stack-research.md` (A8, A11), `.claude/skills/discover/prd-template.md`
-§7–§8 (A9), `.claude/skills/discover/prd-contract.md` §7 (A4, A10), `infrastructure.md` (A11–A16).
+§7–§8 (A9), `.claude/skills/discover/prd-contract.md` §7 (A4, A10), `infrastructure.md` (A11–A16),
+`architecture-template.md` → `## Shared places` (A17).
 Severity mapping mirrors `.claude/skills/discover/prd-rubric.md`.
 
 **Brownfield forms.** Where a rule below accepts an `existing — see …` or `unknown — see …` row, it
@@ -27,7 +28,7 @@ accepts the item's form from the `infrastructure.md` §7 decision table — any 
 
 ---
 
-## A — the sixteen rules
+## A — the seventeen rules
 
 ### A1 Every subdomain classification cites evidence
 
@@ -291,6 +292,23 @@ graded here.
 - **not a finding:** a default on a greenfield row; an inferred value tagged `assumption` and
   carried as an `A-n`.
 
+### A17 Every shared place has a rule
+
+`## Shared places` (the template's register, read by `backlog-check.mjs` and the delivery plan) has a
+row for each file or directory that two or more Tasks on different Nodes would edit, judged from the
+stack and the containers — or the section says `None — <why>`. No row uses the reserved id `none`.
+Each `Rule` passes the test of what two feature branches write: `per module` at Node granularity (a
+file per bounded context with several leaves in it is `one file`), `generated` never committed by the
+branches. A `per module` or `generated` row cites an active `AD-n`. Not swept in `--stack <area>`
+mode: the scoped run only re-points citations, and the backlog checker warns on a stale `AD-n`.
+
+- **finding when:** a shared file of the stack (route table, migrations, translation catalogues,
+  dependency manifest, pipeline file, design tokens, a DI / config registry) has no row — a
+  `None — <why>` section included; a row named `none`; a `Rule` that fails the two-branches test; a `per module` /
+  `generated` row without an active `AD-n`; a `one file` place many leaves will edit while the stack
+  allows a per-module scheme — propose `per module` with an `AD-n`.
+- **not a finding:** a `one file` place only one leaf edits; a `None — <why>` on a single-leaf product.
+
 ---
 
 ## Severity mapping
@@ -309,6 +327,8 @@ graded here.
 | A12 a `shared` row without its split or a personal-data provider silent on the quality; A13 a pre-release measure with no place under `local + production`; A14 a retention left per tier or a tier without its `## Stack` tag | `minor` | `patchable` |
 | A15 a credential-like value in the artifact or a secrets decision that lets one into the repository | `blocker` | `patchable` |
 | A16 contradicted constraint, default over unknown, inferred fact presented as proven | `major` | `fundamental` when the fix changes the hosting, else `patchable` |
+| A17 missing `## Shared places` section on a multi-leaf product, or a `per module` / `generated` row without an active `AD-n` | `major` | `patchable` |
+| A17 a missing place, or a `one file` place that should be `per module` | `minor` | `patchable` |
 
 Verdict: `ship` = no blocker and no major; `revise` = at least one patchable blocker/major;
 `rethink` = any `fundamental` finding — `rethink` wins over `revise`. A clean architecture gets

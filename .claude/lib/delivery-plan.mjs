@@ -15,8 +15,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  backlogFingerprint, byIdAsc, chainPaths, checkAgainstRoot, NO_CORE_WARNING, parseBacklog, readBacklogFiles,
-  qualityMarker, readIfExists, SCOPES, SIZE_POINTS, writeAtomic,
+  backlogFingerprint, byIdAsc, chainPaths, checkAgainstRoot, collidingPlaces, NO_CORE_WARNING, NO_PLACES, parseBacklog,
+  readBacklogFiles, qualityMarker, readIfExists, SCOPES, SIZE_POINTS, writeAtomic,
 } from './backlog-check.mjs';
 
 export const DEFAULTS = {
@@ -288,12 +288,15 @@ export function setProfile(root, answers) {
 const priority = (a, b) => Number(b.status === 'WIP') - Number(a.status === 'WIP') || Number(Boolean(b.occurrence)) - Number(Boolean(a.occurrence)) || Number(b.critical) - Number(a.critical) || b.chain - a.chain || byIdAsc(a.id, b.id);
 
 /**
- * Event-driven simulation of one phase set. `tasks` = `[{ id, pts, deps, node, critical, chain, status }]`,
+ * Event-driven simulation of one phase set. `tasks` = `[{ id, pts, deps, node, places, critical, chain, status }]`,
  * `people` = `[{ name, share, sessions }]` (a team slot: share 1, sessions 1), `t0` = start in units.
  * An actor's share is split evenly over its busy sessions. Two Tasks on one Node never run at once:
  * when every ready Task collides, the free slots idle until the next completion and each held Task is
- * recorded once per Task it waits for. Returns `{ end, records, holds, intervals }` — records
- * `{ id, person, session, start, end }` (session 1-based), holds `{ node, id, behind }`, intervals
+ * recorded once per Task it waits for. A shared place collides softly. The pick order is a WIP Task
+ * free of Nodes, then a Task free of Nodes and places, then a Task free of Nodes. Returns
+ * `{ end, records, holds, shares, intervals }` — records `{ id, person, session, start, end }`
+ * (session 1-based), holds `{ node, id, behind }`, shares (a Task started next to a running one on the
+ * same place) `{ place, id, alongside, wip: [<id WIP>, <alongside WIP>] }`, intervals
  * `{ start, end, load }` where load = Σ share of the actors with at least one busy session.
  */
 export function simulate(tasks, people, t0 = 0) {
@@ -307,6 +310,7 @@ export function simulate(tasks, people, t0 = 0) {
   const records = [];
   const holds = [];
   const held = new Set();
+  const shares = [];
   const intervals = [];
   const rateIf = (s) => people[s.person].share / (busy[s.person] + 1);
   let t = t0;
@@ -319,8 +323,11 @@ export function simulate(tasks, people, t0 = 0) {
       idle.sort((a, b) => (rateIf(b) - rateIf(a) > EPS ? 1 : rateIf(a) - rateIf(b) > EPS ? -1 : 0) || a.person - b.person || a.index - b.index);
       const session = idle[0];
       const running = sessions.filter((s) => s.run);
-      const collides = (x) => x.node !== null && running.some((s) => s.run.task.node === x.node);
-      const pick = ready.find((x) => !collides(x));
+      const nodeHit = (x) => x.node !== null && running.some((s) => s.run.task.node === x.node);
+      const placeHits = (x) => running.flatMap((s) => (s.run.task.places ?? []).filter((p) => (x.places ?? []).includes(p)).map((p) => ({ place: p, behind: s.run.task })));
+      const pick = ready.find((x) => x.status === 'WIP' && !nodeHit(x))
+        ?? ready.find((x) => !nodeHit(x) && !placeHits(x).length)
+        ?? ready.find((x) => !nodeHit(x));
       if (!pick) {
         for (const x of ready) {
           for (const s of running) {
@@ -331,6 +338,9 @@ export function simulate(tasks, people, t0 = 0) {
           }
         }
         break;
+      }
+      for (const { place, behind } of placeHits(pick)) {
+        shares.push({ place, id: pick.id, alongside: behind.id, wip: [pick.status === 'WIP', behind.status === 'WIP'] });
       }
       session.run = { task: pick, remaining: pick.pts, start: t };
       busy[session.person] += 1;
@@ -351,7 +361,7 @@ export function simulate(tasks, people, t0 = 0) {
       s.run = null;
     }
   }
-  return { end: t, records, holds, intervals };
+  return { end: t, records, holds, shares, intervals };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -417,7 +427,7 @@ const overlap = (s, e, from, to) => Math.max(0, Math.min(e, to) - Math.max(s, fr
 const capacityIn = (membership, s, e) => membership.reduce((a, m) => a + m.share * overlap(s, e, m.from, m.to), 0);
 
 /** Per Scope: the Tasks still to do in the simulator's shape, with their chain values. */
-function phaseSets(work, critical) {
+function phaseSets(work, critical, colliding) {
   const sets = {};
   for (const scope of SCOPES) {
     const raw = work.filter((t) => t.scope === scope).map((t) => ({ ...t, pts: taskPts(t) }));
@@ -425,7 +435,7 @@ function phaseSets(work, critical) {
     sets[scope] = {
       tasks: raw.map((t) => {
         const qm = qualityMarker(t.title);
-        return { id: t.id, pts: t.pts, deps: t.deps, node: t.node, status: t.status, critical: critical.has(t.id), chain: cv.memo.get(t.id), occurrence: qm?.kind === 'recurring' && qm.occurrence !== null, quality: Boolean(qm?.known) };
+        return { id: t.id, pts: t.pts, deps: t.deps, node: t.node, places: colliding.get(t.id) ?? [], status: t.status, critical: critical.has(t.id), chain: cv.memo.get(t.id), occurrence: qm?.kind === 'recurring' && qm.occurrence !== null, quality: Boolean(qm?.known) };
       }),
       cv, raw,
     };
@@ -565,7 +575,61 @@ function outsideRows(rows, schedule, byId, solo, daysOf) {
   }).filter(Boolean).sort((a, b) => byIdAsc(a.id, b.id));
 }
 
-function planWarnings({ config, live, work, byId, outside, sets, phases, runs, crossHolds, sprints, membership, allSlots, solo, velocity, coreEnd, planEnd }) {
+/**
+ * The width at the join: the ready product MUST Tasks (no open MUST dependency), how many of them a
+ * greedy pick in `priority` order can start together without a Node or place collision, the team
+ * slots, and every colliding pair (`a` < `b`, sorted).
+ */
+function widthOf(sets, allSlots) {
+  const mustIds = new Set(sets.MUST.tasks.map((t) => t.id));
+  const ready = sets.MUST.tasks.filter((t) => !t.quality && t.deps.every((d) => !mustIds.has(d))).sort(priority);
+  const sameNode = (x, y) => x.node !== null && x.node === y.node;
+  const sharedPlaces = (x, y) => x.places.filter((p) => y.places.includes(p)).sort();
+  const collide = (x, y) => sameNode(x, y) || sharedPlaces(x, y).length > 0;
+  const kept = [];
+  for (const x of ready) if (!kept.some((y) => collide(x, y))) kept.push(x);
+  const pairs = [];
+  for (let i = 0; i < ready.length; i += 1) {
+    for (let j = i + 1; j < ready.length; j += 1) {
+      const [x, y] = [ready[i], ready[j]].sort((p, q) => byIdAsc(p.id, q.id));
+      if (collide(x, y)) pairs.push({ a: x.id, b: y.id, nodes: sameNode(x, y) ? [x.node] : [], places: sharedPlaces(x, y) });
+    }
+  }
+  pairs.sort((p, q) => byIdAsc(p.a, q.a) || byIdAsc(p.b, q.b));
+  return { ready: ready.length, together: kept.length, slots: allSlots.length, pairs };
+}
+
+/** `E1-1 × E2-1 (Node orders, place router)` — one formatter for the width warning and the Markdown line. */
+const pairText = (p) => `${p.a} × ${p.b} (${[...p.nodes.map((n) => `Node ${n}`), ...p.places.map((x) => `place ${x}`)].join(', ')})`;
+const widthText = (w) => `${w.together} collision-free of ${w.ready} ready product Tasks for ${w.slots} team slots`;
+const COVERAGE_NOTE = {
+  register: () => '',
+  'no register': () => ' (shared places not recorded — no ## Shared places register)',
+  incomplete: (n) => ` (incomplete — ${n} Task(s) without **Touches:**)`,
+};
+
+/** One warning per Task pair that shares places: every shared place and its path, worded by who is WIP. */
+function shareWarnings(shares, places) {
+  const groups = new Map();
+  for (const s of shares) {
+    const key = [s.id, s.alongside].sort(byIdAsc).join(' ');
+    if (!groups.has(key)) groups.set(key, { ...s, places: [] });
+    if (!groups.get(key).places.includes(s.place)) groups.get(key).places.push(s.place);
+  }
+  return [...groups.values()].map((g) => {
+    const names = g.places.join(', ');
+    const paths = g.places.map((p) => places.places.get(p)?.path ?? `the ${p} files`).join(', ');
+    const [selfWip, otherWip] = g.wip;
+    if (selfWip && otherWip) return `shared place ${names}: ${g.id} and ${g.alongside} are both under way (WIP) — expect a merge conflict in ${paths}`;
+    if (selfWip || otherWip) {
+      const [wip, other] = selfWip ? [g.id, g.alongside] : [g.alongside, g.id];
+      return `shared place ${names}: ${wip} is under way (WIP) and ${other} starts alongside it — expect a merge conflict in ${paths}`;
+    }
+    return `shared place ${names}: ${g.id} runs alongside ${g.alongside} because nothing else was ready — expect a merge conflict in ${paths}; make ${names} per module in CORE (an AD-n)`;
+  });
+}
+
+function planWarnings({ config, live, work, byId, outside, sets, phases, runs, crossHolds, sprints, membership, allSlots, solo, velocity, coreEnd, planEnd, width, widthNote, places }) {
   const warnings = [];
   if (live.length && !live.some((t) => t.scope === 'CORE')) warnings.push(NO_CORE_WARNING);
   for (const x of outside.filter((o) => o.when === OUTSIDE_WHEN.core)) {
@@ -585,10 +649,8 @@ function planWarnings({ config, live, work, byId, outside, sets, phases, runs, c
   }
   const blocked = work.filter((t) => t.status === 'BLOCKED').map((t) => t.id).sort(byIdAsc);
   if (blocked.length) warnings.push(`${blocked.length} BLOCKED Task${blocked.length > 1 ? 's are' : ' is'} scheduled as if unblocked: ${blocked.join(', ')} — the plan assumes each blocker is cleared before the Task's start day`);
-  if (!solo && sets.MUST.tasks.length) {
-    const mustIds = new Set(sets.MUST.tasks.map((t) => t.id));
-    const ready = sets.MUST.tasks.filter((t) => !t.quality && t.deps.every((d) => !mustIds.has(d))).length;
-    if (ready < allSlots.length) warnings.push(`CORE unlocks too little parallel work: ${ready} ready for ${allSlots.length} team slots at the join — teams will idle`);
+  if (!solo && sets.MUST.tasks.length && width.ready < width.slots) {
+    warnings.push(`CORE unlocks too little parallel work: ${width.ready} ready for ${width.slots} team slots at the join — teams will idle`);
   }
   if (!solo && planEnd > coreEnd + EPS) {
     const len = velocity.optimal;
@@ -607,23 +669,27 @@ function planWarnings({ config, live, work, byId, outside, sets, phases, runs, c
   }
   for (const name of SCOPES) for (const h of runs[name].holds) warnings.push(`Node ${h.node}: ${h.id} waits for ${h.behind} (same Node) while a team slot is free — split the Node or add a dependency`);
   for (const h of crossHolds) warnings.push(`Node ${h.node}: CORE Task ${h.id} shares its Node with ${h.behind}, which is WIP in MUST — finish or pause ${h.behind} before ${h.id} starts`);
+  if (width.pairs.length) warnings.push(`width at the join: ${widthText(width)} — collision pairs: ${width.pairs.map(pairText).join(', ')}${widthNote}`);
+  warnings.push(...shareWarnings(SCOPES.flatMap((name) => runs[name].shares), places));
   if (config.machines.every((m) => m.confirmed === false)) warnings.push("no machine's team limit is confirmed — every duration is a what-if; run /setup:delivery-plan on each machine to confirm its limit");
   if (config.source === 'legacy') warnings.push(`legacy delivery profile (people and sessions) read as ${config.machines.length} machines — run /setup:delivery-plan to convert it; dropped: ${config.legacy.dropped.join(', ') || 'none'}`);
   return warnings;
 }
 
 /**
- * The whole plan from a parsed (and checked) backlog, the discovery flows and a validated config.
+ * The whole plan from a parsed (and checked) backlog, the discovery flows, the architecture's
+ * `## Shared places` register (`places`, absent by default) and a validated config.
  * Pure: no I/O. Everything time-like is in units, plus days per velocity.
  */
-export function buildPlan({ backlog, flows, config, compareCore = false }) {
+export function buildPlan({ backlog, flows, places = NO_PLACES, config, compareCore = false }) {
   const { velocity } = config;
   const sd = velocity.sprint_days;
   const live = backlog.tasks.filter((t) => !t.withdrawn);
   const work = live.filter((t) => t.status !== 'DONE');
   const byId = new Map(work.map((t) => [t.id, t]));
   const critical = criticalIds(work, flows);
-  const sets = phaseSets(work, critical);
+  const colliding = collidingPlaces(backlog, places);
+  const sets = phaseSets(work, critical, colliding);
   const { core, coreSlots, allSlots, crossHolds, coreCompare, runs } = runPhases(sets, config, compareCore);
   const solo = config.machines.length === 1;
   const coreEnd = runs.CORE.end;
@@ -642,6 +708,7 @@ export function buildPlan({ backlog, flows, config, compareCore = false }) {
     tasks: sets[name].tasks.map((t) => t.id).sort(byIdAsc),
     points: sets[name].tasks.reduce((a, t) => a + t.pts, 0),
     holds: holds[name],
+    shares: runs[name].shares,
   }));
 
   const records = SCOPES.flatMap((name) => runs[name].records);
@@ -650,7 +717,13 @@ export function buildPlan({ backlog, flows, config, compareCore = false }) {
   const membership = allSlots.map((s) => ({ share: s.share, from: s.machine === core.id ? 0 : coreEnd, to: Infinity }));
   const sprints = sprintsOf({ membership, intervals: SCOPES.flatMap((name) => runs[name].intervals), records, byId, velocity, end: mustEnd });
   const outside = outsideRows(backlog.outside ?? [], schedule, byId, solo, daysOf);
-  const warnings = planWarnings({ config, live, work, byId, outside, sets, phases, runs, crossHolds, sprints, membership, allSlots, solo, velocity, coreEnd, planEnd: mustEnd });
+  // An absent register is never presented like an empty one; a register with product MUST Tasks
+  // still missing their Touches line is incomplete (`colliding` holds exactly the Tasks with one).
+  const untouched = sets.MUST.tasks.filter((t) => !t.quality && !colliding.has(t.id)).length;
+  const coverage = !places.present ? 'no register' : untouched ? 'incomplete' : 'register';
+  const width = { ...widthOf(sets, allSlots), coverage, untouched };
+  const widthNote = COVERAGE_NOTE[coverage](untouched);
+  const warnings = planWarnings({ config, live, work, byId, outside, sets, phases, runs, crossHolds, sprints, membership, allSlots, solo, velocity, coreEnd, planEnd: mustEnd, width, widthNote, places });
 
   const confirmedOnly = confirmedOnlyOf(sets, config, core, runs.CORE);
   const summary = { units: { core: round3(coreEnd), development: round3(mustEnd), total: round3(mustEnd) }, coreCompare, confirmedOnly };
@@ -676,8 +749,8 @@ export function buildPlan({ backlog, flows, config, compareCore = false }) {
   }));
 
   return {
-    config, summary, warnings, phases, schedule, sprints, outside, waves,
-    meta: { backlogSha: backlogFingerprint(backlog.raw ?? '', backlog.files ?? []), order, chains },
+    config, summary, warnings, phases, schedule, sprints, outside, waves, width,
+    meta: { backlogSha: backlogFingerprint(backlog.raw ?? '', backlog.files ?? []), order, chains, widthNote },
   };
 }
 
@@ -717,8 +790,8 @@ export function wavesOf(schedule, work, velocity) {
 
 /** The `--json` view: the analyst's input. */
 export const planJson = (plan) => {
-  const { config, summary, warnings, phases, schedule, sprints, outside, waves } = plan;
-  return { config, summary, warnings, phases, schedule, sprints, outside, waves };
+  const { config, summary, warnings, phases, schedule, sprints, outside, waves, width } = plan;
+  return { config, summary, warnings, phases, schedule, sprints, outside, waves, width };
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -761,6 +834,8 @@ export function renderPlan(plan) {
   if (cc) out.push(`**CORE comparison:** ${MACHINES_LABEL[cc.recommendation]} — ${cc.reason}.`, '');
   if (summary.optimal.join) out.push(`**Join:** the other machines start on day ${fmt1(summary.pessimistic.join.days)} (pessimistic) / ${fmt1(summary.optimal.join.days)} (optimal).`, '');
   else out.push('**Join:** — (one machine: no join point).', '');
+  const wd = plan.width;
+  out.push(`**Width at the join:** ${widthText(wd)}${wd.pairs.length ? `; pairs: ${wd.pairs.map(pairText).join(', ')}` : ''}${meta.widthNote ?? ''}.`, '');
   if (!calibrated) out.push('Durations are an assumption until calibrated from finished batches.', '');
 
   out.push('## Waves', '');
@@ -858,10 +933,10 @@ function parseArgs(argv) {
 
 const USAGE = `usage: delivery-plan.mjs [--root <dir>] [--machines <n[,n…]>] [--compare-core] [--json] [--write]
        delivery-plan.mjs [--root <dir>] --print-profile | --set-profile <answers.json>
-  --root             project root (default: cwd); reads .agents/backlog.md + its Epic files (.agents/backlog/E*.md), docs/PRD.md, docs/discovery.md, docs/architecture.md, docs/map/system.yaml, .claude/project-profile.json → delivery
+  --root             project root (default: cwd); reads .agents/backlog.md + its Epic files (.agents/backlog/E*.md), docs/PRD.md, docs/discovery.md, docs/architecture.md (its ## Shared places register), docs/map/system.yaml, .claude/project-profile.json → delivery
   --machines         team counts per machine, e.g. 3,2 — machines M1, M2 … (the first builds CORE), every one what-if; overrides delivery.machines
   --compare-core     also simulate CORE on one machine and on two, with the 0.8-rule recommendation (reported, never applied)
-  --json             print { config, summary, warnings, phases, schedule, sprints, outside, waves }
+  --json             print { config, summary, warnings, phases, schedule, sprints, outside, waves, width }
   --write            write .agents/backlog/delivery-plan.md (creates the directory); without it the plan is printed
   --print-profile    print the effective delivery block in the machines shape (a legacy block converted); reads no backlog, writes nothing
   --set-profile      write the delivery block from an answers file { machines, velocity?, confirm?, today }; reads no backlog
@@ -919,7 +994,7 @@ export function main(argv = process.argv.slice(2)) {
   if (error) { console.error(`delivery-plan: ${error}`); return 2; }
 
   let plan;
-  try { plan = buildPlan({ backlog: parsed, flows: res.inventory.flows, config, compareCore: args['compare-core'] === true }); } catch (err) { console.error(`delivery-plan: ${err.message}`); return 1; }
+  try { plan = buildPlan({ backlog: parsed, flows: res.inventory.flows, places: res.inventory.places, config, compareCore: args['compare-core'] === true }); } catch (err) { console.error(`delivery-plan: ${err.message}`); return 1; }
   const text = args.write || !json ? renderPlan(plan) : null;
   if (args.write) {
     try { writeAtomic(path.join(root, PLAN_FILE), text); } catch (err) { console.error(`delivery-plan: cannot write ${PLAN_FILE}: ${err.message}`); return 1; }

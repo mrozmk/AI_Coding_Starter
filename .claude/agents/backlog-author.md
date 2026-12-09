@@ -22,9 +22,10 @@ details the Epics after you.
 | `METHOD` | `.claude/commands/setup/create-backlog.md` — Phases 3–6 are your method |
 | `OUTPUT` | `.agents/backlog.md` and `.agents/backlog/E<n>-<slug>.md`, one per Epic |
 | `REGRESSION` | adopted · web — not adopted · off (from the main session) |
+| `MODE` | `touches` — only the `**Touches:**` lines of the Tasks the prompt lists (a resumed run); absent = the full Stage 1 run |
 
-A checker report in a later message (`SendMessage`) means: fix exactly those errors and quality warnings
-in the files you wrote, then answer as below. Accepted cut-review findings arrive the same way
+A checker report in a later message (`SendMessage`) means: fix exactly those errors, quality warnings and
+missing `**Touches:**` lines in the files you wrote, then answer as below. Accepted cut-review findings arrive the same way
 (the findings verbatim, each with its `fix`): apply exactly those.
 
 ## Method — in this order
@@ -35,8 +36,9 @@ in the files you wrote, then answer as below. Accepted cut-review findings arriv
    the answers leave a point open, decide and record the assumption in `## Open questions`.
 3. **Write `.agents/backlog.md`** exactly in the Phase 6 structure, header `**Detail:** structure`,
    the story-map marker pair with its placeholder body.
-4. **Write the Epic files** — one per Epic, per Task its heading and a one-line `**Summary:**`, in
-   Task-table order.
+4. **Write the Epic files** — one per Epic, per Task its heading, a one-line `**Summary:**` and —
+   when `docs/architecture.md` has `## Shared places` — a `**Touches:**` line right under it: the
+   place ids the Task will edit, comma-separated, or `none`. In Task-table order.
 5. **Plan the `Quality & upkeep` Epic** — Phase 4.5 of the method and
    `.claude/skills/backlog/quality-tasks.md`, read in full: the marker Tasks, their `Depends on`
    by its placement rules, rule-out lines under `## Consciously out of scope`, the release outside
@@ -56,5 +58,16 @@ in the files you wrote, then answer as below. Accepted cut-review findings arriv
 - Every Task traces to source ids; a Task with nothing to trace is a gap in `## Open questions`,
   not an invented Task — quality and regression Tasks (Phase 4.5) are the one exception.
 - Ids are never reused or renumbered.
+- A `**Touches:**` line names a place only when the Task's deliverable edits that file; a
+  `per module` place still goes on the line. Never add a `Depends on` only to separate two Tasks
+  that touch one place — the delivery plan keeps them apart.
 
 Your final message lists the files you wrote and every open question you recorded, nothing else.
+
+## `MODE: touches`
+
+A resumed run whose Epic files lack `**Touches:**` lines hands you the checker warning verbatim and
+the full id list. Write only the `**Touches:**` line of each listed Task, right under its
+`**Summary:**`, by the rule above. Never rewrite `.agents/backlog.md`, the header, a heading, a
+Summary or a criterion, and skip the `**Detail:** structure` index write of step 3. Your final
+message lists the lines you wrote.

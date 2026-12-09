@@ -26,7 +26,7 @@ file lives in `commands/`, so relative paths would resolve wrong for sub-agents)
 | [`.claude/skills/architect/stack-research.md`](../skills/architect/stack-research.md) | the stack method (web research, 2–3 candidates, confidence tags) |
 | [`.claude/skills/architect/infrastructure.md`](../skills/architect/infrastructure.md) | the infrastructure and delivery checklist, the two tool paths, the question round, the environments table (Phase 3b) |
 | [`.claude/skills/architect/system-schema.md`](../skills/architect/system-schema.md) | `docs/map/system.yaml` schema + worked example |
-| [`.claude/skills/architect/architecture-rubric.md`](../skills/architect/architecture-rubric.md) | what the critics grade against (A1–A16) |
+| [`.claude/skills/architect/architecture-rubric.md`](../skills/architect/architecture-rubric.md) | what the critics grade against (A1–A17) |
 | [`.claude/agents/start-critic.md`](../agents/start-critic.md) | the read-only critic — `fable` (latest Fable), effort `high`, JSON findings |
 | [`.claude/lib/codex-bg.sh`](../lib/codex-bg.sh) | the Codex spawn wrapper (Phase 6) |
 | `.claude/lib/backlog-check.mjs` | `--root "$STAGE" --system-only` validates the staged `docs/map/system.yaml` (Phase 4, 7) |
@@ -82,7 +82,10 @@ transformation, the Loader Convention's explicit exception.
    `**Status:** draft` header and the affected `## Stack` / `## Stack research` / `## Decisions`
    rows only, plus each `## NFR → decision map` row that cites a decision the run supersedes —
    it is re-pointed to an active `AD-n` that still addresses the quality — and the checklist citations of the superseded hosting `AD-n` or of any other superseded `AD-n`, re-pointed only under the Phase 3 condition), 5–10 — Phases 1b and 3b do not run; step 4 refuses it, before any research, unless
-   the stage holds a binding architecture with its map. Anything else → say the two accepted forms
+   the stage holds a binding architecture with its map. A `## Shared places` row whose `Decided by`
+   the run supersedes is re-pointed to the successor `AD-n` when its path and writing rule still
+   hold, else the run stops: "the shared places change with it — run a full `/architect`"; a scoped
+   run never adds a missing `## Shared places` section. Any other argument → say the two accepted forms
    in one line and stop.
 2. **Precondition: `docs/PRD.md` with `R-n`.** Missing → stop: "run `/discover` first — `/architect`
    needs a PRD with `R-` ids (and `docs/discovery.md` with `FL-` / `BR-` ids)." Present but without
@@ -235,6 +238,9 @@ A `--stack` run that changes any stack choice — supersedes an `AD-n` (hosting,
 another layer) or gives a brownfield-form row its first `AD-n` — re-points every checklist citation of it, only when the successor keeps every checklist note, environment cell and root true
 (`infrastructure.md` §10); when it does not, or an active infrastructure `AD-n` becomes
 unsatisfiable, the run stops: "the infrastructure decisions change with it — run a full `/architect`."
+The same holds for a `## Shared places` row citing a superseded `AD-n`: re-pointed when the
+successor keeps its path and writing rule, else the run stops: "the shared places change with it —
+run a full `/architect`."
 
 ## Phase 3b — Infrastructure and environments
 
@@ -301,8 +307,9 @@ are, so every published `NFR-n` / `AD-n` keeps binding during review (`prd-contr
    header, `## Subdomains`, `## Context map`, `## C4 — context`, `## C4 — containers`,
    `## Qualities` (Phase 1b), `## Decisions` (header byte-exact: `| AD | Context | Dimension |
    Decision | Binds | Prevents | Rule | Status | Evidence |`), `## Deferred`, `## Stack`,
-   `## Stack research`, `## Infrastructure and delivery`, `## Environments` (Phase 3b), `## NFR →
-   decision map` (every active `NFR-n` of both homes); every ops envelope cell Phase 2 marked
+   `## Stack research`, `## Infrastructure and delivery`, `## Environments` (Phase 3b),
+   `## Shared places` (step 1a, header byte-exact: `| Place | Path | Rule | Decided by | Note |`),
+   `## NFR → decision map` (every active `NFR-n` of both homes); every ops envelope cell Phase 2 marked
    `shared — see …` is resolved here against the decided rows. The header
    reads `**Status:** draft` — in update mode, `--stack <area>` included, the staged copy still
    carries the live `**Status:** reviewed (…)` line, and Phase 4 rewrites it to `**Status:** draft`
@@ -310,6 +317,16 @@ are, so every published `NFR-n` / `AD-n` keeps binding during review (`prd-contr
    `reviewed`).
    Update mode: preserve every `AD-n` and `NFR-n`, append new ones, flip superseded/withdrawn
    statuses.
+1a. **Shared places.** From the decided stack and the containers, list each file or directory that
+   two or more Tasks on different Nodes would edit — not only one every feature edits: the route
+   table or registration, schema or migrations, translation catalogues, the dependency manifest,
+   the pipeline file, design tokens, a DI / config registry. A router two of three modules register
+   in is a place. Give each its `Rule` by what two feature branches write (`one file` · `per
+   module` · `generated`, the template's test). Where many leaves would write one file and the
+   stack allows a per-module scheme, choose `per module` and record an `AD-n` (`Dimension: ops
+   envelope` or `stack`, a checkable Rule such as "Every module registers its routes in its own
+   file; nothing edits the central router after the scaffold") — its first backlog Task is the CORE
+   scaffold. No shared file → `None — <why>`. Update mode keeps every place id.
 2. **`$STAGE/docs/map/system.yaml`** per `.claude/skills/architect/system-schema.md` — block style only,
    one `trunk`, branches = bounded contexts with `subdomain`, leaves = the units Tasks will
    target, roots = the infrastructure components (`infrastructure.md` §11) — existing root ids
@@ -452,7 +469,7 @@ ARTIFACT: $STAGE/docs/architecture.md $STAGE/docs/map/system.yaml
 RUBRIC: .claude/skills/architect/architecture-rubric.md
 SOURCES: docs/PRD.md docs/discovery.md <+ .agents/memory/domain/infrastructure.md when it exists>
 METHOD: .claude/skills/architect/decision-dimensions.md .claude/skills/architect/subdomains.md .claude/skills/discover/prd-contract.md .claude/skills/architect/infrastructure.md
-RULES: <omit for a full run; in `--stack <area>` mode: A1 A2 A3 A4 A5 A6 A7 A8 A9 A15 A16 — every rule except A10–A14>
+RULES: <omit for a full run; in `--stack <area>` mode: A1 A2 A3 A4 A5 A6 A7 A8 A9 A15 A16 — every rule except A10–A14 and A17>
 ROUND: <N>
 PRIOR: <round 2: the findings the author was asked to fix — verbatim>
 Follow .claude/agents/start-critic.md. Output only its JSON.
@@ -464,7 +481,7 @@ when `docs/discovery.md` is absent (Phase 0 step 2) write `SOURCES: docs/PRD.md`
 mode too) because A16 grades against it and A12–A14 accept its `unknown` cells. `METHOD` names the
 rubric's companion files (A2's dimension list, A6's edge direction, the contract for A10 — one
 definition, one sequence, the citing map, the pending-retirement pair — and the infrastructure
-method for A11–A16); they are method references the critic reads, not traced sources. The staged paths are what is judged (the `/setup:regression` inventory step passes
+method for A11–A16); they are method references the critic reads, not traced sources. A17 grades the `## Shared places` register; a `--stack <area>` run skips it — its register repoint is mechanical and the backlog checker warns on a stale `AD-n`. The staged paths are what is judged (the `/setup:regression` inventory step passes
 staged paths the same way).
 
 **Judge every finding** (main thread — the critic is evidence, not authority): anchored (a real
@@ -526,8 +543,8 @@ bash .claude/lib/codex-bg.sh
 > `<or "docs/PRD.md only — no discovery file">` `<and .agents/memory/domain/infrastructure.md when it exists>`.
 > Read `.claude/agents/start-critic.md` and follow
 > its method, its bar for a finding and its output shape exactly — including the full sweep of
-> **every** rule in `.claude/skills/architect/architecture-rubric.md` (A1–A16) with the severity
-> mapping it states `<in --stack <area> mode: "RUN: stack <area> — sweep every rule except A10–A14">`.
+> **every** rule in `.claude/skills/architect/architecture-rubric.md` (A1–A17) with the severity
+> mapping it states `<in --stack <area> mode: "RUN: stack <area> — sweep every rule except A10–A14 and A17">`.
 > The rubric's companion files `.claude/skills/architect/decision-dimensions.md` (A2's dimension
 > list), `.claude/skills/architect/subdomains.md` (A6's edge direction),
 > `.claude/skills/discover/prd-contract.md` (§7 — A10's rules) and

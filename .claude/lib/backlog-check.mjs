@@ -180,7 +180,7 @@ const EPIC_FILE = /^(E\d+)-.+\.md$/;
 const EPIC_HEADING = /^#\s+(E\d+)\b/;
 const TASK_HEADING = /^##\s+(E\d+-\d+)\b(.*)$/;
 const CRITERIA_HEADING = /^###\s+Acceptance criteria\b/i;
-const DETAIL_LABELS = { summary: 'Summary', goal: 'Goal', inScope: 'In scope', outOfScope: 'Out of scope', mockups: 'Mockups' };
+const DETAIL_LABELS = { summary: 'Summary', goal: 'Goal', inScope: 'In scope', outOfScope: 'Out of scope', mockups: 'Mockups', touches: 'Touches' };
 const LABEL_LINE = new RegExp(`^\\*\\*(${Object.values(DETAIL_LABELS).join('|')}):\\*\\*\\s*(.*)$`);
 const LABEL_KEY = Object.fromEntries(Object.entries(DETAIL_LABELS).map(([k, v]) => [v, k]));
 // The shape of a generated meta line (`renderMeta`): anything else under a Task heading is content.
@@ -355,8 +355,8 @@ function parseEpicFile({ name, text }) {
       if (tasks.some((x) => x.id === t[1])) problems.push(`Epic file ${name}: duplicate Task heading ${t[1]} (line ${idx + 1})`);
       close(idx);
       block = {
-        id: t[1], title: t[2].replace(/^\s*[—-]\s*/, '').trim(), summary: '', goal: '', inScope: '', outOfScope: '', mockups: '',
-        outbound: { summary: '', goal: '', inScope: '', outOfScope: '', mockups: '' },
+        id: t[1], title: t[2].replace(/^\s*[—-]\s*/, '').trim(), summary: '', goal: '', inScope: '', outOfScope: '', mockups: '', touches: null,
+        outbound: { summary: '', goal: '', inScope: '', outOfScope: '', mockups: '', touches: null },
       };
       from = idx;
       tasks.push(block);
@@ -382,9 +382,12 @@ function parseEpicFile({ name, text }) {
     last = null;
     const l = LABEL_LINE.exec(line);
     if (l && block) {
-      label = LABEL_KEY[l[1]]; block[label] = l[2].trim(); block.outbound[label] = stripInternal(l[2]).trim();
-      // The Mockups line is one line of paths: never a paragraph.
-      if (label === 'mockups') label = null;
+      label = LABEL_KEY[l[1]];
+      // A second Touches line is a fault, never an overwrite: the plan would read only one of them.
+      if (label === 'touches' && block.touches !== null) problems.push(`Epic file ${name}: Task ${block.id} has a second **Touches:** line (line ${idx + 1})`);
+      block[label] = l[2].trim(); block.outbound[label] = stripInternal(l[2]).trim();
+      // The Mockups and Touches lines are one line each: never a paragraph.
+      if (label === 'mockups' || label === 'touches') label = null;
       return;
     }
     // A label paragraph runs on over non-blank lines that are no label, heading, list item or `>` line.
@@ -474,7 +477,7 @@ export function parseBacklog(md, { epicFiles = [] } = {}) {
       if (details.has(t.id) && !own) continue;
       // `outbound`: the same lines with every `[internal]` span cut per source line — what a tracker body may carry.
       const outbound = { ...t.outbound, mockups: mockupPaths(t.outbound.mockups) };
-      details.set(t.id, { file: f.name, summary: t.summary, goal: t.goal, inScope: t.inScope, outOfScope: t.outOfScope, mockups: mockupPaths(t.mockups), text: t.text, outbound });
+      details.set(t.id, { file: f.name, summary: t.summary, goal: t.goal, inScope: t.inScope, outOfScope: t.outOfScope, mockups: mockupPaths(t.mockups), touches: t.touches, text: t.text, outbound });
     }
   }
   const files = parsedFiles.map((f, i) => ({ name: f.name, epic: f.epic, taskIds: f.tasks.map((t) => t.id), text: epicFiles[i].text }));
@@ -1074,6 +1077,153 @@ export function qualitiesRows(md) {
   return rowsWhere(md, (n) => inQ[n - 1]).filter((r) => NFR_ID.test(r.id));
 }
 
+// Shared places — docs/architecture.md `## Shared places` (architecture-template.md) and the
+// per-Task `**Touches:**` line. The header is byte-exact, as the `## Decisions` header is.
+const SHARED_PLACES_HEADING = /^##\s+Shared places\b/i;
+const DECISIONS_HEADING = /^##\s+Decisions\b/i;
+const PLACE_ID = /^[a-z][a-z0-9-]*$/;
+const PLACE_RULES = ['one file', 'per module', 'generated'];
+const PLACES_COLUMNS = ['Place', 'Path', 'Rule', 'Decided by', 'Note'];
+export const NO_PLACES = Object.freeze({ present: false, places: new Map(), warnings: [] });
+
+/**
+ * The `## Shared places` register of an architecture text: `{ present: true, places: Map<id,
+ * { id, path, rule, declared, decidedBy, line }>, warnings }`. `rule` is the effective rule — a
+ * faulty row (unknown rule, `per module` / `generated` citing no active `AD-n` of this text's own
+ * `## Decisions`, a duplicated id) warns and reads as `one file`; a row whose id is no place id (or
+ * the reserved `none`) is skipped. `decidedBy` holds the cited `AD-n` that are active. A section
+ * with a `None — ` line in place of the table (the template's prose may precede it) is an explicitly
+ * empty register. `NO_PLACES` when the text has no such section. Never throws.
+ */
+export function sharedPlacesOf(md) {
+  const lines = md.split(/\r?\n/);
+  const inPlaces = sectionMask(lines, SHARED_PLACES_HEADING);
+  if (!inPlaces.some(Boolean)) return NO_PLACES;
+  const inDecisions = sectionMask(lines, DECISIONS_HEADING);
+  // Only an explicit `active` Status row of this text's own ## Decisions decides a place.
+  const active = new Set(rowsWhere(md, (n) => inDecisions[n - 1])
+    .filter((r) => /^AD-\d+$/.test(r.id) && cleanId(r.row.Status ?? '').toLowerCase() === 'active').map((r) => r.id));
+  const places = new Map();
+  const warnings = [];
+  const table = parseTables(md).find((t) => inPlaces[t.line - 1] && t.header[0] === 'Place');
+  if (!table || table.header.join('|') !== PLACES_COLUMNS.join('|')) {
+    if (!table && lines.some((l, i) => inPlaces[i] && /^None — /.test(l.trim()))) return { present: true, places, warnings };
+    warnings.push(`docs/architecture.md ## Shared places: no table with the header \`${headerLine(PLACES_COLUMNS)}\` — no place read`);
+    return { present: true, places, warnings };
+  }
+  for (const row of table.rows) {
+    const id = cleanId(row.Place);
+    if (!PLACE_ID.test(id) || id === 'none') {
+      warnings.push(`shared place row (line ${row._line}): "${id}" is not a place id — row skipped`);
+      continue;
+    }
+    const declared = cleanId(row.Rule).toLowerCase();
+    const decidedBy = listCell(row['Decided by']).filter((ad) => active.has(ad));
+    let rule = declared;
+    if (!PLACE_RULES.includes(declared)) {
+      warnings.push(`shared place ${id}: unknown rule "${declared}" (expected ${PLACE_RULES.join(' | ')}) — read as one file`);
+      rule = 'one file';
+    } else if (declared !== 'one file' && !decidedBy.length) {
+      warnings.push(`shared place ${id}: ${declared} names no active AD-n in Decided by — read as one file`);
+      rule = 'one file';
+    }
+    if (places.has(id)) {
+      warnings.push(`shared place ${id}: defined twice — read as one file`);
+      places.get(id).rule = 'one file';
+      continue;
+    }
+    places.set(id, { id, path: row.Path.trim().replace(/^`(.*)`$/, '$1'), rule, declared, decidedBy, line: row._line });
+  }
+  return { present: true, places, warnings };
+}
+
+/** A `**Touches:**` value: `{ ids, problems }` — comma-split place ids, `none` alone for no place. */
+export function parseTouches(value) {
+  const parts = String(value ?? '').split(',').map((s) => s.trim().replace(/`/g, '')).filter((s) => s !== '');
+  if (!parts.length) return { ids: [], problems: ['empty — write the places or none'] };
+  const problems = [];
+  if (parts.includes('none') && parts.length > 1) problems.push('none beside a place id');
+  const ids = [];
+  for (const p of parts) {
+    if (p === 'none') continue;
+    if (PLACE_ID.test(p)) ids.push(p);
+    else problems.push(`${p} is not a place id (kebab, or none)`);
+  }
+  return { ids, problems };
+}
+
+/** True when a live CORE or DONE Task traces one of the place's deciding `AD-n` (the registration is set up). */
+function placeSetUp(parsed) {
+  const traced = new Set(parsed.tasks.filter((t) => !t.withdrawn && (t.scope === 'CORE' || t.status === 'DONE')).flatMap((t) => t.traces));
+  return (place) => place.decidedBy.some((ad) => traced.has(ad));
+}
+
+const touchesOf = (parsed, t) => parsed.details?.get(t.id)?.touches ?? null;
+
+/**
+ * Per live Task with a `**Touches:**` line, the sorted place ids it collides on — the one effective
+ * rule the checker, the delivery plan's pick and its width read. A place collides when there is no
+ * register, it is unknown, it is `one file`, or it is `per module` and no live CORE or DONE Task
+ * traces its deciding `AD-n` yet; `generated` never collides.
+ */
+export function collidingPlaces(parsed, register = NO_PLACES) {
+  const setUp = placeSetUp(parsed);
+  const out = new Map();
+  for (const t of parsed.tasks) {
+    const value = touchesOf(parsed, t);
+    if (t.withdrawn || value === null) continue;
+    const hits = parseTouches(value).ids.filter((id) => {
+      const p = register.places.get(id);
+      return !register.present || !p || p.rule === 'one file' || (p.rule === 'per module' && !setUp(p));
+    });
+    out.set(t.id, [...new Set(hits)].sort());
+  }
+  return out;
+}
+
+/**
+ * The shared-place rules of a parsed backlog against the inventory's register: `**Touches:**`
+ * syntax and unknown place ids are errors; the register's own faults, live product Tasks without
+ * the line, a `per module` place no CORE or DONE Task sets up, and place names without any register
+ * are warnings. Live Tasks only, in table order.
+ */
+export function placeChecks(parsed, inventory) {
+  const register = inventory?.places ?? NO_PLACES;
+  const errors = [];
+  const warnings = [];
+  const live = parsed.tasks.filter((t) => !t.withdrawn);
+  const idsOf = (t) => { const v = touchesOf(parsed, t); return v === null ? [] : parseTouches(v).ids; };
+  let naming = 0;
+  for (const t of live) {
+    const value = touchesOf(parsed, t);
+    if (value === null) continue;
+    const { ids, problems } = parseTouches(value);
+    for (const p of problems) errors.push(`Task ${t.id}: **Touches:** ${p}`);
+    if (ids.length) naming += 1;
+    if (!register.present) continue;
+    for (const id of ids) {
+      if (!register.places.has(id)) errors.push(`Task ${t.id}: unknown shared place ${id} (not in docs/architecture.md ## Shared places)`);
+    }
+  }
+  if (!register.present) {
+    if (naming) warnings.push(`${naming} Task(s) name shared places but docs/architecture.md has no ## Shared places — every named place is read as one file`);
+    return { errors, warnings };
+  }
+  warnings.push(...register.warnings);
+  const missing = live.filter((t) => t.status !== 'DONE' && !qualityMarker(t.title)?.known && touchesOf(parsed, t) === null).map((t) => t.id);
+  if (missing.length) {
+    warnings.push(`${missing.length} live Task(s) without a **Touches:** line while docs/architecture.md has ## Shared places (${missing.join(', ')}) — write the places each edits, or none`);
+  }
+  const setUp = placeSetUp(parsed);
+  for (const place of register.places.values()) {
+    if (place.rule !== 'per module' || setUp(place)) continue;
+    if (!live.some((t) => t.scope === 'MUST' && t.status !== 'DONE' && idsOf(t).includes(place.id))) continue;
+    const ads = place.decidedBy.join(', ');
+    warnings.push(`shared place ${place.id} is per module (${ads}) but no CORE or DONE Task traces ${ads} — set the registration up in CORE; until then the plan reads it as one file`);
+  }
+  return { errors, warnings };
+}
+
 /**
  * Ids defined by the PRD, `docs/discovery.md` and `docs/architecture.md` (umbrella D5 syntax),
  * with `active` / `withdrawn` / `superseded` / `n/a` states, plus the discovery flows for the story
@@ -1083,7 +1233,8 @@ export function qualitiesRows(md) {
  * and the `## NFR → decision map` only cite it, and one defined in both homes is a problem. A fenced
  * line defines nothing. `D-n` change-log headings are ids too; `scopeRev` is the PRD's
  * `**Current:**` version; `problems` lists malformed register Status cells, NFR collisions and map
- * citations of undefined ids (the caller reports them as errors).
+ * citations of undefined ids (the caller reports them as errors). `places` is the reviewed
+ * architecture's `## Shared places` register (`sharedPlacesOf`), else `NO_PLACES`.
  */
 export function loadInventory(root, prdPath = 'docs/PRD.md') {
   const ids = new Map();
@@ -1095,6 +1246,7 @@ export function loadInventory(root, prdPath = 'docs/PRD.md') {
   const architectureDraft = architecture !== null && ARCHITECTURE_DRAFT.test(architecture);
   if (prd) collectIds(prd, 'prd', ids, problems);
   if (discovery) collectIds(discovery, 'discovery', ids, problems, { nfrDefines: () => false });
+  let places = NO_PLACES;
   if (architecture && !architectureDraft) {
     const lines = architecture.split(/\r?\n/);
     const inQ = sectionMask(lines, QUALITIES_HEADING);
@@ -1112,10 +1264,11 @@ export function loadInventory(root, prdPath = 'docs/PRD.md') {
         problems.push(`${id}: cited by docs/architecture.md ## NFR → decision map but defined in neither ${prdPath} §6 nor ## Qualities`);
       }
     }
+    places = sharedPlacesOf(architecture);
   }
   return {
     ids, flows: discovery ? collectFlows(discovery) : [], prdPath, prdExists: prd !== null, architectureDraft,
-    scopeRev: prd ? (PRD_CURRENT.exec(prd)?.[1] ?? null) : null, problems,
+    scopeRev: prd ? (PRD_CURRENT.exec(prd)?.[1] ?? null) : null, problems, places,
   };
 }
 
@@ -2283,7 +2436,7 @@ function parseArgs(argv) {
 const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--chains] [--next-ids] [--impact <ids>] [--candidate <dir>] [--fingerprint] [--review-gate <command> [--unchecked]] [--mockups [--dir <path>]] [--mapped]
        backlog-check.mjs [--root <dir>] --review-snapshot [--dir <path>] --out <file>
        backlog-check.mjs [--root <dir>] --record-review --mode structure|detail --scope all|E<n>|"since D-<k>" --verdict ship|revise|rethink --design skipped|ran:<n> [--tasks <ids>] [--dir <path>] --snapshot <file> --by <command>
-  --root         project root (default: cwd); reads .agents/backlog.md, .agents/backlog/E*.md, docs/PRD.md, docs/discovery.md, docs/architecture.md, docs/map/system.yaml, .claude/regression.json (existence) and .claude/project-profile.json (app_surface)
+  --root         project root (default: cwd); reads .agents/backlog.md, .agents/backlog/E*.md, docs/PRD.md, docs/discovery.md, docs/architecture.md (its ## Shared places register), docs/map/system.yaml, .claude/regression.json (existence) and .claude/project-profile.json (app_surface)
   --prd          PRD path override (default: the backlog header's **Source PRD:**, else docs/PRD.md)
   --write        regenerate the storymap marker region in .agents/backlog.md and the \`>\` meta line under every Task heading of the Epic files (only when there are no errors)
   --json         print { errors, warnings, notes, outsideCovered } instead of text
@@ -2316,8 +2469,9 @@ function report(result, { json, notes = [] }) {
  * `checkBacklog` against the project's own sources: the inventory of `root` (loaded here unless the
  * caller already has it) and `docs/map/system.yaml`. A broken system.yaml is an error, not a throw.
  * Adds the root-aware rules: under `**Detail:** full` every live Task resolves (`resolveTask`)
- * to at least one active criterion, and with regression adopted the tag rules
- * (`regressionTagChecks`). Returns the `checkBacklog` result plus `inventory`.
+ * to at least one active criterion, with regression adopted the tag rules
+ * (`regressionTagChecks`), and the shared-place rules (`placeChecks`). Returns the `checkBacklog`
+ * result plus `inventory`.
  */
 export function checkAgainstRoot(root, parsed, inventory = loadInventory(root, parsed.sourcePrd ?? 'docs/PRD.md')) {
   const errors = [];
@@ -2329,6 +2483,7 @@ export function checkAgainstRoot(root, parsed, inventory = loadInventory(root, p
   // approved spec in its Ref (a missing, Draft or criterion-less spec exempts nothing).
   const criteria = [];
   const tags = { errors: [], warnings: [] };
+  const places = { errors: [], warnings: [] };
   const mockups = [];
   if (!parsed.legacy && !parsed.preScope && !parsed.preDetail && !(parsed.problems ?? []).length) {
     if (parsed.detail === 'full') {
@@ -2338,9 +2493,13 @@ export function checkAgainstRoot(root, parsed, inventory = loadInventory(root, p
       }
     }
     Object.assign(tags, regressionTagChecks(root, parsed, inventory, regression));
+    Object.assign(places, placeChecks(parsed, inventory));
     mockups.push(...mockupSet(root, parsed).rejected.map((r) => `Task ${r.task}: mockup ${r.path} ${r.reason}`));
   }
-  return { ...res, errors: [...errors, ...res.errors, ...criteria, ...tags.errors], warnings: [...res.warnings, ...tags.warnings, ...mockups], inventory };
+  return {
+    ...res, errors: [...errors, ...res.errors, ...criteria, ...tags.errors, ...places.errors],
+    warnings: [...res.warnings, ...tags.warnings, ...places.warnings, ...mockups], inventory,
+  };
 }
 
 /** `--review-gate <command> [--unchecked]`: 0 = fresh or skip recorded · 1 = refused (never writes then). */

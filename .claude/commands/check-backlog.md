@@ -169,7 +169,10 @@ answers become **intents** in `/update-backlog`'s model:
 | tie a mockup to a Task | `link` — the Task's `**Mockups:**` line, also on a protected Task |
 
 A split or merge whose dependent is protected, or whose redirect is ambiguous, becomes a question —
-never a silent rewire.
+never a silent rewire. A kept K8 finding is report-only and stays out of the `/update-backlog`
+batch: a `**Touches:**` correction is listed with its Task and the proposed line (a hand edit, then
+`node .claude/lib/backlog-check.mjs`); a register rule or `AD-n` change is listed as a `/architect`
+proposal.
 
 **K13 fixes.** A kept K13 fix that changes only a mockup is no intent: it is reported as a design
 action, `/design-ui <screen>` (fixing mockups is `/design-ui`'s). **Tie proposals** — kept K13
