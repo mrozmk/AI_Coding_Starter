@@ -2,11 +2,11 @@
 # Offline contract test of the greenfield route /setup:start prints (Phase C) and the texts that run
 # after /discover and /architect: the route's order and branches, every command it names resolves,
 # the guide and the downstream reads teach the new PRD shape (legacy ids still read), the guide's
-# routes name /check-backlog only on its condition, and both
-# example projects (fixtures/prd-contract/{new,legacy}) walk the route's deterministic chain —
-# checker, review gate and recorder, delivery plan, sync and /start-team prerequisites — to a first
-# CORE Task, with and without the regression catalog. Model-driven steps are represented by the
-# examples' checked-in output. Slices fail closed.
+# routes name /check-backlog only on its condition, and both example projects
+# (fixtures/prd-contract/{new,legacy}) walk the route's deterministic chain — checker, review gate
+# and recorder, delivery plan, sync and /start-team prerequisites — to a first CORE Task, with and
+# without the regression catalog. Model-driven steps are represented by the examples' checked-in
+# output. Slices fail closed.
 #
 # Usage: bash .claude/lib/tests/setup-route-contract-test.sh [root]   (default: this checkout)
 set -u
@@ -63,11 +63,13 @@ EOF
 }
 
 before() { local a="${1%%"$2"*}" b="${1%%"$3"*}"; [ "$a" != "$1" ] && [ "$b" != "$1" ] && [ "${#a}" -lt "${#b}" ]; }
+ba_line() { awk 'p == "```" && /^New chat → / { print; exit } { p = $0 }' "$1"; }  # ba_line <guide.md> — the BA flow line
+row() { grep -F -- "| $2 |" "$1" | head -1; }  # row <file> <first cell> — the first table row with that cell
 COND_BA='(→ /check-backlog only when its review did not record or the backlog changed since)'
 cond() { in_slice "$1" 'did not record' && in_slice "$1" 'changed since'; }
 guide_route() {  # guide_route <guide.md> — every route names /check-backlog only as the conditional step between /setup:create-backlog and /setup:delivery-plan
-  local f="$1" ba rest qs ql pl r rc=0
-  ba=$(awk 'p == "```" && /^New chat → / { print; exit } { p = $0 }' "$f")
+  local f="$1" ba rest qs ql l2 pl r rc=0
+  ba=$(ba_line "$f")
   before "$ba" '/setup:create-backlog' "$COND_BA" && before "$ba" "$COND_BA" '/setup:delivery-plan' \
     || { echo "  guide: BA flow lacks the conditional /check-backlog between /setup:create-backlog and /setup:delivery-plan"; rc=1; }
   rest=${ba//"$COND_BA"/}
@@ -75,18 +77,19 @@ guide_route() {  # guide_route <guide.md> — every route names /check-backlog o
   qs=$(slice "$f" '### Optional: Map the delivery before brainstorming feature by feature' '### 6. Initialize project rules (after first scaffolding)')
   [ -n "$qs" ] || { echo "  guide: Quick start delivery slice not found"; return 1; }
   ql=$(printf '%s\n' "$qs" | grep -E '^/')
+  l2=$(printf '%s\n' "$ql" | sed -n 2p)
   { [ "$(printf '%s\n' "$ql" | sed -n 1p)" = /setup:create-backlog ] \
-    && case "$(printf '%s\n' "$ql" | sed -n 2p)" in '/check-backlog '*) cond "$(printf '%s\n' "$ql" | sed -n 2p)" ;; *) false ;; esac \
+    && case "$l2" in '/check-backlog '*) cond "$l2" ;; *) false ;; esac \
     && [ "$(printf '%s\n' "$ql" | sed -n 3p)" = /setup:delivery-plan ] \
     && [ "$(printf '%s\n' "$ql" | wc -l | tr -d ' ')" -eq 3 ]; } \
     || { echo "  guide: Quick start block does not run /check-backlog only on its condition between /setup:create-backlog and /setup:delivery-plan"; rc=1; }
   pl=$(printf '%s\n' "$qs" | grep -F '**Review before building from it.**')
   [ -n "$pl" ] && in_slice "$pl" '`/check-backlog`' && cond "$pl" || { echo "  guide: the Quick start review paragraph lacks the condition"; rc=1; }
-  r=$(grep -F '| **`/check-backlog`** |' "$f" | head -1)
+  r=$(row "$f" '**`/check-backlog`**')
   cond "$r" || { echo "  guide: BA-table /check-backlog row lacks the condition"; rc=1; }
-  r=$(grep -F '| `/setup:delivery-plan [plan]` |' "$f" | head -1)
+  r=$(row "$f" '`/setup:delivery-plan [plan]`')
   cond "$r" || { echo "  guide: /setup:delivery-plan row lacks the condition"; rc=1; }
-  r=$(grep -F '| `/check-backlog` |' "$f" | head -1)
+  r=$(row "$f" '`/check-backlog`')
   in_slice "$r" 'did not record' || { echo "  guide: /check-backlog command row lacks the condition"; rc=1; }
   return $rc
 }
@@ -136,7 +139,7 @@ for n in '→ `/design-ui` → `/discover`' 'design first' 'continue without a d
   in_slice "$G" "$n" || { echo "  route branches: Greenfield lacks: $n"; rb=1; }
 done
 S7=$(step "$G" 7)
-in_slice "$S7" 'only when' && in_slice "$S7" 'did not record' && in_slice "$S7" 'changed since' || { echo "  route branches: step 7 lacks the conditional review"; rb=1; }
+in_slice "$S7" 'only when' && cond "$S7" || { echo "  route branches: step 7 lacks the conditional review"; rb=1; }
 S8=$(step "$G" 8)
 in_slice "$S8" '`/check-backlog`' && in_slice "$S8" 'backlog change' || { echo "  route branches: step 8 lacks the /check-backlog-after-a-change clause"; rb=1; }
 S10=$(step "$G" 10); S11=$(step "$G" 11)
@@ -151,7 +154,7 @@ BS=$(printf '%s' "$G" | grep -F '/brainstorm <Task>')
 check $rb "route branches: design first / continue, conditional review, H/XH / M solo lines, invocation by effective tracker"
 
 # ---- 3. commands resolve ----------------------------------------------------------------------
-BA=$(awk 'p == "```" && /^New chat → / { print; exit } { p = $0 }' "$ROOT/$GD")
+BA=$(ba_line "$ROOT/$GD")
 [ -n "$BA" ]; check $? "commands resolve: guide BA flow line found"
 cr=0
 while IFS= read -r t; do
@@ -180,13 +183,12 @@ check $gd "guide: §3 teaches the new PRD shape, §4 the qualities, the BA flow 
 dr=0
 need() { has "$1" "$2" || { echo "  downstream reads: $1 lacks: $2"; dr=1; }; }
 lack() { has "$1" "$2" && { echo "  downstream reads: $1 still says: $2"; dr=1; }; return 0; }
-row() { grep -F -- "| $2 |" "$ROOT/$1" | head -1; }
 need "$CB" '## Qualities'; need "$CB" 'legacy'
 need .claude/skills/backlog/quality-tasks.md 'or the architecture'
 need .claude/skills/backlog/backlog-rubric.md '**Same-story pair**'
 need "$CB" 'a requirement-only story for a global rule stays valid'
 need "$UB" 'flows and rules an'; need "$UB" 'hand it to `/discover` update mode'
-RS=$(row "$UB" '`add` (story)'); RE=$(row "$UB" '`edit` — meaning changed'); RD=$(row "$UB" '`delta-linked`')
+RS=$(row "$ROOT/$UB" '`add` (story)'); RE=$(row "$ROOT/$UB" '`edit` — meaning changed'); RD=$(row "$ROOT/$UB" '`delta-linked`')
 for r in "$RS" "$RE"; do
   in_slice "$r" 'per `prd-contract.md` §5' || { echo "  downstream reads: update-backlog row lacks the §5 trace: $(printf '%s' "$r" | cut -c1-40)"; dr=1; }
 done
@@ -292,11 +294,11 @@ grep -vE '^7\. `/check-backlog`' "$ROOT/$ST" > "$WORK/start-no-check.md"
 ! route_order "$WORK/start-no-check.md" >/dev/null; check $? "negative self-checks: a route without the /check-backlog step fails route order"
 resolves /setup:create-CLAUDE_MD; check $? "negative self-checks: /setup:create-CLAUDE_MD resolves"
 ! resolves /setup:create-CLAUDE_MX; check $? "negative self-checks: /setup:create-CLAUDE_MX does not resolve"
-sed 's#/setup:create-backlog (→ /check-backlog only when its review did not record or the backlog changed since) → /setup:delivery-plan#/setup:create-backlog → /check-backlog → /setup:delivery-plan#' "$ROOT/$GD" > "$WORK/guide-ba-uncond.md"
+sed "s#/setup:create-backlog $COND_BA → /setup:delivery-plan#/setup:create-backlog → /check-backlog → /setup:delivery-plan#" "$ROOT/$GD" > "$WORK/guide-ba-uncond.md"
 ! guide_route "$WORK/guide-ba-uncond.md" >/dev/null; check $? "negative self-checks: a guide BA flow line with the unconditional /check-backlog step fails the guide route check"
 sed 's#^/check-backlog .*#/check-backlog#' "$ROOT/$GD" > "$WORK/guide-qs-uncond.md"
 ! guide_route "$WORK/guide-qs-uncond.md" >/dev/null; check $? "negative self-checks: a Quick start block with the unconditional /check-backlog line fails the guide route check"
-sed 's#/setup:create-backlog (→ /check-backlog only when its review did not record or the backlog changed since) → /setup:delivery-plan#/setup:create-backlog → /setup:delivery-plan (→ /check-backlog only when its review did not record or the backlog changed since)#' "$ROOT/$GD" > "$WORK/guide-ba-after.md"
+sed "s#/setup:create-backlog $COND_BA → /setup:delivery-plan#/setup:create-backlog → /setup:delivery-plan $COND_BA#" "$ROOT/$GD" > "$WORK/guide-ba-after.md"
 ! guide_route "$WORK/guide-ba-after.md" >/dev/null; check $? "negative self-checks: a guide BA flow line with the conditional review after /setup:delivery-plan fails the guide route check"
 
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done
