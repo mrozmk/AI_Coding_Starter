@@ -198,6 +198,10 @@ smoke_init() {
 }
 
 smoke_gitconfig() {
+  # No auto maintenance anywhere: a commit, merge or push starts a detached `git maintenance run
+  # --auto` that repacks and deletes loose objects while a fixture clones, reuses or removes that
+  # repository ("failed to copy file", "Directory not empty"). gc.auto alone is not enough: newer
+  # git's default auto task is the geometric repack.
   cat > "$GIT_CONFIG_GLOBAL" <<EOF
 [user]
   name = smoke
@@ -206,6 +210,12 @@ smoke_gitconfig() {
   defaultBranch = develop
 [advice]
   detachedHead = false
+[maintenance]
+  auto = false
+[gc]
+  auto = 0
+[receive]
+  autogc = false
 [url "$WORK/origin.git"]
   insteadOf = $ADO_URL
   insteadOf = $GH_URL
@@ -1142,9 +1152,11 @@ smoke_profile() {
 
 smoke_repos() {
   git init --quiet --bare "$WORK/origin.git"
-  # No auto gc: a push past the loose-object threshold starts a background `gc --auto` that packs and
-  # deletes loose objects while a fixture `git clone` of the origin copies them ("failed to copy").
+  # The origin keeps auto maintenance off on its own too (smoke_gitconfig says why): some pushes
+  # run with the fixture's global config dropped.
   git -C "$WORK/origin.git" config gc.auto 0
+  git -C "$WORK/origin.git" config receive.autogc false
+  git -C "$WORK/origin.git" config maintenance.auto false
   SEED="$WORK/seed"
   mkdir -p "$SEED/.claude/lib" "$SEED/.claude/hooks" "$SEED/.claude/team/prompts"
   # branch-model.sh: integrate's remote branch cleanup reads the KEEP lists through it.
