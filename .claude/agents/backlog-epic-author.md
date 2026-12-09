@@ -20,7 +20,7 @@ critic judges your file after you; you never judge it yourself.
 | `FILE` | `.agents/backlog/E<n>-<slug>.md` — the only file you write |
 | `SOURCES` | the run's PRD (the path the caller resolved), `docs/discovery.md`, `docs/architecture.md`, `docs/map/system.yaml` — the ones that exist |
 | `BACKLOG` | `.agents/backlog.md` — the Epic map and the Task table (Scope, Size, Depends on, Traces, Ref) you read, never write |
-| `TASKS` | per Task id to detail: `missing` (a subset of `goal`, `inScope`, `outOfScope`, `criteria`, `tags`, `mockups`), `source` (its Epic file, or the approved spec that owns its criteria), `nextAc` (the first free criterion id), for a protected Task `protected: true`, and for criteria a regression scenario cites `cited: [<ids>]` |
+| `TASKS` | per Task id to detail: `missing` (a subset of `goal`, `inScope`, `outOfScope`, `criteria`, `tags`, `mockups`, `cite`), `source` (its Epic file, or the approved spec that owns its criteria), `nextAc` (the first free criterion id), for a protected Task `protected: true`, for criteria a regression scenario cites `cited: [<ids>]`, and `cite: [<ids>]` — the ids the Task's criteria must cite (from `backlog-coverage.mjs`) |
 | `REGRESSION` | `on` when `.claude/regression.json` exists, else `off` |
 | `DESIGNS` | `docs/discovery.md` when it has a `## Designs` section — the screen map you write `**Mockups:**` lines from; absent → write no `**Mockups:**` line |
 
@@ -63,6 +63,10 @@ repair that changes its fingerprint is reported, never made (the caller routes i
      Epic file or in a spec. At least one unwanted-behaviour criterion (an invalid input, a refused
      action, a failure path) per `story` Task. Each criterion traceable to a requirement, flow step
      or decision the Task traces, or to a decision that governs its Node (step 3).
+   - **Cites** — every id in the Task's `cite` list gets at least one criterion ending with the id
+     in parentheses, e.g. `(R-5, BR-4)`. A Task whose `missing` is only `cite`: add the citing
+     criterion under `nextAc`; never rewrite an existing criterion's text (adding a cite to an
+     existing criterion is a rewrite — add a new criterion instead).
 
    A Task whose requirements the sources still mark as undecided or optional (the PRD line says
    the behaviour waits for a decision) keeps its **decision gate**:

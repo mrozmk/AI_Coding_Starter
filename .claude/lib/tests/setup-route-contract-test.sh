@@ -85,6 +85,8 @@ guide_route() {  # guide_route <guide.md> — every route names /check-backlog o
     || { echo "  guide: Quick start block does not run /check-backlog only on its condition between /setup:create-backlog and /setup:delivery-plan"; rc=1; }
   pl=$(printf '%s\n' "$qs" | grep -F '**Review before building from it.**')
   [ -n "$pl" ] && in_slice "$pl" '`/check-backlog`' && cond "$pl" || { echo "  guide: the Quick start review paragraph lacks the condition"; rc=1; }
+  in_slice "$pl" '`/setup:create-backlog` again when the detail is unfinished or the discovery coverage gate stopped the run (`Baseline: not recorded — coverage gaps`' \
+    || { echo "  guide: the Quick start review paragraph does not send a coverage stop back to /setup:create-backlog"; rc=1; }
   r=$(row "$f" '**`/check-backlog`**')
   cond "$r" || { echo "  guide: BA-table /check-backlog row lacks the condition"; rc=1; }
   r=$(row "$f" '`/setup:delivery-plan [plan]`')

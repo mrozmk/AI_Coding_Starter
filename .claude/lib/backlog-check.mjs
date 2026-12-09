@@ -2285,7 +2285,7 @@ const protection = (t) => [t.status !== 'TODO' && `status ${t.status}`, t.ref &&
  * from unfenced bold lines, first line per id; `Traces:` targets carry `traces: true`, the legacy
  * `Flow:` / `Rule:` fields `traces: false`. Quoted provenance is no edge.
  */
-function requirementEdges(prdMd) {
+export function requirementEdges(prdMd) {
   const lines = (prdMd ?? '').split(/\r?\n/);
   const fenced = fenceMask(lines);
   const list = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
@@ -2302,7 +2302,7 @@ function requirementEdges(prdMd) {
 }
 
 /** Does a change to `x` reach the trace target `t`: the id itself, a flow's activity, or an activity's whole-flow `Traces:`. */
-const covers = (x, t) => t.id === x
+export const covers = (x, t) => t.id === x
   || (/^FL-\d+$/.test(x) && t.id.startsWith(`${x}.`))
   || (/^FL-\d+\.A\d+$/.test(x) && t.traces && t.id === x.split('.')[0]);
 
