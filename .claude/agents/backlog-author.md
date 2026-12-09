@@ -24,8 +24,8 @@ details the Epics after you.
 | `REGRESSION` | adopted · web — not adopted · off (from the main session) |
 | `MODE` | `touches` — only the `**Touches:**` lines of the Tasks the prompt lists (a resumed run); absent = the full Stage 1 run |
 
-A checker report in a later message (`SendMessage`) means: fix exactly those errors and quality warnings
-in the files you wrote, then answer as below. Accepted cut-review findings arrive the same way
+A checker report in a later message (`SendMessage`) means: fix exactly those errors, quality warnings and
+missing `**Touches:**` lines in the files you wrote, then answer as below. Accepted cut-review findings arrive the same way
 (the findings verbatim, each with its `fix`): apply exactly those.
 
 ## Method — in this order

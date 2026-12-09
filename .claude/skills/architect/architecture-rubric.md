@@ -303,8 +303,8 @@ branches. A `per module` or `generated` row cites an active `AD-n`. Not swept in
 mode: the scoped run only re-points citations, and the backlog checker warns on a stale `AD-n`.
 
 - **finding when:** a shared file of the stack (route table, migrations, translation catalogues,
-  dependency manifest, pipeline file, design tokens, a DI / config registry) has no row and no
-  `None — <why>`; a row named `none`; a `Rule` that fails the two-branches test; a `per module` /
+  dependency manifest, pipeline file, design tokens, a DI / config registry) has no row — a
+  `None — <why>` section included; a row named `none`; a `Rule` that fails the two-branches test; a `per module` /
   `generated` row without an active `AD-n`; a `one file` place many leaves will edit while the stack
   allows a per-module scheme — propose `per module` with an `AD-n`.
 - **not a finding:** a `one file` place only one leaf edits; a `None — <why>` on a single-leaf product.
