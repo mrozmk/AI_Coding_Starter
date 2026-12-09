@@ -101,7 +101,7 @@ This starter supports two distinct roles. Both share the same knowledge layers (
 ### Business Analyst flow
 
 ```
-New chat → /prime → /discover (→ /design-ui → /discover when design first) → /architect → /setup:create-backlog → /check-backlog → /setup:delivery-plan → /jira sync | /github-sync
+New chat → /prime → /discover (→ /design-ui → /discover when design first) → /architect → /setup:create-backlog (→ /check-backlog only when its review did not record or the backlog changed since) → /setup:delivery-plan → /jira sync | /github-sync
 ```
 
 `/prime-ba` primes later requirement work (the next line); `/discover` itself needs `/prime` (its precondition).
@@ -116,7 +116,7 @@ Requirement work later (a client message, a design change, a spike result): New 
 | **`/discover`** | Business analysis only — the BA interview (or `--import` of existing requirements) for flows, business rules, requirements tracing them and scope in/out; no goals, stakeholders or qualities. A UI product with no design can go design first (`/discover` → `/design-ui` → `/discover`). → `docs/discovery.md` + `docs/PRD.md` with stable ids, judged by an independent critic and one Codex review. |
 | **`/architect`** | Subdomains, per-context decisions, the stack, the qualities (`NFR-n` under `## Qualities`), infrastructure and environments → `docs/architecture.md` + `docs/map/system.yaml`. |
 | **`/setup:create-backlog`** | One run builds the reviewed backlog: the structure — Epics and Tasks with sizes, dependencies, Scope CORE / MUST (team work only — repository-side infrastructure is a Task; account-side work and other teams' work go to an outside-the-dev-backlog section) → `.agents/backlog.md`, a one-line Summary per Task → one Epic file per Epic in `.agents/backlog/` — then the Goal, scope lines, acceptance criteria and design ties per Task, then one review recorded as the baseline. |
-| **`/check-backlog`** | The independent critic grades the backlog; you decide which fixes to apply. |
+| **`/check-backlog`** | Only when the `/setup:create-backlog` review did not record (its `Next step:` line names `/check-backlog`) or the backlog changed since — the independent critic grades the backlog; you decide which fixes to apply. |
 | **`/setup:delivery-plan`** | The Tech Lead's step: computes the plan from the reviewed backlog — the waves per machine and team (which Tasks start together, in what merge order), CORE on one machine and working days / weeks / sprints labelled as an assumption → `.agents/backlog/delivery-plan.md`. |
 | **`/jira sync`** | Drafts the Epics and Tasks locally, sends them on your confirmation (one per Epic group), and writes the keys back into the backlog. |
 
@@ -313,7 +313,7 @@ If you already have briefs, transcripts, sketches, PDFs, or any written material
 
 ```
 /setup:create-backlog
-/check-backlog
+/check-backlog          # only when the create-backlog review did not record or the backlog changed since
 /setup:delivery-plan
 ```
 
@@ -325,7 +325,7 @@ If you already have briefs, transcripts, sketches, PDFs, or any written material
 >
 > **Brownfield:** run `/setup:map-codebase` first (it reconstructs the PRD), then this. **Maintenance:** when the backlog exists, `/plan-feature` ticks a Task to `WIP` + records the spec/plan `Ref`, and `/execute` or `/quick-change` tick it to `DONE` — automatically and only if the file is present. Re-shaping the DAG is never a pipeline side-effect: structural changes go through `/update-backlog` (a hand edit is allowed, followed by `node .claude/lib/backlog-check.mjs --write`).
 >
-> **Check it before building from it.** `/check-backlog` has the independent critic (`start-critic`) grade the backlog against its rubric and grill the gaps; accepted fixes go through `/update-backlog`. When scope changes later, turn each meeting transcript into a note with `/meeting-notes`, then let `/update-backlog` apply the changes to the PRD and the backlog in one reviewed write that protects work in progress.
+> **Review before building from it.** `/setup:create-backlog` ends with one recorded review, and its report's last line names the next step: `/setup:delivery-plan` when the review recorded a baseline, `/check-backlog` when it did not record, `/setup:create-backlog` again when the detail is unfinished. Run `/check-backlog` only when that line names it, or when the backlog changed since — the review gate of `/setup:delivery-plan` and the syncs refuses a stale review (the backlog or an input it read changed since the baseline). `/check-backlog` has the independent critic (`start-critic`) grade the backlog against its rubric and grill the gaps; accepted fixes go through `/update-backlog`. When scope changes later, turn each meeting transcript into a note with `/meeting-notes`, then let `/update-backlog` apply the changes to the PRD and the backlog in one reviewed write that protects work in progress.
 >
 > **With AI teams:** after the tracker sync, run `/setup:teams` once, then `/start-team <team> <key>` on the first CORE Task — see "Team supervision (opt-in)".
 
@@ -425,7 +425,7 @@ The after-merge check: what shipped against the Task's acceptance criteria, one 
 | `/architect [--stack <area>]` | Once after `/discover` — subdomains, per-context decisions (`AD-n`), stack → `docs/architecture.md` + `docs/map/system.yaml`; ad-hoc later with `--stack <area>` for focused research (`--stack realtime`, `--stack auth`). |
 | `/setup:create-backlog` | Once after `/architect` — builds the reviewed backlog: the structure Epics and Tasks with sizes, a dependency DAG, Scope CORE / MUST, team work only (repository-side infrastructure is a Task; account-side work and other teams' work go to an outside-the-dev-backlog section) → `.agents/backlog.md`, a Summary per Task, then the Goal, scope lines, acceptance criteria and design ties per Task, then one review recorded as the baseline the consumers need. |
 | `/check-backlog` | After each `/update-backlog` (and after a `/setup:create-backlog` whose review did not record) — the independent critic grades the backlog, and with mockups a design step compares them with the requirements (K13), you decide, accepted fixes go through `/update-backlog`. `/setup:delivery-plan`, `/jira sync` and `/github-sync` refuse a backlog whose review is missing or stale (`--unchecked` proceeds and records the skip). |
-| `/setup:delivery-plan [plan]` | After `/setup:create-backlog`, and after each structural backlog change — the Tech Lead states the machines and their team limits and confirms this machine's limit (stored in the profile's `delivery` block, neutral ids only); the command computes the plan: `delivery-plan.mjs` writes `.agents/backlog/delivery-plan.md` (waves per machine and team, CORE on one machine — one or two compared with --compare-core —, working days / weeks / sprints at two velocities per team, labelled as an assumption, and per outside row the day it is needed and the day it can start) and `delivery-analyst` fills its `## Analysis`. No calendar, no money; it never writes the backlog itself — only the plan file and the profile block. |
+| `/setup:delivery-plan [plan]` | After `/setup:create-backlog` (`/check-backlog` first only when its review did not record or the backlog changed since), and after each structural backlog change — the Tech Lead states the machines and their team limits and confirms this machine's limit (stored in the profile's `delivery` block, neutral ids only); the command computes the plan: `delivery-plan.mjs` writes `.agents/backlog/delivery-plan.md` (waves per machine and team, CORE on one machine — one or two compared with --compare-core —, working days / weeks / sprints at two velocities per team, labelled as an assumption, and per outside row the day it is needed and the day it can start) and `delivery-analyst` fills its `## Analysis`. No calendar, no money; it never writes the backlog itself — only the plan file and the profile block. |
 | `/meeting-notes <transcript>` | After a meeting — turns one transcript (DOCX, Markdown or text) into one dated, immutable note in `.agents/meeting-notes/`, after a clarification loop and a review gate. |
 | `/update-backlog` | When scope changes after the baseline (meeting notes, specs, decisions said in chat) — applies them to the PRD and `.agents/backlog.md` in one reviewed, validated write, shows the impact first, protects work in progress, records one `D-n`. |
 | `/jira sync` | After `/setup:create-backlog` (and after each structural backlog edit) on a Jira team — creates the Epics/Tasks in Jira (draft first, one confirmation per Epic group), writes the keys back into the backlog's `Jira` cells. Never updates or deletes an existing issue; `/jira resync` reports drift. |
