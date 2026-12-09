@@ -1,4 +1,4 @@
-# Backlog rubric — what `@start-critic` grades `.agents/backlog.md` and its Epic files against (`/check-backlog`, `/setup:delivery-plan`)
+# Backlog rubric — what `@start-critic` grades `.agents/backlog.md` and its Epic files against (`/check-backlog`, `/setup:create-backlog`)
 
 Every rule has an id; a finding cites one (`rule: "K2"`) or `other:<named principle>`. The rubric
 judges **judgement calls** the mechanical checker cannot make. It grades **live** Tasks and their
@@ -24,7 +24,7 @@ may be missing. The criteria-based rules are deferred — K5 and K12 entirely, a
 imply). A missing criterion is never a finding in this mode. The Summary is graded in their place
 for K1: does it name an outcome a user or system can observe (not a method, not a component list)?
 Criteria that already exist are still graded by every rule. **Detail** (`full` — after
-`/setup:delivery-plan` details the Epics): every rule, every part. K13 grades the existing current
+`/setup:create-backlog` stage 2 details the Epics): every rule, every part. K13 grades the existing current
 criteria in both modes; under structure mode a Task without criteria is judged by its Summary and
 traces.
 
@@ -57,7 +57,7 @@ requirement-only story for a global rule stays valid. A **quality Task** (a mark
 | **K13 Mockups against requirements** (only when the spawn carries a non-empty `MOCKUPS`; method: `.claude/skills/backlog/design-review.md`) | the four kinds — requirement with no screen, screen with no requirement, contradiction, missing state — and an untied mockup that matches a Task |
 
 K13 is swept only when the spawn carries a non-empty `MOCKUPS` — a call without it (every K1–K12
-call, `/setup:delivery-plan`'s critic and its Codex pass) never grades K13.
+call) never grades K13; `/setup:create-backlog`'s final review spawns its K13 call like `/check-backlog` step 3.
 
 Calibration from a previous BA engagement: a healthy Task was one UI component or one runtime
 primitive (one service, one integration step); Epics held 3–12 Tasks.

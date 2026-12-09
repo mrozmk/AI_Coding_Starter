@@ -403,8 +403,10 @@ function parseEpicFile({ name, text }) {
 /**
  * The paths of a `**Mockups:**` line, as written: comma-split, each entry cut at `[internal]` (its
  * note is no path; a path in a later entry stays a private tie), one pair of backticks stripped.
+ * A `none — <reason>` line (also `–` / `-`) says why a Task has no screen: zero ties.
  */
 function mockupPaths(value) {
+  if (/^none\s+[—–-]\s+\S/.test(stripInternal(value ?? '').trim())) return [];
   return (value ?? '').split(',').map((s) => stripInternal(s).trim().replace(/^`(.*)`$/, '$1').trim())
     .filter((s) => s !== '' && s !== '—' && s !== '-');
 }
@@ -584,7 +586,7 @@ export const REVIEW_CONSUMERS = ['/setup:delivery-plan', '/jira sync', '/jira se
 /** The review baseline (relative to the root): the gate's authority; the `**Last check:**` line is the human record. */
 export const REVIEW_BASELINE = '.agents/backlog/review-baseline.json';
 /** The commands that record a review run (`--record-review --by`). */
-const REVIEW_WRITERS = ['/check-backlog', '/setup:delivery-plan'];
+const REVIEW_WRITERS = ['/check-backlog', '/setup:create-backlog'];
 const REVIEW_MODES = ['structure', 'detail'];
 const GLOBAL_INPUTS = ['docs/architecture.md', 'docs/map/system.yaml'];
 // An older inline review field on the `**Date:**` line, up to the next ` · **` field or the end.
@@ -606,11 +608,14 @@ function epicPreamble(text) {
 
 /**
  * A missing tied mockup, as the repo-relative POSIX path it would hold — only for a relative path
- * of a mockup type inside `root`, so a tie's disappearance is an input change. Else null.
+ * of a mockup type (or a PDF page tie, as its file) inside `root`, so a tie's disappearance is an
+ * input change. Else null.
  */
 function missingTie(root, p) {
-  if (path.isAbsolute(p) || UNSUPPORTED_NAME.test(p) || !isMockupType(p)) return null;
-  const abs = path.resolve(root, p);
+  const page = PDF_PAGE.exec(p);
+  const file = page ? page[1] : p;
+  if (path.isAbsolute(file) || UNSUPPORTED_NAME.test(file) || !(page || isMockupType(file))) return null;
+  const abs = path.resolve(root, file);
   return within(root, abs) && abs !== root ? path.relative(root, abs).split(path.sep).join('/') : null;
 }
 
@@ -671,7 +676,10 @@ export function reviewUnits(root, md, epicFiles, { dir = MOCKUP_DIR } = {}) {
   const set = mockupSet(root, parsed, { dir });
   const globalInputs = {};
   for (const p of GLOBAL_INPUTS) globalInputs[p] = hashFile(path.join(root, p));
-  for (const m of set.mockups) globalInputs[m.path] = hashFile(path.join(root, m.path));
+  for (const m of set.mockups) {
+    const file = PDF_PAGE.exec(m.path)?.[1] ?? m.path;
+    globalInputs[file] = hashFile(path.join(root, file));
+  }
   for (const r of set.rejected) {
     const p = r.reason === 'not found' ? missingTie(root, r.path) : null;
     if (p && !(p in globalInputs)) globalInputs[p] = 'absent';
@@ -723,9 +731,10 @@ const nameList = (items) => (items.length > 8 ? `${items.slice(0, 8).join(', ')}
 /**
  * The review state of the backlog set: `{ state, reason, line, run, baseline, recorded, current,
  * changed }`. `state` is `none` (no readable review baseline under `root`, or the last review
- * cleared it), `stale` (the baseline is of another mode than `command` needs, or a unit, the Task
- * order or an input changed since) or `fresh`. `command` = `/setup:delivery-plan` on a `**Detail:**
- * structure` backlog accepts a `structure` baseline; everything else needs `detail`. `run` is the
+ * cleared it, or a `**Detail:** structure` backlog — not detailed yet, whatever the baseline),
+ * `stale` (a `structure` baseline, or a unit, the Task order or an input changed since) or `fresh`;
+ * every consumer needs a `detail` baseline. `recovery` = the command that makes it fresh
+ * (`/setup:create-backlog` on a structure backlog, else `/check-backlog`). `run` is the
  * scope / mode / verdict of the `**Last check:**` line (audit); `recorded` its hash, `current` =
  * `reviewFingerprint`. An ` · unchecked: …` tail is audit text, never read as a field.
  */
@@ -737,8 +746,12 @@ export function reviewState(md, epicFiles = [], { root = null, command = null } 
   const recorded = REVIEW_HASH.exec(fields)?.[1] ?? null;
   const run = { scope: reviewField(fields, 'scope'), mode: reviewField(fields, 'mode'), verdict: reviewField(fields, 'verdict') };
   const current = reviewFingerprint(md, epicFiles);
-  const result = (state, reason, extra = {}) => ({ state, reason, line, run, baseline: null, recorded, current, changed: [], ...extra });
+  const result = (state, reason, extra = {}) => ({ state, reason, line, run, baseline: null, recorded, current, changed: [], recovery: '/check-backlog', ...extra });
   if (root === null) return result('none', 'no review baseline');
+  const parsed = parseBacklog(md ?? '', { epicFiles });
+  if (parsed.detail === 'structure') {
+    return result('none', 'the backlog is not detailed yet — rerun /setup:create-backlog (it resumes at the criteria)', { recovery: '/setup:create-backlog' });
+  }
   const read = readBaseline(root);
   if (read.why) return result('none', `unreadable review baseline (${read.why})`);
   const data = read.data;
@@ -747,15 +760,12 @@ export function reviewState(md, epicFiles = [], { root = null, command = null } 
     return result('none', c?.verdict ? `the last review ended ${c.verdict} (${c.date})` : 'no review baseline');
   }
   const b = data.baseline;
-  const parsed = parseBacklog(md ?? '', { epicFiles });
-  const bootstrap = command === '/setup:delivery-plan' && parsed.detail === 'structure';
-  if (b.mode !== (bootstrap ? 'structure' : 'detail')) {
-    return result('stale', `the baseline is a ${b.mode} review; ${command ?? 'publication'} needs a ${bootstrap ? 'structure' : 'detail'} review`, { baseline: b });
+  if (b.mode !== 'detail') {
+    return result('stale', `the baseline is a ${b.mode} review; ${command ?? 'publication'} needs a detail review`, { baseline: b });
   }
   const dir = typeof data.mockup_dir === 'string' ? data.mockup_dir : MOCKUP_DIR;
   const changed = changedList(compareBaseline(data, reviewUnits(root, md ?? '', epicFiles, { dir })));
   if (changed.length) return result('stale', `changed since the baseline: ${nameList(changed)}`, { baseline: b, changed });
-  if (bootstrap) return result('fresh', 'structure baseline — /setup:delivery-plan details it', { baseline: b });
   const m = b.maintained;
   return result('fresh', `baseline ${b.date}${m ? `, maintained ${m.date} (${m.scope})` : ''}`, { baseline: b });
 }
@@ -763,8 +773,8 @@ export function reviewState(md, epicFiles = [], { root = null, command = null } 
 /** The one state line of the review gate and its consumers (`review` = `reviewState`'s result). */
 export const reviewStateMessage = (review) => `backlog review: ${review.state} — ${review.reason}`;
 
-/** The one refusal message of the review gate. */
-export const reviewGateMessage = (state, command) => `backlog review: ${state} — run /check-backlog before ${command}, or rerun the same command with --unchecked appended to proceed and record the skip`;
+/** The one refusal message of the review gate; `recovery` = `reviewState`'s, the command that makes it fresh. */
+export const reviewGateMessage = (state, command, recovery = '/check-backlog') => `backlog review: ${state} — run ${recovery} before ${command}, or rerun the same command with --unchecked appended to proceed and record the skip`;
 
 /** The one report line of a recorded skip (`skip` = `skipReview`'s `{ date, who }`). */
 export const reviewSkipMessage = (state, { date, who }, command) => `backlog review: ${state} — skipped on record: unchecked: ${date} by ${who} via ${command}`;
@@ -1419,7 +1429,7 @@ export function checkBacklog({ backlog, inventory, system, regression = { adopte
   }
   if (undetailed.length) {
     const rest = undetailed.length - 5;
-    warnings.push(`${undetailed.length} Task(s) without Goal / In scope / Out of scope (${undetailed.slice(0, 5).join(', ')}${rest > 0 ? `, +${rest}` : ''}) — /setup:delivery-plan details them`);
+    warnings.push(`${undetailed.length} Task(s) without Goal / In scope / Out of scope (${undetailed.slice(0, 5).join(', ')}${rest > 0 ? `, +${rest}` : ''}) — /setup:create-backlog details them`);
   }
 
   // --- traces (withdrawn Tasks keep valid ids but no longer cover anything)
@@ -1640,7 +1650,7 @@ export function regressionTagChecks(root, parsed, inventory, regression) {
     }
   }
   if (parsed.detail !== 'full') return { errors, warnings };
-  if (valid === 0) warnings.push('regression adopted (.claude/regression.json) but no criterion carries a [reg P0|P1|P2] tag — /setup:delivery-plan tags them');
+  if (valid === 0) warnings.push('regression adopted (.claude/regression.json) but no criterion carries a [reg P0|P1|P2] tag — /setup:create-backlog tags them');
   for (const f of (inventory?.flows ?? []).filter((x) => x.critical && !x.withdrawn)) {
     const ids = new Set([f.id, ...f.activities.filter((a) => !a.withdrawn).map((a) => a.id)]);
     const tracing = live.filter((t) => t.traces.some((id) => ids.has(id))).map((t) => t.id).sort(byIdAsc);
@@ -1979,63 +1989,111 @@ export const relPosix = (base, p) => path.relative(base, p).split(path.sep).join
 const UNSUPPORTED_NAME = /[\x00-\x1f,]/;
 const isMockupType = (p) => MOCKUP_EXT.includes(path.extname(p).toLowerCase());
 const byPath = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+// A PDF page tie: the file, then its 1-based page. The dir walk never adds a PDF.
+const PDF_PAGE = /^(.+\.pdf)#page=([1-9]\d*)$/i;
+const SOURCES_REASON = 'inside .agents/sources — the backlog never reads the sources';
+// The canonical real path of `.agents/sources` (null when absent): the backlog never reads, hashes or ties it.
+const sourcesRoot = (realRoot) => realPath(path.join(realRoot, '.agents', 'sources'));
+const inSources = (src, real) => src !== null && within(src, real);
 
 /**
  * The design set: every mockup-type regular file under `dir` (when it resolves inside `root`) and
- * every path a live Task ties on its `**Mockups:**` line, each with the live Tasks tying it.
- * `{ dir, mockups: [{ path, tasks }], rejected: [{ task, path, reason }], skipped: [{ path, reason }] }`
- * — paths repo-relative POSIX in their on-disk spelling, sorted; never throws on a missing dir.
+ * every path a live Task ties on its `**Mockups:**` line, each with the live Tasks tying it; a
+ * Figma frame tie goes to `external` (never read, never hashed), nothing under `.agents/sources`
+ * is listed. `{ dir, mockups: [{ path, tasks }], external: [{ locator, tasks }], rejected:
+ * [{ task, path, reason }], skipped: [{ path, reason }] }` — paths repo-relative POSIX in their
+ * on-disk spelling (a PDF page keeps its `#page=<n>`), sorted; never throws on a missing dir.
  */
 export function mockupSet(root, parsed, { dir = MOCKUP_DIR } = {}) {
-  const out = { dir, mockups: [], rejected: [], skipped: [] };
+  const out = { dir, mockups: [], external: [], rejected: [], skipped: [] };
   const realRoot = realPath(root);
   if (!realRoot) return out;
+  const src = sourcesRoot(realRoot);
   const set = new Map();
+  const external = new Map();
   const walk = (d) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const full = path.join(d, e.name);
-      if (e.isDirectory()) { walk(full); continue; }
+      if (e.isDirectory()) {
+        const real = realPath(full);
+        if (real && !inSources(src, real)) walk(full);
+        continue;
+      }
       if (!isMockupType(e.name)) continue;
       const real = realPath(full);
-      if (!real || !within(realRoot, real) || !fs.statSync(real).isFile()) continue;
+      if (!real || !within(realRoot, real) || inSources(src, real) || !isMockupType(real) || !fs.statSync(real).isFile()) continue;
       const p = relPosix(realRoot, real);
       if (UNSUPPORTED_NAME.test(p)) out.skipped.push({ path: p, reason: 'unsupported name' });
       else if (!set.has(p)) set.set(p, new Set());
     }
   };
   const base = realPath(path.resolve(root, dir));
-  if (base && within(realRoot, base) && fs.statSync(base).isDirectory()) walk(base);
+  if (base && within(realRoot, base) && !inSources(src, base) && fs.statSync(base).isDirectory()) walk(base);
+  const add = (map, key, id) => { if (!map.has(key)) map.set(key, new Set()); map.get(key).add(id); };
   for (const t of parsed.tasks ?? []) {
     if (t.withdrawn) continue;
     for (const p of parsed.details?.get(t.id)?.mockups ?? []) {
-      const { path: r, reason } = admitTie(realRoot, root, p);
-      if (reason) { out.rejected.push({ task: t.id, path: p, reason }); continue; }
-      if (!set.has(r)) set.set(r, new Set());
-      set.get(r).add(t.id);
+      const tie = admitTie(realRoot, root, p);
+      if (tie.reason) out.rejected.push({ task: t.id, path: p, reason: tie.reason });
+      else if (tie.external) add(external, tie.external, t.id);
+      else add(set, tie.path, t.id);
     }
   }
   out.mockups = [...set].map(([p, ids]) => ({ path: p, tasks: [...ids].sort(byIdAsc) })).sort(byPath);
+  out.external = [...external].map(([locator, ids]) => ({ locator, tasks: [...ids].sort(byIdAsc) }))
+    .sort((a, b) => (a.locator < b.locator ? -1 : a.locator > b.locator ? 1 : 0));
   out.skipped.sort(byPath);
   return out;
 }
 
-/** One `**Mockups:**` tie resolved: `{ path }` = its canonical repo-relative path, or `{ reason }` it is rejected. */
+/** A URL tie: a Figma frame link → `{ external }` in canonical form; anything else → `{ reason }`. */
+function admitUrl(p) {
+  let url;
+  try { url = new URL(p); } catch { return { reason: 'not a mockup type' }; }
+  const [, kind, fileKey] = url.pathname.split('/');
+  const figma = url.protocol === 'https:' && ['figma.com', 'www.figma.com'].includes(url.hostname)
+    && ['design', 'file', 'proto'].includes(kind) && /^[0-9A-Za-z]+$/.test(fileKey ?? '');
+  if (!figma) return { reason: 'not a mockup type' };
+  const node = url.searchParams.get('node-id');
+  if (node === null || !/^[0-9A-Za-z:;-]+$/.test(node)) return { reason: 'a Figma tie needs a frame (node-id)' };
+  const canonical = new URL(`https://www.figma.com/design/${fileKey}`);
+  canonical.searchParams.set('node-id', node.replace(/:/g, '-'));
+  return { external: canonical.href };
+}
+
+/**
+ * One `**Mockups:**` tie resolved: `{ path }` = its canonical repo-relative path (a PDF page with
+ * its `#page=<n>`), `{ external }` = a canonical Figma frame locator, or `{ reason }` it is rejected.
+ */
 function admitTie(realRoot, root, p) {
-  const real = realPath(path.resolve(root, p));
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(p)) return UNSUPPORTED_NAME.test(p) ? { reason: 'unsupported name' } : admitUrl(p);
+  let file = p;
+  let page = null;
+  if (/\.pdf$/i.test(p.split('#')[0])) {
+    const m = PDF_PAGE.exec(p);
+    if (!m) return { reason: 'a PDF tie needs #page=<n>' };
+    [, file, page] = m;
+  }
+  const real = realPath(path.resolve(root, file));
   if (!real) return { reason: 'not found' };
   if (!within(realRoot, real)) return { reason: 'outside the repo' };
   if (!fs.statSync(real).isFile()) return { reason: 'not a regular file' };
   const r = relPosix(realRoot, real);
   if (UNSUPPORTED_NAME.test(p) || UNSUPPORTED_NAME.test(r)) return { reason: 'unsupported name' };
+  if (inSources(sourcesRoot(realRoot), real)) return { reason: SOURCES_REASON };
+  if (page !== null) return /\.pdf$/i.test(r) ? { path: `${r}#page=${page}` } : { reason: 'not a mockup type' };
   if (!isMockupType(r)) return { reason: 'not a mockup type' };
   return { path: r };
 }
 
-/** The admitted ties of `ties` (a Task's outbound Mockups paths), canonical and repo-relative, deduplicated in tie order. */
+/**
+ * The admitted ties of `ties` (a Task's outbound Mockups paths), canonical — repo-relative files
+ * and PDF pages, Figma frame locators — deduplicated in tie order.
+ */
 export function publicTies(root, ties) {
   const realRoot = realPath(root);
   if (!realRoot) return [];
-  return [...new Set((ties ?? []).map((p) => admitTie(realRoot, root, p).path).filter(Boolean))];
+  return [...new Set((ties ?? []).map((p) => { const tie = admitTie(realRoot, root, p); return tie.path ?? tie.external; }).filter(Boolean))];
 }
 
 /** A criterion's `outText` without a leading regression tag: the public wording; '' = none (a tag alone is no wording). */
@@ -2044,7 +2102,7 @@ export function publicWording(outText) {
 }
 
 /**
- * The mockups a candidate's write touches: every admitted path (either side) tied to a Task the
+ * The mockups a candidate's write touches: every admitted path or external locator (either side) tied to a Task the
  * candidate changes — its Task-table row, its normalised Epic-file block, or its presence differs.
  * `[{ path, tasks }]`, `tasks` = the changed Tasks tying it on either side.
  */
@@ -2057,7 +2115,8 @@ export function changedMockups(repoParsed, candParsed, repoSet, candSet) {
   const b = shape(candParsed);
   const changed = new Set([...a.keys(), ...b.keys()].filter((id) => a.get(id) !== b.get(id)));
   const tied = new Map();
-  for (const m of [...repoSet.mockups, ...candSet.mockups]) {
+  const externals = [...repoSet.external, ...candSet.external].map((x) => ({ path: x.locator, tasks: x.tasks }));
+  for (const m of [...repoSet.mockups, ...candSet.mockups, ...externals]) {
     const ids = tied.get(m.path) ?? new Set();
     for (const id of m.tasks) if (changed.has(id)) ids.add(id);
     tied.set(m.path, ids);
@@ -2234,10 +2293,10 @@ const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] 
   --impact       print the impact of changing the comma-separated ids (R-/G-/NFR-/AD-/BR-/FL-/Task/X-) as JSON — goals, flows, rules, requirements, tasks (with via), dependents, outside, scopes, epics, jira (read-only)
   --candidate    validate <dir>/PRD.md + <dir>/backlog.md + <dir>/backlog/E*.md instead of the repo's (also checks the storymap region and renders it in memory); with --write, renders inside <dir> only
   --fingerprint  print the review sha256 (12 hex) of .agents/backlog.md (minus its **Last check:** line, the Task table's Status/Jira/Ref and the Epic map's Jira cells) + the Epic files, then exit 0 — any backlog generation; refused with --candidate
-  --review-gate <command> [--unchecked]  print "backlog review: <none|stale|fresh> — <reason>"; refuse (exit 1) a backlog without a fresh review baseline (${REVIEW_BASELINE}), naming /check-backlog; fresh → exit 0; --unchecked proceeds and records " · unchecked: <date> by <who> via <command>" on that line; legacy / pre-Scope / pre-detail / a live COULD Task → their message, exit 1, never writes; <command> is one of ${REVIEW_CONSUMERS.join(', ')}; takes only --root and --unchecked
-  --mockups [--dir <path>]  print the design set { dir, mockups: [{ path, tasks }], rejected: [{ task, path, reason }], skipped } as JSON — every ${MOCKUP_EXT.join(' ')} regular file under <path> (default ${MOCKUP_DIR}) and every path a live Task ties on its **Mockups:** line, all inside the repo (read-only); with --candidate adds "changed" — the mockups of Tasks the candidate changes; refused with --next-ids, --impact, --write, --fingerprint, --chains, --review-gate
+  --review-gate <command> [--unchecked]  print "backlog review: <none|stale|fresh> — <reason>"; refuse (exit 1) a backlog without a fresh review baseline (${REVIEW_BASELINE}), naming the recovery command (/setup:create-backlog on a **Detail:** structure backlog, else /check-backlog); fresh → exit 0; --unchecked proceeds and records " · unchecked: <date> by <who> via <command>" on that line; legacy / pre-Scope / pre-detail / a live COULD Task → their message, exit 1, never writes; <command> is one of ${REVIEW_CONSUMERS.join(', ')}; takes only --root and --unchecked
+  --mockups [--dir <path>]  print the design set { dir, mockups: [{ path, tasks }], external: [{ locator, tasks }], rejected: [{ task, path, reason }], skipped } as JSON — every ${MOCKUP_EXT.join(' ')} regular file under <path> (default ${MOCKUP_DIR}) and every path a live Task ties on its **Mockups:** line, all inside the repo and outside .agents/sources (read-only); a tie <file>.pdf#page=<n> is a PDF page, a Figma link with node-id goes to external (canonical, never read), a "none — <reason>" line ties nothing; with --candidate adds "changed" — the mockups of Tasks the candidate changes; refused with --next-ids, --impact, --write, --fingerprint, --chains, --review-gate
   --review-snapshot  write the hashes of every input a review reads (architecture, system map, design set under --dir, approved specs in Ref) as JSON to --out <file> (/dev/stdout works), then exit 0
-  --record-review    record a review run after its last write: the **Last check:** line, and the review baseline when a whole ship review (design set reviewed when non-empty, no input changed since --snapshot) records it, a scoped ship review maintains it, or a revise / rethink review clears it; prints one "Baseline: …" line; --tasks (the --since Task set) only with --scope "since D-<k>"; --by is /check-backlog or /setup:delivery-plan; refused (exit 2) when --mode is not the backlog's **Detail:** level, (exit 1) while an /update-backlog is pending
+  --record-review    record a review run after its last write: the **Last check:** line, and the review baseline when a whole ship review (design set reviewed when non-empty, no input changed since --snapshot) records it, a scoped ship review maintains it, or a revise / rethink review clears it; prints one "Baseline: …" line; --tasks (the --since Task set) only with --scope "since D-<k>"; --by is /check-backlog or /setup:create-backlog; refused (exit 2) when --mode is not the backlog's **Detail:** level, (exit 1) while an /update-backlog is pending
   --mapped       print { epics, tasks, reason } as JSON — the Epic-map and Task rows of .agents/backlog.md whose Jira cell holds a key (KEY, #n, either with " (unverified)"); reads backlog.md only, never the Epic files; null + reason when the backlog is legacy, pre-Scope, pre-detail or has no table with a Jira column; takes only --root (read-only)
 a pre-Scope backlog (Wave / Slice columns) or one with criteria still in .agents/backlog.md exits 1 in every mode until it is migrated (backlog-migrate.mjs)
 Scope is CORE or MUST; a live COULD Task is an error (retired — /update-backlog migrates it), a withdrawn COULD row is history; --next-ids, --impact and --mockups still answer
@@ -2296,7 +2355,7 @@ function reviewGate(root, backlogPath, md, epicFiles, command, unchecked) {
   const review = reviewState(md, epicFiles, { root, command });
   console.log(reviewStateMessage(review));
   if (review.state === 'fresh') return 0;
-  if (!unchecked) { console.log(reviewGateMessage(review.state, command)); return 1; }
+  if (!unchecked) { console.log(reviewGateMessage(review.state, command, review.recovery)); return 1; }
   const r = skipReview(root, backlogPath, command);
   if (!r.ok) { console.log(`backlog review: ${review.state} — ${r.message}`); return 1; }
   console.log(reviewSkipMessage(review.state, r, command));

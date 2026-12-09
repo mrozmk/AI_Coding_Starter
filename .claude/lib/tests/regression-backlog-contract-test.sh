@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Offline contract test of the regression backlog texts (#335): quality-tasks.md is the one rule
 # home (## Regression: markers, order, tags, retag, templates); the rubric grades K12; the backlog
-# writers (create-backlog, backlog-author, delivery-plan, the Epic author and fixer, check-backlog,
+# writers (create-backlog — the cut and the detail —, backlog-author, the Epic author and fixer, check-backlog,
 # update-backlog) take REGRESSION and route a retag; /architect writes app_surface and names
 # /setup:regression; /setup:start keeps and reads it; /architect asks the environments question.
 # Text checks only; a missing file fails.
@@ -51,8 +51,8 @@ QT|| `[regression:smoke]` |
 QT|outside the criterion fingerprint
 QT|never lists a regression Task
 QT|regression not adopted (no .claude/regression.json)
-QT|then /setup:delivery-plan tags the criteria and /update-backlog adds the Tasks
-CR|then /setup:delivery-plan tags the criteria and /update-backlog adds the Tasks
+QT|then /setup:create-backlog tags the criteria and /update-backlog adds the Tasks
+CR|then /setup:create-backlog tags the criteria and /update-backlog adds the Tasks
 RB|**K12 Regression tags**
 RB|not a bracket label
 EA|| `REGRESSION` |
@@ -61,12 +61,12 @@ EF|protected — tags only
 BA|| `REGRESSION` |
 CR|| `REGRESSION` |
 CR|web — not adopted
-DP|REGRESSION: on | off
-DP|regression tag:
-DP|missing: ["tags"]
-DP|protected — tags only
-DP|K12
-DP|.claude/regression.json and .claude/skills/backlog/quality-tasks.md when .claude/regression.json exists
+CR|REGRESSION: on | off
+CR|regression tag:
+CR|missing: ["tags"]
+CR|protected — tags only
+CR|K12
+CB|K12 grades product criteria
 AR|Phase 9b — App surface
 AR|/setup:regression
 AR|app_surface
@@ -84,6 +84,11 @@ PE|Written by /architect
 EOF
 
 grep -qx '## Regression' "$ROOT/$QT" 2>/dev/null; check $? "quality-tasks: ## Regression is not a whole-line heading"
+
+# The detail step left /setup:delivery-plan (#527): none of its regression literals stays there.
+for lit in 'REGRESSION: on | off' 'missing: ["tags"]' 'protected — tags only'; do
+  [ -f "$ROOT/$DP" ] && ! grep -qF -- "$lit" "$ROOT/$DP"; check $? "$DP still holds: $lit"
+done
 
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done
 if [ "${#FAILS[@]}" -ne 0 ]; then echo "regression-backlog-contract-test: FAIL (${#FAILS[@]} of $N checks)"; exit 1; fi

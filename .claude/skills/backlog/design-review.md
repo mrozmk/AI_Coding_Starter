@@ -9,21 +9,40 @@ step 8 Codex pass when the design set is non-empty. The rule and its severities 
 - `node .claude/lib/backlog-check.mjs --mockups [--dir <path>]` builds it — the spawn's `MOCKUPS`
   is its `mockups[].path` list, every admitted mockup in every scope.
 - Admission (one rule for a discovered and a tied path): the real path (symlinks followed) is
-  inside the repo, a regular file, with an extension of `.html .htm .png .jpg .jpeg .webp`. The
-  default dir is the one `/design-ui` Phase 0 uses: `.agents/specs/design/Ready/`; a project that
-  keeps its mockups elsewhere names the dir in `CLAUDE.md` or `.agents/memory/architecture.md`.
+  inside the repo and outside `.agents/sources/`, a regular file, with an extension of
+  `.html .htm .png .jpg .jpeg .webp`. The default dir is the one `/design-ui` Phase 0 uses:
+  `.agents/specs/design/Ready/`; a project that keeps its mockups elsewhere names the dir in
+  `CLAUDE.md` or `.agents/memory/architecture.md`. The dir walk never lists a file under
+  `.agents/sources/` (a `--dir` there adds nothing) and never a PDF.
+- **A PDF page** — a tie `<repo path>.pdf#page=<n>` (`n` ≥ 1, tie only): admitted when the file is an
+  in-repo regular `.pdf`; it stays in `MOCKUPS` with its `#page=<n>`, is read with the Read tool's
+  page selection (that page only) and is hashed as its file. A `.pdf` tie without a valid page is
+  rejected `a PDF tie needs #page=<n>`.
+- **A Figma frame** — an `https://www.figma.com/` or `https://figma.com/` link of kind `design`,
+  `file` or `proto` with a `node-id`: admitted by its syntax into the set's `external` list
+  (`[{ locator, tasks }]`, canonical `https://www.figma.com/design/<fileKey>?node-id=<id>`), never
+  into `MOCKUPS` — not read, not hashed. A Figma link with no `node-id` is rejected
+  `a Figma tie needs a frame (node-id)`; any other URL `not a mockup type`.
+- **`none — <reason>`** (also `none – …`, `none - …`) on the line ties nothing: no tie, no rejected
+  row — the Task says why it has no screen.
+- A tie whose real path is under `.agents/sources/` is rejected
+  `inside .agents/sources — the backlog never reads the sources`: no source byte is read, hashed or
+  handed to Codex.
 - A tied path the checker rejected (`rejected`: `not found` · `outside the repo` ·
-  `not a regular file` · `unsupported name` · `not a mockup type`) arrives in `PRIOR` as checker
-  context. It is **never a finding**.
+  `not a regular file` · `unsupported name` · `not a mockup type` · and the three reasons above)
+  arrives in `PRIOR` as checker context. It is **never a finding**.
 
 ## The tie
 
 - A Task's block in its Epic file may carry one line `**Mockups:** <path>[, <path>…]` —
-  repo-relative paths, backticks allowed, after the Task's other label lines (below its `>` meta
-  line, never between the heading and it). `--mockups` lists each admitted path with the live Tasks
-  tying it (`tasks: []` = untied).
-- Written only by `/update-backlog` (`link` intent) or by hand — never by this review. A tie is a
-  pointer, not proof: a tied mockup is judged by its content like an untied one.
+  repo-relative paths, PDF pages and Figma frame links (The set), backticks allowed, or one
+  `none — <reason>` — after the Task's other label lines (below its `>` meta line, never between
+  the heading and it). `--mockups` lists each admitted path with the live Tasks tying it
+  (`tasks: []` = untied), and each Figma frame under `external`.
+- Written by the Epic author at creation (`/setup:create-backlog` stage 2, from
+  `docs/discovery.md` → `## Designs`, feeding designs only), by `/update-backlog` (`link` intent)
+  or by hand — never by this review. A locator is recorded or found, never guessed from a screen
+  name. A tie is a pointer, not proof: a tied mockup is judged by its content like an untied one.
 
 ## Reading
 
@@ -31,6 +50,12 @@ step 8 Codex pass when the design set is non-empty. The rule and its severities 
   buttons, links, badges, messages, list rows. The `/design-ui` frontmatter is metadata, never a
   screen element.
 - An image: look at it before judging it.
+- A PDF page (`<path>.pdf#page=<n>`): read that page with the Read tool's page selection and judge
+  it like an image. The step 8 Codex pass gets it as a file to open at that page, never an
+  `IMAGES` line; a page Codex could not open is named `unreviewed by Codex`.
+- An external locator (a Figma frame in `external`): never read. A Task tied to one counts as
+  having a screen for kind 1; kinds 2–4 are not judged for it; the report names it
+  `<locator> not reviewed — external`, never an `unreadable mockup:` finding.
 - Inventory each screen first: its fields, its actions, the states it shows (the default one plus
   any empty, error, loading or no-permission variant).
 
