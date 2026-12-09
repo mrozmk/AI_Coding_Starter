@@ -7,6 +7,8 @@
 <body>
 <header>
   <h1>My reading list</h1>
+  <p>Only you can see this list.</p>
+  <a href="History.html">Reading history</a>
 </header>
 <main>
   <section aria-label="Add a book">
@@ -22,21 +24,46 @@
     <button type="button">Export CSV</button>
     <ul>
       <li>
-        <span class="title">The Left Hand of Darkness</span>
+        <a class="title" href="Book.html">The Left Hand of Darkness</a>
         <span class="author">Ursula K. Le Guin</span>
         <span class="badge">Read</span>
       </li>
       <li>
-        <span class="title">Middlemarch</span>
+        <a class="title" href="Book.html">Middlemarch</a>
         <span class="author">George Eliot</span>
         <button type="button">Mark as read</button>
       </li>
       <li>
-        <span class="title">Invisible Cities</span>
+        <a class="title" href="Book.html">Invisible Cities</a>
         <span class="author">Italo Calvino</span>
         <button type="button">Mark as read</button>
       </li>
     </ul>
+  </section>
+  <section aria-label="State: mark as read failed">
+    <h2>State: mark as read failed</h2>
+    <ul>
+      <li>
+        <a class="title" href="Book.html">Middlemarch</a>
+        <span class="author">George Eliot</span>
+        <p role="alert" class="error">Middlemarch could not be marked as read. Try again.</p>
+        <button type="button">Try again</button>
+      </li>
+    </ul>
+  </section>
+  <section aria-label="State: export failed">
+    <h2>State: export failed</h2>
+    <p role="alert" class="error">The CSV file could not be created. Try again.</p>
+    <button type="button">Try again</button>
+  </section>
+  <section aria-label="State: empty list">
+    <h2>State: empty list</h2>
+    <p>Your list is empty. Add your first book above.</p>
+  </section>
+  <section aria-label="State: not your list">
+    <h2>State: not your list</h2>
+    <p role="alert">This reading list is private to its owner.</p>
+    <a href="List.html">Go to my list</a>
   </section>
 </main>
 </body>

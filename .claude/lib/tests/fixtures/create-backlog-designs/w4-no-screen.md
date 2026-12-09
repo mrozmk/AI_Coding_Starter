@@ -2,9 +2,9 @@
 
 Two edits to a copy of this fixture, before `/setup:create-backlog`:
 
-1. `.agents/specs/design/Ready/reading/List.html` — delete the `Export CSV` button line; in
-   `docs/discovery.md` → `### Screen actions` delete the `"Export CSV" button | FL-2.A1` row and
-   drop `FL-2.A1` from the List row's `Serves` cell (recompute its `sha12`:
+1. `.agents/specs/design/Ready/reading/List.html` — delete the `Export CSV` button line and the
+   `State: export failed` section; in `docs/discovery.md` → `### Screen actions` delete the two
+   `FL-2.A1` rows and drop `FL-2.A1` from the List row's `Serves` cell (recompute its `sha12`:
    `shasum -a 256 <file> | cut -c1-12`).
 2. `docs/discovery.md` — add under `## Designs`:
 

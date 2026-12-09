@@ -13,11 +13,6 @@
 <main>
   <p class="badge">Read</p>
   <p class="notice">Marked as read on 12 January 2026.</p>
-  <section aria-label="State: save failed">
-    <h2>State: save failed</h2>
-    <p role="alert" class="error">The read date could not be saved. Try again.</p>
-    <button type="button">Try again</button>
-  </section>
   <section aria-label="Your rating">
     <h2>Your rating</h2>
     <label>Rating
@@ -25,6 +20,20 @@
     </label>
     <output>4 / 5</output>
     <button type="button">Save rating</button>
+  </section>
+  <section aria-label="State: rating not saved">
+    <h2>State: rating not saved</h2>
+    <p role="alert" class="error">Your rating could not be saved. Try again.</p>
+    <button type="button">Try again</button>
+  </section>
+  <section aria-label="State: not read yet">
+    <h2>State: not read yet</h2>
+    <p class="notice">Not read yet. Mark it as read on your list, then rate it.</p>
+  </section>
+  <section aria-label="State: not your book">
+    <h2>State: not your book</h2>
+    <p role="alert">This book is on another reader's private list.</p>
+    <a href="List.html">Go to my list</a>
   </section>
 </main>
 </body>
