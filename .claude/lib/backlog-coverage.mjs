@@ -154,7 +154,9 @@ function exceptionLines(disc, liveFlows) {
     const e = /^\s*Exceptions:\s*(.*)$/.exec(line);
     if (e && flow) { open = { flow, text: e[1] }; out.push(open); }
   });
-  return out.map(({ flow, text }) => ({ flow, tokens: text.match(/\b(?:BR|R)-\d+\b/g) ?? [] }));
+  // A line that states no exception (`none`, any case, optional period) carries nothing to check.
+  return out.filter(({ text }) => !/^\s*none\.?\s*$/i.test(text))
+    .map(({ flow, text }) => ({ flow, tokens: text.match(/\b(?:BR|R)-\d+\b/g) ?? [] }));
 }
 
 function refuseSources(src, abs, label) {

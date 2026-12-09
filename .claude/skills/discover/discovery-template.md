@@ -148,7 +148,7 @@ flowchart LR
   end
 ```
 
-Exceptions: <what goes wrong, how often, who handles it — each becomes a `BR-n` or an `R-n`>.
+Exceptions: <what goes wrong, how often, who handles it — each with its `BR-n` or `R-n` id written on this line; `none` when the flow has no exception>.
 
 ### FL-2 — <name>
 

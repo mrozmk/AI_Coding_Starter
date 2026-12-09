@@ -231,6 +231,19 @@ test("a prose-only Exceptions line is an exception gap", () => {
   assert.deepEqual(keys(json(run(dir, '--json'))), ['exception FL-2']);
 });
 
+test('an Exceptions line stating none is no gap', () => {
+  for (const none of ['Exceptions: none.', 'Exceptions: None', 'Exceptions: NONE.']) {
+    const dir = copy();
+    edit(dir, DISC, 'Exceptions: a bounced receipt email is retried once (BR-3).', none);
+    const res = run(dir, '--json');
+    assert.equal(res.status, 0, res.stdout);
+    assert.ok(!keys(json(res)).includes('exception FL-2'), none);
+  }
+  const prose = copy();
+  edit(prose, DISC, 'Exceptions: a bounced receipt email is retried once (BR-3).', 'Exceptions: none known yet.');
+  assert.deepEqual(keys(json(run(prose, '--json'))), ['exception FL-2']);
+});
+
 test('a withdrawn id on an Exceptions line adds no obligation', () => {
   const dir = copy();
   edit(dir, DISC, 'Exceptions: a bounced receipt email is retried once (BR-3).', 'Exceptions: a bounced email is retried once (BR-3); free gift wrap (BR-4).');
