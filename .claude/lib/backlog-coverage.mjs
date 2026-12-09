@@ -133,21 +133,28 @@ function designFields(prdMd, edges) {
   return byScreen;
 }
 
-/** Live flows' `Exceptions:` lines in discovery: `[{ flow, tokens }]` (unfenced, inside the flow's `### FL-n` section). */
+// A wrapped `Exceptions:` line ends at a blank line, a heading, a list item, a table row, a bold
+// label or another `Label:` line.
+const ENDS_PARAGRAPH = /^\s*$|^\s*(?:#|[-*+]\s|\d+\.\s|\||\*\*[^*]+:\*\*|[A-Z][A-Za-z-]*:\s)/;
+
+/** Live flows' `Exceptions:` lines in discovery, continuation lines included: `[{ flow, tokens }]` (unfenced, inside the flow's `### FL-n` section). */
 function exceptionLines(disc, liveFlows) {
   const lines = disc.split(/\r?\n/);
   const fenced = fenceMask(lines);
   const out = [];
   let flow = null;
+  let open = null;
   lines.forEach((line, i) => {
-    if (fenced[i]) return;
+    if (fenced[i]) { open = null; return; }
+    if (open && !ENDS_PARAGRAPH.test(line)) { open.text += ` ${line.trim()}`; return; }
+    open = null;
     const h = /^###\s+(FL-\d+)\b/.exec(line);
     if (h) { flow = liveFlows.has(h[1]) ? h[1] : null; return; }
     if (/^#{1,3}\s/.test(line)) { flow = null; return; }
     const e = /^\s*Exceptions:\s*(.*)$/.exec(line);
-    if (e && flow) out.push({ flow, tokens: [...e[1].matchAll(/\b(?:BR|R)-\d+\b/g)].map((x) => x[0]) });
+    if (e && flow) { open = { flow, text: e[1] }; out.push(open); }
   });
-  return out;
+  return out.map(({ flow, text }) => ({ flow, tokens: text.match(/\b(?:BR|R)-\d+\b/g) ?? [] }));
 }
 
 function refuseSources(src, abs, label) {
@@ -175,10 +182,11 @@ export function coverage(root, { prd = null, criteria = false, cut = false } = {
   const live = parsed.tasks.filter((t) => !t.withdrawn);
   // Read boundary, named inputs: the PRD and every Ref spec a live Task names.
   const prdPath = prd ?? parsed.sourcePrd ?? 'docs/PRD.md';
-  refuseSources(src, path.resolve(realRoot, prdPath), prdPath);
+  // Resolved against `root`, as the readers resolve them, so the path checked is the path opened.
+  refuseSources(src, path.resolve(root, prdPath), prdPath);
   for (const t of live) {
     for (const p of (t.ref ?? '').split(',').map((s) => cleanId(s)).filter((s) => s.endsWith('.md'))) {
-      refuseSources(src, path.resolve(realRoot, p), `${t.id} Ref ${p}`);
+      refuseSources(src, path.resolve(root, p), `${t.id} Ref ${p}`);
     }
   }
   const prdMd = readIfExists(path.resolve(root, prdPath));
@@ -197,7 +205,9 @@ export function coverage(root, { prd = null, criteria = false, cut = false } = {
 
   const gaps = [];
   const gap = (kind, key, need) => gaps.push({ kind, key, need });
-  const skipped = [];
+  const skipped = disc === null
+    ? ['rule', 'screen', 'exception', 'discovery obligations'].map((what) => ({ what, reason: 'no docs/discovery.md' }))
+    : [];
 
   // Exclusions.
   const oos = outOfScopeLines(md);
@@ -210,12 +220,10 @@ export function coverage(root, { prd = null, criteria = false, cut = false } = {
   }
 
   // rule
-  if (disc !== null) {
-    for (const [id, def] of inventory.ids) {
-      if (!/^BR-\d+$/.test(id) || def.source !== 'discovery' || def.state !== 'active' || excludedIds.has(id)) continue;
-      if (!live.some((t) => carries(t, id)) && !parsed.outside.some((x) => carries(x, id))) {
-        gap('rule', id, 'a Task or outside row that traces it (or an R-n it traces), or an exclusion line');
-      }
+  for (const [id, def] of inventory.ids) {
+    if (!/^BR-\d+$/.test(id) || def.source !== 'discovery' || def.state !== 'active' || excludedIds.has(id)) continue;
+    if (!live.some((t) => carries(t, id)) && !parsed.outside.some((x) => carries(x, id))) {
+      gap('rule', id, 'a Task or outside row that traces it (or an R-n it traces), or an exclusion line');
     }
   }
 
@@ -253,16 +261,14 @@ export function coverage(root, { prd = null, criteria = false, cut = false } = {
     }
     for (const [screen, rows] of groups) {
       const mapped = [
-        ...rows.flatMap((r) => [...cleanId(r.Serves).matchAll(MAPPED_ID)].map((x) => x[0])),
-        ...actions.filter((a) => cleanId(a.Screen) === screen).flatMap((a) => [...cleanId(a['Maps to']).matchAll(MAPPED_ID)].map((x) => x[0])),
+        ...rows.flatMap((r) => cleanId(r.Serves).match(MAPPED_ID) ?? []),
+        ...actions.filter((a) => cleanId(a.Screen) === screen).flatMap((a) => cleanId(a['Maps to']).match(MAPPED_ID) ?? []),
         ...(design.get(screen) ?? []),
       ];
       const ok = screenExcluded.has(screen) || mapped.some((id) => live.some((t) => carries(t, id)))
         || rows.some((r) => tied(cleanId(r.Design)));
       if (!ok) gap('screen', screen, 'a live Task that serves it (an id its row, a Screen actions row or a Design field maps), ties its design, or a "- screen: <Screen> — <reason>" line');
     }
-  } else {
-    for (const what of ['rule', 'screen', 'exception', 'discovery obligations']) skipped.push({ what, reason: 'no docs/discovery.md' });
   }
 
   // Obligations: the critical set (per id and per activity) and every live flow's exception ids.

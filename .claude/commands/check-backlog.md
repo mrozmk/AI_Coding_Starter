@@ -211,7 +211,7 @@ re-graded) plus the outside rows the run changed or whose `Needed by` / `Starts 
 `RULES: K1–K12` (K12 under its step 3 condition), `ROUND: 2`, `PRIOR` = the applied findings, `SOURCES` as in step 3, with `.claude/skills/backlog/quality-tasks.md` when the round-2 scope holds a quality Task. Unresolved findings are
 reported; never a third round.
 
-Coverage after a write: rerun backlog-coverage.mjs whenever the current view is regenerated (here and in step 8) — the known gaps passed on from then on and the step 9 `Coverage:` line come from its run on the written files, never from step 1's list.
+Coverage after a write: rerun backlog-coverage.mjs whenever the current view is regenerated (here and in step 8), and once more after step 8's apply wrote anything, before step 9 — the known gaps passed on from then on and the step 9 `Coverage:` line come from its run on the written files, never from step 1's list.
 
 When step 3 ran a K13 call and step 6 wrote anything, re-read the design set with `--mockups` and
 the same --dir as step 2a. An empty refreshed set → no K13 call, and the report says so. Otherwise one more K13 call — `ROUND: 2`, the round-2 `SCOPE` above,

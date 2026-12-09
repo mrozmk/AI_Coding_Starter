@@ -246,6 +246,20 @@ test("a non-critical flow's exception id without a citing criterion is a criteri
   assert.deepEqual(keys(json(run(dir, '--json'))), ['criterion BR-3']);
 });
 
+test('a wrapped Exceptions line carries the ids on its continuation lines', () => {
+  const dir = copy();
+  edit(dir, DISC, 'Exceptions: a failed payment leaves the basket intact (BR-2).', 'Exceptions: a failed payment leaves the basket\n  intact (BR-2).');
+  edit(dir, DISC, 'Exceptions: a bounced receipt email is retried once (BR-3).', 'Exceptions: a full mailbox is reported (R-4);\n  a bounced receipt email is retried once (BR-3).');
+  edit(dir, E1, 'it is sent once more (BR-3)', 'it is sent once more');
+  const res = run(dir, '--json');
+  assert.deepEqual(keys(json(res)), ['criterion BR-3']);
+  assert.equal(res.status, 1, res.stdout);
+  const bold = copy();
+  edit(bold, DISC, 'Exceptions: a bounced receipt email is retried once (BR-3).', 'Exceptions: a full mailbox is reported (R-4);\n**a bounced receipt email** is retried once (BR-3).');
+  edit(bold, E1, 'it is sent once more (BR-3)', 'it is sent once more');
+  assert.deepEqual(keys(json(run(bold, '--json'))), ['criterion BR-3']);
+});
+
 function outsideOnly(dir) {
   edit(dir, BACKLOG, '| R-2, R-3, FL-1.A2 |', '| R-2, FL-1.A2 |');
   edit(dir, BACKLOG, '|----|-------|------|-----------|--------------|--------|-------|\n',
@@ -298,6 +312,12 @@ test('a PRD or Ref path under .agents/sources exits 2 before opening it', () => 
     fs.rmSync(path.join(disc, DISC));
     fs.symlinkSync('../.agents/sources/notes.md', path.join(disc, DISC));
     refused(run(disc, '--json'));
+    // A symlinked --root: a PRD path that climbs out of it is checked where the reader opens it.
+    const real = prep();
+    const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'backlogcoverage-link-')));
+    fs.symlinkSync(real, path.join(parent, 'proj'));
+    fs.symlinkSync(path.join(real, '.agents/sources/notes.md'), path.join(parent, 'prd.md'));
+    refused(spawnSync(process.execPath, [SCRIPT, '--root', path.join(parent, 'proj'), '--prd', '../prd.md', '--json'], { encoding: 'utf8' }));
   } finally {
     for (const f of dirs) fs.chmodSync(f, 0o644);
   }
