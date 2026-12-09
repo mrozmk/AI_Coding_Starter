@@ -344,14 +344,17 @@ plan gate is the first lead check.
 The lead loads project knowledge in three layers:
 
 1. **Always, at bootstrap:** the order brief, this contract and `.agents/memory/project-brief.md` (skipped when absent or `status: empty`); `CLAUDE.md` is already in context and is not re-read. Nothing else is read at bootstrap — no `/prime`: its command text, `index.md`, `architecture.md` and listings serve a session that writes code.
-2. **Per task: the constraint digest.** At the plan gate one distillation sub-agent reads
-   `.agents/memory/decisions.md` and the domain files `index.md` routes for the paths the plan
-   touches (`.claude/memory-domains.json` rules, the same lookup as `guard-memory.sh`:
+2. **Per task: the constraint digest.** At the plan gate one distillation sub-agent — the pinned
+   type `teamlead-digest` (`claude-sonnet-5-5`, effort `high`) — gets `PLAN` and `SPEC` (`none` in
+   quick), routes the paths of both and reads
+   `.agents/memory/decisions.md` and the domain files `index.md` routes for those paths
+   (`.claude/memory-domains.json` rules, the same lookup as `guard-memory.sh`:
    `.claude/hooks/lib/memory-domain.sh`). It returns only the constraints bearing on this task,
    each cited (`- <constraint> — <file>#<heading or line>`), at most 60 lines, `none` when nothing
    applies. The lead saves it verbatim as `runs/<run>/digest.md` (`scope:` and `made_at:` header)
-   and uses it for the rest of the run: gates, answers, acceptance. The brief is in the role prompt
-   (`teamlead.md` → Constraint digest).
+   and uses it for the rest of the run: gates, answers, acceptance. The brief is the agent file
+   (`.claude/agents/teamlead-digest.md`); the spawn step is in the role prompt (`teamlead.md` →
+   Constraint digest).
 3. **Never:** `/prime` (either mode) or the whole `domain/*`.
 
 When it is required: always in brainstorm (decisions.md alone is input); in quick only when a path
@@ -361,6 +364,18 @@ domains, so quick never needs one. `team-lead.sh digest-check <team> <plan path>
 with exit 7 (`constraint digest missing — see the Digest section of the TeamLead prompt`).
 
 **Sub-agent policy.** With `workflow.subagent_policy` on, the lead's own sub-agents (the digest sub-agent included) run on the policy's model and effort unless pinned (the `subagent-model` mod corrects an unpinned spawn), or unless the call names a model of a cheaper family, which runs as called; spawn by name an agent pinned on purpose, and use the `[operator-override]` description prefix only on the Operator's explicit word.
+The lead's two readers, `teamlead-digest` and `teamlead-blind-check`, are pinned on purpose — so
+the digest sub-agent is pinned, not corrected — and pass the policy. Before each spawn the lead runs `cmp -s .claude/agents/<name>.md <main_root>/.claude/agents/<name>.md`
+and `git log --full-history --format=%h <base_sha>..HEAD -- .claude/agents/<name>.md`, and spawns
+by name only on identical files that no commit of this run touched (a session keeps the definition
+it first loaded, so a touched-then-reverted reader may still be the candidate's; `--full-history`
+keeps a merge that took main's bytes back from hiding the touching commit). Otherwise (differs,
+missing, changed in this run, check inconclusive) it spawns `general-purpose` with main's body,
+noted as `reader fallback: <name> — …` in `teamlead-notes.md`; main's body unreadable → no spawn,
+and the gate verdict waits for the Operator; an unknown type despite identical files → one retry
+on a scheduled wakeup (the gate rings once), then the fallback, noted as a load failure — under
+`## Fit risks` of the acceptance brief (blind check), in the plan-gate notes (digest). Why: a ticket must not supply its own gate's reader (§6 → "The lead's tools
+are the main checkout's"). The steps are in the role prompt (`teamlead.md` → Reader sub-agents).
 
 ## 6. Answering through the ask channel
 
@@ -1117,9 +1132,11 @@ stage clock is paused while the gate waits (`lead_waiting`).
 
 - **Blind check:** `team-lead.sh diff <team>` writes `runs/<run>/acceptance-diff.patch` and
   `.stat` — `git diff <base_sha>..<qa output_rev>` in the clone, excluding the spec and plan named in
-  the accepted planner record (and the plan's `plans/done/` counterpart). One sub-agent gets only
-  the order brief and the patch path; the lead saves its answer as `blind-check.md` and never opens
-  the patch.
+  the accepted planner record (and the plan's `plans/done/` counterpart). The pinned reader
+  `teamlead-blind-check` (§5 → Sub-agent policy, `cmp -s` guard) gets only the order brief and the
+  patch path and returns three sections — `## Delivered`, `## Beyond the order`,
+  `## Ordered but missing` (each `none` when empty); the lead saves its answer as `blind-check.md`
+  and never opens the patch.
 - **Brief:** `acceptance-brief.md` with `## Ordered vs delivered`, `## Scope delta`, `## Fit risks`,
   `## Open defects`, `## Warnings`, `## Open items` (the **Open items** below), `## Recommendation`, and — for a lead launched with
   `ask_operator` — `## Decided by the TeamLead`: one `- a-<n> — <one line> → <value> — <why>` line

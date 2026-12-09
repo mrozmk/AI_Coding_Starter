@@ -87,6 +87,7 @@ Full routing of "what to read when" lives in [.agents/memory/index.md](../../.ag
 | **Security audit** | `audit-threat-modeler`, `audit-control-verifier`, `audit-finding-validator` (`/audit-security`) |
 | **Accessibility audit** | `wcag-judge` (`/wcag-audit`) — Read confined to the pack manifest by its own hook |
 | **Planning** | `delivery-analyst` (`/setup:delivery-plan`) — reads the computed plan, never edits |
+| **Team lead** | `teamlead-digest` (plan gate), `teamlead-blind-check` (acceptance gate) — the per-run TeamLead's readers, read-only, team layer only |
 | **Docs** | `documentation-manager` (offered by `/release`) |
 
 ---
@@ -507,6 +508,7 @@ Two commands do heavy multi-step work. They use **two different mechanisms** and
 | Epic detail | `backlog-epic-author` | Opus · **`high`** (`acceptEdits`) | ✅ one Epic file | `/setup:delivery-plan`: one per Epic, in parallel — Goal, In scope, Out of scope and acceptance criteria |
 | Epic fixes | `backlog-epic-fixer` | Opus · `medium` (`acceptEdits`) | ✅ one Epic file | `/setup:delivery-plan`: applies the findings the Tech Lead accepted to one Epic file |
 | Delivery-plan reading | `delivery-analyst` | Opus · `medium` | ❌ read-only | `/setup:delivery-plan`: reads the computed plan JSON and writes the analysis the command inserts — the script schedules, the agent only explains |
+| TeamLead readers | `teamlead-digest`, `teamlead-blind-check` | Sonnet 5.5 · **`high`** | ❌ read-only | the per-run TeamLead's constraint digest (plan gate) and blind check (acceptance gate); pinned so `workflow.subagent_policy` passes them — Operator decision 2026-12-08 (#554), after a pilot found Sonnet high as good as Opus medium at about half the cost |
 | Correctness finder | `correctness-reviewer` | Fable 5.2 · **`medium`** | ❌ read-only | `/check-implementation` Step 1ab: runs `/code-review` and reports confirmed bugs; the main session applies fixes |
 | Structure finder | `structure-reviewer` | Fable 5.2 · **`high`** | ❌ read-only | runs `/deep-review report-only` in parallel with the correctness finder |
 | Finder fallbacks | `correctness-reviewer-fallback`, `structure-reviewer-fallback` | the session's model (`inherit`) · same effort as their finder (`medium` / `high`) | ❌ read-only | only after a finder's pinned model failed twice on a rate/usage limit or was unavailable, unless `workflow.finder_fallback` is `off`; same contract, named in the report |
