@@ -12,10 +12,8 @@ import {
   PRE_DETAIL_MESSAGE, EPIC_DIR, readBacklogFiles, backlogFingerprint, epicSlug, epicFileName,
   renderMeta, renderEpicFile, checkAgainstRoot, fenceScanner, QUALITY_MARKERS, regressionTag,
   REGRESSION_TAG_PREFIX, reviewFingerprint, reviewState, reviewGateMessage, recordUnchecked, skipReview,
-  resolveTask,
+  resolveTask, collidingPlaces,
 } from './backlog-check.mjs';
-// Exports added by #529 are read through the namespace, so a missing one fails only its own cases.
-import * as bc from './backlog-check.mjs';
 
 const SCRIPT = fileURLToPath(import.meta.url).replace(/\.test\.mjs$/, '.mjs');
 
@@ -3325,6 +3323,9 @@ ${placesSection(['| i18n | `locales/` | per module | AD-3 | |', '| css | `dist/a
   assert.equal(empty.present, true);
   assert.equal(empty.places.size, 0);
   assert.deepEqual(empty.warnings, []);
+  // The template's prose paragraph may precede the `None — ` line.
+  const prose = loadInventory(project({ architecture: `${ARCHITECTURE}\n## Shared places\n\nThe files two Tasks on different Nodes would edit.\n\nNone — no file every feature edits\n` })).places;
+  assert.deepEqual([prose.present, prose.places.size, prose.warnings], [true, 0, []]);
   const reserved = loadInventory(project({ architecture: archWith(['| none | `x/` | one file | — | |']) })).places;
   assert.equal(reserved.places.size, 0);
   assert.match(reserved.warnings.join('\n'), /shared place row \(line \d+\): "none" is not a place id — row skipped/);
@@ -3384,7 +3385,7 @@ test('touches: a live product Task without a Touches line warns while a register
 test('touches: a per module place no CORE or DONE Task sets up warns', () => {
   const warning = /^shared place i18n is per module \(AD-1\) but no CORE or DONE Task traces AD-1 — set the registration up in CORE; until then the plan reads it as one file$/;
   const at = (rows) => shop({ rows, touches: { 'E1-2': 'i18n' } }, { architecture: PLACES_ARCH });
-  const colliding = (dir) => bc.collidingPlaces(parsedOf(dir), loadInventory(dir).places).get('E1-2') ?? [];
+  const colliding = (dir) => collidingPlaces(parsedOf(dir), loadInventory(dir).places).get('E1-2') ?? [];
   const noCoreTrace = withRow('E0-1', '| E0-1 | E0 | Project scaffold | tech | H | 8 | — | CORE | platform-core | AD-2 | TODO | — | — |');
 
   const unset = at(noCoreTrace);
@@ -3407,5 +3408,5 @@ test('touches: place names without a register warn and read as one file', () => 
   assert.ok(!res.errors.some((e) => /Touches|shared place/.test(e)), res.errors.join('\n'));
   assert.deepEqual(res.warnings.filter((w) => /shared place|Shared places|Touches/.test(w)),
     ['1 Task(s) name shared places but docs/architecture.md has no ## Shared places — every named place is read as one file']);
-  assert.deepEqual(bc.collidingPlaces(parsedOf(dir), loadInventory(dir).places).get('E1-2'), ['cache', 'router']);
+  assert.deepEqual(collidingPlaces(parsedOf(dir), loadInventory(dir).places).get('E1-2'), ['cache', 'router']);
 });

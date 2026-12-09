@@ -311,7 +311,6 @@ export function simulate(tasks, people, t0 = 0) {
   const holds = [];
   const held = new Set();
   const shares = [];
-  const shared = new Set();
   const intervals = [];
   const rateIf = (s) => people[s.person].share / (busy[s.person] + 1);
   let t = t0;
@@ -341,9 +340,6 @@ export function simulate(tasks, people, t0 = 0) {
         break;
       }
       for (const { place, behind } of placeHits(pick)) {
-        const key = `${pick.id} ${behind.id} ${place}`;
-        if (shared.has(key)) continue;
-        shared.add(key);
         shares.push({ place, id: pick.id, alongside: behind.id, wip: [pick.status === 'WIP', behind.status === 'WIP'] });
       }
       session.run = { task: pick, remaining: pick.pts, start: t };
@@ -431,7 +427,7 @@ const overlap = (s, e, from, to) => Math.max(0, Math.min(e, to) - Math.max(s, fr
 const capacityIn = (membership, s, e) => membership.reduce((a, m) => a + m.share * overlap(s, e, m.from, m.to), 0);
 
 /** Per Scope: the Tasks still to do in the simulator's shape, with their chain values. */
-function phaseSets(work, critical, colliding = new Map()) {
+function phaseSets(work, critical, colliding) {
   const sets = {};
   for (const scope of SCOPES) {
     const raw = work.filter((t) => t.scope === scope).map((t) => ({ ...t, pts: taskPts(t) }));
@@ -653,10 +649,8 @@ function planWarnings({ config, live, work, byId, outside, sets, phases, runs, c
   }
   const blocked = work.filter((t) => t.status === 'BLOCKED').map((t) => t.id).sort(byIdAsc);
   if (blocked.length) warnings.push(`${blocked.length} BLOCKED Task${blocked.length > 1 ? 's are' : ' is'} scheduled as if unblocked: ${blocked.join(', ')} — the plan assumes each blocker is cleared before the Task's start day`);
-  if (!solo && sets.MUST.tasks.length) {
-    const mustIds = new Set(sets.MUST.tasks.map((t) => t.id));
-    const ready = sets.MUST.tasks.filter((t) => !t.quality && t.deps.every((d) => !mustIds.has(d))).length;
-    if (ready < allSlots.length) warnings.push(`CORE unlocks too little parallel work: ${ready} ready for ${allSlots.length} team slots at the join — teams will idle`);
+  if (!solo && sets.MUST.tasks.length && width.ready < width.slots) {
+    warnings.push(`CORE unlocks too little parallel work: ${width.ready} ready for ${width.slots} team slots at the join — teams will idle`);
   }
   if (!solo && planEnd > coreEnd + EPS) {
     const len = velocity.optimal;
@@ -694,7 +688,8 @@ export function buildPlan({ backlog, flows, places = NO_PLACES, config, compareC
   const work = live.filter((t) => t.status !== 'DONE');
   const byId = new Map(work.map((t) => [t.id, t]));
   const critical = criticalIds(work, flows);
-  const sets = phaseSets(work, critical, collidingPlaces(backlog, places));
+  const colliding = collidingPlaces(backlog, places);
+  const sets = phaseSets(work, critical, colliding);
   const { core, coreSlots, allSlots, crossHolds, coreCompare, runs } = runPhases(sets, config, compareCore);
   const solo = config.machines.length === 1;
   const coreEnd = runs.CORE.end;
@@ -723,10 +718,10 @@ export function buildPlan({ backlog, flows, places = NO_PLACES, config, compareC
   const sprints = sprintsOf({ membership, intervals: SCOPES.flatMap((name) => runs[name].intervals), records, byId, velocity, end: mustEnd });
   const outside = outsideRows(backlog.outside ?? [], schedule, byId, solo, daysOf);
   // An absent register is never presented like an empty one; a register with product MUST Tasks
-  // still missing their Touches line is incomplete.
-  const untouched = work.filter((t) => t.scope === 'MUST' && !qualityMarker(t.title)?.known && (backlog.details?.get(t.id)?.touches ?? null) === null).length;
+  // still missing their Touches line is incomplete (`colliding` holds exactly the Tasks with one).
+  const untouched = sets.MUST.tasks.filter((t) => !t.quality && !colliding.has(t.id)).length;
   const coverage = !places.present ? 'no register' : untouched ? 'incomplete' : 'register';
-  const width = { ...widthOf(sets, allSlots), coverage };
+  const width = { ...widthOf(sets, allSlots), coverage, untouched };
   const widthNote = COVERAGE_NOTE[coverage](untouched);
   const warnings = planWarnings({ config, live, work, byId, outside, sets, phases, runs, crossHolds, sprints, membership, allSlots, solo, velocity, coreEnd, planEnd: mustEnd, width, widthNote, places });
 

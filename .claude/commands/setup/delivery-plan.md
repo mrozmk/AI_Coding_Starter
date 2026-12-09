@@ -127,7 +127,7 @@ node .claude/lib/delivery-plan.mjs --json > "$SCRATCH/delivery-plan.json"
 The JSON carries `config`, `summary`, `warnings`, `phases`, `schedule`, `sprints`, `outside`
 (per open outside row: `firstDay` — the day the first Task that needs it starts — and
 `canStartDay` — the day the last Task it waits for ends), `waves` (per wave its Tasks with
-machine · team, status, own predecessors and merge order) and `width` (the ready, collision-free and slot counts at the join and the colliding pairs, with `coverage` of the `## Shared places` register); `summary.confirmedOnly` (null,
+machine · team, status, own predecessors and merge order) and `width` (the ready, collision-free and slot counts at the join and the colliding pairs, with `coverage` of the `## Shared places` register and `untouched`, the MUST product Tasks without a `**Touches:**` line); `summary.confirmedOnly` (null,
 durations, or an unavailable reason) and `summary.coreCompare` (only with `--compare-core`).
 
 ## 4. Analysis

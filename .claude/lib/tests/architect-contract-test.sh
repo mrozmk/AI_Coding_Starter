@@ -185,9 +185,8 @@ NR="$(grep -c '^### A[0-9]' "$ROOT/$RB")"  # the rubric's rule count; every A1�
 check $? 'both critic prompts name the contract and the codex prompt sweeps A1–A16'
 
 A11="$(rule_slice A11)"
-{ in_slice "$S5" 'A1 A2 A3 A4 A5 A6 A7 A8 A9 A15 A16' && in_slice "$S5" 'except A10–A14' \
-  && in_slice "$S6" 'except A10–A14' && in_slice "$A11" '--stack <area>' \
-  && in_slice "$S5" 'except A10–A14 and A17' && in_slice "$S6" 'except A10–A14 and A17'; }
+{ in_slice "$S5" 'A1 A2 A3 A4 A5 A6 A7 A8 A9 A15 A16' && in_slice "$S5" 'except A10–A14 and A17' \
+  && in_slice "$S6" 'except A10–A14 and A17' && in_slice "$A11" '--stack <area>'; }
 check $? 'stack mode sweeps without A10–A14'
 
 rc=1

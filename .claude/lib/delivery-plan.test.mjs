@@ -1003,7 +1003,7 @@ test('shared place: E1-1 and E2-1 on router never start together while E3-1 is r
     T('E3-1', 'MUST', 8, ['E0-1'], { node: 'billing', touches: 'none' }),
   ], { flags: ['--machines', '2'], architecture: ARCH });
   assert.deepEqual([entry(p, 'E1-1').start, entry(p, 'E3-1').start, entry(p, 'E2-1').start], [8, 8, 16]);
-  assert.deepEqual(p.width, { ready: 3, together: 2, slots: 2, pairs: [ROUTER_PAIR], coverage: 'register' });
+  assert.deepEqual(p.width, { ready: 3, together: 2, slots: 2, pairs: [ROUTER_PAIR], coverage: 'register', untouched: 0 });
   const w = p.warnings.find((x) => x.includes('E1-1 × E2-1 (place router)'));
   assert.ok(w, p.warnings.join('\n'));
   assert.ok(w.includes('2 collision-free of 3 ready product Tasks for 2 team slots'), w);
@@ -1083,14 +1083,20 @@ test('width: one machine reports ready, together, slots and pairs; five independ
   const five = (nodes) => [scaffold(), ...nodes.map((node, i) => T(`E${i + 1}-1`, 'MUST', 8, ['E0-1'], { node, touches: 'none' }))];
   const nodes = ['orders', 'catalog', 'billing', 'search', 'email'];
   const p = planOf(five(nodes));
-  assert.deepEqual(p.width, { ready: 5, together: 5, slots: 3, pairs: [], coverage: 'no register' });
+  assert.deepEqual(p.width, { ready: 5, together: 5, slots: 3, pairs: [], coverage: 'no register', untouched: 0 });
   const md = run(planDir(five(nodes))).stdout;
   assert.match(md, /^\*\*Width at the join:\*\* 5 collision-free of 5 ready product Tasks for 3 team slots \(shared places not recorded — no ## Shared places register\)\.?$/m);
 
-  const none = planOf(five(nodes), { architecture: '# Architecture — Shop\n\n## Shared places\n\nNone — no shared file\n' });
+  const noneArch = '# Architecture — Shop\n\n## Shared places\n\nNone — no shared file\n';
+  const none = planOf(five(nodes), { architecture: noneArch });
   assert.equal(none.width.coverage, 'register');
-  const noneMd = run(planDir(five(nodes), { architecture: '# Architecture — Shop\n\n## Shared places\n\nNone — no shared file\n' })).stdout;
+  const noneMd = run(planDir(five(nodes), { architecture: noneArch })).stdout;
   assert.match(noneMd, /^\*\*Width at the join:\*\* 5 collision-free of 5 ready product Tasks for 3 team slots\.$/m);
+
+  // Two MUST Tasks without a Touches line: the register is incomplete and `untouched` counts them.
+  const partial = [scaffold(), ...nodes.map((node, i) => T(`E${i + 1}-1`, 'MUST', 8, ['E0-1'], { node, ...(i < 3 ? { touches: 'none' } : {}) }))];
+  const part = planOf(partial, { architecture: noneArch });
+  assert.deepEqual([part.width.coverage, part.width.untouched], ['incomplete', 2]);
 
   const shared = planOf(five(['orders', 'orders', 'billing', 'search', 'email']));
   assert.equal(shared.width.together, 4);

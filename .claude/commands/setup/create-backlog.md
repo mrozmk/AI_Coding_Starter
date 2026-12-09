@@ -457,7 +457,7 @@ Then:
 **Chains:** <token: E1-2 → E1-3 (12 pts), … — or "none">
 **Quality & upkeep:** <E<n>> — audits <ids> · <n> occurrences of each recurring command (<P> product pts) · ruled out: <marker — reason, or "none">
 **backlog-check warnings:** <each one verbatim, or "none">
-**Width:** <together> collision-free of <ready> ready product Tasks for <slots> team slots (at the cut)<coverage qualifier> — pairs: <a × b (…)>, or "none"; <each 7a warning verbatim, or "not checked — <first line>"> (the coverage qualifier comes straight from the last `width.coverage`, also when `pairs` is empty: ` — shared places not recorded (no ## Shared places register)` · ` — incomplete: <n> Task(s) without **Touches:**` · nothing for `register`)
+**Width:** <together> collision-free of <ready> ready product Tasks for <slots> team slots (at the cut)<coverage qualifier> — pairs: <a × b (…)>, or "none"; <each 7a warning verbatim, or "not checked — <first line>"> (the coverage qualifier comes straight from the last `width.coverage`, also when `pairs` is empty: ` — shared places not recorded (no ## Shared places register)` · ` — incomplete: <n> Task(s) without **Touches:**` (`<n>` is `width.untouched`) · nothing for `register`)
 **Cut review:** <kept / dropped per rule · asked: <finding → answer> · applied by @backlog-author — or "not reviewed — <reason>">
 **Criteria:** <k> written in <n> Epics · Tasks still missing detail: <ids or "none"> · Epics done by the main session: <ids or "none">
 **Design ties:** <n> Tasks tied · <m> `none — …` lines · untied screens: <Task id: screen — why, or "none"> — or "not written — docs/discovery.md has no ## Designs"

@@ -62,6 +62,8 @@ in the files you wrote, then answer as below. Accepted cut-review findings arriv
   `per module` place still goes on the line. Never add a `Depends on` only to separate two Tasks
   that touch one place — the delivery plan keeps them apart.
 
+Your final message lists the files you wrote and every open question you recorded, nothing else.
+
 ## `MODE: touches`
 
 A resumed run whose Epic files lack `**Touches:**` lines hands you the checker warning verbatim and
@@ -69,5 +71,3 @@ the full id list. Write only the `**Touches:**` line of each listed Task, right 
 `**Summary:**`, by the rule above. Never rewrite `.agents/backlog.md`, the header, a heading, a
 Summary or a criterion, and skip the `**Detail:** structure` index write of step 3. Your final
 message lists the lines you wrote.
-
-Your final message lists the files you wrote and every open question you recorded, nothing else.

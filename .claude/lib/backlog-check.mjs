@@ -1092,11 +1092,13 @@ export const NO_PLACES = Object.freeze({ present: false, places: new Map(), warn
  * faulty row (unknown rule, `per module` / `generated` citing no active `AD-n` of this text's own
  * `## Decisions`, a duplicated id) warns and reads as `one file`; a row whose id is no place id (or
  * the reserved `none`) is skipped. `decidedBy` holds the cited `AD-n` that are active. A section
- * whose body starts `None — ` is an explicitly empty register. Never throws.
+ * with a `None — ` line in place of the table (the template's prose may precede it) is an explicitly
+ * empty register. `NO_PLACES` when the text has no such section. Never throws.
  */
 export function sharedPlacesOf(md) {
   const lines = md.split(/\r?\n/);
   const inPlaces = sectionMask(lines, SHARED_PLACES_HEADING);
+  if (!inPlaces.some(Boolean)) return NO_PLACES;
   const inDecisions = sectionMask(lines, DECISIONS_HEADING);
   // Only an explicit `active` Status row of this text's own ## Decisions decides a place.
   const active = new Set(rowsWhere(md, (n) => inDecisions[n - 1])
@@ -1105,8 +1107,7 @@ export function sharedPlacesOf(md) {
   const warnings = [];
   const table = parseTables(md).find((t) => inPlaces[t.line - 1] && t.header[0] === 'Place');
   if (!table || table.header.join('|') !== PLACES_COLUMNS.join('|')) {
-    const body = lines.find((l, i) => inPlaces[i] && !SHARED_PLACES_HEADING.test(l) && l.trim() !== '');
-    if (!table && body !== undefined && /^None — /.test(body.trim())) return { present: true, places, warnings };
+    if (!table && lines.some((l, i) => inPlaces[i] && /^None — /.test(l.trim()))) return { present: true, places, warnings };
     warnings.push(`docs/architecture.md ## Shared places: no table with the header \`${headerLine(PLACES_COLUMNS)}\` — no place read`);
     return { present: true, places, warnings };
   }
@@ -1263,7 +1264,7 @@ export function loadInventory(root, prdPath = 'docs/PRD.md') {
         problems.push(`${id}: cited by docs/architecture.md ## NFR → decision map but defined in neither ${prdPath} §6 nor ## Qualities`);
       }
     }
-    if (sectionMask(lines, SHARED_PLACES_HEADING).some(Boolean)) places = sharedPlacesOf(architecture);
+    places = sharedPlacesOf(architecture);
   }
   return {
     ids, flows: discovery ? collectFlows(discovery) : [], prdPath, prdExists: prd !== null, architectureDraft,
@@ -2468,8 +2469,9 @@ function report(result, { json, notes = [] }) {
  * `checkBacklog` against the project's own sources: the inventory of `root` (loaded here unless the
  * caller already has it) and `docs/map/system.yaml`. A broken system.yaml is an error, not a throw.
  * Adds the root-aware rules: under `**Detail:** full` every live Task resolves (`resolveTask`)
- * to at least one active criterion, and with regression adopted the tag rules
- * (`regressionTagChecks`). Returns the `checkBacklog` result plus `inventory`.
+ * to at least one active criterion, with regression adopted the tag rules
+ * (`regressionTagChecks`), and the shared-place rules (`placeChecks`). Returns the `checkBacklog`
+ * result plus `inventory`.
  */
 export function checkAgainstRoot(root, parsed, inventory = loadInventory(root, parsed.sourcePrd ?? 'docs/PRD.md')) {
   const errors = [];
@@ -2491,9 +2493,7 @@ export function checkAgainstRoot(root, parsed, inventory = loadInventory(root, p
       }
     }
     Object.assign(tags, regressionTagChecks(root, parsed, inventory, regression));
-    const placed = placeChecks(parsed, inventory);
-    places.errors.push(...placed.errors);
-    places.warnings.push(...placed.warnings);
+    Object.assign(places, placeChecks(parsed, inventory));
     mockups.push(...mockupSet(root, parsed).rejected.map((r) => `Task ${r.task}: mockup ${r.path} ${r.reason}`));
   }
   return {
