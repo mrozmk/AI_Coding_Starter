@@ -281,7 +281,7 @@ Read-only — the profile's `delivery` block or the script's defaults; it writes
 2. **Critic** — `@start-critic` (read-only) with `/check-backlog` step 3's spawn block and its partition rule (one call up to ~25 live Tasks, else the per-Epic and global calls), the resolved PRD path in `SOURCES`, `MODE: structure`, `SCOPE: all`, `ROUND: 1`, `RULES` as step 3's structural calls, and `PRIOR` = the Phase 7 checker warnings + the 7a width warnings + the Phase 2 assumptions (CORE boundary, Epic split), verbatim. No design call and no Codex here — the final review runs both.
 3. **Judge** — by `/check-backlog` step 4.
 4. **Ask** — each kept `blocker` / `major` finding is one `AskUserQuestion`, at most 8 (the rest listed as open), with the Epic map, the CORE Tasks and the width warnings in the message: the critic's `fix` (Recommended) / keep as is — the reason recorded in the report.
-5. **Apply** — every kept `minor` finding and every accepted fix → `@backlog-author` (`SendMessage`, the findings verbatim, each with its `fix`) → the Phase 7 gate again, then Phase 7.1 again, with its two-tries-then-main-session rule. No second cut round: the final review grades the cut again.
+5. **Apply** — every kept `minor` finding and every accepted fix → `@backlog-author` (`SendMessage`, the findings verbatim, each with its `fix`) → the Phase 7 gate again, with its two-tries-then-main-session rule, then Phase 7.1 again. No second cut round: the final review grades the cut again.
 
 Critic unavailable (not installed, rate or usage limit, pinned model unavailable) → `Cut review: not reviewed — <reason>`; the run goes on to Stage 2.
 
