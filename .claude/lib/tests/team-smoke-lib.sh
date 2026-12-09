@@ -1142,6 +1142,9 @@ smoke_profile() {
 
 smoke_repos() {
   git init --quiet --bare "$WORK/origin.git"
+  # No auto gc: a push past the loose-object threshold starts a background `gc --auto` that packs and
+  # deletes loose objects while a fixture `git clone` of the origin copies them ("failed to copy").
+  git -C "$WORK/origin.git" config gc.auto 0
   SEED="$WORK/seed"
   mkdir -p "$SEED/.claude/lib" "$SEED/.claude/hooks" "$SEED/.claude/team/prompts"
   # branch-model.sh: integrate's remote branch cleanup reads the KEEP lists through it.
