@@ -81,6 +81,24 @@ L7A=$(line_of "$CR" '### Phase 7a: Width check')
 [ -n "$L7" ] && [ -n "$L71" ] && [ -n "$L7A" ] && [ "$L7" -lt "$L71" ] && [ "$L71" -lt "$L7A" ]
 check $? 'create-backlog: Phase 7 < Phase 7.1 < Phase 7a'
 
+# --- one order for a resumed structure run: Phase 7 gate, Phase 7.1, resume width step, S2.1 --------
+ORDER='the Phase 7 gate, then Phase 7.1'
+has "$CR" "$ORDER (its \`repair only:\` repair), then Phase 7a's resume width step on the repaired cut, then S2.1"
+check $? 'create-backlog: Phase 0 item 3 gives the resumed order'
+has "$CR" "On a resumed \`**Detail:** structure\` run the order is $ORDER, then Phase 7a's resume width step, then S2.1."
+check $? 'create-backlog: Phase 7.1 order paragraph gives the resumed order'
+has "$CR" "($ORDER, then the resume width step, then S2.1)"
+check $? 'create-backlog: Stage 2 opening gives the resumed order'
+has "$CR" "it runs after the Phase 7 gate and before Phase 7a's resume width step, which measures the repaired cut"
+check $? 'create-backlog: Phase 7.1 Resume paragraph gives the resumed order'
+has "$CR" "runs this **resume width step** after Phase 7.1's last repair and before S2.1"
+check $? 'create-backlog: Phase 7a resume width step follows Phase 7.1'
+has "$CR" 'then Phase 7.1 again, then 7a again'
+check $? 'create-backlog: Phase 7b step 5 reruns Phase 7.1 before 7a'
+! has "$CR" 'never spawned it' && ! has "$CR" 'starts here — after Phase 7.1.' \
+  && ! has "$CR" 'then any re-measurement 7a asks for'
+check $? 'create-backlog: no second resumed order'
+
 # --- check-backlog step 1 is report-only --------------------------------------------------------------
 S1=$(slice "$ROOT/$CB" '## 1. Mechanical gate' '## 2. Current view')
 [ -n "$S1" ] && in_slice "$S1" 'backlog-coverage.mjs' && in_slice "$S1" 'report-only'

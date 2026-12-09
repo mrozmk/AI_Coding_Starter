@@ -3,7 +3,8 @@
 # cut (stage 1: width check + cut review, a question only on a kept blocker / major), then the
 # criteria and the design ties (stage 2, moved from /setup:delivery-plan), then runs /check-backlog's
 # steps once as its final review and records it --by /setup:create-backlog; /setup:delivery-plan
-# only plans. Text checks only; slices fail closed. Prints `ok: <label>` per case.
+# only plans; Stage 1 writes each Task's **Touches:** line and the width check measures the cut (#529).
+# Text checks only; slices fail closed. Prints `ok: <label>` per case.
 #
 # Usage: bash .claude/lib/tests/create-backlog-contract-test.sh [root]   (default: this checkout)
 set -u
@@ -47,7 +48,13 @@ HP25='### Phase 2.5: Hand the writing to `@backlog-author`'
 H7A='### Phase 7a: Width check'
 H7B='### Phase 7b: Cut review'
 H8='### Phase 8: Report'
+H4="### Phase 4: CORE first — the owner's rule, absolutely key"
+H45='### Phase 4.5: Quality & upkeep — on every backlog'
+H6='### Phase 6: Write `.agents/backlog.md` and the Epic files'
+H7='### Phase 7: Gate — `backlog-check.mjs --write`'
 P0="$(slice "$ROOT/$CR" "$H0" "$H1")"
+P4="$(slice "$ROOT/$CR" "$H4" "$H45")"
+P6="$(slice "$ROOT/$CR" "$H6" "$H7")"
 P2="$(slice "$ROOT/$CR" "$HP2" "$HP25")"
 S7A="$(slice "$ROOT/$CR" "$H7A" "$H7B")"
 S7B="$(slice "$ROOT/$CR" "$H7B" "$H2")"
@@ -122,6 +129,23 @@ rc=0
 for s in '#page=<n>' 'node-id' 'external' 'none — '; do in_slice "$SET" "$s" || rc=1; done
 has "$DR" 'not reviewed — external' || rc=1
 check $rc 'design-review admits the new locators'
+
+# Shared places and the width of the cut (#529).
+{ in_slice "$P6" '**Touches:**' && in_slice "$P6" '## Shared places' && has "$BA" '**Touches:**' \
+  && has "$EA" '**Touches:**' && has "$EF" '**Touches:**'; }
+check $? 'stage 1 writes Touches'
+
+{ in_slice "$P4" 'per-module registration' && in_slice "$P4" 'only to separate two Tasks'; }
+check $? 'core sets up per-module registration'
+
+rc=0
+for s in '`width`' 'again' 'resumed' 'incomplete — '; do in_slice "$S7A" "$s" || rc=1; done
+{ in_slice "$S7B" '`width`' && in_slice "$S7B" '`/architect` proposal' && in_slice "$SF" '**Touches:**'; } || rc=1
+check $rc 'width check measures the cut'
+
+{ in_slice "$P8" 'collision-free of' && in_slice "$P8" 'width.coverage' && in_slice "$P8" 'shared places not recorded' \
+  && has "$BA" 'MODE: touches' && in_slice "$P0" "Phase 7a's resume width step"; }
+check $? 'report states the width'
 
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done
 [ "${#FAILS[@]}" -eq 0 ] || { echo "create-backlog-contract-test: FAIL (${#FAILS[@]} of $N)"; exit 1; }

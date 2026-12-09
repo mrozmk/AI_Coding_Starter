@@ -50,7 +50,7 @@ This command produces a backlog — never code, never a spec, never a plan. Do N
 2. **PRD missing** → STOP, do not write anything:
    > "PRD not found at `<path>`. Run `/discover` first (greenfield), or `/setup:map-codebase` (existing codebase — it reconstructs a PRD), then rerun `/setup:create-backlog`."
 3. **Backlog already exists** (`.agents/backlog.md` present and non-empty) → decided by its header and `node .claude/lib/backlog-check.mjs`; never a silent overwrite:
-   - `**Detail:** structure` → **resume at Stage 2** (stage 1 is not rerun; the final review grades the cut).
+   - `**Detail:** structure` → **resume at Stage 2 after Phase 7a's resume width step**, in this one order: the Phase 7 gate, then Phase 7.1 (its `repair only:` repair), then Phase 7a's resume width step on the repaired cut, then S2.1 (stage 1 is not rerun; the final review grades the cut).
    - `**Detail:** full` with a **detail gap** — the checker warning `<n> Task(s) without Goal / In scope / Out of scope (…)`, or `.claude/regression.json` exists and the checker holds a `regression tag:` error or the warning `… no criterion carries a [reg P0|P1|P2] tag …` → one `AskUserQuestion`: **complete the detail** (Recommended — Stage 2 for the Tasks with a gap, then the final review) / rebuild from scratch / cancel.
    - `**Detail:** full`, no gap → ask before a rebuild:
      > "`.agents/backlog.md` already exists. It is a living artifact with Status/Ref/Jira filled in by the pipeline, and its Epic files in `.agents/backlog/` carry acceptance criteria — regenerating wholesale would discard that progress. To change the structure (new Epic, re-shaped DAG), run `/update-backlog`. Re-run me only to rebuild from scratch: that replaces `.agents/backlog.md` and every `.agents/backlog/E*.md` (never `.agents/backlog/delivery-plan.md`) — confirm you want that."
@@ -95,7 +95,7 @@ After the questions, the main session spawns `@backlog-author` once (pinned mode
 | `OUTPUT` | `.agents/backlog.md` and `.agents/backlog/E<n>-<slug>.md`, one per Epic |
 | `REGRESSION` | `adopted` (.claude/regression.json exists) · `web — not adopted` (app_surface web, no regression.json) · `off` — computed by the main session: `test -f .claude/regression.json`, `jq -r '.app_surface // "unknown"' .claude/project-profile.json` |
 
-The agent follows Phases 3–6 below and returns the list of files written and its open questions. The main session then runs the Phase 7 gate. Errors — and the quality warnings of Phase 4.5 — go back to the same agent (`SendMessage`) with the checker output verbatim, at most twice; still red after that → the main session fixes the files itself. Agent unavailable (not installed, rate or usage limit, pinned model unavailable) → the main session writes Phases 3–6 itself, and the report says `**Author:** main session — @backlog-author unavailable`.
+The agent follows Phases 3–6 below and returns the list of files written and its open questions. The main session then runs the Phase 7 gate. Errors — and the quality warnings of Phase 4.5 and the `… without a **Touches:** line …` warning — go back to the same agent (`SendMessage`) with the checker output verbatim, at most twice; still red after that → the main session fixes the files itself. Agent unavailable (not installed, rate or usage limit, pinned model unavailable) → the main session writes Phases 3–6 itself, and the report says `**Author:** main session — @backlog-author unavailable`.
 
 ### Phase 3: What a Task is
 
@@ -149,6 +149,7 @@ The hierarchy is **Epic → Task**, nothing in between. A Task is one of two thi
 1. **A CORE Task depends only on CORE Tasks** (checker error otherwise).
 2. **Keep CORE sufficient** — after it, enough independent Tasks are ready for every session; the width check (Phase 7a) and `/setup:delivery-plan` measure it. **Keep CORE small** — every CORE Task delays the moment the team scales. A CORE Task nothing outside CORE depends on is not CORE (the checker warns).
 3. **After CORE, cut for parallel work.** One Task per `Node` (bounded context / leaf of `system.yaml`) where possible, so two developers never edit the same module at the same time. **Contracts first:** when a producer and a consumer must both change, make the contract its own `tech` Task; it unblocks both sides to run in parallel. Prefer two `M` Tasks on different nodes over one `H` Task spanning both.
+   **Shared places.** When `docs/architecture.md` has `## Shared places`, a `per module` place's `AD-n` is traced by a CORE Task (usually `E0-1`) whose Summary names the per-module registration — until then the plan reads the place as `one file`. Never add a `Depends on` only to separate two Tasks that touch one shared place: the plan keeps them apart, a dependency would serialise them for good.
 4. **`MUST` = committed scope; there is no optional scope — what is not committed is out of the backlog.** Scope `CORE|MUST` is not an order inside a phase: Tasks with no mutual dependency run in parallel; encode every ordering need in `Depends on`.
 5. **Each Epic carries its *why*** — **Outcome** (the product effect, traced to the flow or PRD section it serves — a legacy PRD's `G-n`) and **Key assumption** (the most load-bearing thing you're *not yet sure of*). One sentence each.
 6. **The DAG is the only order.** `Chain` names a sequence for a human; nothing schedules by it. Encode a real ordering need in `Depends on`.
@@ -223,13 +224,14 @@ Create `.agents/` and `.agents/backlog/` if needed. Write `.agents/backlog.md` *
 
 **Cell rules** (the checker enforces them): `Depends on` / `Traces` — comma-separated ids or `—`; `Relates` — Task ids or `—`, not itself, not a pair already in `Depends on` (either direction); `Chain` — a kebab token or `—`, members one linear `Depends on` path within one Epic and one `Node` (the two columns are optional for older backlogs — absent reads as `—`); `Type` `story|tech`; `Size` `M|H|XH`; `Pts` = size points; `Scope` `CORE|MUST`; `Node` a `system.yaml` node id or `—`; `Traces` — `R-/NFR-/BR-/FL-n.Ak/AD-` ids from the sources, and `G-` from a legacy PRD (every active `R-`/`NFR-` must be traced by some Task or outside row); `Status` `TODO|WIP|DONE|BLOCKED`; `Jira` key or `—`; `Ref` spec/plan paths or `—`. Ids are case-sensitive and never renumbered. Outside rows: `ID` `X-n`; `Needed by` — Task ids or `—`; `Starts after` — Task ids or `—`, never closing a wait cycle: a Task waits for its `Depends on` Tasks and for the items that list it under `Needed by`, an item for its `Starts after` Tasks (so not a Task named in the row's own `Needed by`, nor one that depends on such a Task); `Traces` — active `R-`/`NFR-`/`AD-` ids or `—` (an active `R-`/`NFR-` traced only here counts as covered). The section is optional for the checker, but write it — with an empty table when nothing falls outside. The last three headings are separate `##` sections in the real file (one line each when empty). `**Detail:** structure` says the Epic files carry Summary lines only; Stage 2 sets it to `full` once every live Task is detailed.
 
-Then write **one Epic file per Epic**, `.agents/backlog/E<n>-<slug>.md` — the slug is the Epic title in lowercase kebab-case ASCII (diacritics dropped, at most 40 characters, cut at a `-`), written once and never renamed; the file's identity is its `E<n>` prefix. Per Task: its heading and a one-line `**Summary:**`, in Task-table order, nothing else:
+Then write **one Epic file per Epic**, `.agents/backlog/E<n>-<slug>.md` — the slug is the Epic title in lowercase kebab-case ASCII (diacritics dropped, at most 40 characters, cut at a `-`), written once and never renamed; the file's identity is its `E<n>` prefix. Per Task: its heading, a one-line `**Summary:**` and — when the architecture has `## Shared places` — a `**Touches:**` line, in Task-table order, nothing else:
 
 ```markdown
 # E0 — Foundation
 
 ## E0-1 — Project scaffold
 **Summary:** <one line — what the Task delivers, in the PRD's words>
+**Touches:** <the shared place ids from docs/architecture.md ## Shared places this Task edits, comma-separated, or none>
 ```
 
 No `**Goal:**`, `**In scope:**`, `**Out of scope:**` or `**Mockups:**` lines and no acceptance-criteria subsection here — Stage 2 writes them. No `>` meta line either — `backlog-check.mjs --write` generates it under each Task heading from the table. A withdrawn Task keeps its block.
@@ -240,7 +242,7 @@ No `**Goal:**`, `**In scope:**`, `**Out of scope:**` or `**Mockups:**` lines and
 node .claude/lib/backlog-check.mjs --write
 ```
 
-Run from the project root. It reads the PRD path from the header written in Phase 6, the Epic files in `.agents/backlog/`, and `docs/discovery.md`, `docs/architecture.md`, `docs/map/system.yaml` when present; validates ids, the DAG, sizes, trace coverage, `Node` cells, the system tree and the Epic files (every live Task has its block in its Epic's file with a `**Summary:**` — under `**Detail:** structure` criteria may be missing, and any that exist are validated); then — only when there are **no errors** — fills the `storymap` marker region and the `>` meta line under each Task heading in the Epic files (ordering and parallel work are `/setup:delivery-plan`'s job). **Fix every error and rerun until it exits 0** — through `@backlog-author` first, as Phase 2.5 says. Quote every warning verbatim in the report — except the quality warnings (Phase 4.5): they go back to `@backlog-author` with the errors first, and only one still there after that is quoted — a warning is a judgment call for the human, not something to silence by editing the checker's input into shape. Never hand-edit the marker region or a `>` meta line; `--write` owns them. If the script is missing (a workflow older than this command) record `backlog: not validated — backlog-check.mjs missing` in the report and stop before Stage 2; that line is never dropped.
+Run from the project root. It reads the PRD path from the header written in Phase 6, the Epic files in `.agents/backlog/`, and `docs/discovery.md`, `docs/architecture.md`, `docs/map/system.yaml` when present; validates ids, the DAG, sizes, trace coverage, `Node` cells, the system tree and the Epic files (every live Task has its block in its Epic's file with a `**Summary:**` — under `**Detail:** structure` criteria may be missing, and any that exist are validated); then — only when there are **no errors** — fills the `storymap` marker region and the `>` meta line under each Task heading in the Epic files (ordering and parallel work are `/setup:delivery-plan`'s job). **Fix every error and rerun until it exits 0** — through `@backlog-author` first, as Phase 2.5 says. Quote every warning verbatim in the report — except the quality warnings (Phase 4.5) and the `… without a **Touches:** line …` warning: they go back to `@backlog-author` with the errors first, and only one still there after that is quoted — a warning is a judgment call for the human, not something to silence by editing the checker's input into shape. Never hand-edit the marker region or a `>` meta line; `--write` owns them. If the script is missing (a workflow older than this command) record `backlog: not validated — backlog-check.mjs missing` in the report and stop before Stage 2; that line is never dropped.
 
 ### Phase 7.1: Discovery coverage gate
 
@@ -252,17 +254,17 @@ Carriers only, whatever the header says: every active `BR-n`, every PRD non-goal
 
 **Exit codes at every creation call** (this one, the criterion gate in S2.4, the check before step 10 of the final review): advance only on exit 0 with parseable JSON. Exit 1 → the repair path of that call. Exit 2 or output that is not JSON → stop with the script's first stderr line, reported as `Discovery coverage: not checked — <line>`; at the check before step 10 that also means no record.
 
-**Order with the width check:** Phase 7a always measures the cut after Phase 7.1's last repair. On 7b's rerun the order is Phase 7, then Phase 7.1, then any re-measurement 7a asks for.
+**Order with the width check:** Phase 7a always measures the cut after Phase 7.1's last repair. On 7b's rerun the order is Phase 7, then Phase 7.1, then 7a again. On a resumed `**Detail:** structure` run the order is the Phase 7 gate, then Phase 7.1, then Phase 7a's resume width step, then S2.1.
 
 1. **Repair** — the gaps go to `@backlog-author` (`SendMessage`, verbatim), at most twice: add the trace, the Task, the outside row or the non-goal line; give an obligation only an outside row carries a CORE/MUST Task for its developer part; trace or remove an unsupported Task. After each repair the Phase 7 gate, then the script again.
 2. **Ask** — what is still open becomes grouped `AskUserQuestion`s, at most 8: a rule or screen — carry it (a Task or trace) / exclude it (`- BR-n — <reason>`, `- screen: <Screen> — <reason>`); an unsupported Task — trace it to `<id>` / drop it; an obligation only an outside row carries — a Task for the developer part / exclude the rule. The main session writes an exclusion line from the answer; a carry answer goes to `@backlog-author`, then the Phase 7 gate and the script again.
 3. **Stop** — Any gap still open stops the run before Phase 7a: the header stays `structure`, the report lists the gaps on its `**Discovery coverage:**` line, and the last line is `Next step: /setup:create-backlog`. An `exception` gap names `/discover` — the discovery gives the stated exception its `BR-n` or `R-n`; the backlog cannot carry it.
 
-**Resume.** A resumed run runs Phase 7.1 before S2.1 — also "complete the detail" on a `full` backlog. It is still `--cut`, so missing cites wait for S2.1. It spawns a fresh `@backlog-author` with the instruction `repair only: change only the rows and lines the gaps name` (the Phase 2.5 fallback when the agent is unavailable). On a resumed run the author repairs only non-structural cells and lines: a `Traces` cell, a non-goal line, or an exclusion line written from the Operator's answer.
+**Resume.** A resumed run runs Phase 7.1 before S2.1 — also "complete the detail" on a `full` backlog. On a resumed `**Detail:** structure` run it runs after the Phase 7 gate and before Phase 7a's resume width step, which measures the repaired cut; then S2.1. It is still `--cut`, so missing cites wait for S2.1. It spawns a fresh `@backlog-author` with the instruction `repair only: change only the rows and lines the gaps name` (the Phase 2.5 fallback when the agent is unavailable). On a resumed run the author repairs only non-structural cells and lines: a `Traces` cell, a non-goal line, or an exclusion line written from the Operator's answer.
 
 - A gap that needs a structural change — a new Task, a split, a new dependency, a points change — is never written here: on a resumed run a structural repair goes to /update-backlog. The gap is listed with that way and the run stops before S2.1; `/update-backlog` owns the table after creation (impact, protected audits, candidate validation), and the next `/setup:create-backlog` reruns the gate.
-- When this phase reruns the Phase 7 gate on a resumed run, a `regression tag:` error that was already there before the repair is no stop — S2.1–S2.3 own it. Any new error still blocks.
-- No live Task has a criterion yet (every `--next-ids` `missing` list holds `criteria`) → Stage 2 never started: the previous run stopped at Phase 7.1 or earlier, so a resumed run whose Stage 2 never started runs Phase 7a and 7b after Phase 7.1 (green), then S2.1.
+- When the Phase 7 gate runs or reruns on a resumed run, a `regression tag:` error the resumed backlog already carried before any repair is no stop — S2.1–S2.3 own it. Any new error still blocks.
+- No live Task has a criterion yet (every `--next-ids` `missing` list holds `criteria`) → Stage 2 never started: the previous run stopped at Phase 7.1 or earlier, so a resumed run whose Stage 2 never started runs Phase 7a and 7b after Phase 7.1 (green), then S2.1 — its 7a is the resume width step, and 7b's step 5 keeps its order.
 - It repairs no protected Task (the **Protection** rule of `.claude/commands/update-backlog.md` Phase 3). A gap only a protected Task could carry is listed with its way, `/update-backlog`, and the run stops before S2.1.
 
 Script missing (a workflow older than this command) → the report line `Discovery coverage: not checked — backlog-coverage.mjs missing`, and the run stops before Stage 2.
@@ -273,21 +275,23 @@ Script missing (a workflow older than this command) → the report line `Discove
 node .claude/lib/delivery-plan.mjs --json
 ```
 
-Read-only — the profile's `delivery` block or the script's defaults; it writes nothing. Its `warnings` array is the width check: quote each entry in the report and pass the whole list to the cut critic (7b) as known context. No phrase of a warning is matched — the whole list travels. Exit ≠ 0 → the report line `Width: not checked — <first line of the output>`, and the run goes on.
+Read-only — the profile's `delivery` block or the script's defaults; it writes nothing. Its `warnings` array is the width check: quote each entry in the report and pass the whole list to the cut critic (7b) as known context. No phrase of a warning is matched — the whole list travels. The JSON's `width` object (ready, collision-free and slot counts, the colliding pairs, `coverage`) goes to the cut critic with the warnings. Exit ≠ 0 → the report line `Width: not checked — <first line of the output>`, and the run goes on.
+
+When an accepted 7b fix writes, run 7a again after its Phase 7 gate and Phase 7.1. A run resumed at Stage 2 (Phase 0 item 3) runs this **resume width step** after Phase 7.1's last repair and before S2.1: `node .claude/lib/backlog-check.mjs`, then 7a. If the checker warns `… without a **Touches:** line …` (it lists every id), spawn a fresh `@backlog-author` for this job alone — a separate spawn from Phase 7.1's `repair only:` one — with `MODE: touches`, `SOURCES` as in Phase 2.5, `OUTPUT` the Epic files of the listed Tasks, the full id list and the warning verbatim; then rerun the checker before 7a. Lines still missing after that → the `**Width:**` report line reads `incomplete — <n> Task(s) without **Touches:**` and the warning goes to the final review's `PRIOR`. The last measurement is the one reported.
 
 ### Phase 7b: Cut review
 
 1. **Current view** — as `/check-backlog` step 2, the view file only (no snapshot in Stage 1): `$SCRATCH/check-backlog-current.md` from `node .claude/lib/backlog-check.mjs --next-ids`, every live Task with its Summary (`criteria: none yet`).
-2. **Critic** — `@start-critic` (read-only) with `/check-backlog` step 3's spawn block and its partition rule (one call up to ~25 live Tasks, else the per-Epic and global calls), the resolved PRD path in `SOURCES`, `MODE: structure`, `SCOPE: all`, `ROUND: 1`, `RULES` as step 3's structural calls, and `PRIOR` = the Phase 7 checker warnings + the 7a width warnings + the Phase 2 assumptions (CORE boundary, Epic split), verbatim. No design call and no Codex here — the final review runs both.
+2. **Critic** — `@start-critic` (read-only) with `/check-backlog` step 3's spawn block and its partition rule (one call up to ~25 live Tasks, else the per-Epic and global calls), the resolved PRD path in `SOURCES`, `MODE: structure`, `SCOPE: all`, `ROUND: 1`, `RULES` as step 3's structural calls, and `PRIOR` = the Phase 7 checker warnings + the 7a width warnings and the JSON's `width` object + the Phase 2 assumptions (CORE boundary, Epic split), verbatim. No design call and no Codex here — the final review runs both.
 3. **Judge** — by `/check-backlog` step 4.
 4. **Ask** — each kept `blocker` / `major` finding is one `AskUserQuestion`, at most 8 (the rest listed as open), with the Epic map, the CORE Tasks and the width warnings in the message: the critic's `fix` (Recommended) / keep as is — the reason recorded in the report.
-5. **Apply** — every kept `minor` finding and every accepted fix → `@backlog-author` (`SendMessage`, the findings verbatim, each with its `fix`) → the Phase 7 gate again, with its two-tries-then-main-session rule, then Phase 7.1 again. No second cut round: the final review grades the cut again.
+5. **Apply** — every kept `minor` finding and every accepted fix → `@backlog-author` (`SendMessage`, the findings verbatim, each with its `fix`) → the Phase 7 gate again, with its two-tries-then-main-session rule, then Phase 7.1 again, then 7a again. No second cut round: the final review grades the cut again. A K8 finding that corrects a `**Touches:**` line is Epic-file text and goes to `@backlog-author` like any other; one that asks to change a register rule or an `AD-n` is never applied here — it is listed in the report as a `/architect` proposal.
 
 Critic unavailable (not installed, rate or usage limit, pinned model unavailable) → `Cut review: not reviewed — <reason>`; the run goes on to Stage 2.
 
 ### Stage 2 — the criteria
 
-The Epic files get, per Task, a `**Goal:**`, `**In scope:**` and `**Out of scope:**` line, acceptance criteria and the `**Mockups:**` tie, written by one `@backlog-epic-author` per Epic. A resumed run (Phase 0 item 3) starts here — after Phase 7.1.
+The Epic files get, per Task, a `**Goal:**`, `**In scope:**` and `**Out of scope:**` line, acceptance criteria and the `**Mockups:**` tie, written by one `@backlog-epic-author` per Epic. A resumed run (Phase 0 item 3) starts here — resume at Stage 2 after Phase 7a's resume width step, which runs after Phase 7.1's last repair (the Phase 7 gate, then Phase 7.1, then the resume width step, then S2.1).
 
 #### S2.1 What to detail
 
@@ -421,7 +425,7 @@ path stands for `docs/PRD.md` in every critic `SOURCES`, the Codex prompt and ev
 - **step 1** — the checker and, with `.claude/regression.json`, the regression catalog.
 - **step 2** — the snapshot (`node .claude/lib/backlog-check.mjs --review-snapshot [--dir <path>] --out $SCRATCH/review-snapshot.json`, once per run, with the run's `--dir`) and the current view.
 - **step 2a** — the design set; its `external` locators are reported, never read.
-- **step 3** — the critic calls in `MODE: detail`, `SCOPE: all`, `ROUND: 1`, `PRIOR` = the checker warnings, the width warnings and the S2.5 list (K12 under step 3's condition — it grades product criteria); plus the design call K13 when the set is non-empty.
+- **step 3** — the critic calls in `MODE: detail`, `SCOPE: all`, `ROUND: 1`, `PRIOR` = the checker warnings, the width warnings and `width` and the S2.5 list (K12 under step 3's condition — it grades product criteria); plus the design call K13 when the set is non-empty.
 - **step 4** — judge. A K13 `tie to` proposal for a mockup whose `## Designs` row is not feeding (`variant`, `outdated`, `provisional`, `unreachable`) is dropped — reason `not a feeding design`; a mockup with no `## Designs` row is judged by content as in `/check-backlog`.
 - **step 5a** (upkeep) is skipped at creation: the backlog was just planned with its upkeep.
 
@@ -440,6 +444,9 @@ in place of its "through `/update-backlog` only"):
 - A tag-only finding on a protected or cited Task's Epic-file criterion → the fixer, mark
   `protected — tags only` (or `cited — tags only`).
 - A K13 fix that changes only a mockup → a design action `/design-ui <screen>`, listed.
+- A K8 finding that corrects a `**Touches:**` line is Epic-file text → `@backlog-epic-fixer`, under
+  the same protection marks; one that asks to change a register rule or an `AD-n` is never applied
+  here — it is listed in the report as a `/architect` proposal.
 - Everything else — a structure finding (split, resize, dependency, scope, outside row), a
   finding on a spec-owned or other protected criterion, or on a criterion a regression scenario
   cites (`/update-backlog` re-points the scenario) → `/check-backlog` **step 5** (grill: kept
@@ -498,7 +505,7 @@ Then:
 **Chains:** <token: E1-2 → E1-3 (12 pts), … — or "none">
 **Quality & upkeep:** <E<n>> — audits <ids> · <n> occurrences of each recurring command (<P> product pts) · ruled out: <marker — reason, or "none">
 **backlog-check warnings:** <each one verbatim, or "none">
-**Width:** <each 7a warning verbatim, "none", or "not checked — <first line>">
+**Width:** <together> collision-free of <ready> ready product Tasks for <slots> team slots (at the cut)<coverage qualifier> — pairs: <a × b (…)>, or "none"; <each 7a warning verbatim, or "not checked — <first line>"> (the coverage qualifier comes straight from the last `width.coverage`, also when `pairs` is empty: ` — shared places not recorded (no ## Shared places register)` · ` — incomplete: <n> Task(s) without **Touches:**` (`<n>` is `width.untouched`) · nothing for `register`)
 **Cut review:** <kept / dropped per rule · asked: <finding → answer> · applied by @backlog-author — or "not reviewed — <reason>">
 **Criteria:** <k> written in <n> Epics · Tasks still missing detail: <ids or "none"> · Epics done by the main session: <ids or "none">
 **Design ties:** <n> Tasks tied · <m> `none — …` lines · untied screens: <Task id: screen — why, or "none"> — or "not written — docs/discovery.md has no ## Designs"

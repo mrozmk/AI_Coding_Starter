@@ -45,6 +45,9 @@ Two marks freeze a Task's criteria:
    criterion): a K13 `tie to <Task id>` finding adds the mockup path to that Task's line (created
    as its last label line, before `### Acceptance criteria`, when absent); a tie replaces a
    `none — …` line, which never stands beside a path.
+5. **A `**Touches:**` line** is Epic-file text you may change on a finding (a K8 correction), under
+   the same protection marks as every Epic-file text; it stays right under `**Summary:**`, one line
+   of place ids or `none`.
 
 ## Output
 

@@ -117,6 +117,10 @@ repair that changes its fingerprint is reported, never made (the caller routes i
 
    An existing `**Mockups:**` line is kept as it is; one written by hand is never rewritten.
 
+7. **`**Touches:**`** — the line Stage 1 wrote right under the Summary stays as it is. A shared place
+   the Task obviously edits but the line lacks goes to your final message as a proposal; you never
+   rewrite the line.
+
 ## Output
 
 `FILE`, edited in place: the block grammar of the Epic-file contract — the `## <id> — <title>`

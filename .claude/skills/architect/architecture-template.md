@@ -23,6 +23,8 @@ line rather than disappearing.
 
 **Infrastructure.** `## Infrastructure and delivery` and `## Environments` follow `.claude/skills/architect/infrastructure.md` (Phase 3b): ten checklist rows in a fixed order, one row per environment.
 
+**Shared places.** The `## Shared places` table header is **byte-exact** too — `backlog-check.mjs` reads the register by it, and the delivery plan reads its rules.
+
 The skeleton — copy from the first `---` to the end into `docs/architecture.md`:
 
 ---
@@ -217,6 +219,24 @@ One row per environment of the environments `AD-n` (`infrastructure.md` §8). `T
 | local | development | http://localhost:8080 | the working tree | `docker compose up` | local `.env` from `.env.example` | seed script, one account per role | sandbox | no |
 | staging | QA and regression before a release | https://staging.<domain> | a merge to `main` | the pipeline deploys the image | the platform's secret store, staging path | seeded test data, one account per role | sandbox | yes |
 | production | the users | https://<domain> | promotion of the staging image | the pipeline promotes the image | the platform's secret store, production path | real data | live | no |
+
+## Shared places
+
+The files two or more Tasks on different Nodes would edit — the route table, migrations, translation
+catalogues, the dependency manifest. `Place` is the id a backlog Task names on its `**Touches:**` line.
+`Rule` answers what two feature branches write: `one file` — Tasks that touch it collide;
+`per module` — each `system.yaml` Node registers in its own file, decided by an active `AD-n` that CORE
+sets up (a file per bounded context while several leaves sit in it is `one file`); `generated` — built
+from per-module sources and never committed by feature branches (a committed generated output is `one file`).
+
+| Place | Path | Rule | Decided by | Note |
+|---|---|---|---|---|
+| router | `src/routes/` | per module | `AD-7` | each module registers its routes in `src/<module>/routes.ts`; set up by E0-1 |
+| schema | `db/migrations/` | per module | `AD-2` | one timestamped migration file per change |
+| deps | `package.json` | one file | — | every new dependency edits it |
+| i18n | `locales/en.json` | one file | — | |
+
+A product with no shared file writes `None — <why>` in place of the table.
 
 ## NFR → decision map
 

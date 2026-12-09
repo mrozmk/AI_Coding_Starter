@@ -12,7 +12,7 @@ import {
   PRE_DETAIL_MESSAGE, EPIC_DIR, readBacklogFiles, backlogFingerprint, epicSlug, epicFileName,
   renderMeta, renderEpicFile, checkAgainstRoot, fenceScanner, QUALITY_MARKERS, regressionTag,
   REGRESSION_TAG_PREFIX, reviewFingerprint, reviewState, reviewGateMessage, recordUnchecked, skipReview,
-  resolveTask,
+  resolveTask, collidingPlaces,
 } from './backlog-check.mjs';
 
 const SCRIPT = fileURLToPath(import.meta.url).replace(/\.test\.mjs$/, '.mjs');
@@ -280,10 +280,11 @@ function acsByBlock(acs) {
  * The Epic files that belong to a backlog `md`: one file per Epic prefix of its Task table rows, one
  * block per row (Summary, Goal, In scope, Out of scope, `### Acceptance criteria` + the lines of
  * `acs` under that Task's `###` heading). `drop` omits blocks, `plain` omits Goal / scope, `noSummary`
- * omits the Summary, `extra` appends text to a file by Epic id, `extraFiles` adds whole files.
+ * omits the Summary, `extra` appends text to a file by Epic id, `extraFiles` adds whole files,
+ * `touches` writes `**Touches:**` lines under that Task's Summary (keyed by Task id; an array writes one line each).
  * Copyable by other tests: it needs only the Task table and the Epic map of `md`.
  */
-function epicFilesFor(md, { acs = ACS, drop = [], plain = [], noSummary = [], extra = {}, extraFiles = [] } = {}) {
+function epicFilesFor(md, { acs = ACS, drop = [], plain = [], noSummary = [], extra = {}, extraFiles = [], touches = {} } = {}) {
   const tables = parseTablesLocal(md);
   const taskTable = tables.find((t) => ['ID', 'Epic', 'Size'].every((h) => t.header.includes(h)));
   const epicTable = tables.find((t) => ['Epic', 'Title', 'Pts'].every((h) => t.header.includes(h)) && !t.header.includes('ID'));
@@ -306,6 +307,7 @@ function epicFilesFor(md, { acs = ACS, drop = [], plain = [], noSummary = [], ex
     for (const t of tasks) {
       out.push(`## ${t.id} — ${t.title}`);
       if (!noSummary.includes(t.id)) out.push(`**Summary:** ${t.title} for the shop.`);
+      if (Object.hasOwn(touches, t.id)) out.push(...[].concat(touches[t.id]).map((v) => `**Touches:** ${v}`));
       if (!plain.includes(t.id)) out.push(`**Goal:** deliver ${t.title.toLowerCase()}.`, '**In scope:** the happy path and its errors.', '**Out of scope:** admin tooling.');
       out.push('### Acceptance criteria', ...(blocks.get(t.id) ?? []), '');
     }
@@ -3257,4 +3259,154 @@ test('review baseline: the review fingerprint keeps its value', () => {
   const crlf = project({ backlog: pinned });
   fs.writeFileSync(backlogFile(crlf), readBacklog(crlf).replace(/\n/g, '\r\n'));
   assert.equal(run(crlf, '--fingerprint').out.trim(), '502e5aa27d20');
+});
+
+// ---------------------------------------------------------------------------------------------
+// Shared places and **Touches:** (#529)
+// ---------------------------------------------------------------------------------------------
+
+const placesSection = (rows) => `
+## Shared places
+
+| Place | Path | Rule | Decided by | Note |
+|---|---|---|---|---|
+${rows.join('\n')}
+`;
+const PLACE_ROWS = [
+  '| router | `src/routes.ts` | one file | — | |',
+  '| i18n | `locales/` | per module | AD-1 | |',
+  '| schema | `db/migrations/` | generated | AD-1 | |',
+];
+const archWith = (rows) => `${ARCHITECTURE}${placesSection(rows)}`;
+const PLACES_ARCH = archWith(PLACE_ROWS);
+const rulesOf = (register) => Object.fromEntries([...register.places].map(([id, p]) => [id, p.rule]));
+const parsedOf = (dir) => {
+  const f = readBacklogFiles(path.join(dir, '.agents', 'backlog.md'));
+  return parseBacklog(f.md, { epicFiles: f.epicFiles });
+};
+
+test('shared places: the register is read from a published architecture; faulty rows warn and read as one file', () => {
+  const places = loadInventory(project({ architecture: PLACES_ARCH })).places;
+  assert.equal(places.present, true);
+  assert.deepEqual(rulesOf(places), { router: 'one file', i18n: 'per module', schema: 'generated' });
+  assert.equal(places.places.get('router').path, 'src/routes.ts');
+  assert.deepEqual(places.warnings, []);
+
+  const faulty = project({ architecture: archWith([...PLACE_ROWS,
+    '| Bad_Id | `x/` | one file | — | |', '| cache | `cache/` | shared | — | |', '| tokens | `tokens.css` | per module | — | |'] ) });
+  const fp = loadInventory(faulty).places;
+  assert.equal(fp.places.has('Bad_Id'), false);
+  assert.equal(fp.places.get('cache').rule, 'one file');
+  assert.equal(fp.places.get('tokens').rule, 'one file');
+  const r = run(faulty);
+  assert.match(r.out, /warning: shared place row \(line \d+\): "Bad_Id" is not a place id — row skipped/);
+  assert.match(r.out, /warning: shared place cache: unknown rule "shared" .*— read as one file/);
+  assert.match(r.out, /warning: shared place tokens: per module names no active AD-n in Decided by — read as one file/);
+
+  // The active state comes only from an explicit `active` row of the architecture's own ## Decisions.
+  const variants = `${ARCHITECTURE.replace('| AD-5 |', '| AD-9 | orders | cache | redis | … | … | … | pending | — |\n| AD-5 |')}
+## Notes
+
+| AD | Note |
+|---|---|
+| AD-8 | outside the Decisions table |
+${placesSection(['| i18n | `locales/` | per module | AD-3 | |', '| css | `dist/app.css` | generated | AD-9 | |', '| bundle | `dist/` | generated | AD-8 | |'])}`;
+  const vp = loadInventory(project({ architecture: variants })).places;
+  assert.deepEqual(rulesOf(vp), { i18n: 'one file', css: 'one file', bundle: 'one file' });
+  assert.deepEqual(vp.warnings, [
+    'shared place i18n: per module names no active AD-n in Decided by — read as one file',
+    'shared place css: generated names no active AD-n in Decided by — read as one file',
+    'shared place bundle: generated names no active AD-n in Decided by — read as one file',
+  ]);
+
+  const empty = loadInventory(project({ architecture: `${ARCHITECTURE}\n## Shared places\n\nNone — no file every feature edits\n` })).places;
+  assert.equal(empty.present, true);
+  assert.equal(empty.places.size, 0);
+  assert.deepEqual(empty.warnings, []);
+  // The template's prose paragraph may precede the `None — ` line.
+  const prose = loadInventory(project({ architecture: `${ARCHITECTURE}\n## Shared places\n\nThe files two Tasks on different Nodes would edit.\n\nNone — no file every feature edits\n` })).places;
+  assert.deepEqual([prose.present, prose.places.size, prose.warnings], [true, 0, []]);
+  const reserved = loadInventory(project({ architecture: archWith(['| none | `x/` | one file | — | |']) })).places;
+  assert.equal(reserved.places.size, 0);
+  assert.match(reserved.warnings.join('\n'), /shared place row \(line \d+\): "none" is not a place id — row skipped/);
+
+  const draft = loadInventory(project({ architecture: PLACES_ARCH.replace('## Decisions', '**Status:** draft\n\n## Decisions') })).places;
+  assert.equal(draft.present, false);
+
+  // --write renders the meta line and keeps the label line as content.
+  const md = backlogMd();
+  const dir = project({ architecture: PLACES_ARCH, backlog: md, epicFiles: epicFilesFor(md, { touches: { 'E1-2': 'router' } }) });
+  const w = run(dir, '--write');
+  assert.equal(w.code, 0, w.out);
+  const text = fs.readFileSync(path.join(dir, EPIC_DIR, 'E1-ordering.md'), 'utf8');
+  assert.match(text, /^> Size /m);
+  assert.ok(text.split('\n').includes('**Touches:** router'), text);
+});
+
+test('shared places: a duplicated place id reads as one file in both row orders', () => {
+  const perModule = '| router | `src/routes/` | per module | AD-1 | |';
+  const oneFile = '| router | `src/routes.ts` | one file | — | |';
+  for (const rows of [[perModule, oneFile], [oneFile, perModule]]) {
+    const places = loadInventory(project({ architecture: archWith(rows) })).places;
+    assert.equal(places.places.get('router').rule, 'one file');
+    assert.ok(places.warnings.includes('shared place router: defined twice — read as one file'), places.warnings.join('\n'));
+  }
+});
+
+test('touches: an unknown place id and none beside an id are errors', () => {
+  const at = (touches) => shop({ touches }, { architecture: PLACES_ARCH });
+  const cases = [
+    ['cache', /^Task E1-2: unknown shared place cache \(not in docs\/architecture\.md ## Shared places\)$/],
+    ['none, router', /^Task E1-2: \*\*Touches:\*\* none beside a place id$/],
+    ['Router', /^Task E1-2: \*\*Touches:\*\* Router is not a place id/],
+    [['router', 'none'], /^Epic file E1-ordering\.md: Task E1-2 has a second \*\*Touches:\*\* line \(line \d+\)$/],
+    [['none', 'router'], /^Epic file E1-ordering\.md: Task E1-2 has a second \*\*Touches:\*\* line \(line \d+\)$/],
+  ];
+  for (const [value, re] of cases) {
+    const dir = at({ 'E1-2': value });
+    const res = check(dir);
+    assert.ok(hasError(res, re), `${value}: ${res.errors.join('\n')}`);
+    assert.equal(run(dir).code, 1, String(value));
+  }
+});
+
+test('touches: a live product Task without a Touches line warns while a register exists', () => {
+  const rows = [
+    ...withRow('E2-2', '| E2-2 | E2 | Report export (withdrawn) | story | M | 4 | E0-1 | MUST | — | FL-2.A1 | TODO | — | — |')
+      .map((r) => (r.startsWith('| E1-3 |') ? r.replace('| TODO |', '| DONE |') : r)),
+    '| E2-3 | E2 | [audit:security] Security audit | tech | H | 8 | E2-1 | MUST | — | — | TODO | — | — |',
+  ];
+  const res = check(shop({ rows, touches: { 'E0-1': 'router' } }, { architecture: PLACES_ARCH }));
+  assert.ok(res.warnings.includes('4 live Task(s) without a **Touches:** line while docs/architecture.md has ## Shared places (E0-2, E1-1, E1-2, E2-1) — write the places each edits, or none'), res.warnings.join('\n'));
+  const bare = check(shop({ rows, touches: { 'E0-1': 'router' } }));
+  assert.ok(!bare.warnings.some((w) => /without a \*\*Touches:\*\* line/.test(w)), bare.warnings.join('\n'));
+});
+
+test('touches: a per module place no CORE or DONE Task sets up warns', () => {
+  const warning = /^shared place i18n is per module \(AD-1\) but no CORE or DONE Task traces AD-1 — set the registration up in CORE; until then the plan reads it as one file$/;
+  const at = (rows) => shop({ rows, touches: { 'E1-2': 'i18n' } }, { architecture: PLACES_ARCH });
+  const colliding = (dir) => collidingPlaces(parsedOf(dir), loadInventory(dir).places).get('E1-2') ?? [];
+  const noCoreTrace = withRow('E0-1', '| E0-1 | E0 | Project scaffold | tech | H | 8 | — | CORE | platform-core | AD-2 | TODO | — | — |');
+
+  const unset = at(noCoreTrace);
+  const res = check(unset);
+  assert.ok(res.warnings.some((w) => warning.test(w)), res.warnings.join('\n'));
+  assert.deepEqual(colliding(unset), ['i18n']);
+
+  const core = at(TASK_ROWS);
+  assert.ok(!check(core).warnings.some((w) => warning.test(w)));
+  assert.deepEqual(colliding(core), []);
+
+  const done = at(noCoreTrace.map((r) => (r.startsWith('| E2-2 |') ? '| E2-2 | E2 | Report export | story | M | 4 | E0-1 | MUST | — | FL-2.A1, AD-1 | DONE | — | — |' : r)));
+  assert.ok(!check(done).warnings.some((w) => warning.test(w)));
+  assert.deepEqual(colliding(done), []);
+});
+
+test('touches: place names without a register warn and read as one file', () => {
+  const dir = shop({ touches: { 'E1-2': 'router, cache' } });
+  const res = check(dir);
+  assert.ok(!res.errors.some((e) => /Touches|shared place/.test(e)), res.errors.join('\n'));
+  assert.deepEqual(res.warnings.filter((w) => /shared place|Shared places|Touches/.test(w)),
+    ['1 Task(s) name shared places but docs/architecture.md has no ## Shared places — every named place is read as one file']);
+  assert.deepEqual(collidingPlaces(parsedOf(dir), loadInventory(dir).places).get('E1-2'), ['cache', 'router']);
 });
