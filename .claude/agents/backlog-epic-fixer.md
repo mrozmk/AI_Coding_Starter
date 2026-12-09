@@ -58,6 +58,8 @@ Two marks freeze a Task's criteria:
   is the one exception.
 - No new scope: a fix narrows, clarifies or splits a criterion; it never adds behaviour the sources
   do not support.
+- Id cites (`(R-5, BR-4)` at the end of a criterion) are traces the discovery coverage gate reads:
+  a criterion it withdraws and re-adds keeps its id cites.
 - A finding that needs the Task table (a split, a resize, a dependency) or a source the file
   cannot satisfy is skipped with its reason, never worked around.
 

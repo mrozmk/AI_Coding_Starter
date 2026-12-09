@@ -56,5 +56,14 @@ in the files you wrote, then answer as below. Accepted cut-review findings arriv
 - Every Task traces to source ids; a Task with nothing to trace is a gap in `## Open questions`,
   not an invented Task — quality and regression Tasks (Phase 4.5) are the one exception.
 - Ids are never reused or renumbered.
+- Discovery coverage (`backlog-coverage.mjs`, Phase 7.1 of the method file): write one
+  `- non-goal (PRD §4: <item>)` line under `## Consciously out of scope` for every PRD non-goal
+  (item = the bullet text before ` — `); trace an active `BR-n` directly on the Task that enforces
+  it when no `R-n` the Task traces names it; every non-quality Task traces at least one active
+  `R-`/`FL-`/`BR-`/`AD-`/`NFR-` id. An excluded rule or screen is the Operator's call:
+  it never writes an exclusion line — it proposes one with its reason in its final message.
+- A message that starts `repair only:` (Phase 7.1 on a resumed run): in repair mode it keeps every Epic block, criterion, id and protected row.
+  It edits only the Task-table cells, rows and out-of-scope lines the gaps name, never rewrites
+  the backlog or an Epic file wholesale, and never touches a Task it is told is protected.
 
 Your final message lists the files you wrote and every open question you recorded, nothing else.
