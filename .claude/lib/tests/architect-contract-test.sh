@@ -2,8 +2,8 @@
 # Offline contract test of /architect (.claude/commands/architect.md) and its method files: Phase 0
 # needs R-n only and reads the handoff notes, no appetite anywhere, Phase 1b (qualities) and Phase 3b
 # (infrastructure and environments) sit where the run needs them, the stack phase decides hosting,
-# both critic prompts name the PRD contract and sweep A1–A16, the template carries ## Qualities, the
-# infrastructure checklist and the environments table, the rubric carries A10–A16, Phase 3b holds the
+# both critic prompts name the PRD contract and sweep A1–A17, the template carries ## Qualities, the
+# infrastructure checklist, the environments table and ## Shared places, the rubric carries A10–A17, Phase 3b holds the
 # infrastructure round, Environments is the last question pool of Phase 3b and of infrastructure.md
 # §6 (checked with mutations), the publish block refuses a credential-like value in the staged pair, the
 # PRD digest leaves §6 alone and writes §9/§10 through the extracted
@@ -186,7 +186,8 @@ check $? 'both critic prompts name the contract and the codex prompt sweeps A1�
 
 A11="$(rule_slice A11)"
 { in_slice "$S5" 'A1 A2 A3 A4 A5 A6 A7 A8 A9 A15 A16' && in_slice "$S5" 'except A10–A14' \
-  && in_slice "$S6" 'except A10–A14' && in_slice "$A11" '--stack <area>'; }
+  && in_slice "$S6" 'except A10–A14' && in_slice "$A11" '--stack <area>' \
+  && in_slice "$S5" 'except A10–A14 and A17' && in_slice "$S6" 'except A10–A14 and A17'; }
 check $? 'stack mode sweeps without A10–A14'
 
 rc=1
@@ -201,8 +202,22 @@ if [ -n "$D" ]; then
 fi
 check $rc 'template defines ## Qualities before ## Decisions and maps both homes'
 
+rc=1
+A17="$(rule_slice A17)"
+S4="$(section "$AR" '## Phase 4 — Write the artifacts')"
+if [ -n "$D" ]; then
+  EV="$(after '## Environments')"; SP="$(after '## Shared places')"; MP="$(after '## NFR → decision map')"
+  lt "$D" "$EV" && lt "$EV" "$SP" && lt "$SP" "$MP" \
+    && has "$AT" '| Place | Path | Rule | Decided by | Note |' \
+    && has "$AT" 'one file' && has "$AT" 'per module' && has "$AT" 'generated' \
+    && grep -qxF '### A17 Every shared place has a rule' "$ROOT/$RB" \
+    && in_slice "$A17" 'what two feature branches write' && in_slice "$A17" 'two or more Tasks on different Nodes' \
+    && in_slice "$A17" '--stack <area>' && in_slice "$S4" '## Shared places' && rc=0
+fi
+check $rc 'template carries ## Shared places and the rubric carries A17'
+
 A4="$(rule_slice A4)"; A5="$(rule_slice A5)"; A8="$(rule_slice A8)"; A10="$(rule_slice A10)"
-{ grep -qxF '## A — the sixteen rules' "$ROOT/$RB" && grep -qxF '### A10 Qualities' "$ROOT/$RB" \
+{ grep -qxF '## A — the seventeen rules' "$ROOT/$RB" && grep -qxF '### A10 Qualities' "$ROOT/$RB" \
   && grep -qxF '### A11 Hosting and environments decided' "$ROOT/$RB" \
   && in_slice "$A4" 'both homes' && in_slice "$A4" '`docs/PRD.md` §6' && in_slice "$A5" 'user decision <date>' \
   && in_slice "$A8" 'handoff note' && in_slice "$A10" 'at least one' && in_slice "$A10" 'same obligation' \

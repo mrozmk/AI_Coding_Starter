@@ -45,6 +45,7 @@ DP|Team limit
 DP|the confirmed machine's teams are the limit its owner confirmed
 DP|--compare-core
 DP|--machines
+DP|and `width` (the ready, collision-free and slot counts at the join and the colliding pairs
 DA|waves
 DA|coreCompare
 PF|"machines"

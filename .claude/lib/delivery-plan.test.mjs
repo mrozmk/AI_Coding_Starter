@@ -68,18 +68,21 @@ const DISCOVERY = `# Discovery — Shop
 - **FL-1.A2** — Place order
 `;
 
-/** One Epic file per Epic of the Task table: per live Task its heading, a Summary and one criterion. */
-function epicFilesFor(md) {
+/**
+ * One Epic file per Epic of the Task table: per live Task its heading, a Summary and one criterion;
+ * `touches` (keyed by Task id) adds a `**Touches:**` line under that Task's Summary.
+ */
+function epicFilesFor(md, { touches = {} } = {}) {
   const parsed = parseBacklog(md);
   return parsed.epics.map((e) => {
     const blocks = parsed.tasks.filter((t) => t.epic === e.id && !t.withdrawn)
-      .map((t) => `## ${t.id} — ${t.title}\n**Summary:** ${t.title} for the shop.\n### Acceptance criteria\n- **${t.id}.AC1** — Given a shop, when ${t.id} is used, then it works.\n`);
+      .map((t) => `## ${t.id} — ${t.title}\n**Summary:** ${t.title} for the shop.\n${Object.hasOwn(touches, t.id) ? `**Touches:** ${touches[t.id]}\n` : ''}### Acceptance criteria\n- **${t.id}.AC1** — Given a shop, when ${t.id} is used, then it works.\n`);
     return { name: epicFileName(e.id, e.title), text: `# ${e.id} — ${e.title}\n\n${blocks.join('\n')}` };
   });
 }
 
 /** A project with `backlog` and its Epic files (default: derived from the backlog's Task table). */
-function project({ backlog, epicFiles = epicFilesFor(backlog), discovery = null, profile = null } = {}) {
+function project({ backlog, epicFiles = epicFilesFor(backlog), discovery = null, profile = null, architecture = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'delivery-plan-'));
   fs.mkdirSync(path.join(dir, '.agents'));
   fs.mkdirSync(path.join(dir, 'docs'));
@@ -88,6 +91,7 @@ function project({ backlog, epicFiles = epicFilesFor(backlog), discovery = null,
   if (epicFiles.length) fs.mkdirSync(path.join(dir, '.agents', 'backlog'));
   for (const f of epicFiles) fs.writeFileSync(path.join(dir, '.agents', 'backlog', f.name), f.text);
   if (discovery !== null) fs.writeFileSync(path.join(dir, 'docs', 'discovery.md'), discovery);
+  if (architecture !== null) fs.writeFileSync(path.join(dir, 'docs', 'architecture.md'), architecture);
   if (profile !== null) fs.writeFileSync(path.join(dir, '.claude', 'project-profile.json'), typeof profile === 'string' ? profile : JSON.stringify(profile));
   return dir;
 }
@@ -120,8 +124,15 @@ function answersFile(answers) {
 /** Every path under `dir`, sorted — a "nothing written" check. */
 const listing = (dir) => fs.readdirSync(dir, { recursive: true }).map(String).sort();
 
+/** A project from a compact Task list; a Task's `touches` becomes its Epic-file line (the table has no Touches column). */
+const planDir = (tasks, opts = {}) => {
+  const touches = Object.fromEntries(tasks.filter((t) => t.touches).map((t) => [t.id, t.touches]));
+  const md = backlogMd(tasks, opts);
+  return project({ backlog: md, epicFiles: epicFilesFor(md, { touches }), ...opts });
+};
+
 const planOf = (tasks, { flags = [], ...opts } = {}) => {
-  const dir = project({ backlog: backlogMd(tasks, opts), ...opts });
+  const dir = planDir(tasks, opts);
   const r = run(dir, '--json', ...flags);
   assert.equal(r.code, 0, r.out);
   return JSON.parse(r.stdout);
@@ -881,7 +892,7 @@ test('empty parts: no CORE Task → CORE 0 days and the warning; everything DONE
 });
 
 test('simulate: an empty set ends where it starts', () => {
-  assert.deepEqual(simulate([], [{ name: 'M1 · 1', share: 1, sessions: 1 }], 5), { end: 5, records: [], holds: [], intervals: [] });
+  assert.deepEqual(simulate([], [{ name: 'M1 · 1', share: 1, sessions: 1 }], 5), { end: 5, records: [], holds: [], shares: [], intervals: [] });
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -957,4 +968,139 @@ test('quality: the join-readiness warning counts product Tasks only', () => {
     T('E9-2', 'MUST', 4, ['E0-1'], occ('cleanup-workflow', '/maintain:cleanup-workflow', 1)),
   ], { flags: ['--machines', '2,2'] });
   assert.ok(p.warnings.includes('CORE unlocks too little parallel work: 1 ready for 4 team slots at the join — teams will idle'), p.warnings.join('\n'));
+});
+
+// ---------------------------------------------------------------------------------------------
+// Shared places and the width at the join (#529)
+// ---------------------------------------------------------------------------------------------
+
+const DECISIONS = `## Decisions
+
+| AD | Context | Dimension | Decision | Binds | Prevents | Rule | Status | Evidence |
+|---|---|---|---|---|---|---|---|---|
+| AD-1 | all | deployment unit | modular monolith | … | … | … | active | — |
+`;
+const archOf = (rows) => `# Architecture — Shop
+
+${DECISIONS}
+## Shared places
+
+| Place | Path | Rule | Decided by | Note |
+|---|---|---|---|---|
+${rows.join('\n')}
+`;
+const ROUTER = '| router | `src/routes.ts` | one file | — | |';
+const ARCH = archOf([ROUTER, '| i18n | `locales/` | per module | AD-1 | |', '| schema | `db/migrations/` | generated | AD-1 | |']);
+const FIXTURE = path.join(path.dirname(SCRIPT), 'tests', 'fixtures', 'shared-places');
+const scaffold = (extra = {}) => T('E0-1', 'CORE', 8, [], { type: 'tech', ...extra });
+const ROUTER_PAIR = { a: 'E1-1', b: 'E2-1', nodes: [], places: ['router'] };
+
+test('shared place: E1-1 and E2-1 on router never start together while E3-1 is ready; width names the pair', () => {
+  const p = planOf([
+    scaffold(),
+    T('E1-1', 'MUST', 8, ['E0-1'], { node: 'orders', touches: 'router' }),
+    T('E2-1', 'MUST', 8, ['E0-1'], { node: 'catalog', touches: 'router' }),
+    T('E3-1', 'MUST', 8, ['E0-1'], { node: 'billing', touches: 'none' }),
+  ], { flags: ['--machines', '2'], architecture: ARCH });
+  assert.deepEqual([entry(p, 'E1-1').start, entry(p, 'E3-1').start, entry(p, 'E2-1').start], [8, 8, 16]);
+  assert.deepEqual(p.width, { ready: 3, together: 2, slots: 2, pairs: [ROUTER_PAIR], coverage: 'register' });
+  const w = p.warnings.find((x) => x.includes('E1-1 × E2-1 (place router)'));
+  assert.ok(w, p.warnings.join('\n'));
+  assert.ok(w.includes('2 collision-free of 3 ready product Tasks for 2 team slots'), w);
+});
+
+test('shared place: with nothing else ready the router pair starts together and a warning names pair, place and path', () => {
+  const tasks = (touches) => [
+    scaffold(),
+    T('E1-1', 'MUST', 8, ['E0-1'], { node: 'orders', touches }),
+    T('E2-1', 'MUST', 8, ['E0-1'], { node: 'catalog', touches }),
+  ];
+  const p = planOf(tasks('router'), { flags: ['--machines', '2'], architecture: ARCH });
+  assert.deepEqual([entry(p, 'E1-1').start, entry(p, 'E2-1').start], [8, 8]);
+  assert.ok(p.warnings.includes('shared place router: E2-1 runs alongside E1-1 because nothing else was ready — expect a merge conflict in src/routes.ts; make router per module in CORE (an AD-n)'), p.warnings.join('\n'));
+  assert.deepEqual(p.phases[1].holds, []);
+
+  // Two shared places of one pair: one warning naming both places and both paths.
+  const two = planOf(tasks('router, deps'), { flags: ['--machines', '2'], architecture: archOf([ROUTER, '| deps | `package.json` | one file | — | |']) });
+  const shared = two.warnings.filter((x) => x.startsWith('shared place'));
+  assert.equal(shared.length, 1, shared.join('\n'));
+  for (const s of ['router', 'deps', 'src/routes.ts', 'package.json', 'E2-1 runs alongside E1-1']) assert.ok(shared[0].includes(s), shared[0]);
+});
+
+test('shared place: per module and generated places never collide; per module collides until a CORE Task traces its AD-n', () => {
+  const flags = ['--machines', '2'];
+  const pair = (touches, extra = []) => [
+    scaffold(), T('E1-1', 'MUST', 8, ['E0-1'], { node: 'orders', touches }), T('E2-1', 'MUST', 8, ['E0-1'], { node: 'catalog', touches }), ...extra,
+  ];
+  const third = [T('E3-1', 'MUST', 8, ['E0-1'], { node: 'billing', touches: 'none' })];
+
+  const genDir = planDir(pair('schema'), { architecture: ARCH });
+  assert.ok(fs.readFileSync(path.join(genDir, '.agents', 'backlog', epicFileName('E1', 'Epic E1')), 'utf8').includes('**Touches:** schema'));
+  const r = run(genDir, '--json', ...flags);
+  assert.equal(r.code, 0, r.out);
+  const gen = JSON.parse(r.stdout);
+  assert.deepEqual([entry(gen, 'E1-1').start, entry(gen, 'E2-1').start], [8, 8]);
+  assert.deepEqual(gen.width.pairs, []);
+  assert.deepEqual(gen.phases[1].shares, []);
+
+  const i18nPair = { a: 'E1-1', b: 'E2-1', nodes: [], places: ['i18n'] };
+  const waits = planOf(pair('i18n', third), { flags, architecture: ARCH });
+  assert.deepEqual(waits.width.pairs, [i18nPair]);
+  assert.equal(entry(waits, 'E2-1').start, 16);
+  const alone = planOf(pair('i18n'), { flags, architecture: ARCH });
+  assert.deepEqual([entry(alone, 'E1-1').start, entry(alone, 'E2-1').start], [8, 8]);
+  assert.deepEqual(alone.phases[1].shares, [{ place: 'i18n', id: 'E2-1', alongside: 'E1-1', wip: [false, false] }]);
+
+  const done = planOf(pair('i18n', [T('E4-1', 'MUST', 4, [], { node: 'billing', traces: ['AD-1'], status: 'DONE' })]), { flags, architecture: ARCH });
+  assert.deepEqual(done.width.pairs, []);
+  assert.deepEqual(done.phases[1].shares, []);
+
+  const core = planOf([scaffold({ traces: ['AD-1'] }), ...pair('i18n').slice(1)], { flags, architecture: ARCH });
+  assert.deepEqual(core.width.pairs, []);
+});
+
+test('shared place: two WIP Tasks sharing a place both keep their claim ahead of a TODO', () => {
+  const flags = ['--machines', '2'];
+  const p = planOf([
+    T('E1-1', 'MUST', 8, [], { node: 'orders', touches: 'router', status: 'WIP' }),
+    T('E2-1', 'MUST', 8, [], { node: 'catalog', touches: 'router', status: 'WIP' }),
+    T('E3-1', 'MUST', 4, [], { node: 'billing', touches: 'none' }),
+  ], { flags, architecture: ARCH });
+  assert.deepEqual([entry(p, 'E1-1').start, entry(p, 'E2-1').start, entry(p, 'E3-1').start], [0, 0, 8]);
+  assert.ok(p.warnings.includes('shared place router: E2-1 and E1-1 are both under way (WIP) — expect a merge conflict in src/routes.ts'), p.warnings.join('\n'));
+
+  // One side WIP: the WIP Task starts next to a running TODO Task on the same place.
+  const mixed = planOf([
+    T('E1-1', 'MUST', 16, [], { node: 'orders', touches: 'router' }),
+    T('E2-1', 'MUST', 4, [], { node: 'catalog', touches: 'none' }),
+    T('E3-1', 'MUST', 8, ['E2-1'], { node: 'billing', touches: 'router', status: 'WIP' }),
+  ], { flags, architecture: ARCH });
+  assert.deepEqual([entry(mixed, 'E1-1').start, entry(mixed, 'E2-1').start, entry(mixed, 'E3-1').start], [0, 0, 4]);
+  assert.ok(mixed.warnings.includes('shared place router: E3-1 is under way (WIP) and E1-1 starts alongside it — expect a merge conflict in src/routes.ts'), mixed.warnings.join('\n'));
+});
+
+test('width: one machine reports ready, together, slots and pairs; five independent Tasks on three slots give together 5', () => {
+  const five = (nodes) => [scaffold(), ...nodes.map((node, i) => T(`E${i + 1}-1`, 'MUST', 8, ['E0-1'], { node, touches: 'none' }))];
+  const nodes = ['orders', 'catalog', 'billing', 'search', 'email'];
+  const p = planOf(five(nodes));
+  assert.deepEqual(p.width, { ready: 5, together: 5, slots: 3, pairs: [], coverage: 'no register' });
+  const md = run(planDir(five(nodes))).stdout;
+  assert.match(md, /^\*\*Width at the join:\*\* 5 collision-free of 5 ready product Tasks for 3 team slots \(shared places not recorded — no ## Shared places register\)\.?$/m);
+
+  const none = planOf(five(nodes), { architecture: '# Architecture — Shop\n\n## Shared places\n\nNone — no shared file\n' });
+  assert.equal(none.width.coverage, 'register');
+  const noneMd = run(planDir(five(nodes), { architecture: '# Architecture — Shop\n\n## Shared places\n\nNone — no shared file\n' })).stdout;
+  assert.match(noneMd, /^\*\*Width at the join:\*\* 5 collision-free of 5 ready product Tasks for 3 team slots\.$/m);
+
+  const shared = planOf(five(['orders', 'orders', 'billing', 'search', 'email']));
+  assert.equal(shared.width.together, 4);
+  assert.deepEqual(shared.width.pairs, [{ a: 'E1-1', b: 'E2-1', nodes: ['orders'], places: [] }]);
+});
+
+test('fixture: the shared-places fixture names the router pair through the CLI', () => {
+  const r = run(FIXTURE, '--json', '--machines', '2');
+  assert.equal(r.code, 0, r.out);
+  const p = JSON.parse(r.stdout);
+  assert.deepEqual(p.width.pairs, [ROUTER_PAIR]);
+  assert.ok(entry(p, 'E2-1').start >= Math.min(entry(p, 'E1-1').end, entry(p, 'E3-1').end) - 1e-9, JSON.stringify(p.schedule));
 });
