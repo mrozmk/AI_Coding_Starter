@@ -189,8 +189,11 @@ keep_check() {
 
 # ---- 5. the starter checkout is clean, on main, not mid-merge -----------------------------------
 
-st_rc=0; st_out="$(git -C "$ST" status --porcelain 2>&1)" || st_rc=$?
-[ "$st_rc" = 0 ] || die 3 "cannot read the status of $ST (git exit $st_rc): $st_out"
+# Stdout only: with GIT_GRAFT_FILE exported by the merge check git prints a deprecation hint on
+# stderr, which a 2>&1 capture would read as a dirty checkout; stderr is shown only on a failed status.
+st_rc=0; st_out="$(git -C "$ST" status --porcelain 2>/dev/null)" || st_rc=$?
+[ "$st_rc" = 0 ] \
+  || die 3 "cannot read the status of $ST (git exit $st_rc): $(git -C "$ST" status --porcelain 2>&1 >/dev/null)"
 [ -z "$st_out" ] || die 3 "starter checkout $ST is dirty — commit or clean it first"
 cur="$(git -C "$ST" symbolic-ref --short -q HEAD 2>/dev/null || true)"
 [ "$cur" = main ] || die 3 "starter checkout $ST is on ${cur:-a detached HEAD}, not main"

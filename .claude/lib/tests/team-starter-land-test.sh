@@ -180,6 +180,15 @@ if ok "$L" 0 "removed: worktree" "deleted: branch feat/x" "batch due (starter):"
     && pass "$L" || bad "$L" "receipt: $(cat "$(RCPT)" 2>&1)"
 fi
 
+# ---- graft hint on stderr -----------------------------------------------------------------------
+# The merge check exports GIT_GRAFT_FILE; git then prints a deprecation hint on stderr, which must
+# not read as a dirty starter checkout.
+L="graft hint: a clean starter checkout under GIT_GRAFT_FILE still lands"
+fx graft; export GIT_GRAFT_FILE=/dev/null; land; unset GIT_GRAFT_FILE
+if ok "$L" 0 "removed: worktree"; then
+  [ "$(git --git-dir="$O" rev-parse "$(omain)^2")" = "$TIPX" ] && pass "$L" || bad "$L" "not merged on origin"
+fi
+
 # ---- dirty worktree -----------------------------------------------------------------------------
 L="dirty worktree: merged, worktree kept and named"
 fx dirty; printf 'junk\n' > "$W/junk.txt"; land
