@@ -201,7 +201,7 @@ def input_operands(cmd):
     them (normalised paths): an input redirection is a read, the same word also written is not."""
     reads, writes = set(), set()
     try:
-        lex = shlex.shlex(c.CONTINUATION.sub("", cmd).replace("\n", " ; "), posix=True,
+        lex = shlex.shlex(c.CONTINUATION.sub(r"\1", cmd).replace("\n", " ; "), posix=True,
                           punctuation_chars=True)
         lex.whitespace_split, lex.commenters = True, ""
         toks = list(lex)
@@ -218,7 +218,7 @@ def input_operands(cmd):
 def check(clone, run, main, cmd, trust_clone=False):
     """→ None when allowed, else the refusal line."""
     try:
-        cmds = c.canonical(cmd)
+        cmds = c.canonical(cmd, decode=False)
     except c.Refuse as e:
         return "TeamLead Bash: %s" % e
     paths = Paths(clone, run, main, trust_clone)

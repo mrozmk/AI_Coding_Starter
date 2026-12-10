@@ -54,7 +54,8 @@ def hard_refusals(c, root, extra, tool, cmds, inp, cwd):
         except c.Refuse as e:
             out.append(str(e))
             continue
-        decision, reason = guard_destructive_sql.classify(cmd, cwd or root, root)
+        plain = c.ansi_c_plain(cmd)
+        decision, reason = guard_destructive_sql.classify(plain, cwd or root, root)
         if decision:
             out.append("refuse (%s): %s" % (decision, reason))
         first = next((f for f in c.matches(cmd, tiered, bash) if f[0] == "deny"), None)
@@ -65,7 +66,7 @@ def hard_refusals(c, root, extra, tool, cmds, inp, cwd):
                 team_prompt_authority.delete_causes(c, root, cmd, cwd)
             except c.Refuse as e:
                 out.append(str(e))
-            kind, why = c.guard_team_egress.bash_effect(cmd, root, cwd)
+            kind, why = c.guard_team_egress.bash_effect(plain, root, cwd)
             if kind == "deny":
                 out.append("refuse (egress denied): %s" % why)
     if tool == "WebFetch":

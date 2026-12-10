@@ -212,11 +212,11 @@ def human_causes(c, root, main, extra, header, cmds, inp, text, cwd=None):
             human += ["egress: git remote %s" % w[2] for w in map(c.argv_plain, c.canonical(cmd))
                       if w[:2] == ["git", "remote"] and w[2:3] in (["add"], ["set-url"])]
             # #382: the guard passes a merge on an own repo; a stage's merge stays the Operator's.
-            human += ["merge: gh pr merge" for u in c.guard_team_egress.units(cmd)
+            human += ["merge: gh pr merge" for u in c.guard_team_egress.units(c.ansi_c_plain(cmd))
                       if u.verb == "gh" and u.words[1:3] == ["pr", "merge"]]
             human += delete_causes(c, root, cmd, cwd)
         # The live guard's argument order: (command, cwd, project).
-        decision, reason = guard_destructive_sql.classify(cmd, cwd or root, root)
+        decision, reason = guard_destructive_sql.classify(c.ansi_c_plain(cmd), cwd or root, root)
         if decision:
             raise c.Refuse("refuse (%s): %s" % (decision, reason))
         found += c.matches(cmd, tiered, bash)
@@ -291,7 +291,7 @@ def tier_full(c, root, main, extra, tool, header, cmds, inp, text, cwd):
     egress = None
     try:
         if tool == "Bash":
-            effects = [c.guard_team_egress.bash_effect(cmd, root, cwd) for cmd in cmds]
+            effects = [c.guard_team_egress.bash_effect(c.ansi_c_plain(cmd), root, cwd) for cmd in cmds]
         elif tool == "WebFetch":
             effects = [c.guard_team_egress.webfetch_effect((inp or {}).get("url"), root)]
         else:

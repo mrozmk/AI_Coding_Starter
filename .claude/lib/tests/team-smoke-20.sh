@@ -216,6 +216,7 @@ bash -x $MAIN/.claude/lib/team-inbox.sh --main $MAIN done Supervisor x.md
 bash .claude/lib/team-inbox.sh --main $MAIN close-run Supervisor alfa-20261115-120000
 EOF2
 lhook $G "$(bash_p 'cd "$X" && echo > answers.md')"; expect 2 "cannot be resolved" "(e2) a cd behind a variable"
+lhook $G "$(bash_p "sqlcmd -S x -Q 'select 1' -s \$'\\t'")"; expect 2 "ANSI-C escapes" "(e2) the lead's own guard keeps the ANSI-C refusal"
 lhook $G "$(bash_p "git status" sid-stale)"; expect 2 "identity not current" "(e2) stale identity fails closed"
 shook $G "$(bash_p "echo x >> $R/answers.md" sid-coder-1)"; expect 0 "" "(e2) a stage passes"
 # The owning scripts are the main checkout's: the clone spelling naming a runs file is refused, both

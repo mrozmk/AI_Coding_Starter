@@ -1174,7 +1174,7 @@ smoke_repos() {
     "$SRC/.claude/lib/team_transcript.py" "$SRC/.claude/lib/team_settings_diff.py" \
     "$SRC/.claude/lib/team_audit.py" "$SRC/.claude/lib/team_prompt_authority.py" \
     "$SRC/.claude/lib/team_wrapup.py" "$SRC/.claude/lib/team_overlap.py" \
-    "$SRC/.claude/lib/team_merge_policy.py" "$SEED/.claude/lib/"
+    "$SRC/.claude/lib/team_merge_policy.py" "$SRC/.claude/lib/team_prompt_ansi.py" "$SEED/.claude/lib/"
   # The merge policy gate (#453) of integrate and the recheck reads the trunk through trunk-trust.
   mkdir -p "$SEED/.claude/lib/trunk-trust" && cp "$SRC/.claude/lib/trunk-trust/trunk_trust.py" "$SEED/.claude/lib/trunk-trust/"
   mkdir -p "$SEED/.claude/hooks/lib"

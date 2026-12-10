@@ -11,8 +11,8 @@ a --settings file and the SQL guard stays quiet), exit 1 = the Operator must ans
 with the reason on stderr. Default: the newest prompt in the history is the one checked.
 --strict: team_prompt.py must read a complete active permission prompt; --transcript also checks
 the original input of its unique pending tool_use.
-Refused too: a prompt whose command cannot be read (never approve what was not read), egress by
-the egress guard's table (#382: a deny or ask row; a WebFetch URL only when bound to its pending call) and
+Refused too: a prompt whose command cannot be read (never approve what was not read; a $'…' only
+when it holds escapes beyond \\t \\n \\\\ \\', which are decoded: team_prompt_ansi.py), egress by the egress guard's table (#382: a deny or ask row; a WebFetch URL only when bound to its pending call) and
 an unreadable policy, an Edit/Write of .claude/settings*.json or a Bash command naming one
 and, with a --main other than <root>, an Edit/Write outside <root> or a Bash path under <main>
 (the classes trust its .git, CLAUDE.md and .agents/team/). --block prints the
@@ -39,6 +39,7 @@ from guard_destructive_sql import doc_heredocs_removed, strip_shell_comments  # 
 import guard_team_egress  # noqa: E402
 import team_prompt  # noqa: E402
 import team_prompt_authority  # noqa: E402
+from team_prompt_ansi import CONTINUATION, NEWLINE_MARK, ansi_c_plain, lex_text  # noqa: E402
 import team_prompt_classes  # noqa: E402
 import team_prompt_settings  # noqa: E402
 
@@ -52,7 +53,6 @@ SETTINGS_TEXT = re.compile(r"\.claude/(settings\.json|settings\.local\.json)", r
 SETTINGS_WORD = re.compile(r"(^|[^A-Za-z0-9_.-])(settings(\.local)?\.json)\b", re.I)
 SETTINGS_NAMES = team_prompt_settings.SETTINGS_NAMES
 PUNCT = set("();<>|&")
-CONTINUATION = re.compile(r"\\\n")
 # Global options before the subcommand: `git -C . rebase` must meet `Bash(git rebase*)`.
 GIT_VALUE_OPTS = ("-C", "-c", "--git-dir", "--work-tree", "--namespace")
 squash = team_prompt.squash
@@ -76,13 +76,11 @@ def segments(line):
     return out
 
 
-def canonical(cmd, depth=0):
+def canonical(cmd, depth=0, decode=True):
     """Word lists of each command with shell quoting removed, so `bash "x.sh"` meets `bash x.sh*`;
     a `bash -c` / `eval` string is lexed as commands too."""
-    text = CONTINUATION.sub("", cmd)
-    if re.search(r"\$'[^']*\\", text):
+    if (text := lex_text(cmd, decode)) is None:
         raise Refuse("refuse: ANSI-C escapes in $'…' cannot be checked")
-    text = re.sub(r"\$(?=['\"])", "", text)
     for t in (text, doc_heredocs_removed(text)):
         lex = shlex.shlex(strip_shell_comments(t).replace("\n", " ; "), posix=True,
                           punctuation_chars=True)
@@ -95,7 +93,7 @@ def canonical(cmd, depth=0):
     else:
         raise Refuse("refuse: command quoting cannot be parsed")
     out, operands, operand = [[]], [], False
-    for t in toks:
+    for t in (x.replace(NEWLINE_MARK, "\n") for x in toks):  # a decoded newline back in its word
         word = os.path.normpath(re.sub("/+", "/", t)) if "/" in t else t
         if operand:
             operands.append([word])
@@ -116,7 +114,7 @@ def canonical(cmd, depth=0):
         flag = next((i for i, x in enumerate(w[1:-1], 1)
                      if w[0] in guard_team_egress.SHELLS and guard_team_egress.SHELL_C.match(x)), 0)
         inner = w[flag + 1] if flag else " ".join(w[1:]) if w[:1] == ["eval"] else ""
-        nested += canonical(inner, depth + 1) if inner else []
+        nested += canonical(inner, depth + 1, False) if inner else []  # the readers decode one level
     return [w for w in out if w] + nested
 
 
@@ -204,7 +202,7 @@ def rules(root, extra):
 
 def matches(cmd, tiered, bash):
     """[(tier, rule, text)] of every rule a line, command segment or canonical command meets."""
-    texts = [t for line in CONTINUATION.sub("", cmd).splitlines() for t in segments(line)]
+    texts = [t for line in CONTINUATION.sub(r"\1", cmd).splitlines() for t in segments(line)]
     for words in canonical(cmd) if bash else []:
         texts += [t for t in (" ".join(words), " ".join(shell_words(words)),
                               " ".join(argv_plain(words))) if t and t not in texts]
@@ -244,9 +242,9 @@ def unwaivable(cmd, bash, root, main):
         m = SETTINGS_WORD.search(cmd)
         if m:
             raise Refuse("refuse (settings): %s via Bash — Operator" % m.group(2))
-        if (effect := guard_team_egress.bash_effect(cmd, root))[0] != "pass":
+        if (effect := guard_team_egress.bash_effect(ansi_c_plain(cmd), root))[0] != "pass":
             raise Refuse("refuse (egress): %s" % effect[1])
-    decision, reason = guard_destructive_sql.classify(cmd, root, root)
+    decision, reason = guard_destructive_sql.classify(ansi_c_plain(cmd), root, root)
     if decision:
         raise Refuse("refuse (%s): %s" % (decision, reason))
 
