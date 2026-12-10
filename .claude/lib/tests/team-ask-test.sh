@@ -926,6 +926,38 @@ sub '[ "$AHRC" = 1 ] && grep -q "ver@mk" <<<"$AH"' "(o) an id enabled by a value
 plug lsp '{"strict": false, "lspServers": {"ts": {"command": "x"}}}'
 AH="$(CLAUDE_CODE_PLUGIN_CACHE_DIR="$T/elsewhere" team_evidence_ask_hooks "$MAIN" "$CLONE" "$T/cc")"; AHRC=$?
 sub '[ "$AHRC" = 1 ] && grep -q "CLAUDE_CODE_PLUGIN_CACHE_DIR" <<<"$AH"' "(p) a moved plugin root ($AH)"
+# The host moves an install to a new versioned cache directory with no hook byte changed, and
+# keeps its bookkeeping (.in_use/, .orphaned_at) inside the old one.
+mvfix() {  # the enabled plugin mv@mk: a SessionStart hook and a skill, installed at $PD
+  plug mv; manifest '{"name": "mv"}'; hooksf "$OTHER"
+  mkdir -p "$PD/skills/s"; printf -- '---\nname: s\n---\nbody\n' > "$PD/skills/s/SKILL.md"
+}
+mvto() {  # mvto <dir>… — the install records of mv@mk, one per path
+  jq '.plugins["mv@mk"] = [$ARGS.positional[] | {scope: "user", installPath: ., version: "1"}]' \
+    "$PLG/installed_plugins.json" --args "$@" > "$T/ip" && mv "$T/ip" "$PLG/installed_plugins.json"
+}
+FMH='---\nname: x\nhooks:\n  PreToolUse: []\n---\n'
+mvfix; P1="$PD"; P2="$PLG/cache/mk/mv/2"; cp -R "$P1" "$P2"
+mkdir -p "$P1/.in_use"; : > "$P1/.in_use/12345"; printf -- '---\nname: x\n---\n' > "$P1/.in_use/n.md"; : > "$P1/.orphaned_at"
+ahk; M1="$AH"; mvto "$P2"; ahk; M2="$AH"
+sub '[ "${M1%% *}" = clean ] && [ "$M1" = "$M2" ]' "(j5) the same plugin tree under a second versioned cache directory gives the same digest ($M1 $M2)"
+printf '%s\n' "${OTHER/echo s/echo t}" > "$P2/hooks/hooks.json"; ahk
+sub '[ "${AH%% *}" = clean ] && [ "$AH" != "$M2" ]' "(j5) one byte of the moved plugin's hooks/hooks.json changes the digest ($AH)"
+printf '%s\n' "$OTHER" > "$P2/hooks/hooks.json"
+mkdir -p "$P2/.in_use"; printf -- "$FMH" > "$P2/.in_use/n.md"; ahk
+sub '[ "$AHRC" = 0 ] && [ "$AH" = "$M2" ]' "(j5) the host's .in_use/ of a cache install is not walked ($AH)"
+rm -rf "$P2/.in_use"
+mvto "$P1" "$P2"; ahk; M3="$AH"; P3="$PLG/cache/mk/mv/3"; cp -R "$P2" "$P3"; mvto "$P1" "$P3"; ahk
+sub '[ "${M3%% *}" = clean ] && [ "$AH" = "$M3" ]' "(j5) two install records: moving one keeps the digest ($AH)"
+mvto "$P1"; ahk
+sub '[ "${AH%% *}" = clean ] && [ "$AH" != "$M3" ]' "(j5) two install records: dropping one changes the digest ($AH)"
+mkdir -p "$T/pd3/.claude-plugin" "$T/pd3/.in_use"; echo '{"name": "c"}' > "$T/pd3/.claude-plugin/plugin.json"
+printf -- "$FMH" > "$T/pd3/.in_use/n.md"; pdir "$T/pd3"
+sub '[ "$AHRC" = 1 ] && grep -q "frontmatter hooks in .in_use/n.md" <<<"$AH"' "(j5) an Operator plugin directory still walks its .in_use/ ($AH)"
+mvfix; p9 j6a; mv "$PD" "$PLG/cache/mk/mv/2"; mvto "$PLG/cache/mk/mv/2"; a9
+sub '[ "$TLRC" = 0 ] && ! grep -qx "status: pending" "$RD/decisions/d-1.md"' "(j6) a moved plugin install: the dialog answer is accepted ($(cat "$T/tl.out"))"
+mvfix; p9 j6b; printf '%s\n' "${OTHER/echo s/echo t}" > "$PD/hooks/hooks.json"; a9
+sub '[ "$TLRC" = 7 ] && grep -q "registrations changed since launch" "$T/tl.out" && grep -qx "status: pending" "$RD/decisions/d-1.md"' "(j6) a changed plugin hooks file: the answer is refused, registrations changed since launch ($(cat "$T/tl.out"))"
 rm -rf "$PLG"; rm -f "$T/cc/settings.json"; ahk
 sub '[ "$AHRC" = 0 ] && [ "$AH" != "$D0" ]' "(q) the plugin's inventory is part of the digest"
 ok '[ -z "$SUBF" ]' "plugin inventory: hookless is clean, a guarded hook or anything unresolved is not$SUBF"
