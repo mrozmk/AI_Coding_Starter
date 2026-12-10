@@ -761,7 +761,11 @@ decision in plain text and the Operator types the reply.
   the plugin; no install record, no single marketplace entry, an unreadable file or tree; an entry
   `hooks` that is no event map. Every `hooks.json` of the tree is read under any spelling and the
   frontmatter test is textual (any frontmatter line with a `hooks` key, CR and BOM dropped): more
-  than the host loads, never less. Unknown stays unclean.
+  than the host loads, never less. Unknown stays unclean. The digest names every file of an install
+  tree relative to its install path and never the path itself, and takes the install trees of one
+  id by content, in content order, so the host moving a plugin to a new versioned cache directory
+  changes nothing; the host's bookkeeping directory `.in_use/` at the top of a cache install is not
+  walked (`.orphaned_at` is neither a `hooks.json` nor a `.md`).
 - **Plugin roots and directories.** `CLAUDE_CODE_PLUGIN_CACHE_DIR` and `CLAUDE_CODE_PLUGIN_DIRS`
   are read from the checking process's environment **and** from the `env` key of each of the five
   settings sources (the host applies a settings file's `env` to the session). A
@@ -769,7 +773,8 @@ decision in plain text and the Operator types the reply.
   established — with or without an enabled plugin. Every directory of every
   `CLAUDE_CODE_PLUGIN_DIRS` (colon-separated, `~/` expanded) is inventoried as a plugin tree by
   the rules above: it must hold `.claude-plugin/plugin.json`, and a mod there (`modules`) is
-  unclean; the cause names the source. After the `~/` expansion an entry that is not an absolute
+  unclean; the cause names the source. A plugin directory keeps its path in the digest and is
+  walked whole. After the `~/` expansion an entry that is not an absolute
   path is unclean: it resolves against the working directory, which is the checker's here and the
   clone for the lead, so the same string can name two trees. The value the lead's host applies is
   the highest source's that sets the key: managed settings, then the lead's `--settings` file
@@ -790,12 +795,13 @@ decision in plain text and the Operator types the reply.
   one inventory of each tree (`team_evidence_inv`: every file's sha256; a tree with a
   symbolic link has no inventory and is unclean, because equal link text can point at different
   bytes) is taken, the two are compared, and main's same inventory joins the digest. The digest takes the matched settings
-  entries, the pinned scripts' bytes, each plugin install path with its manifest's and every hooks
-  file's sha256, the frontmatter capture's sha256, the marketplace entry's `hooks` and `strict`,
+  entries, the pinned scripts' bytes, each plugin install tree by content (its manifest's and every
+  hooks file's sha256 under names relative to the tree, the frontmatter capture's sha256; never the
+  install path), the marketplace entry's `hooks` and `strict`,
   and each resolved `CLAUDE_CODE_PLUGIN_DIRS` directory once, in path order and without its source
   (the lead's own process sees a settings `env` value in its environment too, and must get the
   same digest) — so a plugin update, an edited hook, a changed or reordered frontmatter line, or
-  a moved directory after launch reads as changed. A lead launched
+  a moved `CLAUDE_CODE_PLUGIN_DIRS` directory after launch reads as changed. A lead launched
   before this inventory existed has a digest of the older shape: its dialog answers read as
   `registrations changed since launch` until it is relaunched.
 - **Snapshot and re-check.** The runner takes the check before each lead launch and launches only

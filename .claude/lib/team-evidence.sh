@@ -209,12 +209,15 @@ team_evidence_take() {
   c="$(mktemp "$TEAM_EVIDENCE_TMP/in.XXXXXX")" && cat "$1" > "$c" 2>/dev/null && echo "$c"
 }
 
-# team_evidence_tree <who> <dir> → the digest lines of one plugin tree (rc 0), or the cause (rc 1):
-# the manifest (.claude-plugin/plugin.json, when present) and its `hooks` (a path, an inline event
-# map, or a list of both), every hooks.json of the tree, and the frontmatter of every .md, which
-# must carry no `hooks` key.
+# team_evidence_tree <who> <dir> [cache] → the digest lines of one plugin tree (rc 0), or the cause
+# (rc 1): the manifest (.claude-plugin/plugin.json, when present) and its `hooks` (a path, an inline
+# event map, or a list of both), every hooks.json of the tree, and the frontmatter of every .md,
+# which must carry no `hooks` key. Every file is named relative to <dir>, never by <dir> itself.
+# `cache` (an install of the host's plugin cache) skips the host's bookkeeping directory .in_use/
+# at the top of the tree.
 team_evidence_tree() {
-  local who="$1" ip="$2" m refs ref p c k files="" fm out=""
+  local who="$1" ip="$2" mode="${3:-}" m refs ref p c k l files="" fm out="" pr=()
+  [ "$mode" != cache ] || pr=(-path ./.in_use -prune -o)
   [ -d "$ip" ] && [ -r "$ip" ] || { echo "$who: path $ip is not a readable directory"; return 1; }
   m="$ip/.claude-plugin/plugin.json"
   if [ -e "$m" ]; then
@@ -228,8 +231,8 @@ team_evidence_tree() {
       case "$ref" in
         path\ *) p="${ref#path }"
           case "$p" in /*|*..*) echo "$who: hooks path $p leaves the plugin"; return 1 ;; esac
-          p="$ip/${p#./}"
-          [ -f "$p" ] || { echo "$who: hooks file ${p#"$ip"/} is missing"; return 1; }
+          p="${p#./}"
+          [ -f "$ip/$p" ] || { echo "$who: hooks file $p is missing"; return 1; }
           files="$files$p"$'\n' ;;
         inline\ *) c="$(team_evidence_hooksrc inline "${ref#inline }")" \
           || { echo "$who: plugin.json hooks $c"; return 1; } ;;
@@ -238,26 +241,27 @@ team_evidence_tree() {
   fi
   # The default file by its path (a case-insensitive volume opens it under any spelling), and
   # every hooks.json of the tree under any spelling: more than the host loads, never less.
-  [ ! -e "$ip/hooks/hooks.json" ] || files="$files$ip/hooks/hooks.json"$'\n'
-  p="$(find -L "$ip" -iname hooks.json 2>/dev/null)" || { echo "$who: $ip cannot be walked"; return 1; }
-  files="$(printf '%s%s\n' "$files" "$p" | LC_ALL=C sort -u)"
+  [ ! -e "$ip/hooks/hooks.json" ] || files="${files}hooks/hooks.json"$'\n'
+  l="$(cd "$ip" && find -L . ${pr[@]+"${pr[@]}"} -iname hooks.json -print 2>/dev/null)" || { echo "$who: $ip cannot be walked"; return 1; }
+  files="$({ printf '%s' "$files"; sed 's|^\./||' <<<"$l"; } | LC_ALL=C sort -u)"
   while IFS= read -r p; do
     [ -n "$p" ] || continue
-    k="$(team_evidence_take "$p")" || { echo "$who: ${p#"$ip"/} is unreadable"; return 1; }
-    c="$(team_evidence_hooksrc file "$k")" || { echo "$who: ${p#"$ip"/} $c"; return 1; }
-    out="$out"$'\n'"hooks ${p#"$ip"/} $(team_evidence_sha < "$k")"
+    k="$(team_evidence_take "$ip/$p")" || { echo "$who: $p is unreadable"; return 1; }
+    c="$(team_evidence_hooksrc file "$k")" || { echo "$who: $p $c"; return 1; }
+    out="$out"$'\n'"hooks $p $(team_evidence_sha < "$k")"
   done <<<"$files"
   # A skill's or agent's frontmatter hooks run while it is active: not inventoried, so a cause.
   # One pass captures the frontmatter of every .md (`<file>\t<line number>\t<line>`, CR and BOM
   # dropped); the test and the digest both read that capture, and the line number keeps the order
-  # of the lines in the sorted digest input. No YAML parser here: any frontmatter line with a
+  # of the lines in the sorted digest input. <file> keeps find's `./`, so a name that starts with
+  # a tab still yields a non-empty match. No YAML parser here: any frontmatter line with a
   # `hooks` key, quoted or nested, counts.
   k="$(mktemp "$TEAM_EVIDENCE_TMP/fm.XXXXXX")" || { echo "$who: no temporary file"; return 1; }
-  find -L "$ip" -type f -iname '*.md' -exec awk '{ sub(/\r$/, "") } FNR == 1 { sub(/^\357\273\277/, ""); f = ($0 == "---"); next }
-    f && $0 == "---" { f = 0 } f { print FILENAME "\t" FNR "\t" $0 }' {} + > "$k" 2>/dev/null \
+  (cd "$ip" && find -L . ${pr[@]+"${pr[@]}"} -type f -iname '*.md' -exec awk '{ sub(/\r$/, "") } FNR == 1 { sub(/^\357\273\277/, ""); f = ($0 == "---"); next }
+    f && $0 == "---" { f = 0 } f { print FILENAME "\t" FNR "\t" $0 }' {} +) > "$k" 2>/dev/null \
     || { echo "$who: $ip cannot be walked"; return 1; }
   fm="$(awk '{ l = $0; sub(/^[^\t]*\t[^\t]*\t/, "", l) } l ~ /hooks["\047]?[ \t]*:/ { sub(/\t.*$/, ""); print; exit }' "$k")"
-  [ -z "$fm" ] || { echo "$who: frontmatter hooks in ${fm#"$ip"/}"; return 1; }
+  [ -z "$fm" ] || { echo "$who: frontmatter hooks in ${fm#./}"; return 1; }
   out="$out"$'\n'"frontmatter $(LC_ALL=C sort "$k" | team_evidence_sha)"
   printf '%s\n' "${out#$'\n'}"
 }
@@ -265,9 +269,11 @@ team_evidence_tree() {
 # team_evidence_plugins <config dir> <enabled ids, one per line> → the digest lines of the enabled
 # plugins' hooks as the host loads them (rc 0), or the cause (rc 1). Per install record of an id
 # (<config dir>/plugins/installed_plugins.json): its tree (team_evidence_tree) and the marketplace
-# entry's inline `hooks`. Anything that cannot be read or resolved is a cause.
+# entry's inline `hooks`. Anything that cannot be read or resolved is a cause. The install path is
+# never in the digest: each install tree is taken by content (`install <sha>`), in content order,
+# so the host moving an install to a new versioned directory changes nothing.
 team_evidence_plugins() {
-  local cfg="$1" key name mkt P ins km ips ip loc entry c out=""
+  local cfg="$1" key name mkt P ins km ips ip loc entry c inst out=""
   P="$cfg/plugins"
   ins="$(team_evidence_take "$P/installed_plugins.json")" || ins=/dev/null
   km="$(team_evidence_take "$P/known_marketplaces.json")" || km=/dev/null
@@ -288,10 +294,12 @@ team_evidence_plugins() {
       c="$(team_evidence_hooksrc inline "$(jq -c .hooks <<<"$entry")")" \
         || { echo "enabled plugin $key: the marketplace entry's hooks $c"; return 1; }
     fi
+    inst=""
     while IFS= read -r ip; do
-      c="$(team_evidence_tree "enabled plugin $key" "$ip")" || { echo "$c"; return 1; }
-      out="$out"$'\n'"plugin $key $ip entry $entry"$'\n'"$c"
+      c="$(team_evidence_tree "enabled plugin $key" "$ip" cache)" || { echo "$c"; return 1; }
+      inst="$inst"$'\n'"install $(printf '%s\n' "$c" | team_evidence_sha)"
     done <<<"$(LC_ALL=C sort -u <<<"$ips")"
+    out="$out"$'\n'"plugin $key entry $entry"$'\n'"$(LC_ALL=C sort <<<"${inst#$'\n'}")"
   done <<<"$2"
   printf '%s\n' "${out#$'\n'}"
 }
