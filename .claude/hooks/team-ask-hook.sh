@@ -169,17 +169,7 @@ verify_decision() {
   case "$(dfm_h status)" in answered|dispatched) ;; *) return 1 ;; esac
   if [ "$id" = -batch ]; then
     [ "$(dfm_h kind)" = batch ] && [ "$(dfm_h answer_outcome)" = allow ] && [ -z "$(dfm_h revoked_at)" ] \
-      && [ -z "$(dfm_h bind_ask)" ] || return 1
-    # #578: a batch with a delegated answer pinned in the main checkout is the Supervisor's — its
-    # provenance comes from there (mandate_batch_verified), whatever the clone's file says.
-    for x in "$MAIN"/.agents/team/delegated/*-"$RUN-$did.json"; do
-      [ -e "$x" ] || continue
-      . "$LIB/team-mandate.sh" 2>/dev/null || return 1
-      t="$(team_anchor_team "$MAIN" "$CLONE")" || return 1
-      r="$(mandate_batch_verified "$MAIN" "$CLONE" "$(cut -f1 <<<"$t")" "$RUN" "$did" "$f")" || return 1
-      BATCH_AUTH="supervisor (delegated batch $did)"; BATCH_SHA="$(cut -f1 <<<"$r")"; BATCH_AT="$(cut -f2 <<<"$r")"
-      return 0
-    done
+      && [ -z "$(dfm_h bind_ask)" ] || return 1; batch_pin_verified "$did" "$f"; x=$?; [ "$x" = 2 ] || return "$x"
     form=allow; val=""; a='{"form": "allow", "value": "", "authority": "operator"}'
   else
     [ "$(dfm_h bind_ask)" = "$id" ] || return 1

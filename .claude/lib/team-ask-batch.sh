@@ -20,6 +20,23 @@ lead_egress_deny() {
   return "$rc"
 }
 
+# batch_pin_verified <d-n> <decision file> — #578, called by verify_decision -batch: a batch with a
+# delegated answer pinned in the main checkout is the Supervisor's, its provenance from there
+# (mandate_batch_verified), whatever the clone's file says. 0 verified (sets BATCH_AUTH, BATCH_SHA,
+# BATCH_AT), 1 refused, 2 no pin (the Operator's path goes on).
+batch_pin_verified() {
+  local x t r
+  for x in "$MAIN"/.agents/team/delegated/*-"$RUN-$1.json"; do
+    [ -e "$x" ] || continue
+    . "$LIB/team-mandate.sh" 2>/dev/null || return 1
+    t="$(team_anchor_team "$MAIN" "$CLONE")" || return 1
+    r="$(mandate_batch_verified "$MAIN" "$CLONE" "$(cut -f1 <<<"$t")" "$RUN" "$1" "$2")" || return 1
+    BATCH_AUTH="supervisor (delegated batch $1)"; BATCH_SHA="$(cut -f1 <<<"$r")"; BATCH_AT="$(cut -f2 <<<"$r")"
+    return 0
+  done
+  return 2
+}
+
 # batch_claim — #322: the live request ($TMP.in) against the run's allowed batch decisions. Each
 # candidate (team_batch.py, the main checkout's) is verified like any Operator decision, then, under
 # the run's ask lock: the team not stopped, the run current, the decision still allowed and
