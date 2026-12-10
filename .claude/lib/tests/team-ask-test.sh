@@ -1185,8 +1185,48 @@ p1="$(tier Bash "$(jq -nc --arg c "mktemp -d $FXD/fx.XXXXXX" '{command: $c}')" "
 p2="$(tier Bash "$(jq -nc --arg c "bash $FXD/probe.sh" '{command: $c}')" "$CLONE")"
 p3="$(tier Bash "$(jq -nc --arg c "python3 -I -B $FXD/probe.py $FXD" '{command: $c}')" "$CLONE")"
 ok '[ "$h1" = "tier: operator — refuse: command quoting cannot be parsed" ]' "#422: a finder's multi-line heredoc fixture compound is refused as unparsable ($h1)"
-ok '[[ "$h2" == "tier: operator — refuse: ANSI-C escapes in"* ]]' "#422: a finder's ANSI-C \$'…' fixture string is refused on its own cause ($h2)"
+q="'"; TAB="$(printf '\t')"; NL="$(printf '\nx')"; NL="${NL%x}"
+ac() { jq -nc --arg c "$1" '{command: $c}'; }  # ac <command> → a Bash tool_input
+h2b="$(tier Bash "$(ac "printf ${q}sqlcmd -Q \"DROP TABLE dbo.X\"${NL}${q} > $FXD/del.sh")" "$CLONE")"
+h3="$(tier Bash "$(ac "printf \$${q}sqlcmd -Q \"DROP TABLE dbo.X\"\\x0a${q} > $FXD/del.sh")" "$CLONE")"
+ok '[ "$h2" = "$h2b" ] && [ "$h2" = "tier: lead" ]' "#422: a finder's ANSI-C \$'…' fixture string tiers like its literal-newline form (#581: \\n is decoded) ($h2 | $h2b)"
+ok '[[ "$h3" == "tier: operator — refuse: ANSI-C escapes in"* ]]' "#422: a finder's ANSI-C \$'…' fixture string with a hex escape is refused on its own cause ($h3)"
 ok '[ "$p1" = "tier: lead" ] && [ "$p2" = "tier: lead" ] && [ "$p3" = "tier: lead" ]' "#422: the prescribed fixture forms (mktemp -d, bash probe, python3 -I -B probe) tier lead ($p1 | $p2 | $p3)"
+# ---- #581: simple ANSI-C escapes are decoded (\t \n \\ \'), every other one keeps the refusal ----
+dlg() { chk "$@" >/dev/null; python3 -I "$MAIN/.claude/lib/team_prompt_check.py" "$CLONE" --input-json "$T/in.json" --main "$MAIN" --delegable; }
+HIDE="echo \$${q}\\${q}${q} ; sqlcmd -S x -Q \"DROP TABLE dbo.X\" ; #${q}"  # an escaped quote hiding a command from a raw lexer
+a1="$(tier Bash "$(ac "sqlcmd -S x -Q \"select 1\" -s \$${q}\\t${q}")" "$CLONE")"
+a2="$(tier Bash "$(ac "sqlcmd -S x -Q \"select 1\" -s \"$TAB\"")" "$CLONE")"
+# #581: -s $'\t' tiers like -s "<tab>"
+ok '[ "$a1" = "$a2" ] && [ "$a1" = "tier: lead" ]' "#581: -s $'\t' tiers like -s \"<tab>\" ($a1 | $a2)"
+SUBF=""
+for c581 in "cat \$${q}a\\x2fb${q}" "cat \$${q}a\\057b${q}" "cat \$${q}a\\/b${q}" "echo \"\$${q}\\t${q}\"" "cat <<EOF \$${q}\\t${q}${NL}EOF"; do
+  t581="$(tier Bash "$(ac "$c581")" "$CLONE")"
+  [[ "$t581" == "tier: operator — refuse: ANSI-C escapes in"* ]] || SUBF="$SUBF [$c581 → $t581]"
+done
+ok '[ -z "$SUBF" ]' '#581: any other escape, or an escape inside "…" or a here-document, keeps the ANSI-C refusal'"$SUBF"
+b1="$(tier Bash "$(ac "sqlcmd -S x -Q \$${q}DROP TABLE dbo.X\\n${q}")" "$CLONE")"
+b2="$(tier Bash "$(ac "$HIDE")" "$CLONE")"
+b3="$(tier Bash "$(ac "cat $MAIN/x581\$${q}\\t${q}")" "$CLONE")"
+ok '[[ "$b1" == "tier: operator — refuse (deny):"* ]] && [[ "$b2" == "tier: operator — refuse (deny):"* ]] && [[ "$b3" == "tier: operator — refuse (outside clone):"* ]]' \
+  "#581: a $'…' that decodes into a refused form is refused by that check ($b1 | $b2 | $b3)"
+d1="$(tier Bash "$(ac "cat $MAIN/x581 && $HIDE")" "$CLONE")"; d2="$(dlg Bash "$(ac "cat $MAIN/x581 && $HIDE")" "$CLONE")"
+ok '[[ "$d1" == *"outside clone"* ]] && [[ "$d2" == "delegable: no — refuse (deny):"* ]]' "#581: a delegable first cause hides no decoded SQL refusal ($d1 | $d2)"
+u581="$(python3 -I - "$MAIN/.claude/lib" <<'PY' 2>&1
+import sys
+sys.path.insert(0, sys.argv[1])
+import team_prompt_check as c
+a = c.ansi_c_plain("echo $v$'s\\t'") == "echo $v's\t'"
+b = c.canonical("printf $'a\\nb' x") == [["printf", "a\nb", "x"]]
+try:
+    c.canonical("printf $'x\\t' y", decode=False)
+    d = False
+except c.Refuse:
+    d = True
+print(a, b, d)
+PY
+)"
+ok '[ "$u581" = "True True True" ]' "#581: the rewrite always single-quotes and keeps a decoded newline ($u581)"
 ok '[ "$(retry Bash "{\"command\": \"ssh \\\"\$URL\\\"\"}" "$CLONE")" = none ] && [ "$(retry Bash "{\"command\": \"curl https://example.invalid/*\"}" "$CLONE")" = none ]' "retry: none for a \$VAR operand and a glob"
 mkdir -p "$CLONE/tree"; k1="$(retry Bash '{"command": "scp -r tree h.example.invalid:"}' "$CLONE")"; touch "$CLONE/tree/new"
 k2="$(retry Bash '{"command": "scp -r tree h.example.invalid:"}' "$CLONE")"; rm -r "$CLONE/tree"

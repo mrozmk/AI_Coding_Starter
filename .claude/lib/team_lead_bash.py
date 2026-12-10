@@ -218,7 +218,7 @@ def input_operands(cmd):
 def check(clone, run, main, cmd, trust_clone=False):
     """→ None when allowed, else the refusal line."""
     try:
-        cmds = c.canonical(cmd)
+        cmds = c.canonical(cmd, decode=False)
     except c.Refuse as e:
         return "TeamLead Bash: %s" % e
     paths = Paths(clone, run, main, trust_clone)

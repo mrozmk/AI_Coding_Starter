@@ -36,6 +36,7 @@
                    ".claude/lib/team-standards-lib.sh",
                    ".claude/lib/team_batch.py",
                    ".claude/lib/team_prompt.py",
+                   ".claude/lib/team_prompt_ansi.py",
                    ".claude/lib/team_prompt_authority.py",
                    ".claude/lib/team_prompt_check.py",
                    ".claude/lib/team_prompt_classes.py",
