@@ -3,7 +3,8 @@
 # order, exactly one printed line in the /delegate grammar and no default scope, show and revoke
 # through team-delegate.sh, the typed line recorded by team-delegate.sh grant. Text checks only —
 # nothing is spawned, no session is driven (the dialog itself is a manual check in the Supervisor
-# window).
+# window). #578: the no-human-needed scope — the What question, its Narrow follow-up, no standing
+# form, its summary card, and the scope ladder stated once.
 #
 # Usage: bash .claude/lib/tests/delegate-command-contract-test.sh [root]   (default: this checkout)
 set -u
@@ -51,6 +52,23 @@ check $? "#437 /delegate show and revoke run team-delegate.sh"
 
 has "$CMD" 'bash .claude/lib/team-delegate.sh grant'
 check $? "#437 /delegate records the typed line with team-delegate.sh grant"
+
+DM=.agents/reference/team-decision-model.md; SUP=.agents/reference/roles/supervisor.md
+ordered "$CMD" 'header `What`' '`Both`' '`Everything`' '`No human needed`' '`Narrow…`'
+check $? "#578 What options"
+has "$CMD" 'header `Narrow`' && has "$CMD" '`Questions only`' && has "$CMD" '`Permissions only`' \
+  && has "$CMD" 'today'"'"'s `questions` and `permissions` lines'
+check $? "#578 Narrow follow-up"
+has "$CMD" '`Until revoked` is not offered' && has "$CMD" 'no-human-needed is time-bound only — at most 7 days, no standing form'
+check $? "#578 no Until revoked"
+has "$CMD" '### No human needed — summary card' && has "$CMD" 'No other scope shows a card' \
+  && has "$CMD" '.agents/team/delegated/<team>-<run>.ledger.jsonl'
+check $? "#578 summary card"
+has "$DM" '### Scope ladder' && has "$DM" 'questions < permissions < both < everything < no-human-needed' \
+  && ! grep -qF 'questions < permissions < both < everything < no-human-needed' "$ROOT/$CMD" "$ROOT/$SUP" \
+  && has "$CMD" 'team-decision-model.md#scope-ladder' && has "$SUP" 'team-decision-model.md#scope-ladder' \
+  && has "$SUP" 'not done — no tool:' && has .claude/team/prompts/teamlead.md '**No human needed.**'
+check $? "#578 ladder once"
 
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done
 [ "${#FAILS[@]}" -eq 0 ] || exit 1

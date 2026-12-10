@@ -37,8 +37,12 @@
 #   gate, an abandon decision, an attention item, control options), never a batch; only this
 #   line names that class, and under it every delegated reply is the decision's recommendation.
 #   Its active run may be the pre-mode run of a new lead session (mandate_anchor_run). Its
-#   clearance part (permissions, both, everything) is team-clearance.sh's. The Supervisor records
-#   it with team-delegate.sh grant; `grant` here refuses it (exit 7).
+#   clearance part (permissions, both, everything, no-human-needed) is team-clearance.sh's. The
+#   Supervisor records it with team-delegate.sh grant; `grant` here refuses it (exit 7).
+#   no-human-needed (#578, timed only — `standing` refuses) is everything plus the classes batch,
+#   merge-policy and no-tool; under it any reply the decision's parser takes is accepted, a
+#   handback refuses but --unreachable, and every decision and not-done item goes to the run's
+#   ledger <main>/.agents/team/delegated/<team>-<run>.ledger.jsonl (mandate_ledger_append).
 #   One ordered pass over all three families (mandate, clearance, delegat) decides, per switch:
 #   the latest instruction governing the mandate wins — a later `mandate …` or `delegate standing`
 #   with a mandate class replaces an earlier one, the typed message `revoke mandate` or
@@ -133,9 +137,11 @@ grant_parse() {
   case "$1" in *$'\n'*) return 1 ;; esac
   lt="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
   lt="${lt#"${lt%%[![:space:]]*}"}"; lt="${lt%"${lt##*[![:space:]]}"}"
-  re='^delegate[[:space:]]+(questions|permissions|both|everything)[[:space:]]+(for[[:space:]]+([1-9][0-9]{0,3})(h|d)|standing)[[:space:]]+team[[:space:]]+(all|[a-z0-9-]+(,[a-z0-9-]+)*)\.?$'
+  re='^delegate[[:space:]]+(questions|permissions|both|everything|no-human-needed)[[:space:]]+(for[[:space:]]+([1-9][0-9]{0,3})(h|d)|standing)[[:space:]]+team[[:space:]]+(all|[a-z0-9-]+(,[a-z0-9-]+)*)\.?$'
   [[ "$lt" =~ $re ]] || return 1
   n="${BASH_REMATCH[3]}"; unit="${BASH_REMATCH[4]}"; teams="${BASH_REMATCH[5]}"
+  # no-human-needed (#578) is time-bound only.
+  [ "${BASH_REMATCH[1]}" != no-human-needed ] || [ -n "$n" ] || return 1
   hours=standing
   if [ -n "$n" ]; then
     hours="$n"; [ "$unit" = h ] || hours=$(( n * 24 ))
@@ -153,7 +159,7 @@ grant_kinds() {
   case "$1" in
     questions) echo question,plan,text,unbound ;;
     permissions) echo permission ;;
-    both|everything) echo question,plan,text,unbound,permission ;;
+    both|everything|no-human-needed) echo question,plan,text,unbound,permission ;;
   esac
 }
 
@@ -313,9 +319,14 @@ mandate_derive() {
       --arg t "$(cut -f3 <<<"$p")" --arg k "$(grant_kinds "$(cut -f1 <<<"$p")")" "$GRANT_JQ"'
       grant_core($r; $s; $h; $t)
         + {id: ("m-" + $r.uuid), what: $w, kinds: ($k | split(",")),
-           classes: (if $w == "everything" then ["lead-unsure", "no-rule", "operator"] else ["lead-unsure", "no-rule"] end)}' 2>/dev/null \
+           classes: (if $w == "everything" then ["lead-unsure", "no-rule", "operator"]
+             elif $w == "no-human-needed" then ["lead-unsure", "no-rule", "operator", "batch", "merge-policy", "no-tool"]
+             else ["lead-unsure", "no-rule"] end)}' 2>/dev/null \
       || { echo "the Operator's latest mandate has expired" >&2; return 1; }
     return
+  fi
+  if printf '%s' "$m" | tr '[:upper:]' '[:lower:]' | grep -qE '^[[:space:]]*delegate[[:space:]]+no-human-needed[[:space:]]+standing([[:space:]]|\.|$)'; then
+    echo "no-human-needed is time-bound only — at most 7 days, no standing form" >&2; return 1
   fi
   p="$(mandate_parse "$m")" || { echo "the Operator's latest mandate instruction is no grant: $(printf '%s' "$m" | head -n 1 | cut -c1-120)" >&2; return 1; }
   jq -cen --argjson r "$last" --arg s "$sid" --arg c "$(cut -f1 <<<"$p")" --argjson h "$(cut -f2 <<<"$p")" \
@@ -352,16 +363,24 @@ mandate_supervisor_live() {
 # run (.run) or there is none — a new lead's pre-mode run supersedes the older stage run — else
 # .run. With <clone>, the anchor must name that clone's physical path.
 mandate_anchor_run() {
-  local a r l rs ls phys
+  local a r phys
   a="$1/.agents/team/anchors/$2.json"
-  [ -n "$3" ] && [ -f "$a" ] || return 1
+  [ -n "$3" ] && r="$(mandate_active_run "$1" "$2")" && [ "$r" = "$3" ] || return 1
+  [ -z "${4:-}" ] && return 0
+  phys="$(cd "$4" 2>/dev/null && pwd -P)" && [ -n "$phys" ] && [ "$(jq -r '.clone // ""' "$a" 2>/dev/null)" = "$phys" ]
+}
+
+# mandate_active_run <main> <team> → the one active run of the team's anchor, as mandate_anchor_run
+# judges it; rc 1 when there is none.
+mandate_active_run() {
+  local a r l rs ls
+  a="$1/.agents/team/anchors/$2.json"
+  [ -n "$2" ] && [ -f "$a" ] || return 1
   r="$(jq -r '.run // empty' "$a" 2>/dev/null)"; l="$(jq -r '.lead_sessions.run // empty' "$a" 2>/dev/null)"
   if [ -n "$l" ] && { [ -z "$r" ] || { ls="$(mandate_run_start "$l")" && rs="$(mandate_run_start "$r")" && [[ "$ls" > "$rs" ]]; }; }; then
     r="$l"
   fi
-  [ -n "$r" ] && [ "$r" = "$3" ] || return 1
-  [ -z "${4:-}" ] && return 0
-  phys="$(cd "$4" 2>/dev/null && pwd -P)" && [ -n "$phys" ] && [ "$(jq -r '.clone // ""' "$a" 2>/dev/null)" = "$phys" ]
+  [ -n "$r" ] && echo "$r"
 }
 
 # mandate_bound <main> <team> <run> <mandate json> → 0 when that mandate names the team and is
@@ -376,8 +395,9 @@ mandate_bound() {
   local start a clone reg
   [ -n "$2" ] && [ -n "$3" ] && start="$(mandate_run_start "$3")" || return 1
   a="$1/.agents/team/anchors/$2.json"
-  # An everything line also covers the pre-mode run of a new lead session (the order-brief close).
-  if mandate_everything "$4"; then
+  # An everything or no-human-needed line (class operator) also covers the pre-mode run of a new
+  # lead session (the order-brief close).
+  if mandate_operator_scope "$4"; then
     mandate_anchor_run "$1" "$2" "$3" || return 1
   else
     [ "$(jq -r '.run // empty' "$a" 2>/dev/null)" = "$3" ] || return 1
@@ -423,6 +443,17 @@ mandate_covering() {
 # mandate_everything <mandate json> → 0 for a /delegate line naming everything (#517).
 mandate_everything() {
   jq -e '.form == "grant" and .what == "everything"' <<<"$1" >/dev/null 2>&1
+}
+
+# mandate_operator_scope <mandate json> → 0 for a /delegate line naming everything or
+# no-human-needed: the lines that carry class operator (#517, #578).
+mandate_operator_scope() {
+  jq -e '.form == "grant" and (.what == "everything" or .what == "no-human-needed")' <<<"$1" >/dev/null 2>&1
+}
+
+# mandate_no_human <mandate json> → 0 for a /delegate line naming no-human-needed (#578).
+mandate_no_human() {
+  jq -e '.form == "grant" and .what == "no-human-needed"' <<<"$1" >/dev/null 2>&1
 }
 
 # mandate_run_capable <main> <team> <run> → 0 when the mandate in force is bound to that team's
@@ -521,15 +552,23 @@ mandate_cause_delegable() {
 # `tier: lead` (never the ask file's own tier). Any other (#517): class operator — a question, a
 # plan or a stop, and a permission only when the checker's --delegable mode, run now, says
 # `delegable: yes` (a refusal-tier request or a failed checker never is). A reason argument
-# `operator` (the stage hook passes the ledger class) asks for exactly that class.
+# `operator` (the stage hook passes the ledger class) asks for exactly that class. A permission the
+# checker confirms as refused (`delegable: no — refused: …`, a hard refusal: a deny rule,
+# destructive SQL, an egress deny) is class no-tool (#578) — only a no-human-needed grant lists it,
+# and its only reply is deny; an unknown (a failed checker, an unreadable request or policy) is none.
 mandate_ask_class() {
-  local c
+  local c d
   c="$(mandate_unbound_class "$4")"
   case "$(jq -r '.kind // ""' "$3" 2>/dev/null)" in
     question|plan|text) echo "${c:-operator}" ;;
     permission)
       if [ -n "$c" ] && [ "$(mandate_ask_check "$1" "$2" "$3" | sed -n 1p)" = "tier: lead" ]; then echo "$c"
-      elif [ "$(mandate_ask_check "$1" "$2" "$3" --delegable | sed -n 1p)" = "delegable: yes" ]; then echo operator
+      else
+        d="$(mandate_ask_check "$1" "$2" "$3" --delegable | sed -n 1p)"
+        case "$d" in
+          "delegable: yes") echo operator ;;
+          "delegable: no — refused: "*) echo no-tool ;;
+        esac
       fi ;;
   esac
 }
@@ -599,8 +638,148 @@ mandate_unbound_digest() {
   [ -n "$out" ] && echo "$out"
 }
 
+# mandate_batch_digest <decision file> → the request digest of a batch decision (#578), canonical:
+# sha256 of the sorted compact JSON {batch_sha256, question, source}, batch_sha256 recomputed now
+# from the decision's copy (<decisions>/<id>.batch.json) — so the delegated answer binds the
+# batch's contents, not only its question. rc 1 without a copy.
+mandate_batch_digest() {
+  local id copy bs out
+  id="$(mandate_dfm "$1" id)"; copy="$(dirname "$1")/$id.batch.json"
+  [ -n "$id" ] && [ -f "$copy" ] && [ ! -L "$copy" ] || return 1
+  bs="$(team_evidence_sha < "$copy")" && [ -n "$bs" ] || return 1
+  out="$(jq -cnS --arg q "$(sed -n '/^## Question$/{n;p;q;}' "$1")" --arg s "$(mandate_dfm "$1" source)" --arg b "$bs" \
+    '{batch_sha256: $b, question: $q, source: $s}' | team_evidence_sha)"
+  [ -n "$out" ] && echo "$out"
+}
+
+# mandate_batch_verified <main> <clone> <team> <run> <d-n> <decision file> → 0 only when the batch
+# decision's entries may be claimed on the Supervisor's delegated allow (#578): <main> is the real
+# main checkout of <clone>, the run is the anchor's one active run, the main checkout's pin of the
+# decision is class batch with outcome allow, the decision file names that pin, the batch digest
+# recomputed now from the copy is the pinned request, the pinned mandate still covers class batch
+# for the team's run, and the registered Supervisor transcript holds the call. Prints the pin's
+# batch_sha256 and answered_at (tab-separated) on success. Sourced from the main checkout, after
+# team-lib.sh, team-lead-lib.sh and team-evidence.sh.
+mandate_batch_verified() {
+  local main="$1" clone="$2" team="$3" run="$4" d="$5" f="$6" lf dig mid t floor reply
+  command -v team_evidence_tool_call >/dev/null 2>&1 && command -v team_relay_pins >/dev/null 2>&1 || return 1
+  [ -d "$main/.claude/lib" ] && [ ! -f "$main/.agents/team/team.json" ] || return 1
+  mandate_anchor_run "$main" "$team" "$run" "$clone" || return 1
+  lf="$main/.agents/team/delegated/$team-$run-$d.json"
+  [ -f "$lf" ] && [ ! -L "$lf" ] && team_relay_pins "$lf" "$team" "$run" "$d" "" || return 1
+  [ "$(jq -r '.class // ""' "$lf")" = batch ] && [ "$(jq -r '.outcome // ""' "$lf")" = allow ] || return 1
+  [ "$(mandate_dfm "$f" answered_via)" = "supervisor-delegated $(jq -r '.uuid // ""' "$lf")" ] || return 1
+  dig="$(mandate_batch_digest "$f")" && [ -n "$dig" ] && [ "$dig" = "$(jq -r '.request // ""' "$lf")" ] || return 1
+  mid="$(jq -r '.mandate // ""' "$lf")"; reply="$(jq -r '.reply // ""' "$lf")"
+  [ -n "$mid" ] && [ "$(mandate_covers "$main" batch "$team" "$run" "$mid" unbound)" = "$mid" ] || return 1
+  t="$(mandate_transcript "$main" 2>/dev/null)" || return 1
+  floor="$(team_run_floor "$run" "$(mandate_dfm "$f" created_at)")"; [ -n "$floor" ] || return 1
+  [ -n "$(team_evidence_tool_call "$t" "$floor" "$main" "$(team_delegate_args "$team" "$d" "$run" "" "" "" "$dig" "$reply" "$mid" batch)")" ] || return 1
+  jq -r '"\(.batch_sha256 // "")\t\(.answered_at // "")"' "$lf"
+}
+
 # mandate_dfm <file> <key> → one frontmatter value of a decision file.
 mandate_dfm() { sed -n '/^---$/,/^---$/p' "$1" 2>/dev/null | sed -n "s/^$2: *//p" | head -n 1; }
+
+# The decision ledger of a no-human-needed grant (#578): one append-only file per run,
+# <main>/.agents/team/delegated/<team>-<run>.ledger.jsonl (mode 600, never written from a clone).
+# Every entry: id (unique — the answering call's evidence uuid for a decision, a fresh uuid
+# otherwise), type (decision | not-done | result), at, team, run, ticket, mandate (the grant it was
+# taken under). decision: ref (d-<n> | merge-<n>), asked, tier, options, chosen, why,
+# recommendation, action (what was observed when the answer was recorded). not-done: item, missing
+# (rendered `not done — no tool: <missing>`), ref (optional), unreachable (true for a handback
+# --unreachable). result: of (the id it completes), text. The #517 pins stay the binding evidence;
+# the ledger is the report.
+mandate_ledger_file() { printf '%s/.agents/team/delegated/%s-%s.ledger.jsonl' "$1" "$2" "$3"; }
+
+# mandate_ledger_append <main> <entry json> — appends the entry once per id (a rerun is a no-op).
+# rc 2: an incomplete entry (nothing written); rc 4: the file cannot be locked or written.
+mandate_ledger_append() {
+  local e="$2" f i=0 id rc=0
+  jq -e 'def ne($k): (.[$k] | type) == "string" and .[$k] != "";
+    type == "object" and ne("id") and ne("at") and ne("mandate") and has("ticket")
+    and ((.team // "") | test("^[a-z0-9-]+$")) and ((.run // "") | test("^[a-z0-9-]+$"))
+    and (if .type == "decision" then ne("ref") and ne("asked") and ne("tier") and ne("options")
+           and ne("chosen") and ne("why") and ne("action") and has("recommendation")
+         elif .type == "not-done" then ne("item") and ne("missing")
+         elif .type == "result" then ne("of") and ne("text")
+         else false end)' <<<"$e" >/dev/null 2>&1 \
+    || { echo "the ledger entry is incomplete" >&2; return 2; }
+  id="$(jq -r .id <<<"$e")"
+  [ "$id" != "${TEAM_LEDGER_FAIL_ID:-}" ] || { echo "the ledger write failed (TEAM_LEDGER_FAIL_ID)" >&2; return 4; }
+  f="$(mandate_ledger_file "$1" "$(jq -r .team <<<"$e")" "$(jq -r .run <<<"$e")")"
+  ( umask 077; mkdir -p "$(dirname "$f")" ) 2>/dev/null || { echo "no ledger directory" >&2; return 4; }
+  until mkdir "$f.lock" 2>/dev/null; do
+    [ "$i" -lt 25 ] || { echo "the ledger $f is locked" >&2; return 4; }
+    sleep 0.2; i=$((i + 1))
+  done
+  if ! jq -R --arg i "$id" 'fromjson? | select(type == "object" and .id == $i)' "$f" 2>/dev/null | grep -q .; then
+    ( umask 077; jq -c . <<<"$e" >> "$f" ) 2>/dev/null || rc=4
+  fi
+  rmdir "$f.lock" 2>/dev/null || true
+  [ "$rc" = 0 ] || echo "the ledger $f could not be written" >&2
+  return "$rc"
+}
+
+# mandate_ledger_from_pin <main> <pin file> — the ledger rows of one delegated answer under a
+# no-human-needed grant, built from the pin alone (its report fields were computed at the answer):
+# the decision row (id = the pin's uuid) and, for class no-tool, the not-done row (id <uuid>-not-done).
+# A pin of another grant writes nothing. rc of the last failed append.
+mandate_ledger_from_pin() {
+  local e rc=0
+  jq -e '.what == "no-human-needed" and (.report | type) == "object"' "$2" >/dev/null 2>&1 || return 0
+  e="$(jq -c '(.decision + " ") as $d | {id: .uuid, type: "decision", at: .answered_at, team, run,
+    ticket: (.ticket // ""), mandate, ref: .decision, asked: .report.asked, tier: .report.tier,
+    options: .report.options, chosen: ((.reply // "") | ltrimstr($d)), why, recommendation: (.recommendation // ""),
+    action: .report.action}' "$2" 2>/dev/null)" || return 2
+  mandate_ledger_append "$1" "$e" || rc=$?
+  if [ "$(jq -r '.class // ""' "$2")" = no-tool ]; then
+    e="$(jq -c '{id: (.uuid + "-not-done"), type: "not-done", at: .answered_at, team, run, ticket: (.ticket // ""),
+      mandate, ref: .decision, item: .report.asked, missing: .report.missing}' "$2" 2>/dev/null)" || return 2
+    mandate_ledger_append "$1" "$e" || rc=$?
+  fi
+  return "$rc"
+}
+
+# mandate_ledger_reconcile <main> — appends the missing rows of every committed delegated answer
+# (a pin with its <pin>.committed marker, written once the decision recorded it), so a row lost
+# to a failed write comes back on the next read, after the decision was consumed or the grant
+# ended too.
+mandate_ledger_reconcile() {
+  local x rc=0
+  for x in "$1"/.agents/team/delegated/*-d-*.json; do
+    [ -f "$x" ] && [ ! -L "$x" ] && [ -e "$x.committed" ] || continue
+    mandate_ledger_from_pin "$1" "$x" 2>/dev/null || rc=$?
+  done
+  for x in "$1"/.agents/team/merge-policy/*.json; do
+    [ -f "$x" ] && [ ! -L "$x" ] || continue
+    mandate_ledger_merge "$1" "$x" 2>/dev/null || rc=$?
+  done
+  return "$rc"
+}
+
+# mandate_ledger_merge <main> <merge-policy record> — one decision row per delegated answer on the
+# record's cards (#578; the answer's call uuid is the row's id, so a rerun adds nothing). rc of the
+# last failed append.
+mandate_ledger_merge() {
+  local row rc=0
+  [ -f "$2" ] || return 0
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    mandate_ledger_append "$1" "$row" || rc=$?
+  done < <(jq -c '. as $rec | (.answers // [])[] | objects | select(.via == "supervisor-delegated") | . as $a
+    | ([($rec.cards // [])[] | objects | select(.id == $a.card) | (.obligations // [])[] | tostring | split("@")[0]]
+       | unique | join(", ")) as $rl
+    | {id: $a.uuid, type: "decision", at: $a.recorded_at, team: $rec.team, run: $rec.run,
+       ticket: ($rec.ticket // "" | tostring), mandate: $a.mandate, ref: $a.card,
+       asked: "merge of \($rec.team) #\($rec.ticket // "") run \($rec.run) — rules: \($rl)",
+       tier: "merge-policy — \($rl)", options: "approve|close|hold", chosen: $a.answer, why: $a.why,
+       recommendation: "",
+       action: ({approve: "\($a.card) approved — the merge path may rerun",
+                 close: "\($a.card) closed — the run will not merge",
+                 hold: "\($a.card) held — the run waits"}[$a.answer] // "answer recorded")}' "$2" 2>/dev/null)
+  return "$rc"
+}
 
 # mandate_record <main> <derived json> — writes <main>/.agents/team/mandate.json (mode 600) for a
 # record that binds no run (standing, the /delegate line): the derived mandate plus recorded_at.
@@ -613,7 +792,7 @@ mandate_record() {
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 set -euo pipefail
 
-usage() { sed -n '2,63p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,67p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
 [ $# -ge 1 ] || usage
 MAIN="$(git rev-parse --show-toplevel 2>/dev/null)" || die 2 "not inside a git checkout"

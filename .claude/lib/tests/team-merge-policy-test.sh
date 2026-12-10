@@ -798,6 +798,122 @@ jq -n --arg r "$OLDR" '{schema: 2, team: "alfa", run: $r, cards: [{id: "merge-9"
 chk '[ "$RC" = 4 ]'
 fin "enforce: answer needs the typed line in a whole transcript, current card only"
 
+# ==== #578 — the Supervisor's delegated answer under the Operator's no-human-needed grant. The grant
+# is the Operator's typed /delegate line (team-delegate.sh grant); the answer is the Supervisor's own
+# standalone call (answer --delegated), counted only while that grant covers merge-policy.
+# dlibs → the main checkout's real mandate libraries and hooks (uncommitted), a session-host stub
+# whose Supervisor is alive while $M/.sup-alive exists, and the anchor's clone path.
+dlibs() {
+  local x
+  for x in "$SRC"/.claude/lib/*; do [ "$(basename "$x")" = tests ] || cp -R "$x" "$M/.claude/lib/" || die "libs"; done
+  cp -R "$SRC/.claude/hooks/." "$M/.claude/hooks/" || die "hooks"
+  printf '%s\n' 'SH_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"' 'sh_main_root() { echo "$STUB_MAIN"; }' \
+    'sh_send() { :; }' 'sh_kill() { :; }' 'sh_hint() { echo "hint $1"; }' 'sh_record_get() { :; }' \
+    'sh_reg_dir() { echo "$STUB_MAIN/.agents/team/registry"; }' 'sh_alive() { [ -e "$STUB_MAIN/.sup-alive" ]; }' \
+    > "$M/.claude/lib/session-host-lib.sh" || die "session-host stub"
+  export STUB_MAIN="$M"; touch "$M/.sup-alive"
+  jput "$M/.agents/team/anchors/alfa.json" '.clone = $c' --arg c "$(cd "$CL" && pwd -P)"
+}
+GNN=0
+grant_nhn() {  # grant_nhn <line> [timestamp] — the Operator types the /delegate line, the Supervisor records it → DGRC
+  GNN=$((GNN + 1)); say "g$GNN" "$1" "${2:-2099-01-01T00:00:00Z}"
+  (cd "$M" && env TEAM_SESSION_ROLE=Supervisor CLAUDE_CODE_SESSION_ID=sup-1 HOME="$T/home" TMPDIR="$T/tmp" \
+    bash "$M/.claude/lib/team-delegate.sh" grant) > "$T/dg.out" 2>&1; DGRC=$?
+}
+DCN=0
+dcall() {  # dcall <command> — a Bash tool call of the Supervisor session itself, from the main checkout
+  DCN=$((DCN + 1)); jq -nc --arg u "dc$DCN" --arg c "$1" --arg w "$M" '{type: "assistant", uuid: $u,
+    timestamp: "2099-06-01T00:00:00Z", cwd: $w, message: {role: "assistant", content: [{type: "tool_use", id: "t", name: "Bash", input: {command: $c}}]}}' >> "$SUPT"
+}
+dans() {  # dans <text> <why> → RC OUT ERR of the delegated answer, after its call in the transcript (DNOCALL: none)
+  [ -n "${DNOCALL:-}" ] || dcall "bash .claude/lib/team-merge-policy.sh alfa answer --delegated --mandate m-g$GNN --text \"$1\" --why \"$2\""
+  OUT="$(cd "$M" && env TEAM_SESSION_ROLE=Supervisor CLAUDE_CODE_SESSION_ID=sup-1 TEAM_DELEGATE_WAIT_SECS=0 HOME="$T/home" \
+    TMPDIR="$T/tmp" bash "$WRAP" alfa answer --delegated --mandate "m-g$GNN" --text "$1" --why "$2" 2>"$T/err")"; RC=$?
+  ERR="$(cat "$T/err")"
+}
+lrows() { jq -s --arg c "$1" '[.[] | select(.type == "decision" and .ref == $c)] | length' "$M/.agents/team/delegated/alfa-$RUN.ledger.jsonl" 2>/dev/null || echo 0; }
+
+efx d1; set_policy '{"mode":"enforce"}'; case_branch ci e_ci; mp
+chk 'has "decision: open — card: merge-1 (unsent)"'
+dlibs; grant_nhn "delegate no-human-needed for 7d team all"; chk '[ "$DGRC" = 0 ]'
+dans "alfa merge-1 approve" "rules read, the change is CI only"
+chk '[ "$RC" = 0 ] && [ "$(rj ".answers[-1].via")" = supervisor-delegated ] && [ "$(rj ".answers[-1].mandate")" = "m-g$GNN" ] && [ "$(rj ".answers[-1].uuid")" = "dc$DCN" ]'
+gi
+chk '[ "$RC" = 0 ] && case "$OUT" in "merge policy: approved by the Supervisor (delegated m-g$GNN, merge-1, "*) true ;; *) false ;; esac'
+chk '[ "$(lrows merge-1)" = 1 ] && jq -se ".[] | select(.ref == \"merge-1\") | .chosen == \"approve\" and .options == \"approve|close|hold\" and .tier == \"merge-policy — ci\"" "$M/.agents/team/delegated/alfa-$RUN.ledger.jsonl" >/dev/null'
+fin "#578 delegated approve passes gate"
+chk '[ "$(rj ".answers | length")" = 1 ] && [ "$(rj ".answers[0].via")" = supervisor-delegated ] && [ "$(rj .decision)" = approved ]'
+say rv1 "revoke delegation" 2099-01-02T00:00:00Z
+gi
+chk '[ "$RC" = 1 ] && outhas "unanswered" && [ "$(rj ".answers[0].via")" = supervisor-delegated ] && [ "$(rj .decision)" = open ]'
+OUT="$(cd "$M" && HOME="$T/home" TMPDIR="$T/tmp" bash "$SRC/.claude/lib/team-card.sh" merge-policy alfa 2>&1)"; RC=$?
+chk '[ "$RC" = 0 ]'
+approve uop; chk '[ "$RC" = 0 ]'
+gi
+chk '[ "$RC" = 0 ] && case "$OUT" in "merge policy: approved by the Operator (merge-1,"*) true ;; *) false ;; esac'
+fin "#578 revoke reopens card"
+
+efx d2; set_policy '{"mode":"enforce"}'; case_branch ci e_ci; mp; dlibs
+grant_nhn "delegate everything for 7d team all"
+dans "alfa merge-1 approve" "rules read"; chk '[ "$RC" = 7 ] && [ "$(nans)" = 0 ]'
+grant_nhn "delegate no-human-needed for 7d team all"
+DNOCALL=1 dans "alfa merge-1 approve" "rules read"; chk '[ "$RC" = 7 ] && [ "$(nans)" = 0 ]'
+# The core reads the call itself: an evaluator input whose answer differs from the call refuses.
+sed '/^trap .rm -rf "\$W". EXIT$/d' "$M/.claude/lib/team-merge-policy.sh" > "$M/.claude/lib/mp-keep.sh" || die "keep wrapper"
+mkdir -p "$T/keep"
+dcall "bash .claude/lib/team-merge-policy.sh alfa answer --delegated --mandate m-g$GNN --text \"alfa merge-1 approve\" --why \"rules read\""
+OUT="$(cd "$M" && env TEAM_SESSION_ROLE=Supervisor CLAUDE_CODE_SESSION_ID=sup-1 TEAM_DELEGATE_WAIT_SECS=0 HOME="$T/home" TMPDIR="$T/keep" \
+  bash "$M/.claude/lib/mp-keep.sh" alfa answer --delegated --mandate "m-g$GNN" --text "alfa merge-1 approve" --why "rules read" 2>&1)"; RC=$?
+chk '[ "$RC" = 0 ] && [ "$(nans)" = 1 ] && [ "$(lrows merge-1)" = 1 ]'
+KIN="$(find "$T/keep" -name in.json | tail -n 1)"
+jq '.answer.option = "hold" | .answer.text = "alfa merge-1 hold"' "$KIN" > "$T/in-hold.json" || die "in-hold"
+OUT="$(cd "$M" && env CLAUDE_CODE_SESSION_ID=sup-1 HOME="$T/home" TMPDIR="$T/tmp" python3 -I "$CORE" evaluate "$T/in-hold.json" "$REC" 2>&1)"; RC=$?
+chk '[ "$RC" = 7 ] && [ "$(nans)" = 1 ] && [ "$(rj ".answers[-1].answer")" = approve ] && [ "$(lrows merge-1)" = 1 ]'
+approve uo2; chk '[ "$RC" = 0 ]'
+dans "alfa merge-1 hold" "a second look first"; chk '[ "$RC" = 0 ] && [ "$(rj ".answers[-1].answer")" = hold ]'
+gi; chk '[ "$RC" = 1 ] && outhas "held by the Supervisor (delegated m-g$GNN)"'
+cp "$SUPT" "$T/supt.keep"; printf '%s' '{"type": "user", "uuid": "cut"' >> "$SUPT"
+gi; chk '[ "$RC" = 1 ] && outhas "delegated answer of merge-1 cannot be verified now"'
+cp "$T/supt.keep" "$SUPT"
+dans "alfa merge-1 approve" "the review is done"; chk '[ "$RC" = 0 ]'
+gi; chk '[ "$RC" = 0 ] && outhas "approved by the Supervisor (delegated m-g$GNN, merge-1, "'
+chk '[ "$(lrows merge-1)" = 3 ]'
+efx d3; set_policy '{"mode":"enforce"}'; case_branch settings e_settings; mp; dlibs
+grant_nhn "delegate no-human-needed for 7d team all"
+dans "alfa merge-1 approve" "rules read"
+chk '[ "$RC" = 7 ] && outhas "lands only on the Operator" && [ "$(nans)" = 0 ]'
+fin "#578 delegated answer refusals"
+
+# The Operator's own hold is a decision taken: a delegated answer after it is refused, nothing recorded.
+efx d4; set_policy '{"mode":"enforce"}'; case_branch ci e_ci; mp; dlibs
+grant_nhn "delegate no-human-needed for 7d team all"
+say oh1 "alfa merge-1 hold"; ans "alfa merge-1 hold"; chk '[ "$RC" = 0 ]'
+dans "alfa merge-1 approve" "rules read"
+chk '[ "$RC" = 7 ] && outhas "record it not-done" && [ "$(nans)" = 1 ] && [ "$(rj ".answers[-1].answer")" = hold ]'
+gi; chk '[ "$RC" = 1 ] && outhas "held by the Operator"'
+approve uo4; chk '[ "$RC" = 0 ]'
+dans "alfa merge-1 hold" "a second look first"; chk '[ "$RC" = 0 ] && [ "$(rj ".answers[-1].via")" = supervisor-delegated ]'
+fin "#578 delegated answer after the Operator's hold is refused"
+
+# A delegated hold or close that stops counting hands the card back to the Operator: the earlier
+# Operator approve does not pass, after a failed coverage read or a revoke.
+efx d5; set_policy '{"mode":"enforce"}'; case_branch ci e_ci; mp; dlibs
+grant_nhn "delegate no-human-needed for 7d team all"
+approve uo5; chk '[ "$RC" = 0 ]'
+dans "alfa merge-1 hold" "a second look first"; chk '[ "$RC" = 0 ]'
+gi; chk '[ "$RC" = 1 ] && outhas "held by the Supervisor (delegated m-g$GNN)"'
+cp "$M/.claude/lib/team-mandate.sh" "$T/mandate.keep" && printf 'return 1\n' > "$M/.claude/lib/team-mandate.sh" || die "break mandate lib"
+gi; chk '[ "$RC" = 1 ] && outhas "delegated answer of merge-1 cannot be verified now"'
+cp "$T/mandate.keep" "$M/.claude/lib/team-mandate.sh" || die "restore mandate lib"
+say rv5 "revoke delegation" 2099-01-02T00:00:00Z
+gi; chk '[ "$RC" = 1 ] && outhas "unanswered" && [ "$(rj .decision)" = open ]'
+grant_nhn "delegate no-human-needed for 7d team all" 2099-01-03T00:00:00Z
+approve uo6; chk '[ "$RC" = 0 ]'
+dans "alfa merge-1 close" "the run is not wanted"; chk '[ "$RC" = 0 ] && [ "$(rj .decision)" = closed ]'
+say rv6 "revoke delegation" 2099-01-04T00:00:00Z
+gi; chk '[ "$RC" = 1 ] && outhas "unanswered" && [ "$(rj .decision)" = open ]'
+fin "#578 a lapsed delegated hold or close does not pass the earlier approve"
+
 # 7 — one card per revision; sent is recorded and survives a restart
 efx e7; set_policy '{"mode":"enforce"}'; case_branch guards e_guards
 mp; C7="$(card_id)"; mp

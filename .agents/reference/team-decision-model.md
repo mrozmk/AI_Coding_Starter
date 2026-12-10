@@ -32,7 +32,7 @@ Every answer the lead sends to a stage names an authority and lands in `runs/<ru
 | `class` | the runner, before the lead is rung | a prompt in an enabled deterministic class (below) — no lead turn |
 | `teamlead` | the run's lead | everything that is not human-only: permission prompts, menus, stops, gates, acceptance, rework within the budget |
 | `operator` | the Operator, through a pending decision the lead relays | human-only items; the lead never approves one itself |
-| `supervisor (delegated)` | the Supervisor, under the Operator's mandate, through the same pending decision | only a decision whose class the mandate in force names (Mandate, below); under a `delegate everything …` grant also every human-only decision (class `operator`, #517), answered with its recommendation; never recorded as `operator` |
+| `supervisor (delegated)` | the Supervisor, under the Operator's mandate, through the same pending decision | only a decision whose class the mandate in force names (Mandate, below); under a `delegate everything …` grant also every human-only decision (class `operator`, #517), answered with its recommendation; under a `delegate no-human-needed …` grant (#578) also batch decisions, a refused permission (deny only) and the merge-policy card, answered freely ([Scope ladder](#scope-ladder)); never recorded as `operator` |
 | `supervisor (cleared)` | the Supervisor, through a clearance request a hook filed (#323, [security-egress.md](security-egress.md) → Supervisor clearance) — no decision, no lead turn | only a request of a Supervisor-clearable class, under the Operator's typed switch (enforce); script-checked yes / no / unsure, claimed once by the asking hook; apart from `supervisor (delegated)` and never recorded as `operator` |
 
 **Human-only** (`teams.teamlead.human_only`, default `settings-profiles` + `prod-ask`): any edit of
@@ -62,16 +62,35 @@ while the Supervisor session that holds it is alive, until `revoke delegation`
 <all|names>` — which the Supervisor records with `team-delegate.sh grant`, both switches at once;
 `everything` (#517) is `both` plus class `operator`, and under it every delegated reply is the
 decision's recommendation (else the Supervisor hands it back), reported to the Operator
-(`team-delegate.sh summary`).
+(`team-delegate.sh summary`); `no-human-needed` (#578, `delegate no-human-needed for <N>h|<N>d team
+<all|names>`, timed only) is `everything` plus classes `batch`, `merge-policy` and `no-tool`, decided
+freely with no handback and written to the run's decision ledger.
 A pending decision whose class the mandate names (and whose kind its line names) goes to the
 Supervisor's inbox instead of notifying the Operator; the Supervisor answers it as a delegate,
-never as the Operator, or hands it back.
+never as the Operator, or hands it back (under `no-human-needed`: decides it, no handback).
+
+### Scope ladder
+
+The five scopes of the /delegate line, each above the one before it — the one place they are listed:
+
+`questions < permissions < both < everything < no-human-needed`
+
+| Scope | Adds | Stays the Operator's |
+|---|---|---|
+| `questions` | the TeamLead's `no-rule` / `lead-unsure` escalations of a question, a plan, a stop and an open item | permissions and clearance, every operator-tier request, deny rules, human-only decisions, plan gates, abandon / stop / close, control verdicts, batch decisions, the merge-policy card |
+| `permissions` | the lead's escalated lead-tier permission asks and the clearance part (stage permission asks of a clearable class) | the questions part and everything `questions` keeps |
+| `both` | both parts | human-only decisions, plan gates, abandon / stop / close, control verdicts, batch decisions, the merge-policy card, deny rules |
+| `everything` (#517) | class `operator`: every decision a TeamLead opens (human-only, plan gate, abandon / stop / close, attention items, control verdicts on its answers), each answered with its recommendation or handed back | the merge-policy card, `--settings-approved`, batch decisions, deny rules, blocked commands, an overlap decision |
+| `no-human-needed` (#578, timed only: at most 7 days, no standing form) | classes `batch`, `merge-policy` and `no-tool` beside `operator`; any reply the decision's parser takes (the recommendation is recorded, not required); no handback — `decision handback … --unreachable` only after the answer command refused twice on the same binding; every decision and every not-done item in the run's ledger (`<main>/.agents/team/delegated/<team>-<run>.ledger.jsonl`, `team-delegate.sh ledger`), reported first | `--settings-approved` (a tool limit: a terminal-only confirmation), a merge card hit by the `gate`, `settings` or `guards` rule, deny rules and blocked commands (a tool limit, recorded `not done — no tool: …`), an overlap decision, the hard rules (no force push, no starter history rewrite, no hand push to `main`, no committed secret, no `--force` worktree removal) |
 
 | Class | Covers | Delegable |
 |---|---|---|
 | `no-rule`, `lead-unsure` | a question, a plan or a lead-tier prompt the lead escalated with that reason; for a lead with the #437 rule also a stop (text) ask and a decision bound to no ask on a run file (an acceptance open item) | when named |
-| `operator` | every decision a TeamLead with the `Delegated human-only` rule opens with no lead-tier class — an operator-tier ask the checker calls delegable (a settings or profile edit, a production ask, an irreversible delete, egress, a path outside the clone), a human-only / channel-failed / guard escalation, a plan gate, an abandon decision, an `attention:` item, an open item with control options — except a batch and an overlap decision; a control verdict on its answer only after `mandate_control_verified` | only under `everything` |
-| — | a deny rule, destructive SQL, an unreadable prompt; a batch, a source the Supervisor handed back; any decision of class `operator` under another grant; the merge-policy question (a stopped team merge — never delegable, answered only by the Operator's typed `<team> merge-<n>` line) | never — a human-only gate is not overridden |
+| `operator` | every decision a TeamLead with the `Delegated human-only` rule opens with no lead-tier class — an operator-tier ask the checker calls delegable (a settings or profile edit, a production ask, an irreversible delete, egress, a path outside the clone), a human-only / channel-failed / guard escalation, a plan gate, an abandon decision, an `attention:` item, an open item with control options — except a batch and an overlap decision; a control verdict on its answer only after `mandate_control_verified` | only under `everything` or `no-human-needed` |
+| `batch` | a batch decision (#322) of a TeamLead with the `No human needed` rule — its delegated `--request` binds the copy's contents; the stage hook claims its entries on the pinned allow (`mandate_batch_verified`) | only under `no-human-needed` |
+| `merge-policy` | the merge-policy card of a stopped team merge, answered with `team-merge-policy.sh <team> answer --delegated …` and counted only while the grant covers it; never a card hit by the `gate`, `settings` or `guards` rule | only under `no-human-needed` |
+| `no-tool` | a permission ask the checker confirms as refused (`delegable: no — refused: …`: a deny rule, destructive SQL, an egress deny) — the only reply is deny, recorded `not done — no tool: <cause>` | only under `no-human-needed` |
+| — | an unreadable prompt, a failed checker, a source the Supervisor handed back; any decision of class `operator` under a grant below `everything`; a batch, a refused permission and the merge-policy question under any other scope (the merge card is then answered only by the Operator's typed `<team> merge-<n>` line); an overlap decision under every scope | never — a human-only gate is not overridden |
 
 A delegated answer is refused wherever a binding cannot be established — the sender (the registered
 Supervisor session and its own standalone call, whose argv names the run, the decision, the ask,
@@ -160,8 +179,8 @@ verdict, answered in the `<team>-lead` window or with `team-lead.sh decision ans
 The Supervisor's `operator-record.sh` sends `unrepaired_failure` and `release`. Everything else stays between the
 stage, the lead and the Supervisor's inbox.
 
-**With a mandate in force** a `human_decision` — or, under `everything`, an `abandon_decision` —
-whose class the mandate names is held: the decision
+**With a mandate in force** a `human_decision` — or, under `everything` or `no-human-needed`, an
+`abandon_decision` — whose class the mandate names is held: the decision
 goes to the Supervisor's inbox (`delegated`) and the Operator is told nothing while the mandate
 still covers it. The notification goes out as usual once the mandate expires, is revoked or
 replaced, or the Supervisor session rotates; a decision the Supervisor hands back is withdrawn and

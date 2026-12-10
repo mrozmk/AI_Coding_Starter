@@ -20,19 +20,43 @@ lead_egress_deny() {
   return "$rc"
 }
 
+# batch_pin_verified <d-n> <decision file> — #578, called by verify_decision -batch: a batch with a
+# delegated answer pinned in the main checkout is the Supervisor's, its provenance from there
+# (mandate_batch_verified), whatever the clone's file says. First the batch frontmatter checks every
+# batch claim needs (an allowed, unrevoked, unbound batch decision). 0 verified (sets BATCH_AUTH,
+# BATCH_SHA, BATCH_AT), 1 refused, 2 no pin (the Operator's path goes on).
+batch_pin_verified() {
+  local x t r f="$2"
+  [ "$(dfm_h kind)" = batch ] && [ "$(dfm_h answer_outcome)" = allow ] && [ -z "$(dfm_h revoked_at)" ] \
+    && [ -z "$(dfm_h bind_ask)" ] || return 1
+  for x in "$MAIN"/.agents/team/delegated/*-"$RUN-$1.json"; do
+    [ -e "$x" ] || continue
+    . "$LIB/team-mandate.sh" 2>/dev/null || return 1
+    t="$(team_anchor_team "$MAIN" "$CLONE")" || return 1
+    r="$(mandate_batch_verified "$MAIN" "$CLONE" "$(cut -f1 <<<"$t")" "$RUN" "$1" "$2")" || return 1
+    BATCH_AUTH="supervisor (delegated batch $1)"; BATCH_SHA="$(cut -f1 <<<"$r")"; BATCH_AT="$(cut -f2 <<<"$r")"
+    return 0
+  done
+  return 2
+}
+
 # batch_claim — #322: the live request ($TMP.in) against the run's allowed batch decisions. Each
 # candidate (team_batch.py, the main checkout's) is verified like any Operator decision, then, under
 # the run's ask lock: the team not stopped, the run current, the decision still allowed and
 # unrevoked, no earlier ask of this session for this very request with an answer waiting (that
 # answer wins: handle claims and delivers it), and only then the claim, which re-checks the copy,
 # the pins, the use and the expiry. Claimed → allow, `operator (batch d-<n>)` in answers.md, no
-# Operator touch (no human acted now).
+# Operator touch (no human acted now). A batch the Supervisor answered as a delegate (#578,
+# verify_decision's pin branch: BATCH_AUTH, BATCH_SHA, BATCH_AT) is verified again under the lock,
+# right before the claim, which then checks the pinned copy sha and counts the expiry from the
+# pinned answer; answers.md names `supervisor (delegated batch d-<n>)`.
 batch_claim() {
   local dd="$ASK_TD/runs/$ASK_RUN/decisions" cand did k now f
   [ -d "$dd" ] || return 1
   cand="$(python3 -I "$LIB/team_batch.py" candidates --dir "$dd" --input "$TMP.in" --now "$(ask_utc)" 2>/dev/null)" || return 1
   while read -r did k; do
     [ -n "$did" ] && [ -n "$k" ] || continue
+    BATCH_AUTH=""; BATCH_SHA=""; BATCH_AT=""
     verify_decision "$did" -batch "" || continue
     ask_lock || return 1
     f="$dd/$did.md"
@@ -40,10 +64,15 @@ batch_claim() {
         || [ -n "$(dfm_h revoked_at)" ]; then
       ask_unlock; return 1
     fi
+    if [ -n "$BATCH_AUTH" ]; then
+      BATCH_AUTH=""; BATCH_SHA=""; BATCH_AT=""
+      verify_decision "$did" -batch "" && [ -n "$BATCH_AUTH" ] && [ -n "$BATCH_SHA" ] || { ask_unlock; return 1; }
+    fi
     prior_answer && { ask_unlock; return 1; }
     now="$(ask_utc)"
-    if python3 -I "$LIB/team_batch.py" claim --dir "$dd" --id "$did" --entry "$k" --input "$TMP.in" --now "$now"; then
-      echo "$now batch $did entry $k — authority operator (batch $did)" >> "$ASK_TD/runs/$ASK_RUN/answers.md"
+    if python3 -I "$LIB/team_batch.py" claim --dir "$dd" --id "$did" --entry "$k" --input "$TMP.in" --now "$now" \
+        ${BATCH_SHA:+--sha "$BATCH_SHA"} ${BATCH_AT:+--approved-at "$BATCH_AT"}; then
+      echo "$now batch $did entry $k — authority ${BATCH_AUTH:-operator (batch $did)}" >> "$ASK_TD/runs/$ASK_RUN/answers.md"
       ask_unlock
       jq -n '{hookSpecificOutput: {hookEventName: "PermissionRequest", decision: {behavior: "allow"}}}'
       return 0

@@ -18,7 +18,7 @@
 #     --class <class> --text "d-<n> <reply>" --why "<line>"   (#437: a decision bound to no ask;
 #     <digest> = sha256 of the sorted compact JSON {question, source} — its ## Question line and
 #     its source: — d_unbound_digest; the reply is plain words, never a control outcome)
-#   decision handback <team> d-<n> --why "<line>"     (both: the Supervisor, main checkout)
+#   decision handback <team> d-<n> [--unreachable] --why "<line>"   (both: the Supervisor, main checkout)
 #   decision withdraw <team> d-<n> --why "<line>"     decision list <team> [--pending]
 #   decision open <team> --batch <file> [--question "<line>"] [--recommend allow|deny] [--source …]
 #     (#322: an Operator decision of kind batch — team_batch.py prepare copies the entries into
@@ -45,6 +45,13 @@
 # decision. Under that line every delegated reply is the decision's recommendation
 # (d_reply_follows); an unbound class-operator reply equal to a control option records it as
 # answer_outcome, which team-verdict.sh accepts only after mandate_control_verified.
+# #578, for a lead launched with the `No human needed` rule, under a /delegate line naming
+# no-human-needed: class operator as under everything, plus class batch (a batch decision, its
+# --request binding the copy's contents, mandate_batch_digest) and class no-tool (a permission the
+# checker confirms as refused: the only reply is deny). Any reply the decision's parser takes is
+# accepted (no recommendation rule); handback refuses but --unreachable; every answer writes its
+# ledger rows (mandate_ledger_from_pin), a no-tool deny a not-done row too. An overlap decision
+# stays the Operator's under every grant.
 # A lead launched with teamlead.json ask_operator (the new path; an older lead keeps the contract
 # below unchanged): open needs the Operator's choices — --options "a|b" (2–4), derived for an ask
 # (permission/plan allow|deny, a question its labels), for --notify abandon_decision
@@ -331,6 +338,17 @@ d_unbound_digest() {
   mandate_unbound_digest "$(dfm "$1" source)" "$(sed -n '/^## Question$/{n;p;q;}' "$1")"
 }
 
+# d_issued_digest <decision file> → the --request digest a delegated answer names: the ask's filed
+# request, a batch's contents (mandate_batch_digest, #578) or an unbound decision's source and question.
+d_issued_digest() {
+  local a; a="$(dfm "$1" bind_ask)"
+  if [ -n "$a" ]; then d_request_digest "$ASK_D/$a.json"
+  elif [ "$(dfm "$1" kind)" = batch ]; then
+    . "$LIB/team-evidence.sh" 2>/dev/null || return 1
+    mandate_batch_digest "$1"
+  else d_unbound_digest "$1"; fi
+}
+
 # The control outcomes — the Operator's alone, never a delegated answer to a decision bound to no ask.
 D_CONTROL_RE='continue|close|more-revise|approve'
 
@@ -371,13 +389,15 @@ d_is_batch() {
 }
 
 # d_class <decision file|-> <a-n|""> <touch reason> <gate> <notify> <source> <options a|b> <kind>
-# → the mandate class of a decision, nothing when no mandate can cover it (#517). A batch and an
-# overlap decision (merge-with-follow-up: the merge gates record its review) never; a plan gate or
-# an abandon decision: operator; an ask: mandate_ask_class (its lead-tier reason, or operator); an
+# → the mandate class of a decision, nothing when no mandate can cover it (#517). A batch: batch
+# (#578 — only a no-human-needed grant lists it); an overlap decision (merge-with-follow-up: the
+# merge gates record its review) never; a plan gate or
+# an abandon decision: operator; an ask: mandate_ask_class (its lead-tier reason, operator, or
+# no-tool for a refused permission); an
 # unbound decision d_unbound_routable admits: its lead-tier reason; any other: operator. The same
 # selection at open (file -) and at the delegated answer (the decision file).
 d_class() {
-  d_is_batch "$1" "$6" "$8" && return 0
+  if d_is_batch "$1" "$6" "$8"; then echo batch; return 0; fi
   ! tr '|' '\n' <<<"$7" | grep -qx '[[:space:]]*merge-with-follow-up[[:space:]]*' || return 0
   if [ -n "$4" ] || [ "$5" = abandon_decision ]; then echo operator; return 0; fi
   if [ -n "$2" ]; then
@@ -393,7 +413,9 @@ d_class() {
 # never handed back. A lead-tier class: the lead's `Delegated to the Supervisor` rule (a stop also
 # `Delegated beyond the ask`), an ask never handed back. Under the everything grant, for every
 # class: a recommendation, and a stage question with several questions marks exactly one label of
-# each question after the first (the reply must follow it).
+# each question after the first (the reply must follow it). Class batch or no-tool (#578): a lead
+# launched with the `No human needed` rule; a batch bound to no ask, a no-tool decision bound to a
+# permission ask the main checkout's checker confirms as refused now.
 d_eligible() {
   local cls="$1" f="$2" ask="$3" src="$4" kind=""
   if [ -n "$ask" ]; then
@@ -401,7 +423,15 @@ d_eligible() {
     [ -z "$(ask_get "$ask" no_delegate)" ] || return 1
     kind="$(ask_get "$ask" kind)"
   fi
-  if [ "$cls" = operator ]; then
+  if [ "$cls" = batch ] || [ "$cls" = no-tool ]; then
+    d_lead_knows 'No human needed' && d_lead_knows 'Delegated to the Supervisor' || return 1
+    if [ "$cls" = batch ]; then
+      [ -z "$ask" ] || return 1
+    else
+      [ "$kind" = permission ] \
+        && [ "$(mandate_ask_class "$MAIN" "${TD%/.agents/team}" "$ASK_D/$ask.json" no-tool)" = no-tool ] || return 1
+    fi
+  elif [ "$cls" = operator ]; then
     d_lead_knows 'Delegated human-only' && d_lead_knows 'Delegated to the Supervisor' || return 1
     ! d_is_batch "$f" "$src" || return 1
     if [ "$kind" = permission ]; then
@@ -423,11 +453,12 @@ d_eligible() {
 }
 
 # d_route <a-n|""> <touch reason> <source> <options> <gate> <notify> <recommendation> [<kind>] →
-# "<class>\t<mandate id>" when the Operator's mandate in force covers the decision's class
-# (d_class) for its kind (the ask's, or unbound) and d_eligible admits it; rc 1 otherwise (no
-# mandate, no class, an older lead) — the decision then goes to the Operator as before.
+# "<class>\t<mandate id>\t<free|>" when the Operator's mandate in force covers the decision's class
+# (d_class) for its kind (the ask's, or unbound) and d_eligible admits it — `free` when that
+# mandate is no-human-needed (#578: any reply its parser takes); rc 1 otherwise (no mandate, no
+# class, an older lead) — the decision then goes to the Operator as before.
 d_route() {
-  local c m mj kind=unbound team
+  local c m mj kind=unbound team free=""
   [ -n "${MAIN:-}" ] && command -v mandate_ask_class >/dev/null 2>&1 || return 1
   team="$(jq -r .team "$TD/team.json")"
   c="$(d_class - "$1" "$2" "$5" "$6" "$3" "$4" "${8:-}")"
@@ -435,7 +466,8 @@ d_route() {
   [ -z "$1" ] || kind="$(ask_get "$1" kind)"
   mj="$(mandate_covering "$MAIN" "$c" "$team" "$RUN" "" "$kind")" && m="$(jq -er .id <<<"$mj")" || return 1
   d_eligible "$c" - "$1" "$3" "$7" "$mj" || return 1
-  printf '%s\t%s\n' "$c" "$m"
+  ! mandate_no_human "$mj" || free=free
+  printf '%s\t%s\t%s\n' "$c" "$m" "$free"
 }
 
 # d_options <decision file> → its ## Options as a|b.
@@ -469,7 +501,7 @@ d_reply_follows() {
 
 decision_open() {
   local src="" q="" opts="" rec="" notify=human_decision gate="" ask="" n f tmp v rel bind="" kind=""
-  local reply="" reason="" new="" qgiven="" dq="" dialog="" dl="" dcls="" dman="" batch="" bo="" bsha="" block="" dargs=""
+  local reply="" reason="" new="" qgiven="" dq="" dialog="" dl="" dcls="" dman="" dfree="" batch="" bo="" bsha="" block="" dargs="" dsuf=""
   while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage
     case "$1" in
@@ -561,7 +593,7 @@ ask_kind: $kind"
   # A class the Operator's mandate covers goes to the Supervisor first; a gate or an abandon
   # decision only as class operator, under the everything grant (d_class).
   if dl="$(d_route "$ask" "$reason" "$src" "$opts" "$gate" "$notify" "$rec" "$kind")"; then
-    dcls="${dl%%$'\t'*}"; dman="${dl#*$'\t'}"
+    IFS=$'\t' read -r dcls dman dfree <<<"$dl"
   fi
   { echo "---"; echo "id: d-$n"; echo "status: pending"
     echo "stage: $(jq -r '.role // "-"' "$TD/session.json" 2>/dev/null || echo -)"
@@ -610,11 +642,18 @@ ask_kind: $kind"
     if [ -n "$ask" ]; then
       dargs="$(team_delegate_args "$(jq -r .team "$TD/team.json")" "d-$n" "$RUN" "$ask" "$(ask_get "$ask" attempt)" "$(ask_get "$ask" session_id)" "$(d_request_digest "$ASK_D/$ask.json")" "d-$n <reply>" "$dman" "$dcls")"
     else
-      dargs="$(team_delegate_args "$(jq -r .team "$TD/team.json")" "d-$n" "$RUN" "" "" "" "$(d_unbound_digest "$f")" "d-$n <reply>" "$dman" "$dcls")"
+      dargs="$(team_delegate_args "$(jq -r .team "$TD/team.json")" "d-$n" "$RUN" "" "" "" "$(d_issued_digest "$f")" "d-$n <reply>" "$dman" "$dcls")"
+    fi
+    # The rule the reply follows: free under no-human-needed (#578), the recommendation under everything.
+    if [ -n "$dfree" ]; then
+      dsuf=" — decide it — any reply its parser takes; no handback (team-delegate.sh not-done for a missing tool)"
+      [ "$dcls" != batch ] || dsuf="$dsuf — review its entries first: bash .claude/lib/team-delegate.sh batch $(jq -r .team "$TD/team.json") d-$n"
+    elif [ "$dcls" = operator ]; then
+      dsuf=" — answer with the recommendation ($rec) or hand it back"
     fi
     if ! bash "$MAIN/.claude/lib/team-inbox.sh" --main "$MAIN" write Supervisor delegated \
         --from "$(jq -r .team "$TD/team.json")" --ticket "$(jq -r '.ticket // ""' "$TD/team.json")" \
-        --run "$RUN" --ref "$f" --message "d-$n [$dcls, mandate $dman]: ${q:0:120} — answer, from the main checkout, as one standalone command: bash .claude/lib/team-lead.sh $dargs<line>\"$([ "$dcls" != operator ] || echo " — answer with the recommendation ($rec) or hand it back")" >/dev/null 2>&1; then
+        --run "$RUN" --ref "$f" --message "d-$n [$dcls, mandate $dman]: ${q:0:120} — answer, from the main checkout, as one standalone command: bash .claude/lib/team-lead.sh $dargs<line>\"$dsuf" >/dev/null 2>&1; then
       dfm_set "$f" delegate lapsed; dcls=""
     fi
   fi
@@ -968,7 +1007,7 @@ decision_delegated() {
   local id="$1" text="$2" why="$3" run="$4" aask="$5" aatt="$6" asess="$7" areq="$8" aman="$9" acls="${10}"
   local f team ask kind lf u sid cwd cfg tx floor uuid="" p cls m x i=0 tmp args mainp
   local outcome="" aval="" amap="" w="" wait="${TEAM_DELEGATE_WAIT_SECS:-6}" opts="" rec="" mj="" everything=""
-  local tk q sq
+  local tk q sq nhn="" what="" rep="null" bsha=""
   d_supervisor_caller || d_bad 3 "a delegated answer is the Supervisor's, from the main checkout"
   one_line "$text" && one_line "$why" || d_bad 2 "decision answer --delegated needs a one-line --text and --why"
   # The call's own text is the evidence, so every value is passed exactly as typed: nothing a
@@ -984,19 +1023,19 @@ decision_delegated() {
   f="$(d_file "$id")"
   team="$(jq -r .team "$TD/team.json")"
   case "$text" in "$id "*) ;; *) d_bad 7 "reply must start with \"$id \"" ;; esac
-  ask_init "$TD" && [ "$ASK_RUN" = "$RUN" ] || d_bad 4 "team $team's session is not on run $RUN"
-  # Class operator, or any class under the everything line: the anchor's one active run, a new
-  # lead's pre-mode run included (#517) — the run predicate mandate_bound routed it by.
+  ask_init "$TD" && [ "$ASK_RUN" = "$RUN" ] || d_refuse_binding 4 "team $team's session is not on run $RUN"
+  # Class operator, or any class under the everything or no-human-needed line: the anchor's one
+  # active run, a new lead's pre-mode run included (#517) — the run predicate mandate_bound routed it by.
   if [ "$(dfm "$f" delegate_class)" = operator ] \
-    || mandate_everything "$(mandate_verified "$MAIN" 2>/dev/null || true)"; then
-    mandate_anchor_run "$MAIN" "$team" "$RUN" "${TD%/.agents/team}" || d_bad 4 "team $team is not on run $RUN"
+    || mandate_operator_scope "$(mandate_verified "$MAIN" 2>/dev/null || true)"; then
+    mandate_anchor_run "$MAIN" "$team" "$RUN" "${TD%/.agents/team}" || d_refuse_binding 4 "team $team is not on run $RUN"
   else
     x="$(team_anchor_team "$MAIN" "${TD%/.agents/team}")" && [ "$x" = "$team"$'\t'"$RUN" ] \
-      || d_bad 4 "team $team is not on run $RUN"
+      || d_refuse_binding 4 "team $team is not on run $RUN"
   fi
   ask="$(dfm "$f" bind_ask)"; kind="$(dfm "$f" ask_kind)"
   if [ -n "$ask" ]; then
-    [ -f "$ASK_D/$ask.json" ] || d_bad 7 "$id is bound to ask $ask, which is not filed — nothing applied"
+    [ -f "$ASK_D/$ask.json" ] || d_refuse_binding 7 "$id is bound to ask $ask, which is not filed — nothing applied"
     [ -n "$aask" ] && [ -n "$aatt" ] && [ -n "$asess" ] \
       || d_bad 2 "$id is bound to ask $ask — --ask, --attempt and --session are required"
     [ "$aask" = "$ask" ] || d_bad 7 "$id is bound to ask $ask, not $aask — nothing applied"
@@ -1011,6 +1050,8 @@ decision_delegated() {
     if [ "${u%% *}" = supervisor-delegated ] && team_relay_pins "$lf" "$team" "$RUN" "$id" "$ask" "${u#supervisor-delegated }"; then
       [ "$text" = "$(jq -r .reply "$lf")" ] \
         || d_bad 4 "$id is already answered with \"$(jq -r .reply "$lf")\" — a new answer needs a new decision"
+      # The decision recorded it: complete a ledger row a failed write left out (#578).
+      d_ledger_commit "$lf"
       d_delegated_ring "$id" "$(jq -r .mandate "$lf")" "$ask"
       x="$(dfm "$f" answer_outcome)"; echo "answered: $id${x:+ ($x)} via supervisor-delegated"; return 0
     fi ;;
@@ -1029,36 +1070,39 @@ decision_delegated() {
     # open, and still the stage's active ones (a replaced attempt is not answered).
     [ "$aatt" = "$(ask_get "$ask" attempt)" ] && [ "$asess" = "$(ask_get "$ask" session_id)" ] \
       && [ "$aatt" = "$(dfm "$f" bind_attempt)" ] && [ "$asess" = "$(dfm "$f" bind_session_id)" ] \
-      || d_bad 7 "$id is not bound to session $asess, attempt $aatt of ask $ask — nothing applied"
+      || d_refuse_binding 7 "$id is not bound to session $asess, attempt $aatt of ask $ask — nothing applied"
     [ "$asess" = "$(jq -r '.session_id // ""' "$TD/session.json" 2>/dev/null)" ] \
       && [ "$aatt" = "$(jq -r '.attempt // "" | tostring' "$TD/session.json" 2>/dev/null)" ] \
-      || d_bad 4 "ask $ask belongs to a replaced session or attempt — nothing applied"
+      || d_refuse_binding 4 "ask $ask belongs to a replaced session or attempt — nothing applied"
     # The request the answer is for: the digest the call names is the filed request's.
     [ "$areq" = "$(d_request_digest "$ASK_D/$ask.json")" ] \
-      || d_bad 7 "--request is not the digest of ask $ask's request — nothing applied"
+      || d_refuse_binding 7 "--request is not the digest of ask $ask's request — nothing applied"
   else
-    [ "$areq" = "$(d_unbound_digest "$f")" ] \
-      || d_bad 7 "--request is not the digest of $id's source and question — nothing applied"
+    # A batch's digest also binds its copy's contents (#578).
+    [ "$areq" = "$(d_issued_digest "$f")" ] \
+      || d_refuse_binding 7 "--request is not the digest of $id's source and question — nothing applied"
   fi
   # Every routing condition again, now, by the predicates open used (d_class, d_eligible): the
   # lead's rules, the main checkout's checker, a source never handed back, the escalation reason
   # (an attention source, human-only or a forged delegation fails here).
   opts="$(d_options "$f")"; rec="$(sed -n '/^## Recommendation$/{n;p;q;}' "$f")"
   cls="$(d_class "$f" "$ask" "$(d_touch_reason "$f")" "$(dfm "$f" gate)" "$(dfm "$f" notify)" "$(dfm "$f" source)" "$opts" "$(dfm "$f" kind)")"
-  [ -n "$cls" ] || d_bad 7 "no mandate can cover $id — hand it back to the Operator"
+  [ -n "$cls" ] || d_refuse_binding 7 "no mandate can cover $id — hand it back to the Operator"
   [ "$cls" = "$(dfm "$f" delegate_class)" ] \
-    || d_bad 7 "no mandate can cover $id — it was routed as class $(dfm "$f" delegate_class) but now reads $cls; hand it back to the Operator"
+    || d_refuse_binding 7 "no mandate can cover $id — it was routed as class $(dfm "$f" delegate_class) but now reads $cls; hand it back to the Operator"
   # The mandate: the very one the decision was routed under, derived again from the Operator's
   # message, naming the class, the kind, the team and this run.
   mj="$(mandate_covering "$MAIN" "$cls" "$team" "$RUN" "$(dfm "$f" delegate_mandate)" "$kind")" && m="$(jq -er .id <<<"$mj")" \
-    || d_bad 7 "the mandate $id was routed under ($(dfm "$f" delegate_mandate)) is no longer in force for class $cls, kind $kind, team $team, run $RUN (bash .claude/lib/team-mandate.sh show) — hand $id back"
+    || d_refuse_binding 7 "the mandate $id was routed under ($(dfm "$f" delegate_mandate)) is no longer in force for class $cls, kind $kind, team $team, run $RUN (bash .claude/lib/team-mandate.sh show) — hand $id back"
   d_eligible "$cls" "$f" "$ask" "$(dfm "$f" source)" "$rec" "$mj" \
-    || d_bad 7 "no mandate can cover $id — it is no delegable decision; hand it back to the Operator"
+    || d_refuse_binding 7 "no mandate can cover $id — it is no delegable decision; hand it back to the Operator"
   everything=""; ! mandate_everything "$mj" || everything=1
+  ! mandate_no_human "$mj" || nhn=1
+  what="$(jq -r '.what // ""' <<<"$mj")"
   # The mandate and the class the call itself names: the Supervisor's own argv attests which
   # grant it answers under, and it is the governing one.
   [ "$aman" = "$m" ] && [ "$acls" = "$cls" ] \
-    || d_bad 7 "--mandate $aman --class $acls are not the mandate in force ($m) and the class ($cls) of $id — nothing applied"
+    || d_refuse_binding 7 "--mandate $aman --class $acls are not the mandate in force ($m) and the class ($cls) of $id — nothing applied"
   if [ -n "$ask" ]; then
     # The permitted resolution: only a reply the ask's own parser accepts.
     if ! p="$(ask_parse_reply "$ask" "$id" "$text")"; then
@@ -1068,6 +1112,14 @@ decision_delegated() {
       esac
     fi
     outcome="$(jq -r .outcome <<<"$p")"; aval="$(jq -r .value <<<"$p")"; amap="$(jq -c '.map // empty' <<<"$p")"
+    [ "$cls" != no-tool ] || [ "$outcome" = deny ] \
+      || d_bad 7 "$id: class no-tool — the only reply is deny (a refused request has no tool behind it)"
+  elif [ "$cls" = batch ]; then
+    # #578: a batch's one reply, as the Operator's (d_batch_reply).
+    outcome="$(d_batch_reply "$id" "$text")" || d_bad 7 "reply must read $id allow|deny"
+    aval="${text#"$id deny"}"; aval="${aval#:}"; aval="${aval#"${aval%%[![:space:]]*}"}"
+    [ "$outcome" = deny ] || aval=""
+    p=""
   else
     aval="${text#"$id "}"; p=""
     # Class operator (#517): a reply equal to one of the decision's options selects it, and a
@@ -1094,12 +1146,12 @@ decision_delegated() {
   sid="$(jq -r '.session_id // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null || true)"
   cwd="$(jq -r '.cwd // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null || true)"; cwd="${cwd:-$MAIN}"
   [ -n "$sid" ] && [ "${CLAUDE_CODE_SESSION_ID:-}" = "$sid" ] \
-    || d_bad 7 "the caller is not the registered Supervisor session — nothing applied"
+    || d_refuse_binding 7 "the caller is not the registered Supervisor session — nothing applied"
   cfg="$(team_supervisor_home "$MAIN")" || cfg=""
   tx="$(team_role_transcript "$cwd" "$sid" "$cfg")"
-  [ -n "$cfg" ] && [ -f "$tx" ] || d_bad 7 "no Supervisor transcript to bind the answer to — nothing applied"
+  [ -n "$cfg" ] && [ -f "$tx" ] || d_refuse_binding 7 "no Supervisor transcript to bind the answer to — nothing applied"
   floor="$(team_run_floor "$RUN" "$(dfm "$f" created_at)")"
-  [ -n "$floor" ] || d_bad 7 "$id has no creation time to bind the answer to — nothing applied"
+  [ -n "$floor" ] || d_refuse_binding 7 "$id has no creation time to bind the answer to — nothing applied"
   . "$LIB/team-evidence.sh" && command -v team_evidence_tool_call >/dev/null 2>&1 \
     || d_bad 7 "no evidence matcher (team-evidence.sh)"
   args="$(team_delegate_args "$team" "$id" "$RUN" "$ask" "$aatt" "$asess" "$areq" "$text" "$m" "$cls")"
@@ -1109,14 +1161,14 @@ decision_delegated() {
     [ -z "$uuid" ] && [ "$i" -lt $(( wait * 5 )) ] || break
     sleep 0.2; i=$((i + 1))
   done
-  [ -n "$uuid" ] || d_bad 7 "the Supervisor session's transcript holds no standalone call that reads exactly: bash .claude/lib/team-lead.sh $args<line>\" — run it from the main checkout as one command, nothing before or after it — nothing applied"
+  [ -n "$uuid" ] || d_refuse_binding 7 "the Supervisor session's transcript holds no standalone call that reads exactly: bash .claude/lib/team-lead.sh $args<line>\" — run it from the main checkout as one command, nothing before or after it — nothing applied"
   d_lock
   [ "$(dfm "$f" status)" = pending ] && [ "$(dfm "$f" delegate)" = supervisor ] \
     || { ask_unlock; d_bad 4 "$id is $(dfm "$f" status), no longer delegated — nothing applied"; }
   # The grant again, under the lock: a revoke or a narrower line typed during the evidence wait
   # leaves nothing written (#517).
   mj="$(mandate_covering "$MAIN" "$cls" "$team" "$RUN" "$m" "$kind")" && [ "$(jq -r .id <<<"$mj")" = "$m" ] \
-    || { ask_unlock; d_bad 7 "the mandate $m is no longer in force for $id — nothing applied"; }
+    || { ask_unlock; d_refuse_binding 7 "the mandate $m is no longer in force for $id — nothing applied"; }
   if mandate_everything "$mj" && ! d_reply_follows "$f" "$ask" "$text" "$p"; then
     ask_unlock; d_bad 7 "$id: under the everything grant the reply is the recommendation (${rec:-none}) — nothing applied"
   fi
@@ -1145,15 +1197,21 @@ decision_delegated() {
       sq="$(jq -r --arg r "$rec" "$ASK_LABEL_JQ$D_MARKED"'[(.payload.tool_input.questions // [])[] | stage_marked[]
         | unrec] | if . == [] or . == [$r] then "" else join("; ") end' "$ASK_D/$ask.json" 2>/dev/null)"
     fi
+    # Under no-human-needed (#578): the ledger's report fields, computed now, while the ask and the
+    # decision are at hand; a batch also pins its copy's sha (the claim checks the bytes it reads).
+    [ -z "$nhn" ] || rep="$(d_ledger_report "$f" "$ask" "$kind" "$cls" "$outcome" "$opts")" || rep="null"
+    [ "$cls" != batch ] || bsha="$(team_evidence_sha < "$DD/$id.batch.json" 2>/dev/null)"
     ( umask 077
       jq -n --arg t "$team" --arg r "$RUN" --arg d "$id" --arg a "$ask" --arg at "$aatt" --arg as "$asess" \
         --arg c "$cls" --arg m "$m" --arg s "$sid" --arg u "$uuid" --arg p "$text" --arg w "$why" \
         --arg q "$areq" --arg now "$(team_utc)" --arg tk "$tk" --arg k "$kind" --arg qq "$q" \
-        --arg rc "$rec" --arg sr "$sq" --arg o "$opts" --arg oc "$outcome" \
+        --arg rc "$rec" --arg sr "$sq" --arg o "$opts" --arg oc "$outcome" --arg wh "$what" \
+        --argjson rp "${rep:-null}" --arg bs "$bsha" \
         '{team: $t, run: $r, decision: $d, ask: $a, attempt: $at, ask_session: $as, class: $c, mandate: $m,
           session_id: $s, uuid: $u, reply: $p, why: $w, request: $q, answered_at: $now, ticket: $tk,
           kind: $k, question: $qq, recommendation: $rc, stage_recommendation: $sr, options: $o,
-          outcome: $oc}' > "$tmp" ) \
+          outcome: $oc, what: $wh} + (if $rp == null then {} else {report: $rp} end)
+          + (if $bs == "" then {} else {batch_sha256: $bs} end)' > "$tmp" ) \
       && ln "$tmp" "$lf" 2>/dev/null
     x=$?; rm -f "$tmp"
     [ "$x" = 0 ] || { ask_unlock; d_bad 4 "delegation ledger $lf could not be written once"; }
@@ -1163,6 +1221,7 @@ decision_delegated() {
   dfm_set "$f" delegated_by Supervisor; dfm_set "$f" delegated_session "$sid"
   dfm_set "$f" delegate_why "$why"
   ask_unlock
+  d_ledger_commit "$lf"
   # Never the Operator's answer: no operator touch and no touch-log entry. Its held notification
   # (none was sent while it was delegated) is resolved all the same.
   d_resolve "$f"
@@ -1175,22 +1234,111 @@ decision_delegated() {
 # d_delegated_ring <d-n> <mandate id> <ask|""> — the lead's doorbell for a delegated answer; one
 # bound to no ask is applied from the decision file (no team-answer.sh).
 d_delegated_ring() {
+  if [ -z "${3:-}" ] && [ "$(dfm "$DD/$1.md" kind)" = batch ]; then
+    if [ "$(dfm "$DD/$1.md" answer_outcome)" = deny ]; then
+      team_session_doorbell "$TD" lead "relayed: $1 — the Supervisor denied the batch under mandate $2; nothing to apply (the stage runs none of its entries)"
+    else
+      team_session_doorbell "$TD" lead "relayed: $1 — the Supervisor answered the batch under mandate $2; nothing to apply (the stage claims its entries)"
+    fi
+    return
+  fi
   [ -n "${3:-}" ] || {
     team_session_doorbell "$TD" lead "relayed: $1 — the Supervisor answered under the Operator's mandate $2; apply the stored answer (no team-answer.sh: it is bound to no ask)"
     return; }
   team_session_doorbell "$TD" lead "relayed: $1 — the Supervisor answered under the Operator's mandate $2; apply it with --authority delegated"
 }
 
+# d_ledger_report <decision file> <ask|""> <kind> <class> <outcome> <options a|b> → the report
+# fields of a delegated answer under no-human-needed (#578) as compact JSON {asked, tier, options,
+# action[, missing]} — what was observed when the answer was recorded, never a later effect.
+d_ledger_report() {
+  local f="$1" ask="$2" kind="$3" cls="$4" out="$5" opts="$6" asked tier o act miss="" cause=""
+  asked="$(sed -n '/^## Question$/{n;p;q;}' "$f")"; asked="${asked:0:200}"
+  [ -z "$ask" ] || cause="$(ask_get "$ask" tier_cause 2>/dev/null || true)"
+  case "$cls" in
+    operator)
+      if [ "$(dfm "$f" gate)" = plan ]; then tier="operator — plan gate"
+      elif [ "$(dfm "$f" notify)" = abandon_decision ]; then tier="operator — abandon decision"
+      elif [ "${kind}" = permission ]; then tier="operator — operator-tier permission: ${cause:-unknown}"
+      else case "$(dfm "$f" source)" in
+        attention:*) tier="operator — attention item" ;;
+        *) tier="operator — $(d_touch_reason "$f") escalation" ;; esac
+      fi ;;
+    batch) tier=batch ;;
+    no-tool) tier="no-tool — ${cause:-refused}"; miss="${cause:-refused}" ;;
+    *) tier="$cls — escalated by the lead" ;;
+  esac
+  case "$kind" in
+    permission|plan) o="allow|deny" ;;
+    question) o="$(jq -r "$ASK_LABEL_JQ"'[(.payload.tool_input.questions // [])[]
+      | "\(.question): \([.options[]?.label | unrec] | join("|"))"] | join("; ")' "$ASK_D/$ask.json" 2>/dev/null)" ;;
+    *) o="${opts:-free text}" ;;
+  esac
+  [ "$cls" != batch ] || o="allow|deny"
+  [ -n "$o" ] || o="free text"
+  if [ "$cls" = no-tool ]; then act="denied — not done"
+  elif [ "$cls" = batch ] && [ "$out" = allow ]; then act="batch allowed — its entries are claimable"
+  elif [ "$cls" = batch ]; then act="batch declined — no entry authorized"
+  elif [ -n "$ask" ]; then act="answer recorded — the lead is rung to deliver it to ask $ask"
+  elif [ -n "$out" ]; then act="answer recorded — the lead applies verdict $out"
+  else act="answer recorded — the lead applies the stored answer"; fi
+  jq -cn --arg a "$asked" --arg t "$tier" --arg o "$o" --arg x "$act" --arg m "$miss" \
+    '{asked: $a, tier: $t, options: $o, action: $x} + (if $m == "" then {} else {missing: $m} end)'
+}
+
+# d_ledger_commit <pin> — the decision recorded the pinned answer: mark the pin committed and write
+# its ledger rows (#578; a pin of another grant writes none). A failed write is named and the
+# answer stands — the next read or a rerun of the same call completes it.
+d_ledger_commit() {
+  local why
+  [ -e "$1.committed" ] || ( umask 077; : > "$1.committed" ) 2>/dev/null || true
+  why="$(mandate_ledger_from_pin "$MAIN" "$1" 2>&1 >/dev/null)" \
+    || echo "ledger: not written — ${why:-the ledger could not be written} (the next team-delegate.sh ledger completes it)"
+}
+
+# d_refuse_binding <rc> <message> — decision_delegated's refusal of a binding (its locals f, run,
+# aask, aatt, asess, areq, aman, acls). A call whose arguments are exactly the bindings issued for
+# the decision, under the no-human-needed grant it was routed by, is logged first in
+# <main>/.agents/team/delegated/<team>-<run>-<d-n>.refusals — the evidence a handback --unreachable
+# needs (#578). A reply-shape refusal is never logged.
+d_refuse_binding() {
+  local g rf
+  if [ -n "${f:-}" ] && [ -f "$f" ] && [ "$aman" = "$(dfm "$f" delegate_mandate)" ] && [ "$acls" = "$(dfm "$f" delegate_class)" ] \
+     && [ "$run" = "$RUN" ] && [ "$aask" = "$(dfm "$f" bind_ask)" ] && [ "$aatt" = "$(dfm "$f" bind_attempt)" ] \
+     && [ "$asess" = "$(dfm "$f" bind_session_id)" ] && [ "$areq" = "$(d_issued_digest "$f" 2>/dev/null)" ] \
+     && g="$(mandate_verified "$MAIN" 2>/dev/null)" && mandate_no_human "$g" && [ "$(jq -r .id <<<"$g")" = "$aman" ]; then
+    rf="$MAIN/.agents/team/delegated/$(jq -r .team "$TD/team.json")-$RUN-$(dfm "$f" id).refusals"
+    ( umask 077; mkdir -p "$(dirname "$rf")"; printf '%s\tbinding\t%s\n' "$(team_utc)" "$2" >> "$rf" ) 2>/dev/null || true
+  fi
+  d_bad "$1" "$2"
+}
+
 # decision_handback <d-n> --why <line> — the Supervisor returns a delegated decision to the
 # Operator. The delegated decision is withdrawn for good and its ask is marked never to be
 # delegated again: the lead opens a fresh decision on that ask, with a new id, which only human
-# evidence answers.
+# evidence answers. Under the no-human-needed grant the decision was routed by (#578) there is no
+# handback: the Supervisor decides (a missing tool: team-delegate.sh not-done); --unreachable only
+# when its answer command refused twice on the same binding (the .refusals log of
+# d_refuse_binding) and --why names that refusal — then the handback stands and the ledger gets an
+# `unreachable` item, listed with the open ones.
 decision_handback() {
-  local id="${1:-}" why="" f ask
+  local id="${1:-}" why="" f ask unr="" g rf n nhn="" e u
   [ -n "$id" ] || usage; shift
+  [ "${1:-}" != --unreachable ] || { unr=1; shift; }
   [ $# -eq 2 ] && [ "$1" = --why ] && one_line "$2" || usage; why="$2"
   d_supervisor_caller || d_bad 3 "decision handback is the Supervisor's, from the main checkout"
   f="$(d_file "$id")"
+  if g="$(mandate_verified "$MAIN" 2>/dev/null)" && mandate_no_human "$g" \
+      && [ "$(jq -r .id <<<"$g")" = "$(dfm "$f" delegate_mandate)" ]; then
+    [ -n "$unr" ] || d_bad 7 "$id: under no-human-needed you decide it — answer it (a missing tool: team-delegate.sh not-done); --unreachable only after your answer command refused twice on the same binding"
+    rf="$MAIN/.agents/team/delegated/$(jq -r .team "$TD/team.json")-$RUN-$id.refusals"
+    n="$(W="$why" awk -F'\t' '$2 == "binding" && ($3 == ENVIRON["W"] || "error: " $3 == ENVIRON["W"]) { c++ } END { print c + 0 }' "$rf" 2>/dev/null || echo 0)"
+    [ "${n:-0}" -ge 2 ] \
+      || d_bad 7 "$id: --unreachable needs your answer command refused twice on the same binding, and --why naming that refusal — answer it instead"
+    nhn=1
+  elif [ -n "$unr" ]; then
+    d_bad 7 "$id: --unreachable is for a decision delegated under the no-human-needed grant in force"
+  fi
   d_lock
   [ "$(dfm "$f" status)" = pending ] && [ "$(dfm "$f" delegate)" = supervisor ] \
     || { ask_unlock; d_bad 4 "$id is not a pending decision delegated to the Supervisor"; }
@@ -1206,6 +1354,14 @@ decision_handback() {
     team_session_doorbell "$TD" lead "handed back: $id — the Supervisor returns it to the Operator; open a new decision on $(dfm "$f" source) and raise its dialog — a decision on the same source is never delegated again"
   fi
   echo "handed back: $id — withdrawn; the lead opens a new decision for the Operator"
+  [ -n "$nhn" ] || return 0
+  u="$(new_uuid)" || u=""
+  e="$(jq -cn --arg i "$u" --arg at "$(team_utc)" --arg t "$(jq -r .team "$TD/team.json")" --arg r "$RUN" \
+    --arg tk "$(jq -r '.ticket // ""' "$TD/team.json")" --arg m "$(dfm "$f" delegate_mandate)" --arg d "$id" \
+    --arg it "$id: $(sed -n '/^## Question$/{n;p;q;}' "$f" | cut -c1-200)" --arg mi "unreachable — $why" \
+    '{id: $i, type: "not-done", at: $at, team: $t, run: $r, ticket: $tk, mandate: $m, ref: $d, item: $it,
+      missing: $mi, unreachable: true}')"
+  mandate_ledger_append "$MAIN" "$e" 2>/dev/null || echo "ledger: not written — the unreachable item of $id"
 }
 
 decision_withdraw() {

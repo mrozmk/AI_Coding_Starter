@@ -3,6 +3,24 @@
 Changes that need an action, or a second look, in a project that already runs the team layer.
 Newest first.
 
+## A no-human-needed /delegate scope (#578)
+
+**Before:** the widest grant was `delegate everything …`: the merge-policy card, batch decisions,
+`--settings-approved` and deny rules stayed the Operator's, and every delegated reply had to be the
+asking model's recommendation, else the Supervisor handed the decision back.
+
+**Now:** `/delegate` also offers `No human needed` — the line
+`delegate no-human-needed for <N>h|<N>d team <all|names>` (timed only, at most 7 days). The
+Supervisor decides every decision a TeamLead opens but an overlap decision — the merge-policy card
+(`team-merge-policy.sh <team> answer --delegated …`) and batch decisions included — freely, with no
+handback; whatever needs a tool the session lacks is recorded `not done — no tool: …`; every
+decision goes to the run's ledger (`team-delegate.sh ledger`). Older scopes are unchanged.
+
+**Do:**
+- No new file: `/setup:teams` carries the changed scripts as before.
+- A TeamLead launched before this routes no batch or refused-permission decision to the Supervisor
+  until its next launch.
+
 ## One /delegate line grants the Supervisor questions, permissions or both (#437)
 
 **Before:** the Operator typed `mandate …` (or `delegate standing …`) for the mandate and, for

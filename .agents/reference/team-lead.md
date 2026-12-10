@@ -880,10 +880,10 @@ decision in plain text and the Operator types the reply.
   decision, a plan gate, abandon / stop / close and every control verdict — except under
   `everything` (#517), where only the merge-policy card, `--settings-approved`, a batch and deny
   rules stay the Operator's.
-  **The /delegate line (#437)** — `delegate <questions|permissions|both|everything> for
+  **The /delegate line (#437)** — `delegate <questions|permissions|both|everything|no-human-needed> for
   <N>h|<N>d|standing team <all|name[,name…]>` (`grant_parse`), recorded by the Supervisor with
   `team-delegate.sh grant`: `form: grant`, `kinds` (questions: `question, plan, text, unbound`;
-  permissions: `permission`; both and everything: all five), `teams` (`[]` = all), `expires_at`
+  permissions: `permission`; both, everything and no-human-needed: all five), `teams` (`[]` = all), `expires_at`
   (null when standing). It is bound like the standing form, to a named team only and before its
   expiry; `mandate_covers` takes the decision's kind (a record without `kinds` covers every kind).
   **`everything` (#517)** adds class `operator` to the record's classes. Routing
@@ -909,6 +909,20 @@ decision in plain text and the Operator types the reply.
   `kind`, `question`, `recommendation`, `stage_recommendation`, `options`, `outcome`; the answer
   prints a `report: …` line. The binding under `everything` (every class) is the anchor's one active run
   (`mandate_anchor_run`: a new lead's pre-mode run supersedes an older stage run).
+  **`no-human-needed` (#578)** — `delegate no-human-needed for <N>h|<N>d team <all|names>` (timed
+  only; `standing` refuses) — adds classes `batch`, `merge-policy` and `no-tool` beside `operator`.
+  `d_class` gives a batch decision class `batch` (its delegated `--request` is `mandate_batch_digest`:
+  `{batch_sha256 of the copy's bytes, question, source}`; the stage hook claims an entry only on the
+  pinned allow, `mandate_batch_verified`, checked again under the ask lock, the claim checking the
+  pinned copy sha); a permission the checker confirms as refused (`delegable: no — refused: …`) is
+  class `no-tool`, whose only reply is deny. Both route only for a lead launched with the
+  `No human needed` rule (`d_lead_knows`). Under this grant any reply the decision's parser takes is
+  accepted (no `d_reply_follows`), `decision handback` refuses but `--unreachable` (two binding
+  refusals of the issued command on record, `--why` naming one), and every answer writes the run's
+  ledger (`<main>/.agents/team/delegated/<team>-<run>.ledger.jsonl`, `mandate_ledger_from_pin`; a
+  no-tool deny also its `not-done` row). The merge-policy card is answered by
+  `team-merge-policy.sh <team> answer --delegated …`, counted at each consumption only while its
+  grant still covers it. An overlap decision stays the Operator's under every grant.
   The Operator may grant the Supervisor a mandate. **Threat model (the Operator's
   decision, 2026-11-25): the same-account model** — every writer runs under the Operator's macOS
   account; the checks below are aimed at the clone-side roles (the lead, the stages) and at a

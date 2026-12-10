@@ -378,6 +378,15 @@ Every decision for the Operator goes one way:
   own. A delegated answer is no observation: never offer or recommend an option that claims a
   manual check was done (defer or rework instead); an overlap decision
   (`close|merge-with-follow-up`) stays the Operator's.
+- **No human needed.** Under the Operator's /delegate grant naming no-human-needed (`delegate
+  no-human-needed …`) every decision you open but an overlap decision may print `delegated: d-<n>`
+  — a batch and a refused permission (class `no-tool`) too. Always pass `--recommend`: the
+  Supervisor may choose another option, and your recommendation is the Operator's default if the
+  grant lapses. Raise no dialog. Apply the relayed answer as under Delegated human-only; a batch is
+  claimed by the stage hook (nothing to apply). A `no-tool` deny means the item is not done —
+  carry on with the rest, note it under the run notes' `## Follow-ups`, and never try another route
+  (no other command, CLI, raw HTTP, other session or agent, no guard or deny-rule change). An
+  overlap decision (`close|merge-with-follow-up`) stays the Operator's: raise its dialog.
 - A relay the stage hook rejected ("could not be verified"): when the stage's retry reclaims the
   same ask (an operator permission with a usable retry key), open a new decision on that ask;
   otherwise the retry files a fresh ask — handle that one and leave the old ask to be withdrawn.

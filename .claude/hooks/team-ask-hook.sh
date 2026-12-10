@@ -160,7 +160,8 @@ dfm_h() { sed -n '/^---$/,/^---$/p' "$f" | sed -n "s/^$1: *//p" | head -n 1; }
 # verify_decision <d-n> <ask id | -batch> <answer json | ""> — the human evidence of a decision:
 # bound to that ask with this very answer, or (-batch, #322) an allowed, unrevoked batch decision
 # whose reply is exactly `d-<n> allow` (d_batch_reply's form; ask_parse_reply reads an ask file a
-# batch does not have). The evidence branches are the same for both.
+# batch does not have). The evidence branches are the same for both. A batch with a delegated pin
+# (#578) is verified from the main checkout: batch_pin_verified → mandate_batch_verified.
 verify_decision() {
   local did="$1" id="$2" a="${3:-}" f via uuid t form val msg p x cfg r dlg
   [[ "$did" =~ ^d-[0-9]+$ ]] || return 1
@@ -168,8 +169,7 @@ verify_decision() {
   [ -f "$f" ] || return 1
   case "$(dfm_h status)" in answered|dispatched) ;; *) return 1 ;; esac
   if [ "$id" = -batch ]; then
-    [ "$(dfm_h kind)" = batch ] && [ "$(dfm_h answer_outcome)" = allow ] && [ -z "$(dfm_h revoked_at)" ] \
-      && [ -z "$(dfm_h bind_ask)" ] || return 1
+    batch_pin_verified "$did" "$f"; x=$?; [ "$x" = 2 ] || return "$x"
     form=allow; val=""; a='{"form": "allow", "value": "", "authority": "operator"}'
   else
     [ "$(dfm_h bind_ask)" = "$id" ] || return 1

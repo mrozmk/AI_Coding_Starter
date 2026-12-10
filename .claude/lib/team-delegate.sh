@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# The Operator's one /delegate grant to the Supervisor (#437): questions, permissions, both or
-# everything, for a term or standing, for all teams of this machine or named ones.
+# The Operator's one /delegate grant to the Supervisor (#437): questions, permissions, both,
+# everything or no-human-needed, for a term or standing, for all teams of this machine or named ones.
 # Usage: bash .claude/lib/team-delegate.sh grant | show | pause | teams | summary [m-<id>|--ended]
+#        bash .claude/lib/team-delegate.sh ledger [<team>] [--grant m-<id>]
+#        bash .claude/lib/team-delegate.sh ledger result <team> <entry id> --text "<line>"
+#        bash .claude/lib/team-delegate.sh not-done <team> --item "<x>" --missing "<y>" [--ref d-<n>|merge-<n>] [--run <run>]
+#        bash .claude/lib/team-delegate.sh batch <team> d-<n>
 #   The grant IS the Operator's typed message in the registered Supervisor window — the whole
 #   message, exactly (any case; at most 7 days; `all` only alone; one final period at most):
-#       delegate <questions|permissions|both|everything> for <N>h|<N>d team <all|name[,name…]>
+#       delegate <questions|permissions|both|everything|no-human-needed> for <N>h|<N>d team <all|name[,name…]>
 #       delegate <questions|permissions|both|everything> standing team <all|name[,name…]>
+#   no-human-needed (#578) is time-bound only — at most 7 days, no standing form.
 #   /delegate asks the scope and prints that line; the Operator types it. It governs both switches
 #   (team-mandate.sh, team-clearance.sh): questions — the mandate part for the TeamLead's
 #   no-rule / lead-unsure escalations of a question, a plan, a stop (text) ask and an unbound
@@ -29,7 +34,20 @@
 #   summary --ended: the registered Supervisor session only — under a lock, with a history that
 #   reads whole (else exit 4, nothing printed or marked), the rows of every grant that no longer
 #   governs, each answer once: printed answers are marked in delegated/reported.
-#   Supervisor only, from the main checkout; a team clone is refused.
+#   ledger [<team>] [--grant m-<id>]: the decision ledgers of a no-human-needed grant (#578), every
+#   run's — open items first (not done, unreachable, an interrupted answer), then the decisions,
+#   each with its result or `result: pending`. show and summary print the ledger of such a grant in
+#   force first; summary --ended reports each ledger entry of an ended grant once, before its rows.
+#   ledger result <team> <entry id> --text "<line>": the observed effect (a commit, PR or issue) of
+#   an entry, added once known — works after the grant ended.
+#   not-done <team> --item … --missing …: an item left undone because the session lacks the tool
+#   (an MCP server, a credential, a command the rules or guards refuse), recorded on the team's
+#   active run under the no-human-needed grant in force (--run, when given, must be that run; --ref
+#   names its decision or merge card); the run goes on and the item stays open for the Operator.
+#   batch <team> d-<n>: the entries of a batch decision as the delegated answer binds them — one
+#   read of its copy, and its sha256 (review this, never the decision's Markdown list).
+#   Supervisor only, from the main checkout; a team clone is refused. The writers (summary --ended,
+#   ledger result, not-done) are the registered Supervisor session's only.
 # Exit 0 ok · 1 refused · 2 usage · 4 state · 7 the Operator's binding is missing
 # Limit: the same-account model (.agents/reference/roles/supervisor.md → Mandate).
 LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -38,10 +56,18 @@ LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   || { echo "error: team-lib.sh, team-lead-lib.sh, team-evidence.sh, team-mandate.sh or team-clearance.sh missing" >&2; exit 4; }
 set -euo pipefail
 
-usage() { sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,52p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
-[ $# -ge 1 ] && [ $# -le 2 ] || usage
-[ $# -eq 1 ] || [ "$1" = summary ] || usage
+case "${1:-}" in
+  grant|show|pause|teams) [ $# -eq 1 ] || usage ;;
+  summary) [ $# -le 2 ] || usage ;;
+  ledger)
+    if [ "${2:-}" = result ]; then [ $# -eq 6 ] && [ "$5" = --text ] || usage
+    else [ $# -le 4 ] || usage; fi ;;
+  not-done) [ $# -ge 6 ] && [ $# -le 10 ] || usage ;;
+  batch) [ $# -eq 3 ] || usage ;;
+  *) usage ;;
+esac
 # The writer is the registered Supervisor session's only — refused before anything is looked up.
 [ "$*" != "summary --ended" ] || [ "${TEAM_SESSION_ROLE:-}" = Supervisor ] \
   || die 1 "summary --ended is the registered Supervisor session's only — it marks the answers it prints as reported"
@@ -70,6 +96,114 @@ ledger_all() {
   done | jq -cs .
 }
 
+# One rendered line of a ledger entry (#578), given every result row; open items before decisions.
+LEDGER_JQ='def dash: if (. // "") == "" then "—" else . end;
+def lres($rs): .id as $i | ([$rs[] | select(.of == $i)] | sort_by(.at) | last | .text) // "pending";
+def lline($rs):
+  if .type == "decision" then
+    "decision \(.id): \(.at) · \(.team) #\(.ticket // "") · \(.ref) · \(.tier) · asked \(.asked) · options \(.options)"
+    + " · chose \(.chosen) · recommended \(.recommendation | dash) · why \(.why) · did \(.action) · result: \(lres($rs))"
+  elif .type == "interrupted" then "open \(.id): \(.at) · \(.team) #\(.ticket // "") · \(.ref) · interrupted — answer not recorded"
+  else "open \(.id): \(.at) · \(.team) #\(.ticket // "") · \(.ref | dash) · "
+    + (if .unreachable == true then .missing else "not done — no tool: \(.missing)" end) + " — \(.item) · result: \(lres($rs))" end;
+def lorder: (map(select(.type != "decision")) | sort_by(.at)) + (map(select(.type == "decision")) | sort_by(.at));'
+
+# ledger_entries → every ledger entry of every run as one JSON array (a line that does not parse is
+# skipped), plus an `interrupted` entry for each no-human-needed pin its decision never recorded.
+ledger_entries() {
+  local x
+  { for x in "$DD_L"/*.ledger.jsonl; do
+      [ -f "$x" ] && jq -cR 'fromjson? | objects' "$x" 2>/dev/null || true
+    done
+    for x in "$DD_L"/*-d-*.json; do
+      [ -f "$x" ] && [ ! -e "$x.committed" ] || continue
+      jq -c 'select(.what == "no-human-needed") | {id: .uuid, type: "interrupted", at: .answered_at, team, run,
+        ticket: (.ticket // ""), mandate, ref: .decision}' "$x" 2>/dev/null || true
+    done; } | jq -cs .
+}
+
+# ledger_lines <team|""> <grant id|""> — the rendered ledger, open items first. Reconciles first.
+ledger_lines() {
+  mandate_ledger_reconcile "$MAIN" >/dev/null 2>&1 || true
+  jq -r --arg t "$1" --arg g "$2" "$LEDGER_JQ"'[.[] | select(.type == "result")] as $rs
+    | [.[] | select(.type != "result" and ($t == "" or .team == $t) and ($g == "" or .mandate == $g))]
+    | lorder | .[] | lline($rs)' <<<"$(ledger_entries)"
+}
+
+# sup_session <what> [<why>] — the registered Supervisor session only (TEAM_SESSION_ROLE and its
+# session id).
+sup_session() {
+  local sid
+  sid="$(jq -r '.session_id // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null || true)"
+  [ "${TEAM_SESSION_ROLE:-}" = Supervisor ] && [ -n "$sid" ] && [ "${CLAUDE_CODE_SESSION_ID:-}" = "$sid" ] \
+    || die 1 "$1 is the registered Supervisor session's only${2:+ — $2}"
+}
+
+# not_done <team> --item <x> --missing <y> [--ref d-<n>|merge-<n>] [--run <run>] — one open item.
+not_done() {
+  local team="$1" item="" missing="" ref="" nrun="" m run tk id e
+  shift
+  while [ $# -gt 0 ]; do
+    [ $# -ge 2 ] || usage
+    case "$1" in --item) item="$2" ;; --missing) missing="$2" ;; --ref) ref="$2" ;; --run) nrun="$2" ;; *) usage ;; esac
+    shift 2
+  done
+  [ -n "$item" ] && [ -n "$missing" ] && [[ "$item$missing" != *$'\n'* ]] || usage
+  case "$ref" in ""|d-[0-9]*|merge-[0-9]*) ;; *) usage ;; esac
+  sup_session "not-done"
+  m="$(mandate_verified "$MAIN" 2>/dev/null)" && mandate_no_human "$m" \
+    || die 1 "not-done records under a no-human-needed grant only"
+  run="$(mandate_active_run "$MAIN" "$team")" || die 1 "team $team has no active run"
+  [ -z "$nrun" ] || [ "$nrun" = "$run" ] || die 1 "team $team is on run $run, not $nrun — nothing recorded"
+  mandate_bound "$MAIN" "$team" "$run" "$m" \
+    || die 1 "the grant $(jq -r .id <<<"$m") does not cover team $team's run $run — nothing recorded"
+  case "$ref" in
+    d-*) [ -f "$DD_L/$team-$run-$ref.json" ] || die 1 "$ref is no delegated decision of run $run — nothing recorded" ;;
+    merge-*) jq -e --arg c "$ref" '[(.cards // [])[] | .id] | index($c) != null' "$MAIN/.agents/team/merge-policy/$team-$run.json" >/dev/null 2>&1 \
+               || die 1 "$ref is no merge card of run $run — nothing recorded" ;;
+  esac
+  tk="$(jq -r '.ticket // ""' "$MAIN/.agents/team/anchors/$team.json" 2>/dev/null || true)"
+  id="$(new_uuid)"; [ -n "$id" ] || die 4 "no id could be made (uuidgen)"
+  e="$(jq -cn --arg i "$id" --arg at "$(team_utc)" --arg t "$team" --arg r "$run" --arg tk "$tk" \
+    --arg m "$(jq -r .id <<<"$m")" --arg ref "$ref" --arg it "$item" --arg mi "$missing" \
+    '{id: $i, type: "not-done", at: $at, team: $t, run: $r, ticket: $tk, mandate: $m, ref: $ref, item: $it, missing: $mi}')"
+  mandate_ledger_append "$MAIN" "$e" 2> "$WHY" || die 4 "nothing recorded — $(head -n 1 "$WHY")"
+  echo "not done — no tool: $missing — recorded $id"
+}
+
+# ledger_result <team> <entry id> <line> — the observed effect of an entry.
+ledger_result() {
+  local team="$1" of="$2" text="$3" src e id
+  [ -n "$text" ] && [[ "$text" != *$'\n'* ]] || usage
+  sup_session "ledger result"
+  src="$(jq -c --arg t "$team" --arg i "$of" '[.[] | select(.team == $t and .id == $i and .type != "result" and .type != "interrupted")] | first // empty' <<<"$(ledger_entries)")"
+  [ -n "$src" ] || die 1 "no ledger entry $of of team $team"
+  id="$(new_uuid)"; [ -n "$id" ] || die 4 "no id could be made (uuidgen)"
+  e="$(jq -c --arg i "$id" --arg at "$(team_utc)" --arg x "$text" \
+    '{id: $i, type: "result", at: $at, team, run, ticket: (.ticket // ""), mandate, of: .id, text: $x}' <<<"$src")"
+  mandate_ledger_append "$MAIN" "$e" 2> "$WHY" || die 4 "nothing recorded — $(head -n 1 "$WHY")"
+  echo "result recorded: $of — $text"
+}
+
+# batch_show <team> <d-n> — a batch decision's entries from one read of its copy in the team's
+# clone (the active run), and the sha256 its delegated answer's digest binds. A reader.
+batch_show() {
+  local team="$1" d="$2" run clone
+  [[ "$d" =~ ^d-[0-9]+$ ]] || usage
+  run="$(mandate_active_run "$MAIN" "$team")" || die 1 "team $team has no active run"
+  clone="$(jq -r '.clone // empty' "$MAIN/.agents/team/anchors/$team.json" 2>/dev/null || true)"
+  [ -n "$clone" ] || die 1 "team $team's anchor names no clone"
+  python3 -I "$LIB/team_batch.py" show --dir "$clone/.agents/team/runs/$run/decisions" --id "$d" \
+    || die 1 "$d of team $team's run $run has no readable batch copy"
+}
+
+# ledger_block <grant json> — under a no-human-needed grant, its ledger first (show, summary).
+ledger_block() {
+  mandate_no_human "$1" || return 0
+  echo "ledger (open items first):"
+  ledger_lines "" "$(jq -r .id <<<"$1")"
+}
+
 # summary_rows [<grant id>] — the rows of the answers given under that grant (default: the grant in
 # force, else the newest grant in the ledger), by time. Side-effect free.
 summary_rows() {
@@ -83,11 +217,9 @@ summary_rows() {
 
 # summary_ended — the writer: the answers of every grant that no longer governs, reported once.
 summary_ended() {
-  local sid rep="$DD_L/reported" i=0 rc=0 gid="" all sel
+  local rep="$DD_L/reported" i=0 rc=0 gid="" all sel lall lsel
   SUMMARY_LOCK="$DD_L/.summary.lock"
-  sid="$(jq -r '.session_id // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null || true)"
-  [ "${TEAM_SESSION_ROLE:-}" = Supervisor ] && [ -n "$sid" ] && [ "${CLAUDE_CODE_SESSION_ID:-}" = "$sid" ] \
-    || die 1 "summary --ended is the registered Supervisor session's only — it marks the answers it prints as reported"
+  sup_session "summary --ended" "it marks the answers it prints as reported"
   ( umask 077; mkdir -p "$DD_L" )
   until mkdir "$SUMMARY_LOCK" 2>/dev/null; do
     [ "$i" -lt 25 ] || die 4 "another summary --ended holds $SUMMARY_LOCK — nothing printed or marked"
@@ -98,14 +230,28 @@ summary_ended() {
   mandate_instructions "$MAIN" >/dev/null 2>&1 || rc=$?
   [ "$rc" = 0 ] || die 4 "the Supervisor session's history cannot be read whole — nothing printed or marked; the next pass retries"
   gid="$(mandate_verified "$MAIN" 2>/dev/null | jq -r '.id // empty' 2>/dev/null || true)"
+  # The ledger entries of every ended grant first (#578), each once by its id.
+  mandate_ledger_reconcile "$MAIN" >/dev/null 2>&1 || true
+  lall="$(ledger_entries)"
+  lsel="$(jq -c --arg g "$gid" --rawfile r <(cat "$rep" 2>/dev/null || true) '
+    ($r | split("\n") | map(select(. != ""))) as $done
+    | [.[] | select((.type == "decision" or .type == "not-done") and .mandate != $g and (.id as $i | $done | index($i) | not))]' <<<"$lall")"
+  if [ -n "$lsel" ] && [ "$lsel" != "[]" ]; then
+    jq -r --argjson s "$lsel" "$LEDGER_JQ"'[.[] | select(.type == "result")] as $rs
+      | $s | group_by(.mandate) | sort_by(map(.at) | min) | .[]
+      | "delegation \(.[0].mandate) ended — ledger:", (lorder | .[] | lline($rs))' <<<"$lall"
+  fi
   all="$(ledger_all)"
   sel="$(jq -c --arg g "$gid" --rawfile r <(cat "$rep" 2>/dev/null || true) '
     ($r | split("\n") | map(select(. != ""))) as $done
     | [.[] | select(.mandate != $g and (.file as $f | $done | index($f) | not))] | sort_by(.answered_at)' <<<"$all")"
-  [ -n "$sel" ] && [ "$sel" != "[]" ] || return 0
-  jq -r "$SUMMARY_JQ"'group_by(.mandate) | sort_by(.[0].answered_at) | .[]
-    | "delegation \(.[0].mandate) ended — answers given under it:", (.[] | row)' <<<"$sel"
-  ( umask 077; jq -r '.[].file' <<<"$sel" >> "$rep" )
+  if [ -n "$sel" ] && [ "$sel" != "[]" ]; then
+    jq -r "$SUMMARY_JQ"'group_by(.mandate) | sort_by(.[0].answered_at) | .[]
+      | "delegation \(.[0].mandate) ended — answers given under it:", (.[] | row)' <<<"$sel"
+  else sel="[]"; fi
+  [ "$lsel" != "[]" ] && [ -n "$lsel" ] || lsel="[]"
+  [ "$sel$lsel" != "[][]" ] || return 0
+  ( umask 077; { jq -r '.[].id' <<<"$lsel"; jq -r '.[].file' <<<"$sel"; } >> "$rep" )
 }
 
 # show_grant — the grant in force, or why there is none.
@@ -115,7 +261,9 @@ show_grant() {
     jq -r "$GRANT_JQ"'"delegation \(.id): \(.what) \(term) team \(team_names)"
       + "\nquestions: " + ([.kinds[] | select(. != "permission")] | if length == 0 then "off" else "covered — " + join(", ") end)
       + "\npermissions: " + (if (.kinds | index("permission")) != null then "lead-tier asks covered" else "off" end)
-      + "\n" + (if .what == "everything" then "human-only: covered — every decision a TeamLead opens (except a batch), answered with its recommendation" else "human-only: off" end)' <<<"$m"
+      + "\n" + (if .what == "everything" then "human-only: covered — every decision a TeamLead opens (except a batch), answered with its recommendation"
+        elif .what == "no-human-needed" then "human-only: covered — every decision a TeamLead opens but an overlap decision, batch decisions and the merge-policy card included, decided freely — no handback\nledger: .agents/team/delegated/<team>-<run>.ledger.jsonl — shown first\ntool boundary: what needs a tool this session lacks is recorded not done — no tool"
+        else "human-only: off" end)' <<<"$m"
     if c="$(clearance_verified "$MAIN" 2> "$WHY")"; then
       if [ "$(jq -r .uuid <<<"$c")" = "$(jq -r .uuid <<<"$m")" ]; then
         jq -r "$GRANT_JQ$CLEARANCE_GRANT_LINE"'grant_line' <<<"$c"
@@ -133,6 +281,7 @@ show_grant() {
     mandate_supervisor_live "$MAIN" \
       || echo "the registered Supervisor session is not alive — the grant covers nothing until it is back"
     jq -r '"words: \(.words)"' <<<"$m"
+    ledger_block "$m"
     summary_rows "$(jq -r .id <<<"$m")" | sed 's/^/answered: /'
     return 0
   fi
@@ -180,9 +329,29 @@ case "$1" in
   summary)
     case "${2:-}" in
       --ended) summary_ended ;;
-      ""|m-*) summary_rows "${2:-}" ;;
+      "")
+        ledger_block "$(mandate_verified "$MAIN" 2>/dev/null || true)"
+        summary_rows ;;
+      m-*) summary_rows "$2" ;;
       *) usage ;;
     esac ;;
+  ledger)
+    shift
+    if [ "${1:-}" = result ]; then
+      ledger_result "$2" "$3" "$5"
+    else
+      lt=""; lg=""
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --grant) [ $# -ge 2 ] || usage; lg="$2"; shift 2 ;;
+          -*) usage ;;
+          *) [ -z "$lt" ] || usage; lt="$1"; shift ;;
+        esac
+      done
+      ledger_lines "$lt" "$lg"
+    fi ;;
+  not-done) shift; not_done "$@" ;;
+  batch) batch_show "$2" "$3" ;;
   teams)
     for f in "$MAIN"/.agents/team/anchors/*.json; do
       if [ -f "$f" ]; then basename "$f" .json; fi
