@@ -1193,7 +1193,7 @@ ok '[ "$h2" = "$h2b" ] && [ "$h2" = "tier: lead" ]' "#422: a finder's ANSI-C \$'
 ok '[[ "$h3" == "tier: operator — refuse: ANSI-C escapes in"* ]]' "#422: a finder's ANSI-C \$'…' fixture string with a hex escape is refused on its own cause ($h3)"
 ok '[ "$p1" = "tier: lead" ] && [ "$p2" = "tier: lead" ] && [ "$p3" = "tier: lead" ]' "#422: the prescribed fixture forms (mktemp -d, bash probe, python3 -I -B probe) tier lead ($p1 | $p2 | $p3)"
 # ---- #581: simple ANSI-C escapes are decoded (\t \n \\ \'), every other one keeps the refusal ----
-dlg() { chk "$@" >/dev/null; python3 -I "$MAIN/.claude/lib/team_prompt_check.py" "$CLONE" --input-json "$T/in.json" --main "$MAIN" --delegable; }
+delegable_of() { chk "$@" >/dev/null; python3 -I "$MAIN/.claude/lib/team_prompt_check.py" "$CLONE" --input-json "$T/in.json" --main "$MAIN" --delegable; }
 HIDE="echo \$${q}\\${q}${q} ; sqlcmd -S x -Q \"DROP TABLE dbo.X\" ; #${q}"  # an escaped quote hiding a command from a raw lexer
 a1="$(tier Bash "$(ac "sqlcmd -S x -Q \"select 1\" -s \$${q}\\t${q}")" "$CLONE")"
 a2="$(tier Bash "$(ac "sqlcmd -S x -Q \"select 1\" -s \"$TAB\"")" "$CLONE")"
@@ -1210,7 +1210,12 @@ b2="$(tier Bash "$(ac "$HIDE")" "$CLONE")"
 b3="$(tier Bash "$(ac "cat $MAIN/x581\$${q}\\t${q}")" "$CLONE")"
 ok '[[ "$b1" == "tier: operator — refuse (deny):"* ]] && [[ "$b2" == "tier: operator — refuse (deny):"* ]] && [[ "$b3" == "tier: operator — refuse (outside clone):"* ]]' \
   "#581: a $'…' that decodes into a refused form is refused by that check ($b1 | $b2 | $b3)"
-d1="$(tier Bash "$(ac "cat $MAIN/x581 && $HIDE")" "$CLONE")"; d2="$(dlg Bash "$(ac "cat $MAIN/x581 && $HIDE")" "$CLONE")"
+e1="$(tier Bash "$(ac "echo \$${q}\\t${q} \\ # \$${q}\\${q}${q} ; sqlcmd -S x -Q \"DROP TABLE dbo.X\" ; #${q}")" "$CLONE")"
+e2="$(tier Bash "$(ac "echo \$${q}\\t${q} ; echo a\\;# \$${q}\\${q}${q} ; sqlcmd -S x -Q \"DROP TABLE dbo.X\" ; #${q}")" "$CLONE")"
+e3="$(tier Bash "$(ac "echo \$${q}\\\\${NL}${q} ; cat $MAIN/x581 ; #${q}")" "$CLONE")"
+ok '[[ "$e1" == "tier: operator — refuse (deny):"* ]] && [[ "$e2" == "tier: operator — refuse (deny):"* ]] && [[ "$e3" == "tier: operator — refuse (outside clone):"* ]]' \
+  "#581: an escaped # (\\ # or a\\;#) or an escaped backslash before a newline hides no command after a decoded \$'…' ($e1 | $e2 | $e3)"
+d1="$(tier Bash "$(ac "cat $MAIN/x581 && $HIDE")" "$CLONE")"; d2="$(delegable_of Bash "$(ac "cat $MAIN/x581 && $HIDE")" "$CLONE")"
 ok '[[ "$d1" == *"outside clone"* ]] && [[ "$d2" == "delegable: no — refuse (deny):"* ]]' "#581: a delegable first cause hides no decoded SQL refusal ($d1 | $d2)"
 u581="$(python3 -I - "$MAIN/.claude/lib" <<'PY' 2>&1
 import sys

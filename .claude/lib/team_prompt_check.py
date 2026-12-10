@@ -39,7 +39,7 @@ from guard_destructive_sql import doc_heredocs_removed, strip_shell_comments  # 
 import guard_team_egress  # noqa: E402
 import team_prompt  # noqa: E402
 import team_prompt_authority  # noqa: E402
-from team_prompt_ansi import ansi_c_plain, lex_text  # noqa: E402,F401 — callers use c.ansi_c_plain
+from team_prompt_ansi import ansi_c_plain, lex_text  # noqa: E402 — callers use c.ansi_c_plain
 import team_prompt_classes  # noqa: E402
 import team_prompt_settings  # noqa: E402
 
@@ -53,7 +53,7 @@ SETTINGS_TEXT = re.compile(r"\.claude/(settings\.json|settings\.local\.json)", r
 SETTINGS_WORD = re.compile(r"(^|[^A-Za-z0-9_.-])(settings(\.local)?\.json)\b", re.I)
 SETTINGS_NAMES = team_prompt_settings.SETTINGS_NAMES
 PUNCT = set("();<>|&")
-CONTINUATION = re.compile(r"\\\n")
+CONTINUATION = re.compile(r"(\\\\)|\\\n")  # sub(r"\1"): an escaped backslash ends no line
 # Global options before the subcommand: `git -C . rebase` must meet `Bash(git rebase*)`.
 GIT_VALUE_OPTS = ("-C", "-c", "--git-dir", "--work-tree", "--namespace")
 squash = team_prompt.squash
@@ -80,7 +80,7 @@ def segments(line):
 def canonical(cmd, depth=0, decode=True):
     """Word lists of each command with shell quoting removed, so `bash "x.sh"` meets `bash x.sh*`;
     a `bash -c` / `eval` string is lexed as commands too."""
-    if (text := lex_text(CONTINUATION.sub("", cmd), decode)) is None:
+    if (text := lex_text(CONTINUATION.sub(r"\1", cmd), decode)) is None:
         raise Refuse("refuse: ANSI-C escapes in $'…' cannot be checked")
     for t in (text, doc_heredocs_removed(text)):
         lex = shlex.shlex(strip_shell_comments(t).replace("\n", " ; "), posix=True,
@@ -203,7 +203,7 @@ def rules(root, extra):
 
 def matches(cmd, tiered, bash):
     """[(tier, rule, text)] of every rule a line, command segment or canonical command meets."""
-    texts = [t for line in CONTINUATION.sub("", cmd).splitlines() for t in segments(line)]
+    texts = [t for line in CONTINUATION.sub(r"\1", cmd).splitlines() for t in segments(line)]
     for words in canonical(cmd) if bash else []:
         texts += [t for t in (" ".join(words), " ".join(shell_words(words)),
                               " ".join(argv_plain(words))) if t and t not in texts]
@@ -245,7 +245,7 @@ def unwaivable(cmd, bash, root, main):
             raise Refuse("refuse (settings): %s via Bash — Operator" % m.group(2))
         if (effect := guard_team_egress.bash_effect(ansi_c_plain(cmd), root))[0] != "pass":
             raise Refuse("refuse (egress): %s" % effect[1])
-    decision, reason = guard_destructive_sql.classify(ansi_c_plain(cmd), root, root)  # decoded $'…'
+    decision, reason = guard_destructive_sql.classify(ansi_c_plain(cmd), root, root)
     if decision:
         raise Refuse("refuse (%s): %s" % (decision, reason))
 

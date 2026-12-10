@@ -16,13 +16,15 @@ def ansi_c_plain(cmd, newline="\n"):
     (inside "…" or backticks, a here-document, a command substitution inside "…")."""
     if newline != "\n" and newline in cmd:
         return cmd
-    out, i, n, dq, escaped = [], 0, len(cmd), False, False
+    out, i, n, dq, escaped, ws = [], 0, len(cmd), False, False, True
     while i < n:
-        ch = cmd[i]
+        # ws: at a word start, as strip_shell_comments reads it (`\ #` and `a\;#` are no comment).
+        ch, at_ws, ws = cmd[i], ws, False
         if ch == "`" or (dq and cmd.startswith("$(", i)):
             return cmd
         if ch == "\\":
             out.append(cmd[i:i + 2])
+            ws = at_ws and cmd[i + 1:i + 2] == "\n"  # a line continuation keeps the word start
             i += 2
         elif dq:
             if ANSI_C_INNER.match(cmd, i):
@@ -36,7 +38,7 @@ def ansi_c_plain(cmd, newline="\n"):
                 return cmd
             out.append(cmd[i:j + 1])
             i = j + 1
-        elif ch == "#" and (i == 0 or cmd[i - 1] in " \t\n;&|()"):
+        elif ch == "#" and at_ws:
             j = cmd.find("\n", i)
             j = n if j < 0 else j
             out.append(cmd[i:j])
@@ -69,9 +71,12 @@ def ansi_c_plain(cmd, newline="\n"):
             i += 2
         else:
             dq = ch == '"'
+            ws = ch in " \t\n;&|()"
             out.append(ch)
             i += 1
-    return "".join(out) if escaped else cmd
+    plain = "".join(out)
+    # Fail closed: a raw backslash $'…' left in a copied part would hide words from a raw lexer.
+    return plain if escaped and not ANSI_C_INNER.search(plain) else cmd
 
 
 def lex_text(text, decode=True):
