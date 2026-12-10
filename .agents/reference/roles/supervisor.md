@@ -225,6 +225,8 @@ Operator answers (#453). The evaluator (or a refusing lander, integrator or rech
   covers it — a revoke or expiry reopens the card for the Operator. **Never for a card hit by the
   `gate`, `settings` or `guards` rule** (exit 7): send that card as above and record
   `team-delegate.sh not-done <team> --item "merge of #<ticket>" --missing "the Operator's word on a <rule> card" --ref merge-<n>`.
+  **Never on a card whose latest Operator answer is `hold`** (exit 7, nothing recorded): that is the
+  Operator's decision — record `team-delegate.sh not-done <team> --item "merge of #<ticket>" --missing "the Operator's word after their hold" --ref merge-<n>`.
   Known limit (R3-1): a revoke typed after the gate passed and before the push still publishes —
   the integration contract's accepted window.
 

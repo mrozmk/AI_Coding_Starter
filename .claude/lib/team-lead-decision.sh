@@ -1235,7 +1235,11 @@ decision_delegated() {
 # bound to no ask is applied from the decision file (no team-answer.sh).
 d_delegated_ring() {
   if [ -z "${3:-}" ] && [ "$(dfm "$DD/$1.md" kind)" = batch ]; then
-    team_session_doorbell "$TD" lead "relayed: $1 — the Supervisor answered the batch under mandate $2; nothing to apply (the stage claims its entries)"
+    if [ "$(dfm "$DD/$1.md" answer_outcome)" = deny ]; then
+      team_session_doorbell "$TD" lead "relayed: $1 — the Supervisor denied the batch under mandate $2; nothing to apply (the stage runs none of its entries)"
+    else
+      team_session_doorbell "$TD" lead "relayed: $1 — the Supervisor answered the batch under mandate $2; nothing to apply (the stage claims its entries)"
+    fi
     return
   fi
   [ -n "${3:-}" ] || {

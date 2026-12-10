@@ -877,7 +877,7 @@ decision in plain text and the Operator types the reply.
   **The /delegate line (#437)** — `delegate <questions|permissions|both|everything|no-human-needed> for
   <N>h|<N>d|standing team <all|name[,name…]>` (`grant_parse`), recorded by the Supervisor with
   `team-delegate.sh grant`: `form: grant`, `kinds` (questions: `question, plan, text, unbound`;
-  permissions: `permission`; both and everything: all five), `teams` (`[]` = all), `expires_at`
+  permissions: `permission`; both, everything and no-human-needed: all five), `teams` (`[]` = all), `expires_at`
   (null when standing). It is bound like the standing form, to a named team only and before its
   expiry; `mandate_covers` takes the decision's kind (a record without `kinds` covers every kind).
   **`everything` (#517)** adds class `operator` to the record's classes. Routing

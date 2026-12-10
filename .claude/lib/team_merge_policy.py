@@ -1169,7 +1169,9 @@ def mandate_bash(root, script, *args):
 def effective_answers(root, team, run, answers, cache):
     """→ (the answers that count, the delegated ones that cannot be verified now). An Operator answer
     always counts; a delegated one only while its grant still covers merge-policy for the run (a revoke
-    stops it at once); its history stays in the record. One coverage read per grant (cache)."""
+    stops it at once); its history stays in the record. A delegated hold or close that no longer counts
+    hands its card back to the Operator: the answers before it on that card stop counting too, so an
+    earlier approve cannot pass. A coverage read that fails is unknown. One read per grant (cache)."""
     eff, unk = [], []
     for a in answers:
         if a.get("via") != "supervisor-delegated":
@@ -1178,11 +1180,14 @@ def effective_answers(root, team, run, answers, cache):
         m = str(a.get("mandate") or "")
         if m not in cache:
             r = mandate_bash(root, COVER, root, team, run or "", m) if m else None
-            cache[m] = r.stdout.strip() if r is not None and r.returncode == 0 else "no"
+            cache[m] = "no" if r is None else r.stdout.strip() if r.returncode == 0 else "unknown"
         if cache[m] == "yes":
             eff.append(a)
-        elif cache[m] == "unknown":
+            continue
+        if cache[m] == "unknown":
             unk.append(a)
+        if a.get("answer") in ("hold", "close"):
+            eff = [x for x in eff if x.get("card") != a.get("card")]
     return eff, unk
 
 
@@ -1214,6 +1219,11 @@ def record_delegated(inp, record, rec_path, fresh, mis, d, cache):
     if held:
         print("answer: %s holds %s — such a card lands only on the Operator's word; send it and record not-done — "
               "nothing recorded" % (cid, ", ".join(held)))
+        return 7
+    lo = latest([x for x in answers if x.get("via") != "supervisor-delegated"], cid)
+    if lo and lo.get("answer") == "hold":
+        print("answer: the Operator holds %s (%s) — a decision the Operator took is not delegated; record it "
+              "not-done — nothing recorded" % (cid, lo.get("recorded_at")))
         return 7
     ok = bool(mid and uuid and why)
     if ok:

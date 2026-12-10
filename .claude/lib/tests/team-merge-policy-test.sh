@@ -884,6 +884,36 @@ dans "alfa merge-1 approve" "rules read"
 chk '[ "$RC" = 7 ] && outhas "lands only on the Operator" && [ "$(nans)" = 0 ]'
 fin "#578 delegated answer refusals"
 
+# The Operator's own hold is a decision taken: a delegated answer after it is refused, nothing recorded.
+efx d4; set_policy '{"mode":"enforce"}'; case_branch ci e_ci; mp; dlibs
+grant_nhn "delegate no-human-needed for 7d team all"
+say oh1 "alfa merge-1 hold"; ans "alfa merge-1 hold"; chk '[ "$RC" = 0 ]'
+dans "alfa merge-1 approve" "rules read"
+chk '[ "$RC" = 7 ] && outhas "record it not-done" && [ "$(nans)" = 1 ] && [ "$(rj ".answers[-1].answer")" = hold ]'
+gi; chk '[ "$RC" = 1 ] && outhas "held by the Operator"'
+approve uo4; chk '[ "$RC" = 0 ]'
+dans "alfa merge-1 hold" "a second look first"; chk '[ "$RC" = 0 ] && [ "$(rj ".answers[-1].via")" = supervisor-delegated ]'
+fin "#578 delegated answer after the Operator's hold is refused"
+
+# A delegated hold or close that stops counting hands the card back to the Operator: the earlier
+# Operator approve does not pass, after a failed coverage read or a revoke.
+efx d5; set_policy '{"mode":"enforce"}'; case_branch ci e_ci; mp; dlibs
+grant_nhn "delegate no-human-needed for 7d team all"
+approve uo5; chk '[ "$RC" = 0 ]'
+dans "alfa merge-1 hold" "a second look first"; chk '[ "$RC" = 0 ]'
+gi; chk '[ "$RC" = 1 ] && outhas "held by the Supervisor (delegated m-g$GNN)"'
+cp "$M/.claude/lib/team-mandate.sh" "$T/mandate.keep" && printf 'return 1\n' > "$M/.claude/lib/team-mandate.sh" || die "break mandate lib"
+gi; chk '[ "$RC" = 1 ] && outhas "delegated answer of merge-1 cannot be verified now"'
+cp "$T/mandate.keep" "$M/.claude/lib/team-mandate.sh" || die "restore mandate lib"
+say rv5 "revoke delegation" 2099-01-02T00:00:00Z
+gi; chk '[ "$RC" = 1 ] && outhas "unanswered" && [ "$(rj .decision)" = open ]'
+grant_nhn "delegate no-human-needed for 7d team all" 2099-01-03T00:00:00Z
+approve uo6; chk '[ "$RC" = 0 ]'
+dans "alfa merge-1 close" "the run is not wanted"; chk '[ "$RC" = 0 ] && [ "$(rj .decision)" = closed ]'
+say rv6 "revoke delegation" 2099-01-04T00:00:00Z
+gi; chk '[ "$RC" = 1 ] && outhas "unanswered" && [ "$(rj .decision)" = open ]'
+fin "#578 a lapsed delegated hold or close does not pass the earlier approve"
+
 # 7 — one card per revision; sent is recorded and survives a restart
 efx e7; set_policy '{"mode":"enforce"}'; case_branch guards e_guards
 mp; C7="$(card_id)"; mp
