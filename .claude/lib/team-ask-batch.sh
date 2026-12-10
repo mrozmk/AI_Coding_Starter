@@ -26,13 +26,17 @@ lead_egress_deny() {
 # unrevoked, no earlier ask of this session for this very request with an answer waiting (that
 # answer wins: handle claims and delivers it), and only then the claim, which re-checks the copy,
 # the pins, the use and the expiry. Claimed → allow, `operator (batch d-<n>)` in answers.md, no
-# Operator touch (no human acted now).
+# Operator touch (no human acted now). A batch the Supervisor answered as a delegate (#578,
+# verify_decision's pin branch: BATCH_AUTH, BATCH_SHA, BATCH_AT) is verified again under the lock,
+# right before the claim, which then checks the pinned copy sha and counts the expiry from the
+# pinned answer; answers.md names `supervisor (delegated batch d-<n>)`.
 batch_claim() {
   local dd="$ASK_TD/runs/$ASK_RUN/decisions" cand did k now f
   [ -d "$dd" ] || return 1
   cand="$(python3 -I "$LIB/team_batch.py" candidates --dir "$dd" --input "$TMP.in" --now "$(ask_utc)" 2>/dev/null)" || return 1
   while read -r did k; do
     [ -n "$did" ] && [ -n "$k" ] || continue
+    BATCH_AUTH=""; BATCH_SHA=""; BATCH_AT=""
     verify_decision "$did" -batch "" || continue
     ask_lock || return 1
     f="$dd/$did.md"
@@ -40,10 +44,15 @@ batch_claim() {
         || [ -n "$(dfm_h revoked_at)" ]; then
       ask_unlock; return 1
     fi
+    if [ -n "$BATCH_AUTH" ]; then
+      BATCH_AUTH=""; BATCH_SHA=""; BATCH_AT=""
+      verify_decision "$did" -batch "" && [ -n "$BATCH_AUTH" ] && [ -n "$BATCH_SHA" ] || { ask_unlock; return 1; }
+    fi
     prior_answer && { ask_unlock; return 1; }
     now="$(ask_utc)"
-    if python3 -I "$LIB/team_batch.py" claim --dir "$dd" --id "$did" --entry "$k" --input "$TMP.in" --now "$now"; then
-      echo "$now batch $did entry $k — authority operator (batch $did)" >> "$ASK_TD/runs/$ASK_RUN/answers.md"
+    if python3 -I "$LIB/team_batch.py" claim --dir "$dd" --id "$did" --entry "$k" --input "$TMP.in" --now "$now" \
+        ${BATCH_SHA:+--sha "$BATCH_SHA"} ${BATCH_AT:+--approved-at "$BATCH_AT"}; then
+      echo "$now batch $did entry $k — authority ${BATCH_AUTH:-operator (batch $did)}" >> "$ASK_TD/runs/$ASK_RUN/answers.md"
       ask_unlock
       jq -n '{hookSpecificOutput: {hookEventName: "PermissionRequest", decision: {behavior: "allow"}}}'
       return 0

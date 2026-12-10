@@ -1083,23 +1083,33 @@ def decision_line(decision, card, answers):
     return "decision: none"
 
 
-def gate_verdict(record, decision, card, mis, published):
+def gate_verdict(record, decision, card, mis, published, answers=None, indet=None):
     """→ (exit code, the one line) at a publication point under enforce (spec → Gate verdict, first
-    match wins). A pass names both trees: the lander and the integrator push only those."""
+    match wins). A pass names both trees: the lander and the integrator push only those. <answers>:
+    the answers that count (effective_answers); <indet>: the card whose delegated answer cannot be
+    verified now and would change the decision (#578) — every gate refuses it."""
+    answers = record["answers"] if answers is None else answers
     hv = record["halves"]
     trees = " · project-tree %s · starter-tree %s" % ((hv.get("project") or {}).get("tree") or "-",
                                                       (hv.get("starter") or {}).get("tree") or "-")
     out = record["outcome"]
     if decision == "closed":
-        why = "closed by the Operator (%s)" % card.get("id")
+        la = latest(answers, card.get("id")) or {}
+        who = "the Supervisor (delegated %s)" % la.get("mandate") if la.get("via") == "supervisor-delegated" else "the Operator"
+        why = "closed by %s (%s)" % (who, card.get("id"))
     elif out in ("error", "blocked"):
         why = "%s — %s" % (out, record["reason"])
     elif mis:
         why = mis
+    elif indet:
+        why = "delegated answer of %s cannot be verified now" % indet
     elif not record["obligations"]:
         return 0, "merge policy: proceed" + trees
     elif decision == "approved":
-        la = latest(record["answers"], card.get("id")) or {}
+        la = latest(answers, card.get("id")) or {}
+        if la.get("via") == "supervisor-delegated":
+            return 0, "merge policy: approved by the Supervisor (delegated %s, %s, %s)%s" % (
+                la.get("mandate"), card.get("id"), la.get("recorded_at"), trees)
         return 0, "merge policy: approved by the Operator (%s, %s)%s" % (card.get("id"), la.get("recorded_at"), trees)
     else:
         rules = []
@@ -1107,8 +1117,11 @@ def gate_verdict(record, decision, card, mis, published):
             r = o.rsplit("@", 1)[0]
             if r not in rules:
                 rules.append(r)
+        la = latest(answers, (card or {}).get("id")) or {}
+        held = "held by the Supervisor (delegated %s)" % la.get("mandate") if la.get("via") == "supervisor-delegated" \
+            else "held by the Operator"
         why = "ask — %s (card %s, %s)" % (", ".join(rules), (card or {}).get("id") or "none",
-                                         "held by the Operator" if decision == "held" else "unanswered")
+                                         held if decision == "held" else "unanswered")
     return 1, "merge policy: refused — " + why + (" · starter published, project pending" if published else "")
 
 
@@ -1122,6 +1135,139 @@ READER = ('for f in team-lib.sh team-lead-lib.sh team-evidence.sh team-mandate.s
           '  [ -n "$r" ] || continue\n'
           '  team_evidence_machine_line "$(jq -r .m <<<"$r")" || printf "%s\\n" "$r"\n'
           'done\n')
+
+
+# ---- the Supervisor's delegated answer (#578) ------------------------------------------------------
+
+# Run with the main checkout's mandate libraries sourced: $1 is the library dir, the script's own
+# arguments follow.
+MANDATE_PRE = ('for f in team-lib.sh team-lead-lib.sh team-evidence.sh team-mandate.sh; do . "$1/$f" || exit 9; done\n'
+               'shift\n')
+# yes | no | unknown — does the grant <mandate> still cover merge-policy for <team> <run>? unknown when
+# the Supervisor history does not read whole (it may hold the revoke).
+COVER = ('mandate_instructions "$1" >/dev/null 2>&1 || { echo unknown; exit 0; }\n'
+         'if [ "$(mandate_covers "$1" merge-policy "$2" "$3" "$4")" = "$4" ]; then echo yes; else echo no; fi\n')
+# The delegated answer again, under the lock: the registered Supervisor session, the grant covering
+# merge-policy with exactly that id, the call found standalone after the card was issued — then the
+# call's own command, printed for the caller to parse.
+DVERIFY = ('sid="$(jq -r \'.session_id // empty\' "$1/.agents/team/registry/Supervisor.json" 2>/dev/null)"\n'
+           '[ -n "$sid" ] && [ "${CLAUDE_CODE_SESSION_ID:-}" = "$sid" ] || exit 7\n'
+           '[ "$(mandate_covers "$1" merge-policy "$2" "$3" "$4")" = "$4" ] || exit 7\n'
+           't="$(mandate_transcript "$1" 2>/dev/null)" || exit 7\n'
+           'floor="$(team_run_floor "$3" "$6")"; [ -n "$floor" ] || exit 7\n'
+           '[ "$(team_evidence_tool_call "$t" "$floor" "$1" "$7" team-merge-policy.sh)" = "$5" ] || exit 7\n'
+           'jq -r --arg u "$5" \'select(type == "object" and .type == "assistant" and .uuid == $u)'
+           ' | .message.content[]? | select(type == "object" and .type == "tool_use" and .name == "Bash")'
+           ' | .input.command // empty\' "$t" 2>/dev/null | head -n 1\n')
+DCALL = re.compile(r'^bash (?:\S*/)?\.claude/lib/team-merge-policy\.sh (\S+) answer --delegated --mandate (\S+) '
+                   r'--text "([^"]*)" --why "([^"]*)"$')
+
+
+def mandate_bash(root, script, *args):
+    """→ the CompletedProcess of <script> run with <root>'s mandate libraries sourced."""
+    lib = os.path.join(root, ".claude", "lib")
+    return subprocess.run(["bash", "-c", MANDATE_PRE + script, "merge-policy-delegated", lib] + [str(a) for a in args],
+                          capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+
+def effective_answers(root, team, run, answers, cache):
+    """→ (the answers that count, the delegated ones that cannot be verified now). An Operator answer
+    always counts; a delegated one only while its grant still covers merge-policy for the run (a revoke
+    stops it at once); its history stays in the record. One coverage read per grant (cache)."""
+    eff, unk = [], []
+    for a in answers:
+        if a.get("via") != "supervisor-delegated":
+            eff.append(a)
+            continue
+        m = str(a.get("mandate") or "")
+        if m not in cache:
+            r = mandate_bash(root, COVER, root, team, run or "", m) if m else None
+            cache[m] = r.stdout.strip() if r is not None and r.returncode == 0 else "no"
+        if cache[m] == "yes":
+            eff.append(a)
+        elif cache[m] == "unknown":
+            unk.append(a)
+    return eff, unk
+
+
+def ledger_write(root, rec_path):
+    """The run's ledger rows of every delegated answer of the record (mandate_ledger_merge, once per
+    answer); a failure is named and the answer stands — team-delegate.sh's next read completes it."""
+    r = mandate_bash(root, 'mandate_ledger_merge "$1" "$2"', root, rec_path)
+    if r.returncode != 0:
+        print("ledger: not written — %s" % ((r.stderr or "").strip().splitlines() or ["the ledger could not be written"])[0])
+
+
+def record_delegated(inp, record, rec_path, fresh, mis, d, cache):
+    """→ the delegated answer's exit code (#578); writes the record only when the answer is recorded."""
+    a, team, root = inp["answer"], record["team"], inp.get("root") or "."
+    cid, option, text = a["card"], a["option"], a["text"]
+    cards, answers = record["cards"], record["answers"]
+    mid, uuid, why = str(d.get("mandate") or ""), str(d.get("uuid") or ""), str(d.get("why") or "")
+    if record["outcome"] not in ("ask", "proceed"):
+        print("answer: the run is %s — %s; nothing recorded" % (record["outcome"], record["reason"]))
+        return 4
+    if mis:
+        print("answer: the card's recovery no longer holds (%s) — nothing recorded" % mis)
+        return 4
+    known = next((c for c in cards if c.get("id") == cid), None)
+    if known is None:
+        print("answer: %s is no card of run %s — nothing recorded" % (cid, record["run"]))
+        return 4
+    held = sorted({str(o).rsplit("@", 1)[0] for o in known.get("obligations") or []} & {"gate", "settings", "guards"})
+    if held:
+        print("answer: %s holds %s — such a card lands only on the Operator's word; send it and record not-done — "
+              "nothing recorded" % (cid, ", ".join(held)))
+        return 7
+    ok = bool(mid and uuid and why)
+    if ok:
+        prefix = '%s answer --delegated --mandate %s --text "%s" --why "' % (team, mid, text)
+        r = mandate_bash(root, DVERIFY, root, team, record["run"] or "", mid, uuid, known.get("issued_at") or "", prefix)
+        m = DCALL.match(r.stdout.strip()) if r.returncode == 0 else None
+        ok = bool(m) and m.group(1) == team and m.group(2) == mid and m.group(3) == text and m.group(4) == why
+        if ok:
+            t = re.match(r"^%s\s+(merge-[0-9]+)\s+([A-Za-z]+)$" % re.escape(team), m.group(3))
+            ok = bool(t) and t.group(1) == cid and t.group(2).lower() == option
+    if not ok:
+        print("answer: the delegated answer of %s does not verify now (the grant, the Supervisor session or its own "
+              "call) — nothing recorded" % cid)
+        return 7
+    eff, _ = effective_answers(root, team, record["run"], answers, cache)
+    la = latest(eff, cid)
+    if any(x.get("card") == cid and x.get("uuid") == uuid for x in answers) \
+            or (la and la.get("via") == "supervisor-delegated" and la.get("mandate") == mid and la.get("answer") == option):
+        print("answer: already recorded (%s %s)" % (cid, option))
+        ledger_write(root, rec_path)
+        return 0
+    if uuid_elsewhere(rec_path, team, answers, uuid, cid):
+        print("answer: call %s already answered another card — nothing recorded" % uuid)
+        return 4
+    cl = closed_card(eff)
+    if cl:
+        print("answer: run %s was closed (%s) — nothing recorded" % (record["run"], cl))
+        return 4
+    if fresh or cards[-1].get("id") != cid or record.get("decision") == "none":
+        print("answer: %s is not the current card of run %s — the revision or the policy changed; nothing "
+              "recorded" % (cid, record["run"]))
+        return 4
+    lp = record.get("last_pass") or {}
+    if option in ("close", "hold") and lp.get("card") == cid:
+        print("answer: %s was already cleared for publication at %s (%s) — check whether it landed; nothing "
+              "recorded" % (cid, lp.get("at"), lp.get("point")))
+        return 4
+    now = utc()
+    answers.append({"card": cid, "answer": option, "words": text, "uuid": uuid, "typed_at": now,
+                    "recorded_at": now, "via": "supervisor-delegated", "mandate": mid, "why": why})
+    eff, _ = effective_answers(root, team, record["run"], answers, cache)
+    record["decision"] = decide(cards, eff, record["binding"], record["obligations"])[0]
+    try:
+        write_atomic(rec_path, dump(record))
+    except OSError as e:
+        print("answer: record not written — %s" % e)
+        return 4
+    print("recorded: %s %s %s — decision: %s (the Supervisor, delegated %s)" % (team, cid, option, record["decision"], mid))
+    ledger_write(root, rec_path)
+    return 0
 
 
 def transcript_rows(path):
@@ -1166,8 +1312,11 @@ def uuid_elsewhere(rec_path, team, answers, uuid, cid):
     return False
 
 
-def record_answer(inp, record, rec_path, fresh, mis):
+def record_answer(inp, record, rec_path, fresh, mis, cache=None):
     """→ the answer verb's exit code; writes the record only when the answer is recorded (Verbs)."""
+    cache = {} if cache is None else cache
+    if isinstance(inp["answer"].get("delegated"), dict):
+        return record_delegated(inp, record, rec_path, fresh, mis, inp["answer"]["delegated"], cache)
     a, team = inp["answer"], record["team"]
     cid, option, text = a["card"], a["option"], a["text"]
     cards, answers = record["cards"], record["answers"]
@@ -1202,7 +1351,8 @@ def record_answer(inp, record, rec_path, fresh, mis):
     if uuid_elsewhere(rec_path, team, answers, uuid, cid):
         print("answer: message %s already answered another card — nothing recorded" % uuid)
         return 4
-    cl = closed_card(answers)
+    root = inp.get("root") or "."
+    cl = closed_card(effective_answers(root, team, record["run"], answers, cache)[0])
     if cl:
         print("answer: run %s was closed by the Operator (%s) — nothing recorded" % (record["run"], cl))
         return 4
@@ -1218,7 +1368,8 @@ def record_answer(inp, record, rec_path, fresh, mis):
         return 4
     answers.append({"card": cid, "answer": option, "words": text, "uuid": uuid, "typed_at": typed_at,
                     "recorded_at": utc(), "via": "supervisor-window"})
-    record["decision"] = decide(cards, answers, record["binding"], record["obligations"])[0]
+    eff = effective_answers(root, team, record["run"], answers, cache)[0]
+    record["decision"] = decide(cards, eff, record["binding"], record["obligations"])[0]
     try:
         write_atomic(rec_path, dump(record))
     except OSError as e:
@@ -1271,6 +1422,9 @@ def evaluate(inp, rec_path):
         record["answers"] = [x for x in prev.get("answers") or [] if isinstance(x, dict)]
         if isinstance(prev.get("last_pass"), dict):
             record["last_pass"] = prev["last_pass"]
+    # The answers that decide (#578): a delegated one only while its grant still covers it.
+    dcache = {}
+    eff, unk = effective_answers(root, team, record["run"], record["answers"], dcache) if enforce else (record["answers"], [])
     halves = inp.get("halves") or []
     published = any(h.get("name") == "starter" and h.get("from") == "receipt" for h in halves)
     asks, notes = [], []
@@ -1293,7 +1447,7 @@ def evaluate(inp, rec_path):
             for h in halves:
                 half_name = h["name"]
                 if enforce and h["name"] == "starter" and h.get("from") == "receipt":
-                    h = published_recovery(h, record["cards"], record["answers"], inp.get("starter_origin"))
+                    h = published_recovery(h, record["cards"], eff, inp.get("starter_origin"))
                 with tempfile.TemporaryDirectory() as tmp:
                     half = Half(h, tmp)
                     entry = {"source": half.source, "target": half.base, "tree": half.tree}
@@ -1335,12 +1489,19 @@ def evaluate(inp, rec_path):
                              "starter": trio(record["halves"]["starter"])}
         record["obligations"] = sorted({"%s@%s" % (x["rule"], x["half"]) for x in record["hits"]
                                         if not (published and x["half"] == "starter")})
-    decision, card, mis, fresh, num = None, None, None, False, 0
+    decision, card, mis, fresh, num, indet = None, None, None, False, 0, None
     if enforce:
-        cl = closed_card(record["answers"])
+        cl = closed_card(eff)
         if record["outcome"] in ("ask", "proceed"):
             mis = mismatch(inp, record) if (gate or ans is not None) else None
-            decision, card, issue = decide(record["cards"], record["answers"], record["binding"], record["obligations"])
+            decision, card, issue = decide(record["cards"], eff, record["binding"], record["obligations"])
+            if unk:
+                # A delegated answer that cannot be verified now and would change the decision: no gate
+                # passes on it either way.
+                both = [x for x in record["answers"] if any(x is y for y in eff + unk)]
+                if decide(record["cards"], both, record["binding"], record["obligations"])[0] != decision:
+                    indet = unk[-1].get("card")
+                    notes.append("delegated answer of %s cannot be verified now — no gate passes until it can" % indet)
             # A caller that pinned another revision gets no card for this one.
             if issue and not mis:
                 try:
@@ -1360,10 +1521,10 @@ def evaluate(inp, rec_path):
             decision, card = "closed", next((k for k in record["cards"] if k.get("id") == cl), {"id": cl})
         record["decision"] = decision
     if ans is not None:
-        return record_answer(inp, record, rec_path, fresh, mis) if ledger else 4
+        return record_answer(inp, record, rec_path, fresh, mis, dcache) if ledger else 4
     rc, verdict = 0, None
     if gate:
-        rc, verdict = gate_verdict(record, decision, card, mis, published)
+        rc, verdict = gate_verdict(record, decision, card, mis, published, eff, indet)
         if rc == 0:
             record["last_pass"] = {"point": gate, "card": (card or {}).get("id"), "at": utc()}
     if rec_path == "-":
@@ -1393,7 +1554,7 @@ def evaluate(inp, rec_path):
         head = "MERGE-POLICY: %s · %s%s" % (pol.get("mode"), record["outcome"], reason)
     lines = [head] + asks + notes
     if enforce and decision:
-        lines.append(decision_line(decision, card, record["answers"]))
+        lines.append(decision_line(decision, card, eff))
     if enforce and published:
         lines.append("starter: published (landing receipt) — project pending")
     print("\n".join(lines + [last]))

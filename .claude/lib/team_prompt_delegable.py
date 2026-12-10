@@ -75,9 +75,20 @@ def hard_refusals(c, root, extra, tool, cmds, inp, cwd):
     return out
 
 
+def confirmed_refusals(c, root, extra, tool, cmds, inp, cwd):
+    """hard_refusals, but only when the policy itself reads: a policy-read error is no refusal of
+    the request (it is an unknown), so it confirms nothing (#578)."""
+    try:
+        c.rules(root, extra)
+    except c.Refuse:
+        return []
+    return hard_refusals(c, root, extra, tool, cmds, inp, cwd)
+
+
 def delegable(c, root, main, extra, path):
     """(True, "") when a human may approve the request filed in <path> ({tool_name, tool_input,
-    cwd}); else (False, reason)."""
+    cwd}); else (False, reason). A confirmed hard refusal reads `refused: <cause>` (#578: the one
+    reason that names a missing tool, class no-tool); every other no keeps its plain reason."""
     try:
         parts = team_prompt_authority.input_tier_parts(c, root, main, extra, path)
         if parts is None:
@@ -85,16 +96,16 @@ def delegable(c, root, main, extra, path):
         kind, why = parts[0], parts[1]
         if kind == "class":
             return False, "a class request (the hook answers it)"
-        if kind == "operator" and not cause_delegable(why):
-            return False, str(why)
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
         tool, inp = data.get("tool_name"), dict(data.get("tool_input") or {})
         cwd = data.get("cwd") if isinstance(data.get("cwd"), str) and data.get("cwd") else root
         cmd = inp.get("command") if isinstance(inp.get("command"), str) else ""
-        hard = hard_refusals(c, root, extra, tool, [cmd] if tool == "Bash" else [], inp, cwd)
+        hard = confirmed_refusals(c, root, extra, tool, [cmd] if tool == "Bash" else [], inp, cwd)
+        if kind == "operator" and not cause_delegable(why):
+            return False, ("refused: %s" % why) if hard else str(why)
         if hard:
-            return False, hard[0]
+            return False, "refused: %s" % hard[0]
         return True, ""
     except Exception as e:  # noqa: BLE001 — never delegable from a failure
         return False, "checker failed (%s)" % e.__class__.__name__

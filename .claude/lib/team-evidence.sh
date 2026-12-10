@@ -82,21 +82,23 @@ team_evidence_latest() {
 # another directory's script of the same name, a quoted invocation, a longer or different argv
 # does not match. Nothing when none. A delegated answer's evidence (the writer and the stage
 # hook): the Supervisor session's own call, never a typed message, so it can never read as the
-# Operator's words. A half-written last line is skipped (jq stops there).
+# Operator's words. A half-written last line is skipped (jq stops there). An optional fifth argument
+# names another script of the main checkout's .claude/lib (#578: the merge-policy script's delegated
+# answer); the default is team-lead.sh.
 team_evidence_tool_call() {
   local mp
   [ -f "$1" ] && [ -n "$3" ] && [ -n "$4" ] || return 0
   mp="$(cd "$3" 2>/dev/null && pwd -P)" || mp="$3"
-  jq -r --arg since "$2" --arg main "$3" --arg mp "$mp" --arg args "$4" '
-    "bash .claude/lib/team-lead.sh " as $rel
+  jq -r --arg since "$2" --arg main "$3" --arg mp "$mp" --arg args "$4" --arg s "${5:-team-lead.sh}" '
+    ("bash .claude/lib/" + $s + " ") as $rel
     | select(type == "object" and .type == "assistant" and ((.isSidechain // false) | not)
       and ((.timestamp // "") >= $since)) | . as $e
     | first(($e.message.content // []) | if type == "array" then .[] else empty end
         | select(type == "object" and .type == "tool_use" and .name == "Bash")
         | (.input.command // "" | tostring | sub("^\\s+"; "") | sub("\\s+$"; "")) as $c
         | (if ($c | startswith($rel)) and (($e.cwd // "") == $main or ($e.cwd // "") == $mp) then $c[($rel | length):]
-           elif ($c | startswith("bash " + $main + "/.claude/lib/team-lead.sh ")) then $c[(("bash " + $main + "/.claude/lib/team-lead.sh ") | length):]
-           elif ($c | startswith("bash " + $mp + "/.claude/lib/team-lead.sh ")) then $c[(("bash " + $mp + "/.claude/lib/team-lead.sh ") | length):]
+           elif ($c | startswith("bash " + $main + "/.claude/lib/" + $s + " ")) then $c[(("bash " + $main + "/.claude/lib/" + $s + " ") | length):]
+           elif ($c | startswith("bash " + $mp + "/.claude/lib/" + $s + " ")) then $c[(("bash " + $mp + "/.claude/lib/" + $s + " ") | length):]
            else null end) as $r
         | select($r != null and ($r | startswith($args)))
         | select($r[($args | length):] | test("^[^\"$`\\\\\n]*\"$")))

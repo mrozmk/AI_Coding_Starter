@@ -21,8 +21,8 @@
 #   while the version computes (a trusted module missing from the list fails closed — shadow); the
 #   touch log is never evidence. Its pause keeps the record, marked paused; grant resumes it with
 #   no new shadow floor.
-#   The /delegate line (#437, team-mandate.sh grant_parse) naming permissions, both or everything
-#   (#517) switches host claude on for its term (or standing) for the teams it names (all: every team) — no Operator
+#   The /delegate line (#437, team-mandate.sh grant_parse) naming permissions, both, everything
+#   (#517) or no-human-needed (#578) switches host claude on for its term (or standing) for the teams it names (all: every team) — no Operator
 #   grant here and no shadow floor (R1-7): the Supervisor records it with team-delegate.sh grant,
 #   and it re-verifies on the live list version as a standing switch does. A team-scoped switch
 #   enforces only for a stage whose main-checkout anchor names one of its teams (no anchor:

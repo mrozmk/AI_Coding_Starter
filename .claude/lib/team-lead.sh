@@ -84,12 +84,14 @@ pending_decision_for() {  # pending_decision_for <a-n> — a pending (or relayed
 }
 # relayed_unapplied <decision file> — the Supervisor relayed the Operator's answer, or answered as a
 # delegate under the Operator's mandate, and the lead has not applied it yet: still answered, and
-# (a plan-gate decision) no plan verdict names its source.
+# (a plan-gate decision) no plan verdict names its source. A batch the Supervisor answered as a
+# delegate is never one: the stage hook claims its entries (#578).
 relayed_unapplied() {
   local v
   [ "$(dfm "$1" status)" = answered ] || return 1
   v="$(dfm "$1" answered_via)"
   case "${v%% *}" in supervisor-window|supervisor-delegated) ;; *) return 1 ;; esac
+  [ "${v%% *}" != supervisor-delegated ] || [ "$(dfm "$1" kind)" != batch ] || return 1
   [ "$(dfm "$1" gate)" != plan ] || ! gate_decided "$(basename "$(dfm "$1" source)")"
 }
 # ask_covers <role> <utc> — an ask of that stage is waiting, or was filed within 10 s of <utc>.

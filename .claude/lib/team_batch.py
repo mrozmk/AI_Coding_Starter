@@ -6,8 +6,13 @@ python3 -I team_batch.py prepare --file <batch.json> --project <clone> --out-dir
 python3 -I team_batch.py candidates --dir <decisions dir> --input <{tool_name,tool_input,cwd} file> --now <utc>
     print `<d-n> <k>` per unused, unexpired, unrevoked entry of an allowed batch matching exactly.
 python3 -I team_batch.py claim --dir <decisions dir> --id d-<n> --entry <k> --input <file> --now <utc>
-    re-run every check for that entry, then record its use; exit 0 claimed, 1 not.
+    [--sha <hex> --approved-at <utc>]
+    re-run every check for that entry, then record its use; exit 0 claimed, 1 not. --sha (#578, a
+    delegated batch): the sha256 of the very bytes read to pick the entry must equal the pinned
+    one; --approved-at: the pinned answer time the 12 h expiry counts from.
 python3 -I team_batch.py revoke --dir <decisions dir> --id d-<n> --why "<line>"
+python3 -I team_batch.py show --dir <decisions dir> --id d-<n>
+    #578: render the copy from one read and print `sha256: <hex>` of those bytes.
 
 Match: command and canonical cwd byte-identical, the stored copy's sha256 equal to the decision's
 batch_sha256, every pin that existed at open unchanged, every pin absent at open existing now with
@@ -245,8 +250,8 @@ def render(did, obj, digest):
 # --- match --------------------------------------------------------------------------------------
 
 def load_batch(d, did):
-    """(approval object, state, frontmatter) of an allowed batch decision whose stored copy is its
-    own, else None."""
+    """(approval object, state, frontmatter, sha256 of the copy's raw bytes) of an allowed batch
+    decision whose stored copy is its own, else None."""
     fm = frontmatter(os.path.join(d, did + ".md"))
     if not fm or fm.get("kind") != "batch" or fm.get("status") not in ("answered", "dispatched") \
             or fm.get("answer_outcome") != "allow" or fm.get("revoked_at"):
@@ -268,7 +273,7 @@ def load_batch(d, did):
         return None
     if not isinstance(state, dict) or state.get("revoked_at"):
         return None
-    return obj, state, fm
+    return obj, state, fm, hashlib.sha256(raw).hexdigest()
 
 
 def entry_matches(obj, state, fm, k, inp, now):
@@ -335,7 +340,7 @@ def candidates(a):
         got = load_batch(a.dir, did)
         if not got:
             continue
-        obj, state, fm = got
+        obj, state, fm, _ = got
         for k in range(1, len(obj.get("entries") or []) + 1):
             if entry_matches(obj, state, fm, k, inp, now):
                 print("%s %d" % (did, k))
@@ -345,13 +350,32 @@ def candidates(a):
 def claim(a):
     inp, now = read_input(a.input), utc_epoch(a.now)
     got = load_batch(a.dir, a.id) if inp is not None and re.fullmatch(r"d-[0-9]+", a.id) else None
-    if not got or not entry_matches(got[0], got[1], got[2], a.entry, inp, now):
+    if not got or (a.sha and got[3] != a.sha):
+        return 1
+    fm = dict(got[2], answered_at=a.approved_at) if a.approved_at else got[2]
+    if not entry_matches(got[0], got[1], fm, a.entry, inp, now):
         return 1
     state = got[1]
     used = list(state.get("used") or [])
     used.append({"entry": a.entry, "at": a.now, "digest": sha(canonical(inp))})
     state = dict(state, used=used)
     write_atomic(os.path.join(a.dir, a.id + ".batch-state.json"), canonical(state) + "\n")
+    return 0
+
+
+def show(a):
+    """#578: the entries as a delegated answer binds them — one read of the copy, rendered, and the
+    sha256 of those very bytes (the digest's batch_sha256)."""
+    raw = read_nofollow(os.path.join(a.dir, a.id + ".batch.json")) if re.fullmatch(r"d-[0-9]+", a.id) else None
+    if raw is None:
+        return 1
+    try:
+        obj = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        return 1
+    digest = hashlib.sha256(raw).hexdigest()
+    print(render(a.id, obj, digest))
+    print("sha256: " + digest)
     return 0
 
 
@@ -381,9 +405,14 @@ def main(argv):
     for f in ("--dir", "--id", "--input", "--now"):
         k.add_argument(f, required=True)
     k.add_argument("--entry", type=int, required=True)
+    k.add_argument("--sha", default="")
+    k.add_argument("--approved-at", dest="approved_at", default="")
     r = sub.add_parser("revoke")
     for f in ("--dir", "--id", "--why"):
         r.add_argument(f, required=True)
+    s = sub.add_parser("show")
+    for f in ("--dir", "--id"):
+        s.add_argument(f, required=True)
     try:
         a = ap.parse_args(argv)
     except SystemExit as e:
@@ -395,7 +424,7 @@ def main(argv):
             print("refused: %s" % e, file=sys.stderr)
             return 3
         return 0
-    return {"candidates": candidates, "claim": claim, "revoke": revoke}[a.op](a)
+    return {"candidates": candidates, "claim": claim, "revoke": revoke, "show": show}[a.op](a)
 
 
 if __name__ == "__main__":

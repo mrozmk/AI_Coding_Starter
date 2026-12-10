@@ -7,6 +7,7 @@
 #             [--pin project=<src>:<tgt>] [--pin starter=<src>:<tgt>] [--worktree <path>]
 #             [--starter-merge <sha> [--starter-base <sha>]]
 #        bash .claude/lib/team-merge-policy.sh <team> answer --text "<the Operator's typed line>"
+#        bash .claude/lib/team-merge-policy.sh <team> answer --delegated --mandate m-<id> --text "<team> merge-<n> approve|close|hold" --why "<line>"
 #        bash .claude/lib/team-merge-policy.sh <team> sent merge-<n>
 #        bash .claude/lib/team-merge-policy.sh --policy-mode
 #   e.g. bash .claude/lib/team-merge-policy.sh alfa
@@ -25,6 +26,13 @@
 # answer, sent: the Supervisor's (TEAM_SESSION_ROLE=Supervisor, no team.json) — `answer` records the
 # Operator's line `<team> merge-<n> approve|close|hold` only when it is the newest such line they typed
 # in the registered Supervisor transcript; `sent` marks the run's current card as sent.
+# answer --delegated (#578): the Supervisor's own answer under the Operator's no-human-needed grant —
+# recorded only when the caller is the registered Supervisor session, the grant in force (derived from
+# the Operator's message) covers merge-policy for the team's anchored run with exactly that id, the
+# Supervisor transcript holds this call standalone after the card was issued, and the card holds no
+# gate, settings or guards rule (those land only on the Operator's word); the core re-verifies all of it
+# under its lock. Its approval counts only while that grant covers it; the pass line then reads
+# `approved by the Supervisor (delegated m-<id>, merge-<n>, <UTC>)`.
 # --policy-mode prints off|observe|enforce|error — <reason> from the gate's read (read-only).
 #
 # Order: usage · policy (off → silent) · clone, team.json, run · the anchor · the run accepted and
@@ -32,16 +40,18 @@
 # the clone) · the starter half: landing receipt, else the registered worktree, else none · evaluate.
 # Exit: plain step 0 after valid usage, whatever the outcome · gate 0 pass, 1 refused · answer 0
 # recorded or already recorded, 3 not the Supervisor / no enforce policy, 4 no such current card, 7 no
-# matching typed line · sent 0, 4 not the current card · 2 usage. Fetches only — never a merge,
-# checkout or push. Bash 3.2 compatible (macOS /bin/bash).
+# matching typed line (delegated: no covering grant, no call, a card held for the Operator) · sent 0,
+# 4 not the current card · 2 usage. Fetches only — never a merge, checkout or push. Bash 3.2
+# compatible (macOS /bin/bash).
 set -uo pipefail
 
 usage() {
-  echo "usage: bash .claude/lib/team-merge-policy.sh <team> [--gate … | answer --text … | sent merge-<n>]" >&2
-  sed -n '5,36p' "$0" | sed 's/^# \{0,1\}//' >&2
+  echo "usage: bash .claude/lib/team-merge-policy.sh <team> [--gate … | answer --text … | answer --delegated … | sent merge-<n>]" >&2
+  sed -n '5,45p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 VERB=plain; TEAM=""; GATE=""; XRUN=""; XPR=""; PINS='{}'; WT_OPT=""; SMERGE=""; SBASE=""; TEXT=""; SCARD=""
+DMID=""; DWHY=""
 HEX='^[0-9a-f]{4,64}$'
 if [ "${1:-}" = --policy-mode ]; then
   [ $# = 1 ] || usage; VERB=mode
@@ -50,7 +60,12 @@ else
   TEAM="$1"; shift
   case "${1:-}" in
     "") ;;
-    answer) [ $# = 3 ] && [ "$2" = --text ] || usage; VERB=answer; TEXT="$3" ;;
+    answer)
+      if [ $# = 3 ] && [ "$2" = --text ]; then VERB=answer; TEXT="$3"
+      elif [ $# = 8 ] && [ "$2" = --delegated ] && [ "$3" = --mandate ] && [ "$5" = --text ] && [ "$7" = --why ] \
+          && [[ "$4" =~ ^m-[A-Za-z0-9-]+$ ]]; then
+        VERB=answer; DMID="$4"; TEXT="$6"; DWHY="$8"
+      else usage; fi ;;
     sent) [ $# = 2 ] && [[ "$2" =~ ^merge-[0-9]+$ ]] || usage; VERB=sent; SCARD="$2" ;;
     --gate)
       VERB=gate
@@ -103,6 +118,22 @@ if [ "$VERB" = sent ]; then
   python3 -I "$CORE" sent "$root/.agents/team/merge-policy/$TEAM-$arun.json" "$TEAM" "$SCARD"
   exit $?
 fi
+# mandate_sh <script> — runs <script> with the main checkout's mandate libraries sourced (#578).
+mandate_sh() {
+  ( for f in team-lib.sh team-lead-lib.sh team-evidence.sh team-mandate.sh; do . "$root/.claude/lib/$f" || exit 9; done
+    eval "$1" )
+}
+if [ -n "$DMID" ]; then
+  # The call's own text is the evidence: every value exactly as typed, nothing a shell would rewrite.
+  for x in "$TEXT" "$DWHY"; do
+    case "$x" in ""|*'"'*|*'$'*|*'`'*|*'\'*|" "*|*" "|*$'\n'*)
+      echo "answer: --text and --why of a delegated answer are one line without quotes, \$, backticks, backslashes or padding — nothing recorded" >&2; exit 2 ;;
+    esac
+  done
+  sid="$(jq -r '.session_id // empty' "$root/.agents/team/registry/Supervisor.json" 2>/dev/null)" || sid=""
+  [ -n "$sid" ] && [ "${CLAUDE_CODE_SESSION_ID:-}" = "$sid" ] \
+    || { echo "answer: the caller is not the registered Supervisor session — nothing recorded"; exit 3; }
+fi
 ANSJ=null
 if [ "$VERB" = answer ]; then
   TEXT="$(jq -rn --arg m "$TEXT" '$m | sub("^\\s+"; "") | sub("\\s+$"; "")')"
@@ -117,6 +148,14 @@ if [ "$VERB" = answer ]; then
     || { echo "answer: no registered Supervisor transcript — nothing recorded; type exactly: $TEXT"; exit 7; }
   ANSJ="$(jq -n --arg c "$ACARD" --arg o "$AOPT" --arg t "$TEXT" --arg x "$TX" \
     '{card: $c, option: $o, text: $t, transcript: $x}')"
+  if [ -n "$DMID" ]; then
+    # The grant in force, derived from the Operator's message now, names merge-policy for the team's
+    # anchored run with exactly this id; the core checks it again under its lock.
+    arun="$(jq -r '.run // ""' "$root/.agents/team/anchors/$TEAM.json" 2>/dev/null)" || arun=""
+    mandate_sh 'mandate_covering "$root" merge-policy "$TEAM" "$arun" "$DMID" >/dev/null 2>&1' \
+      || { echo "answer: no no-human-needed grant in force covers merge-policy for $TEAM run ${arun:-none} ($DMID) — nothing recorded"; exit 7; }
+    ANSJ="$(jq -c --arg m "$DMID" --arg w "$DWHY" '. + {delegated: {mandate: $m, uuid: "", why: $w}}' <<<"$ANSJ")"
+  fi
 fi
 
 # ---- 1. the policy, from the verified trunk (a gate and an answer need origin to answer) -----------
@@ -222,6 +261,25 @@ if [ "$VERB" = answer ] && [ -f "$REC" ]; then
 fi
 [ "$state" != error ] || evaluate_now
 [ -z "$BLK" ] || evaluate_now
+if [ -n "$DMID" ]; then
+  # The card named, as the record issued it: a gate, settings or guards card stays the Operator's
+  # (TeamLead decision R1-1, 2026-12-10); the call itself, standalone, after the card was issued.
+  ISS="$(jq -r --arg c "$ACARD" '[(.cards // [])[] | select(.id == $c)] | last | .issued_at // empty' "$REC" 2>/dev/null)" || ISS=""
+  [ -n "$ISS" ] || { echo "answer: $ACARD is no current card of run $RUN — nothing recorded"; exit 4; }
+  HELD="$(jq -r --arg c "$ACARD" '[(.cards // [])[] | select(.id == $c)] | last
+    | [(.obligations // [])[] | split("@")[0] | select(. == "gate" or . == "settings" or . == "guards")] | unique | join(", ")' "$REC" 2>/dev/null)" || HELD=""
+  [ -z "$HELD" ] || { echo "answer: $ACARD holds $HELD — such a card lands only on the Operator's word; send it and record not-done — nothing recorded"; exit 7; }
+  DARGS="$TEAM answer --delegated --mandate $DMID --text \"$TEXT\" --why \""
+  DUUID="$(mandate_sh 'floor="$(team_run_floor "$RUN" "$ISS")"; [ -n "$floor" ] || exit 7; i=0
+    while :; do
+      u="$(team_evidence_tool_call "$TX" "$floor" "$root" "$DARGS" team-merge-policy.sh)"
+      [ -z "$u" ] && [ "$i" -lt $(( ${TEAM_DELEGATE_WAIT_SECS:-6} * 5 )) ] || break
+      sleep 0.2; i=$((i + 1))
+    done
+    printf "%s" "$u"')" || DUUID=""
+  [ -n "$DUUID" ] || { echo "answer: the Supervisor session's transcript holds no standalone call that reads exactly: bash .claude/lib/team-merge-policy.sh $DARGS<line>\" — run it from the main checkout as one command — nothing recorded"; exit 7; }
+  ANSJ="$(jq -c --arg u "$DUUID" '.delegated.uuid = $u' <<<"$ANSJ")"
+fi
 
 # ---- 3. the run is accepted and idle; the project half from origin --------------------------------
 

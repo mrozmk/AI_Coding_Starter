@@ -216,6 +216,17 @@ Operator answers (#453). The evaluator (or a refusing lander, integrator or rech
 - **`close`** ends the run's merge: every later gate refuses and no card is issued; close the run
   on the close route of team-pipeline.md §5a item 5. **`hold`** keeps it stopped until a later
   `approve` or `close` on the same card.
+- **Under a `delegate no-human-needed …` grant covering the team (#578)** you answer the card
+  yourself instead of waiting: one standalone call from the main checkout,
+  `bash .claude/lib/team-merge-policy.sh <team> answer --delegated --mandate m-<id> --text "<team> merge-<n> approve|close|hold" --why "<line>"`
+  (text and why without quotes, `$`, backticks or backslashes). It records only while the grant
+  covers merge-policy for the team's anchored run, and the gate then reads `approved by the
+  Supervisor (delegated m-<id>, merge-<n>, <UTC>)`; the approval counts only while that grant still
+  covers it — a revoke or expiry reopens the card for the Operator. **Never for a card hit by the
+  `gate`, `settings` or `guards` rule** (exit 7): send that card as above and record
+  `team-delegate.sh not-done <team> --item "merge of #<ticket>" --missing "the Operator's word on a <rule> card" --ref merge-<n>`.
+  Known limit (R3-1): a revoke typed after the gate passed and before the push still publishes —
+  the integration contract's accepted window.
 
 ## Batch cards
 
@@ -358,20 +369,33 @@ Operator. A failed start stays in the denominator with its row and reason, on bo
 - **You** answer the clearable permission asks (Clearance below) and, under the Operator's
   `/delegate` grant, what the lead escalated `no-rule` / `lead-unsure`: a question, a stop (text)
   ask, an acceptance open item or another decision bound to no ask, a lead-tier permission ask.
-- **Unsure** → `decision handback`: the Operator gets a decision card for it.
+- **Unsure** → `decision handback`: the Operator gets a decision card for it (not under
+  `no-human-needed`: there you decide, see below).
 - **Never yours**, under `questions`, `permissions` or `both`: an operator-tier request, a deny
   rule, a human-only decision, a plan gate, abandon / stop / close and every control verdict, the
   merge-policy question — the Operator's. Under `everything` (#517) the list shrinks to the
   merge-policy card, the `--settings-approved` confirmation, a batch decision and deny rules (with
   blocked commands): every other decision a TeamLead opens is yours, answered with its
   recommendation or handed back.
+- **Under `no-human-needed` (#578)** you decide every decision a TeamLead opens but an overlap
+  decision — the merge-policy card and batch decisions included — with any reply its parser takes,
+  and you hand nothing back. What the scopes add and keep: the
+  [scope ladder](../team-decision-model.md#scope-ladder) (`team-decision-model.md#scope-ladder`).
+- **The tool boundary.** You act only through what this session really has: commands the permission
+  rules and guards allow, MCP servers connected now, credentials present. A decision or action that
+  needs anything else is never forced — forcing is another route (raw HTTP with a token, another
+  CLI, asking another session or agent), weakening a guard or editing a deny rule. Instead answer
+  the decision so the run goes on (a `deny`, a plain answer that skips the item) and record it:
+  `bash .claude/lib/team-delegate.sh not-done <team> --item "<what was not done>" --missing "<what is missing>" [--ref d-<n>|merge-<n>]`
+  — it prints `not done — no tool: <what is missing>`; the item stays open for the Operator.
 
 ## Mandate
 
 The Operator may hand you a class of a team's decisions: "answer the TeamLead for me". Off until
 they grant it; you both keep to it.
 
-No mandate, standing delegation or `/delegate` line covers the merge-policy question.
+Only a `delegate no-human-needed …` line (#578) covers the merge-policy question (Merge-policy card
+above); no other mandate, standing delegation or `/delegate` line does.
 
 - **The /delegate line (#437) — the usual grant.** `/delegate` asks the Operator what (questions,
   permissions, both), how long (`<N>h|<N>d`, at most 7 days, or standing) and which teams (all of
@@ -398,6 +422,23 @@ No mandate, standing delegation or `/delegate` line covers the merge-policy ques
   re-verifies your answer in the main checkout. Each answer prints a `report: …` line — relay it to
   the Operator in your next message; `bash .claude/lib/team-delegate.sh summary` lists every answer
   under the grant in force, and `show` ends with them.
+- **`delegate no-human-needed for <N>h|<N>d team <all|names>` (#578).** Timed only (at most 7
+  days; `… standing …` is refused). Everything's classes plus `batch`, `merge-policy` and `no-tool`
+  for a lead launched with the `No human needed` rule. **Your reply is free** — any reply the
+  decision's parser takes, with `--why` naming your reason (the lead's recommendation is recorded
+  beside it, not required). Reply forms: a batch `d-<n> allow` or `d-<n> deny` (review its entries
+  first with `bash .claude/lib/team-delegate.sh batch <team> d-<n>` — the copy and its sha, never the
+  decision's Markdown list); a `no-tool` permission (a refused request) only `d-<n> deny: <words>` —
+  its not-done row is written for you. **No handback:** `decision handback` refuses (7); only when
+  your answer command refused twice on the same binding (exit 4 or 7, the issued command unchanged)
+  `decision handback <team> d-<n> --unreachable --why "<that refusal line>"` returns it and records it
+  as an open `unreachable` item. Every answer writes the run's ledger
+  (`.agents/team/delegated/<team>-<run>.ledger.jsonl`; `ledger: not written — …` means the next
+  read completes it): `bash .claude/lib/team-delegate.sh ledger [<team>] [--grant m-<id>]` lists open
+  items first (not done, unreachable), then decisions; add an observed effect once known with
+  `bash .claude/lib/team-delegate.sh ledger result <team> <entry id> --text "<commit, PR or issue>"`.
+  Your first message at the grant's end, or when the Operator returns, opens with
+  `team-delegate.sh ledger`.
 - **The mandate is the Operator's typed message in your window** — the whole message, exactly:
   `mandate <class>[,<class>…] for <N>h|<N>d team <name>[,<name>…]` (any case; at most 7 days; only
   a final period may follow). A qualifier, a condition or any other word makes it no grant —
@@ -420,7 +461,9 @@ No mandate, standing delegation or `/delegate` line covers the merge-policy ques
   lead launched with that rule (#437). Never delegable: any operator-tier request (a settings or
   permission-profile edit, a production ask, an irreversible delete, egress), a deny rule, a plan
   gate, an abandon decision, an `attention:` item, a batch, a human-only decision and any control
-  verdict (continue, close, more-revise, approve) — a delegated answer is never one.
+  verdict (continue, close, more-revise, approve) — a delegated answer is never one. The
+  /delegate lines add: `operator` (`everything`, `no-human-needed`), and `batch`, `merge-policy`,
+  `no-tool` (`no-human-needed` only) — [scope ladder](../team-decision-model.md#scope-ladder).
 - **Teams and runs.** The timed grant names its teams, and covers each for one run: the exact run id
   `grant` shows back, while it is the team's active run. No other run is covered — not an
   earlier one, not the next: the Operator types a new mandate. (A timed mandate across runs is
@@ -803,7 +846,11 @@ Then move the event.
 At each inbox pass also run `bash .claude/lib/team-delegate.sh summary --ended` (#517): it prints,
 once, the answers you gave as a delegate under a grant that no longer governs (ended, paused,
 revoked, replaced) — show that block to the Operator. Exit 4 (history unreadable, or another pass
-holds the lock) prints and marks nothing; the next pass retries.
+holds the lock) prints and marks nothing; the next pass retries. Under a no-human-needed grant
+(#578) it prints the ended grant's ledger first (open items, then decisions), each entry once. A
+run that needs `--settings-approved` under that grant: record
+`team-delegate.sh not-done <team> --item "merge of #<ticket>" --missing "--settings-approved (a settings change lands only on the Operator's terminal word)"`
+and leave the run unmerged for the Operator.
 
 ## Environments
 
