@@ -12,18 +12,12 @@ NEWLINE_MARK = "\x00"  # a decoded newline in lex_text(); canonical() maps it ba
 
 
 def ansi_c_plain(cmd, newline="\n"):
-    """`cmd` with its line continuations removed and every top-level $'…' rewritten as a plain
-    single-quoted word of its decoded body (`\\n` → `newline`) — the text canonical() lexes —, or
-    `cmd` unchanged when no body holds a backslash, a body holds an escape beyond ANSI_C_SIMPLE or
-    is unclosed, or a backslash $'…' may sit where bash reads it otherwise (inside "…" or
-    backticks, a here-document, a command substitution inside "…")."""
-    text = CONTINUATION.sub(r"\1", cmd)
-    plain = _decoded(text, newline)
-    return cmd if plain == text else plain
-
-
-def _decoded(cmd, newline):
-    """ansi_c_plain() of a text without line continuations; `cmd` itself when nothing decodes."""
+    """`cmd` with every top-level $'…' rewritten as a plain single-quoted word of its decoded body
+    (`\\n` → `newline`) and its line continuations removed where bash removes them — the text
+    canonical() lexes —, or `cmd` unchanged when no body holds a backslash, a body holds an escape
+    beyond ANSI_C_SIMPLE, is unclosed or decodes into a backslash $'…' (a nested string), or a
+    backslash $'…' may sit where bash reads it otherwise (inside "…", backticks or a comment, a
+    here-document, a command substitution inside "…")."""
     if newline != "\n" and newline in cmd:
         return cmd
     out, i, n, dq, escaped, ws = [], 0, len(cmd), False, False, True
@@ -33,7 +27,10 @@ def _decoded(cmd, newline):
         if ch == "`" or (dq and cmd.startswith("$(", i)):
             return cmd
         if ch == "\\":
-            out.append(cmd[i:i + 2])
+            if cmd[i + 1:i + 2] == "\n":
+                ws = at_ws  # a line continuation: removed, the word start stays
+            else:
+                out.append(cmd[i:i + 2])
             i += 2
         elif dq:
             if ANSI_C_INNER.match(cmd, i):
@@ -50,6 +47,8 @@ def _decoded(cmd, newline):
         elif ch == "#" and at_ws:
             j = cmd.find("\n", i)
             j = n if j < 0 else j
+            if ANSI_C_INNER.search(cmd, i, j):  # fail closed: a raw lexer may read it as code
+                return cmd
             out.append(cmd[i:j])
             i = j
         elif cmd.startswith("<<", i):
@@ -69,10 +68,11 @@ def _decoded(cmd, newline):
                 else:
                     body.append(cmd[j])
                     j += 1
-            if j >= n:
+            decoded = "".join(body)
+            if j >= n or ANSI_C_INNER.search(decoded):  # a nested $'…' (bash -c, eval, flock -c)
                 return cmd
             # Always quoted: a bare decoded word would join its neighbours (`$v$'s'` → `$vs`).
-            out.append("'" + "".join(body).replace("'", "'\"'\"'") + "'")
+            out.append("'" + decoded.replace("'", "'\"'\"'") + "'")
             i = j + 1
         elif cmd.startswith('$"', i):
             dq = True
@@ -83,18 +83,18 @@ def _decoded(cmd, newline):
             ws = ch in " \t\n;&|()"
             out.append(ch)
             i += 1
-    plain = "".join(out)
-    # Fail closed: a raw backslash $'…' left in a copied part would hide words from a raw lexer.
-    return plain if escaped and not ANSI_C_INNER.search(plain) else cmd
+    return "".join(out) if escaped else cmd
 
 
-def lex_text(text, decode=True):
+def lex_text(cmd, decode=True):
     """canonical()'s text before lexing: the decoded one (a decoded newline as NUL, so the ` ; `
-    split of real newlines leaves it inside its word), else the raw one with the `$` of $'…' and
-    $"…" dropped; None when an ANSI-C escape cannot be checked."""
-    plain = ansi_c_plain(text, NEWLINE_MARK) if decode else text
-    if plain != text:
+    split of real newlines leaves it inside its word), else the raw one without its line
+    continuations and with the `$` of $'…' and $"…" dropped; None when an ANSI-C escape cannot be
+    checked."""
+    plain = ansi_c_plain(cmd, NEWLINE_MARK) if decode else cmd
+    if plain != cmd:
         return plain
+    text = CONTINUATION.sub(r"\1", cmd)
     if ANSI_C_INNER.search(text):
         return None
     return re.sub(r"\$(?=['\"])", "", text)

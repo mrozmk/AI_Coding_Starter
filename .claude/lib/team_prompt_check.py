@@ -79,7 +79,7 @@ def segments(line):
 def canonical(cmd, depth=0, decode=True):
     """Word lists of each command with shell quoting removed, so `bash "x.sh"` meets `bash x.sh*`;
     a `bash -c` / `eval` string is lexed as commands too."""
-    if (text := lex_text(CONTINUATION.sub(r"\1", cmd), decode)) is None:
+    if (text := lex_text(cmd, decode)) is None:
         raise Refuse("refuse: ANSI-C escapes in $'…' cannot be checked")
     for t in (text, doc_heredocs_removed(text)):
         lex = shlex.shlex(strip_shell_comments(t).replace("\n", " ; "), posix=True,
