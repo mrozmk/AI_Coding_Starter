@@ -2471,7 +2471,7 @@ ok '[ "$R1" = 2 ] && [ "$R2" = 2 ] && [ "$VRC" = 0 ]' "#437 guard: a team clone 
 mrun4() { mrun3 "$1"; echo "- **No human needed.** apply it" >> "$RD/lead-1.prompt.md"; }   # a lead with the #578 rule
 jq -n --arg c "scp $CLONE/README.md dl.example.invalid:x.txt" --arg w "$CLONE" '{entries: [{command: $c, cwd: $w, pins: [], outputs: []}]}' > "$T/b578.json"
 NHN_CLASSES='["lead-unsure","no-rule","operator","batch","merge-policy","no-tool"]'
-mrun4 20990101-006101; GL "delegate no-human-needed for 7d team all"; R0="$DGRC"
+mrun4 20990101-007101; GL "delegate no-human-needed for 7d team all"; R0="$DGRC"
 C0="$(jq -c .classes "$MF")"; W0="$(jq -r .what "$MF")"; K0="$(jq -c .kinds "$MF")"; [ -f "$MAIN/.agents/team/clearance.json" ]; CL0=$?
 GL "delegate no-human-needed for 8d team all"; R1="$DGRC"; GL "delegate no-human-needed for 7d team all,beta"; R2="$DGRC"
 GL "delegate everything for 7d team all"; C3="$(jq -c .classes "$MF")"
@@ -2497,7 +2497,7 @@ lent() {  # lent <id> <mandate> [<at>] — a complete decision entry of this run
     team: "beta", run: $r, ticket: "1", mandate: $m, ref: "d-9", asked: "keep v1?", tier: "operator — human-only escalation",
     options: "keep|drop", chosen: "keep", why: "the order says so", recommendation: "keep", action: "answer recorded — the lead applies the stored answer"}'
 }
-mrun4 20990101-006105
+mrun4 20990101-007105
 SUBF=""
 E="$(lent l578-1 m-test)"
 LA "$(jq -c 'del(.chosen)' <<<"$E")"; sub '[ "$LARC" = 2 ]' "a decision without chosen ($LARC)"
@@ -2508,7 +2508,7 @@ LA "$E"; R1="$LARC"; LA "$E"; R2="$LARC"
 sub '[ "$R1" = 0 ] && [ "$R2" = 0 ] && [ "$(LJ | grep -c "\"id\":\"l578-1\"")" = 1 ]' "a complete entry once, a rerun a no-op ($R1 $R2)"
 ok '[ -z "$SUBF" ]' "#578 ledger writer refuses incomplete$SUBF"
 
-mrun4 20990101-006111; GL "delegate no-human-needed for 7d team all"
+mrun4 20990101-007111; GL "delegate no-human-needed for 7d team all"
 SUBF=""
 LG not-done beta --item "set the DNS record" --missing "no Cloudflare MCP connected"; R0="$LGRC"; O0="$(cat "$T/lg.out")"
 sub '[ "$R0" = 0 ] && grep -q "not done — no tool: no Cloudflare MCP connected" <<<"$O0"' "not-done recorded ($R0 $O0)"
@@ -2527,9 +2527,9 @@ GL "delegate both for 7d team all"; LG not-done beta --item a --missing b; sub '
 GL "delegate no-human-needed for 7d team gamma"; LG not-done beta --item a --missing b; sub '[ "$LGRC" = 1 ]' "a grant not bound to the team ($LGRC)"
 ok '[ -z "$SUBF" ]' "#578 ledger open items first$SUBF"
 
-mrun4 20990101-006121; GL "delegate no-human-needed for 7d team all"
+mrun4 20990101-007121; GL "delegate no-human-needed for 7d team all"
 LG not-done beta --item "renew the TLS cert 578" --missing "no ACME credentials"; R0="$LGRC"
-mrun4 20990101-006122; say_sup rv578 "revoke delegation" 2099-01-01T13:00:00Z
+mrun4 20990101-007122; say_sup rv578 "revoke delegation" 2099-01-01T13:00:00Z
 DGS summary --ended; E1="$(cat "$T/dg.out")"; DGS summary --ended; E2="$(cat "$T/dg.out")"
 ok '[ "$R0" = 0 ] && [ "$(grep -c "renew the TLS cert 578" <<<"$E1")" = 1 ] && grep -q "^delegation m-g.* ended — ledger:" <<<"$E1" && ! grep -q "renew the TLS cert 578" <<<"$E2"' \
   "#578 ended grant reported once ($R0; $E1 / $E2)"
@@ -2540,7 +2540,7 @@ LJR() { cat "$DLG/beta-$RUN.ledger.jsonl" 2>/dev/null; }   # this run's ledger
 lref() { LJR | grep -c "\"ref\":\"$1\"" || true; }   # lref <d-n> → this run's ledger rows naming it
 MCK() { (cd "$MAIN" && . .claude/lib/team-lib.sh && . .claude/lib/team-lead-lib.sh && . .claude/lib/team-evidence.sh \
   && . .claude/lib/team-mandate.sh && mandate_ask_check "$MAIN" "$CLONE" "$1" --delegable) 2>/dev/null | sed -n 1p; }   # MCK <ask file>
-mrun4 20990101-006201; GL "delegate no-human-needed for 7d team all"; qrec qa-1-1.json; tlj '.ask_operator = true'
+mrun4 20990101-007201; GL "delegate no-human-needed for 7d team all"; qrec qa-1-1.json; tlj '.ask_operator = true'
 SUBF=""
 TL decision open beta --source qa-1-1.json --question "open item AC-3: a manual check" --options "defer|rework" --recommend defer --reason human-only; EH="$(did)"; P1="$(cat "$T/tl.out")"
 TL decision open beta --source qa-1-1.json --question "plan ok?" --gate plan --recommend approve --reason no-rule; EP="$(did)"; P2="$(cat "$T/tl.out")"
@@ -2629,18 +2629,18 @@ sub '[ "$(lref "$DN2")" = 2 ] && [ "$(grep -c " · $DN2 · " <<<"$L1")" = 2 ] &&
   "ledger and summary show both rows once ($L1 / $L2)"
 ok '[ -z "$SUBF" ]' "#578 ledger retry and reconcile$SUBF"
 
-mrun3 20990101-006211; GL "delegate no-human-needed for 7d team all"; qrec qa-1-1.json; tlj '.ask_operator = true'
+mrun3 20990101-007211; GL "delegate no-human-needed for 7d team all"; qrec qa-1-1.json; tlj '.ask_operator = true'
 perm "git reset --hard HEAD~1"; TO=90 HB n8; HN8=$HP; wf "$AD/a-1.json"; TL decision open beta --ask a-1 --recommend deny; d1="$(did)"; o1="$(cat "$T/tl.out")"
 TL decision open beta --batch "$T/b578.json" --recommend deny; d2="$(did)"; o2="$(cat "$T/tl.out")"
 TL decision open beta --source qa-1-1.json --question "open item AC-23: a manual check" --options "defer|rework" --recommend defer --reason human-only; d3="$(did)"; o3="$(cat "$T/tl.out")"
 stopq "$HN8"
 ok 'kept "$d1" "$o1" && kept "$d2" "$o2" && routed "$d3" "$o3"' "#578 old lead routes no new class ($o1 / $o2 / $o3)"
 
-mrun4 20990101-006221; GL "delegate no-human-needed for 7d team all"; qrec qa-1-1.json; tlj '.ask_operator = true'
+mrun4 20990101-007221; GL "delegate no-human-needed for 7d team all"; qrec qa-1-1.json; tlj '.ask_operator = true'
 TL decision open beta --source qa-1-1.json --question "Overlap finding r1: both runs edit the ask hook" --options "close|merge-with-follow-up" --recommend close; d1="$(did)"; o1="$(cat "$T/tl.out")"
 ok 'kept "$d1" "$o1"' "#578 overlap never routed ($o1)"
 
-mrun4 20990101-006231; GL "delegate no-human-needed for 7d team all"; qrec qa-1-1.json; tlj '.ask_operator = true'
+mrun4 20990101-007231; GL "delegate no-human-needed for 7d team all"; qrec qa-1-1.json; tlj '.ask_operator = true'
 SUBF=""
 TL decision open beta --source qa-1-1.json --question "open item AC-30: rename it" --options "rename|keep" --recommend rename --reason human-only; DB="$(did)"
 HBK "$DB" --why x; sub '[ "$HBRC" = 7 ] && [ "$(dst "$DB")" = pending ] && grep -q "under no-human-needed you decide it" "$T/hb.out"' "a handback is refused ($HBRC $(cat "$T/hb.out"))"
@@ -2669,7 +2669,7 @@ bopen() {  # bopen <name> <command>… — a batch file $T/<name>.json of those 
 }
 bclaimed() { grep -q "batch $1 entry ${2:-1} — authority supervisor (delegated batch $1)" "$RD/answers.md" 2>/dev/null; }   # bclaimed <d-n> [<k>]
 breq() { perm "$1"; TO=2 H "$T/$2.out"; }   # breq <command> <name> — the stage sends that request (2 s deadline)
-mrun4 20990101-006301; GL "delegate no-human-needed for 7d team all"; qrec qa-1-1.json; tlj '.ask_operator = true'
+mrun4 20990101-007301; GL "delegate no-human-needed for 7d team all"; qrec qa-1-1.json; tlj '.ask_operator = true'
 SUBF=""
 BC1="scp $CLONE/README.md dl.example.invalid:b1.txt"; BC2="scp $CLONE/README.md dl.example.invalid:b2.txt"
 EB="$(bopen b578a "$BC1" "$BC2")"; O1="$(cat "$T/tl.out")"
@@ -2710,7 +2710,7 @@ BC8="scp $CLONE/README.md dl.example.invalid:b8.txt"; EB7="$(BSRC=qa-1-1.json bo
 sub '[ "$R0" = 0 ] && bclaimed "$EB7"' "(e) a batch opened with --source is answered and claimed ($(cat "$T/sd.out") / $(cat "$T/bq8.out"))"
 ok '[ -z "$SUBF" ]' "#578 batch tamper, revoke, deny$SUBF"
 
-mrun4 20990101-006241; GL "delegate everything for 7d team all"; qrec qa-1-1.json; tlj '.ask_operator = true'
+mrun4 20990101-007241; GL "delegate everything for 7d team all"; qrec qa-1-1.json; tlj '.ask_operator = true'
 TL decision open beta --batch "$T/b578.json" --recommend deny; d1="$(did)"; o1="$(cat "$T/tl.out")"
 TL decision open beta --source qa-1-1.json --question "open item AC-31: a manual check" --options "defer|rework" --recommend defer --reason human-only; d2="$(did)"
 OA "$d2" "$d2 rework"; r2="$SDRC"
