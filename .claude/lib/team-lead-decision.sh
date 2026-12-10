@@ -1197,7 +1197,7 @@ decision_delegated() {
     fi
     # Under no-human-needed (#578): the ledger's report fields, computed now, while the ask and the
     # decision are at hand; a batch also pins its copy's sha (the claim checks the bytes it reads).
-    [ -z "$nhn" ] || rep="$(d_ledger_report "$f" "$id" "$ask" "$kind" "$cls" "$outcome" "$opts")" || rep="null"
+    [ -z "$nhn" ] || rep="$(d_ledger_report "$f" "$ask" "$kind" "$cls" "$outcome" "$opts")" || rep="null"
     [ "$cls" != batch ] || bsha="$(team_evidence_sha < "$DD/$id.batch.json" 2>/dev/null)"
     ( umask 077
       jq -n --arg t "$team" --arg r "$RUN" --arg d "$id" --arg a "$ask" --arg at "$aatt" --arg as "$asess" \
@@ -1242,11 +1242,11 @@ d_delegated_ring() {
   team_session_doorbell "$TD" lead "relayed: $1 — the Supervisor answered under the Operator's mandate $2; apply it with --authority delegated"
 }
 
-# d_ledger_report <decision file> <d-n> <ask|""> <kind> <class> <outcome> <options a|b> → the report
+# d_ledger_report <decision file> <ask|""> <kind> <class> <outcome> <options a|b> → the report
 # fields of a delegated answer under no-human-needed (#578) as compact JSON {asked, tier, options,
 # action[, missing]} — what was observed when the answer was recorded, never a later effect.
 d_ledger_report() {
-  local f="$1" id="$2" ask="$3" kind="$4" cls="$5" out="$6" opts="$7" asked tier o act miss="" cause=""
+  local f="$1" ask="$2" kind="$3" cls="$4" out="$5" opts="$6" asked tier o act miss="" cause=""
   asked="$(sed -n '/^## Question$/{n;p;q;}' "$f")"; asked="${asked:0:200}"
   [ -z "$ask" ] || cause="$(ask_get "$ask" tier_cause 2>/dev/null || true)"
   case "$cls" in

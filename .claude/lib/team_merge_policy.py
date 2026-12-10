@@ -1083,12 +1083,11 @@ def decision_line(decision, card, answers):
     return "decision: none"
 
 
-def gate_verdict(record, decision, card, mis, published, answers=None, indet=None):
+def gate_verdict(record, decision, card, mis, published, answers, indet=None):
     """→ (exit code, the one line) at a publication point under enforce (spec → Gate verdict, first
     match wins). A pass names both trees: the lander and the integrator push only those. <answers>:
     the answers that count (effective_answers); <indet>: the card whose delegated answer cannot be
     verified now and would change the decision (#578) — every gate refuses it."""
-    answers = record["answers"] if answers is None else answers
     hv = record["halves"]
     trees = " · project-tree %s · starter-tree %s" % ((hv.get("project") or {}).get("tree") or "-",
                                                       (hv.get("starter") or {}).get("tree") or "-")
@@ -1312,9 +1311,8 @@ def uuid_elsewhere(rec_path, team, answers, uuid, cid):
     return False
 
 
-def record_answer(inp, record, rec_path, fresh, mis, cache=None):
+def record_answer(inp, record, rec_path, fresh, mis, cache):
     """→ the answer verb's exit code; writes the record only when the answer is recorded (Verbs)."""
-    cache = {} if cache is None else cache
     if isinstance(inp["answer"].get("delegated"), dict):
         return record_delegated(inp, record, rec_path, fresh, mis, inp["answer"]["delegated"], cache)
     a, team = inp["answer"], record["team"]
@@ -1543,7 +1541,7 @@ def evaluate(inp, rec_path):
             asks, decision = [], None
             last = "record: none — not written"
             if gate:
-                rc, verdict = gate_verdict(record, None, None, None, published)
+                rc, verdict = gate_verdict(record, None, None, None, published, eff)
     if gate:
         print(verdict)
         return rc

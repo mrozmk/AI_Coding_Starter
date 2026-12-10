@@ -395,7 +395,8 @@ mandate_bound() {
   local start a clone reg
   [ -n "$2" ] && [ -n "$3" ] && start="$(mandate_run_start "$3")" || return 1
   a="$1/.agents/team/anchors/$2.json"
-  # An everything line also covers the pre-mode run of a new lead session (the order-brief close).
+  # An everything or no-human-needed line (class operator) also covers the pre-mode run of a new
+  # lead session (the order-brief close).
   if mandate_operator_scope "$4"; then
     mandate_anchor_run "$1" "$2" "$3" || return 1
   else

@@ -26,6 +26,8 @@ import team_prompt_authority
 #     "refuse: could not read the command behind the prompt …", and any cause not listed here.
 CAUSE_ALLOW_PREFIX = ("settings edit: ", "merge: ", "irreversible delete ", "production ask: ", "egress: ")
 CAUSE_SUFFIX_PREFIX = ("refuse (outside clone): ", "refuse (settings): ")
+# The prefix of a confirmed hard refusal's reason (#578): mandate_ask_class reads it as class no-tool.
+REFUSED = "refused: "
 
 
 def cause_delegable(cause):
@@ -93,9 +95,9 @@ def delegable(c, root, main, extra, path):
         cmd = inp.get("command") if isinstance(inp.get("command"), str) else ""
         hard = hard_refusals(c, root, extra, tool, [cmd] if tool == "Bash" else [], inp, cwd)
         if kind == "operator" and not cause_delegable(why):
-            return False, ("refused: %s" % why) if hard else str(why)
+            return False, REFUSED + str(why) if hard else str(why)
         if hard:
-            return False, "refused: %s" % hard[0]
+            return False, REFUSED + str(hard[0])
         return True, ""
     except Exception as e:  # noqa: BLE001 — never delegable from a failure
         return False, "checker failed (%s)" % e.__class__.__name__
