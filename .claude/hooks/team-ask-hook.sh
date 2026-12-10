@@ -168,8 +168,7 @@ verify_decision() {
   [ -f "$f" ] || return 1
   case "$(dfm_h status)" in answered|dispatched) ;; *) return 1 ;; esac
   if [ "$id" = -batch ]; then
-    [ "$(dfm_h kind)" = batch ] && [ "$(dfm_h answer_outcome)" = allow ] && [ -z "$(dfm_h revoked_at)" ] \
-      && [ -z "$(dfm_h bind_ask)" ] || return 1; batch_pin_verified "$did" "$f"; x=$?; [ "$x" = 2 ] || return "$x"
+    batch_pin_verified "$did" "$f"; x=$?; [ "$x" = 2 ] || return "$x"
     form=allow; val=""; a='{"form": "allow", "value": "", "authority": "operator"}'
   else
     [ "$(dfm_h bind_ask)" = "$id" ] || return 1

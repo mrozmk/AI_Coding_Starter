@@ -61,7 +61,9 @@ die() { echo "error: $2" >&2; exit "$1"; }
 case "${1:-}" in
   grant|show|pause|teams) [ $# -eq 1 ] || usage ;;
   summary) [ $# -le 2 ] || usage ;;
-  ledger) [ $# -le 4 ] || { [ $# -eq 6 ] && [ "$2" = result ] && [ "$5" = --text ]; } || usage ;;
+  ledger)
+    if [ "${2:-}" = result ]; then [ $# -eq 6 ] && [ "$5" = --text ] || usage
+    else [ $# -le 4 ] || usage; fi ;;
   not-done) [ $# -ge 6 ] && [ $# -le 10 ] || usage ;;
   batch) [ $# -eq 3 ] || usage ;;
   *) usage ;;
@@ -128,15 +130,14 @@ ledger_lines() {
     | lorder | .[] | lline($rs)' <<<"$(ledger_entries)"
 }
 
-# sup_session <what> — the registered Supervisor session only (TEAM_SESSION_ROLE and its session id).
+# sup_session <what> [<why>] — the registered Supervisor session only (TEAM_SESSION_ROLE and its
+# session id).
 sup_session() {
   local sid
   sid="$(jq -r '.session_id // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null || true)"
   [ "${TEAM_SESSION_ROLE:-}" = Supervisor ] && [ -n "$sid" ] && [ "${CLAUDE_CODE_SESSION_ID:-}" = "$sid" ] \
-    || die 1 "$1 is the registered Supervisor session's only"
+    || die 1 "$1 is the registered Supervisor session's only${2:+ — $2}"
 }
-
-new_id() { uuidgen 2>/dev/null | tr '[:upper:]' '[:lower:]'; }
 
 # not_done <team> --item <x> --missing <y> [--ref d-<n>|merge-<n>] [--run <run>] — one open item.
 not_done() {
@@ -162,8 +163,8 @@ not_done() {
                || die 1 "$ref is no merge card of run $run — nothing recorded" ;;
   esac
   tk="$(jq -r '.ticket // ""' "$MAIN/.agents/team/anchors/$team.json" 2>/dev/null || true)"
-  id="$(new_id)"; [ -n "$id" ] || die 4 "no id could be made (uuidgen)"
-  e="$(jq -cn --arg i "$id" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg t "$team" --arg r "$run" --arg tk "$tk" \
+  id="$(new_uuid)"; [ -n "$id" ] || die 4 "no id could be made (uuidgen)"
+  e="$(jq -cn --arg i "$id" --arg at "$(team_utc)" --arg t "$team" --arg r "$run" --arg tk "$tk" \
     --arg m "$(jq -r .id <<<"$m")" --arg ref "$ref" --arg it "$item" --arg mi "$missing" \
     '{id: $i, type: "not-done", at: $at, team: $t, run: $r, ticket: $tk, mandate: $m, ref: $ref, item: $it, missing: $mi}')"
   mandate_ledger_append "$MAIN" "$e" 2> "$WHY" || die 4 "nothing recorded — $(head -n 1 "$WHY")"
@@ -177,8 +178,8 @@ ledger_result() {
   sup_session "ledger result"
   src="$(jq -c --arg t "$team" --arg i "$of" '[.[] | select(.team == $t and .id == $i and .type != "result" and .type != "interrupted")] | first // empty' <<<"$(ledger_entries)")"
   [ -n "$src" ] || die 1 "no ledger entry $of of team $team"
-  id="$(new_id)"; [ -n "$id" ] || die 4 "no id could be made (uuidgen)"
-  e="$(jq -c --arg i "$id" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg x "$text" \
+  id="$(new_uuid)"; [ -n "$id" ] || die 4 "no id could be made (uuidgen)"
+  e="$(jq -c --arg i "$id" --arg at "$(team_utc)" --arg x "$text" \
     '{id: $i, type: "result", at: $at, team, run, ticket: (.ticket // ""), mandate, of: .id, text: $x}' <<<"$src")"
   mandate_ledger_append "$MAIN" "$e" 2> "$WHY" || die 4 "nothing recorded — $(head -n 1 "$WHY")"
   echo "result recorded: $of — $text"
@@ -216,11 +217,9 @@ summary_rows() {
 
 # summary_ended — the writer: the answers of every grant that no longer governs, reported once.
 summary_ended() {
-  local sid rep="$DD_L/reported" i=0 rc=0 gid="" all sel lall lsel
+  local rep="$DD_L/reported" i=0 rc=0 gid="" all sel lall lsel
   SUMMARY_LOCK="$DD_L/.summary.lock"
-  sid="$(jq -r '.session_id // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null || true)"
-  [ "${TEAM_SESSION_ROLE:-}" = Supervisor ] && [ -n "$sid" ] && [ "${CLAUDE_CODE_SESSION_ID:-}" = "$sid" ] \
-    || die 1 "summary --ended is the registered Supervisor session's only — it marks the answers it prints as reported"
+  sup_session "summary --ended" "it marks the answers it prints as reported"
   ( umask 077; mkdir -p "$DD_L" )
   until mkdir "$SUMMARY_LOCK" 2>/dev/null; do
     [ "$i" -lt 25 ] || die 4 "another summary --ended holds $SUMMARY_LOCK — nothing printed or marked"

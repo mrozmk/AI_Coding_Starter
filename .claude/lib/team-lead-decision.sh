@@ -1286,7 +1286,6 @@ d_ledger_report() {
 d_ledger_commit() {
   local why
   [ -e "$1.committed" ] || ( umask 077; : > "$1.committed" ) 2>/dev/null || true
-  jq -e '.what == "no-human-needed"' "$1" >/dev/null 2>&1 || return 0
   why="$(mandate_ledger_from_pin "$MAIN" "$1" 2>&1 >/dev/null)" \
     || echo "ledger: not written — ${why:-the ledger could not be written} (the next team-delegate.sh ledger completes it)"
 }
@@ -1350,7 +1349,7 @@ decision_handback() {
   fi
   echo "handed back: $id — withdrawn; the lead opens a new decision for the Operator"
   [ -n "$nhn" ] || return 0
-  u="$(uuidgen 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+  u="$(new_uuid)" || u=""
   e="$(jq -cn --arg i "$u" --arg at "$(team_utc)" --arg t "$(jq -r .team "$TD/team.json")" --arg r "$RUN" \
     --arg tk "$(jq -r '.ticket // ""' "$TD/team.json")" --arg m "$(dfm "$f" delegate_mandate)" --arg d "$id" \
     --arg it "$id: $(sed -n '/^## Question$/{n;p;q;}' "$f" | cut -c1-200)" --arg mi "unreachable — $why" \

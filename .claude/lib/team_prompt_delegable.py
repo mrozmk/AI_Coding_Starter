@@ -40,13 +40,13 @@ def cause_delegable(cause):
 
 def hard_refusals(c, root, extra, tool, cmds, inp, cwd):
     """Every never-waived refusal of the request, each command checked in full: an unparseable
-    command, the SQL guard, a deny rule match, an egress deny, a recursive rm of the clone root,
-    an unreadable policy."""
+    command, the SQL guard, a deny rule match, an egress deny, a recursive rm of the clone root.
+    An unreadable policy refuses nothing: it is an unknown, not a refusal of the request (#578)."""
     out = []
     try:
         tiered = c.rules(root, extra)
-    except c.Refuse as e:
-        return [str(e)]
+    except c.Refuse:
+        return []
     bash = tool == "Bash"
     for cmd in cmds:
         try:
@@ -75,16 +75,6 @@ def hard_refusals(c, root, extra, tool, cmds, inp, cwd):
     return out
 
 
-def confirmed_refusals(c, root, extra, tool, cmds, inp, cwd):
-    """hard_refusals, but only when the policy itself reads: a policy-read error is no refusal of
-    the request (it is an unknown), so it confirms nothing (#578)."""
-    try:
-        c.rules(root, extra)
-    except c.Refuse:
-        return []
-    return hard_refusals(c, root, extra, tool, cmds, inp, cwd)
-
-
 def delegable(c, root, main, extra, path):
     """(True, "") when a human may approve the request filed in <path> ({tool_name, tool_input,
     cwd}); else (False, reason). A confirmed hard refusal reads `refused: <cause>` (#578: the one
@@ -101,7 +91,7 @@ def delegable(c, root, main, extra, path):
         tool, inp = data.get("tool_name"), dict(data.get("tool_input") or {})
         cwd = data.get("cwd") if isinstance(data.get("cwd"), str) and data.get("cwd") else root
         cmd = inp.get("command") if isinstance(inp.get("command"), str) else ""
-        hard = confirmed_refusals(c, root, extra, tool, [cmd] if tool == "Bash" else [], inp, cwd)
+        hard = hard_refusals(c, root, extra, tool, [cmd] if tool == "Bash" else [], inp, cwd)
         if kind == "operator" and not cause_delegable(why):
             return False, ("refused: %s" % why) if hard else str(why)
         if hard:

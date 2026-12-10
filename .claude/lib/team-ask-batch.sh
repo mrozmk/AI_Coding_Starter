@@ -22,10 +22,13 @@ lead_egress_deny() {
 
 # batch_pin_verified <d-n> <decision file> — #578, called by verify_decision -batch: a batch with a
 # delegated answer pinned in the main checkout is the Supervisor's, its provenance from there
-# (mandate_batch_verified), whatever the clone's file says. 0 verified (sets BATCH_AUTH, BATCH_SHA,
-# BATCH_AT), 1 refused, 2 no pin (the Operator's path goes on).
+# (mandate_batch_verified), whatever the clone's file says. First the batch frontmatter checks every
+# batch claim needs (an allowed, unrevoked, unbound batch decision). 0 verified (sets BATCH_AUTH,
+# BATCH_SHA, BATCH_AT), 1 refused, 2 no pin (the Operator's path goes on).
 batch_pin_verified() {
-  local x t r
+  local x t r f="$2"
+  [ "$(dfm_h kind)" = batch ] && [ "$(dfm_h answer_outcome)" = allow ] && [ -z "$(dfm_h revoked_at)" ] \
+    && [ -z "$(dfm_h bind_ask)" ] || return 1
   for x in "$MAIN"/.agents/team/delegated/*-"$RUN-$1.json"; do
     [ -e "$x" ] || continue
     . "$LIB/team-mandate.sh" 2>/dev/null || return 1

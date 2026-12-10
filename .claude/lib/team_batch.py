@@ -276,13 +276,13 @@ def load_batch(d, did):
     return obj, state, fm, hashlib.sha256(raw).hexdigest()
 
 
-def entry_matches(obj, state, fm, k, inp, now):
+def entry_matches(obj, state, approved_at, k, inp, now):
     entries = obj.get("entries") or []
     if not 1 <= k <= len(entries):
         return False
     e = entries[k - 1]
     used = {u.get("entry") for u in state.get("used") or [] if isinstance(u, dict)}
-    at = utc_epoch(fm.get("answered_at"))
+    at = utc_epoch(approved_at)
     if k in used or at is None or now is None or now - at > EXPIRY_S or now < at:
         return False
     ti = inp.get("tool_input") or {}
@@ -342,7 +342,7 @@ def candidates(a):
             continue
         obj, state, fm, _ = got
         for k in range(1, len(obj.get("entries") or []) + 1):
-            if entry_matches(obj, state, fm, k, inp, now):
+            if entry_matches(obj, state, fm.get("answered_at"), k, inp, now):
                 print("%s %d" % (did, k))
     return 0
 
@@ -350,12 +350,13 @@ def candidates(a):
 def claim(a):
     inp, now = read_input(a.input), utc_epoch(a.now)
     got = load_batch(a.dir, a.id) if inp is not None and re.fullmatch(r"d-[0-9]+", a.id) else None
-    if not got or (a.sha and got[3] != a.sha):
+    if not got:
         return 1
-    fm = dict(got[2], answered_at=a.approved_at) if a.approved_at else got[2]
-    if not entry_matches(got[0], got[1], fm, a.entry, inp, now):
+    obj, state, fm, copy_sha = got
+    if a.sha and copy_sha != a.sha:
         return 1
-    state = got[1]
+    if not entry_matches(obj, state, a.approved_at or fm.get("answered_at"), a.entry, inp, now):
+        return 1
     used = list(state.get("used") or [])
     used.append({"entry": a.entry, "at": a.now, "digest": sha(canonical(inp))})
     state = dict(state, used=used)

@@ -660,7 +660,7 @@ mandate_batch_digest() {
 # batch_sha256 and answered_at (tab-separated) on success. Sourced from the main checkout, after
 # team-lib.sh, team-lead-lib.sh and team-evidence.sh.
 mandate_batch_verified() {
-  local main="$1" clone="$2" team="$3" run="$4" d="$5" f="$6" lf dig mid sid cwd cfg t floor reply
+  local main="$1" clone="$2" team="$3" run="$4" d="$5" f="$6" lf dig mid t floor reply
   command -v team_evidence_tool_call >/dev/null 2>&1 && command -v team_relay_pins >/dev/null 2>&1 || return 1
   [ -d "$main/.claude/lib" ] && [ ! -f "$main/.agents/team/team.json" ] || return 1
   mandate_anchor_run "$main" "$team" "$run" "$clone" || return 1
@@ -671,10 +671,7 @@ mandate_batch_verified() {
   dig="$(mandate_batch_digest "$f")" && [ -n "$dig" ] && [ "$dig" = "$(jq -r '.request // ""' "$lf")" ] || return 1
   mid="$(jq -r '.mandate // ""' "$lf")"; reply="$(jq -r '.reply // ""' "$lf")"
   [ -n "$mid" ] && [ "$(mandate_covers "$main" batch "$team" "$run" "$mid" unbound)" = "$mid" ] || return 1
-  sid="$(jq -r '.session_id // empty' "$main/.agents/team/registry/Supervisor.json" 2>/dev/null)"
-  cwd="$(jq -r '.cwd // empty' "$main/.agents/team/registry/Supervisor.json" 2>/dev/null)"; cwd="${cwd:-$main}"
-  [ -n "$sid" ] && cfg="$(team_supervisor_home "$main")" || return 1
-  t="$(team_role_transcript "$cwd" "$sid" "$cfg")"; [ -f "$t" ] || return 1
+  t="$(mandate_transcript "$main" 2>/dev/null)" || return 1
   floor="$(team_run_floor "$run" "$(mandate_dfm "$f" created_at)")"; [ -n "$floor" ] || return 1
   [ -n "$(team_evidence_tool_call "$t" "$floor" "$main" "$(team_delegate_args "$team" "$d" "$run" "" "" "" "$dig" "$reply" "$mid" batch)")" ] || return 1
   jq -r '"\(.batch_sha256 // "")\t\(.answered_at // "")"' "$lf"
