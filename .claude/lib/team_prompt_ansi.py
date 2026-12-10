@@ -7,13 +7,23 @@ import re
 # The decoded escapes; None = the caller's newline. Any other one is refused.
 ANSI_C_SIMPLE = {"t": "\t", "n": None, "\\": "\\", "'": "'"}
 ANSI_C_INNER = re.compile(r"\$'[^']*\\")
+CONTINUATION = re.compile(r"(\\\\)|\\\n")  # sub(r"\1"): an escaped backslash ends no line
+NEWLINE_MARK = "\x00"  # a decoded newline in lex_text(); canonical() maps it back in each word
 
 
 def ansi_c_plain(cmd, newline="\n"):
-    """`cmd` with every top-level $'…' rewritten as a plain single-quoted word of its decoded body
-    (`\\n` → `newline`), or `cmd` unchanged when no body holds a backslash, a body holds an escape
-    beyond ANSI_C_SIMPLE or is unclosed, or a backslash $'…' may sit where bash reads it otherwise
-    (inside "…" or backticks, a here-document, a command substitution inside "…")."""
+    """`cmd` with its line continuations removed and every top-level $'…' rewritten as a plain
+    single-quoted word of its decoded body (`\\n` → `newline`) — the text canonical() lexes —, or
+    `cmd` unchanged when no body holds a backslash, a body holds an escape beyond ANSI_C_SIMPLE or
+    is unclosed, or a backslash $'…' may sit where bash reads it otherwise (inside "…" or
+    backticks, a here-document, a command substitution inside "…")."""
+    text = CONTINUATION.sub(r"\1", cmd)
+    plain = _decoded(text, newline)
+    return cmd if plain == text else plain
+
+
+def _decoded(cmd, newline):
+    """ansi_c_plain() of a text without line continuations; `cmd` itself when nothing decodes."""
     if newline != "\n" and newline in cmd:
         return cmd
     out, i, n, dq, escaped, ws = [], 0, len(cmd), False, False, True
@@ -24,7 +34,6 @@ def ansi_c_plain(cmd, newline="\n"):
             return cmd
         if ch == "\\":
             out.append(cmd[i:i + 2])
-            ws = at_ws and cmd[i + 1:i + 2] == "\n"  # a line continuation keeps the word start
             i += 2
         elif dq:
             if ANSI_C_INNER.match(cmd, i):
@@ -83,7 +92,7 @@ def lex_text(text, decode=True):
     """canonical()'s text before lexing: the decoded one (a decoded newline as NUL, so the ` ; `
     split of real newlines leaves it inside its word), else the raw one with the `$` of $'…' and
     $"…" dropped; None when an ANSI-C escape cannot be checked."""
-    plain = ansi_c_plain(text, "\x00") if decode else text
+    plain = ansi_c_plain(text, NEWLINE_MARK) if decode else text
     if plain != text:
         return plain
     if ANSI_C_INNER.search(text):

