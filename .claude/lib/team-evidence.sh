@@ -231,8 +231,8 @@ team_evidence_tree() {
       case "$ref" in
         path\ *) p="${ref#path }"
           case "$p" in /*|*..*) echo "$who: hooks path $p leaves the plugin"; return 1 ;; esac
-          p="$ip/${p#./}"
-          [ -f "$p" ] || { echo "$who: hooks file ${p#"$ip"/} is missing"; return 1; }
+          p="${p#./}"
+          [ -f "$ip/$p" ] || { echo "$who: hooks file $p is missing"; return 1; }
           files="$files$p"$'\n' ;;
         inline\ *) c="$(team_evidence_hooksrc inline "${ref#inline }")" \
           || { echo "$who: plugin.json hooks $c"; return 1; } ;;
@@ -241,17 +241,14 @@ team_evidence_tree() {
   fi
   # The default file by its path (a case-insensitive volume opens it under any spelling), and
   # every hooks.json of the tree under any spelling: more than the host loads, never less.
-  [ ! -e "$ip/hooks/hooks.json" ] || files="$files$ip/hooks/hooks.json"$'\n'
+  [ ! -e "$ip/hooks/hooks.json" ] || files="${files}hooks/hooks.json"$'\n'
   l="$(cd "$ip" && find -L . ${pr[@]+"${pr[@]}"} -iname hooks.json -print 2>/dev/null)" || { echo "$who: $ip cannot be walked"; return 1; }
-  while IFS= read -r p; do
-    [ -z "$p" ] || files="$files$ip/${p#./}"$'\n'
-  done <<<"$l"
-  files="$(printf '%s' "$files" | LC_ALL=C sort -u)"
+  files="$({ printf '%s' "$files"; sed 's|^\./||' <<<"$l"; } | LC_ALL=C sort -u)"
   while IFS= read -r p; do
     [ -n "$p" ] || continue
-    k="$(team_evidence_take "$p")" || { echo "$who: ${p#"$ip"/} is unreadable"; return 1; }
-    c="$(team_evidence_hooksrc file "$k")" || { echo "$who: ${p#"$ip"/} $c"; return 1; }
-    out="$out"$'\n'"hooks ${p#"$ip"/} $(team_evidence_sha < "$k")"
+    k="$(team_evidence_take "$ip/$p")" || { echo "$who: $p is unreadable"; return 1; }
+    c="$(team_evidence_hooksrc file "$k")" || { echo "$who: $p $c"; return 1; }
+    out="$out"$'\n'"hooks $p $(team_evidence_sha < "$k")"
   done <<<"$files"
   # A skill's or agent's frontmatter hooks run while it is active: not inventoried, so a cause.
   # One pass captures the frontmatter of every .md (`<file>\t<line number>\t<line>`, CR and BOM

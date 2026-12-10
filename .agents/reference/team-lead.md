@@ -795,12 +795,13 @@ decision in plain text and the Operator types the reply.
   one inventory of each tree (`team_evidence_inv`: every file's sha256; a tree with a
   symbolic link has no inventory and is unclean, because equal link text can point at different
   bytes) is taken, the two are compared, and main's same inventory joins the digest. The digest takes the matched settings
-  entries, the pinned scripts' bytes, each plugin install path with its manifest's and every hooks
-  file's sha256, the frontmatter capture's sha256, the marketplace entry's `hooks` and `strict`,
+  entries, the pinned scripts' bytes, each plugin install tree by content (its manifest's and every
+  hooks file's sha256 under names relative to the tree, the frontmatter capture's sha256; never the
+  install path), the marketplace entry's `hooks` and `strict`,
   and each resolved `CLAUDE_CODE_PLUGIN_DIRS` directory once, in path order and without its source
   (the lead's own process sees a settings `env` value in its environment too, and must get the
   same digest) — so a plugin update, an edited hook, a changed or reordered frontmatter line, or
-  a moved directory after launch reads as changed. A lead launched
+  a moved `CLAUDE_CODE_PLUGIN_DIRS` directory after launch reads as changed. A lead launched
   before this inventory existed has a digest of the older shape: its dialog answers read as
   `registrations changed since launch` until it is relaunched.
 - **Snapshot and re-check.** The runner takes the check before each lead launch and launches only
