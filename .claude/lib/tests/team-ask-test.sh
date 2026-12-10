@@ -954,6 +954,8 @@ sub '[ "${AH%% *}" = clean ] && [ "$AH" != "$M3" ]' "(j5) two install records: d
 mkdir -p "$T/pd3/.claude-plugin" "$T/pd3/.in_use"; echo '{"name": "c"}' > "$T/pd3/.claude-plugin/plugin.json"
 printf -- "$FMH" > "$T/pd3/.in_use/n.md"; pdir "$T/pd3"
 sub '[ "$AHRC" = 1 ] && grep -q "frontmatter hooks in .in_use/n.md" <<<"$AH"' "(j5) an Operator plugin directory still walks its .in_use/ ($AH)"
+mvfix; printf -- "$FMH" > "$PD/"$'\t'"x.md"; ahk
+sub '[ "$AHRC" = 1 ] && grep -q "frontmatter hooks in" <<<"$AH"' "(j5) frontmatter hooks in a file whose name starts with a tab are still a cause ($AH)"
 mvfix; p9 j6a; mv "$PD" "$PLG/cache/mk/mv/2"; mvto "$PLG/cache/mk/mv/2"; a9
 sub '[ "$TLRC" = 0 ] && ! grep -qx "status: pending" "$RD/decisions/d-1.md"' "(j6) a moved plugin install: the dialog answer is accepted ($(cat "$T/tl.out"))"
 mvfix; p9 j6b; printf '%s\n' "${OTHER/echo s/echo t}" > "$PD/hooks/hooks.json"; a9

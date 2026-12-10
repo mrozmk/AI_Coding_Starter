@@ -253,14 +253,15 @@ team_evidence_tree() {
   # A skill's or agent's frontmatter hooks run while it is active: not inventoried, so a cause.
   # One pass captures the frontmatter of every .md (`<file>\t<line number>\t<line>`, CR and BOM
   # dropped); the test and the digest both read that capture, and the line number keeps the order
-  # of the lines in the sorted digest input. No YAML parser here: any frontmatter line with a
+  # of the lines in the sorted digest input. <file> keeps find's `./`, so a name that starts with
+  # a tab still yields a non-empty match. No YAML parser here: any frontmatter line with a
   # `hooks` key, quoted or nested, counts.
   k="$(mktemp "$TEAM_EVIDENCE_TMP/fm.XXXXXX")" || { echo "$who: no temporary file"; return 1; }
   (cd "$ip" && find -L . ${pr[@]+"${pr[@]}"} -type f -iname '*.md' -exec awk '{ sub(/\r$/, "") } FNR == 1 { sub(/^\357\273\277/, ""); f = ($0 == "---"); next }
-    f && $0 == "---" { f = 0 } f { print substr(FILENAME, 3) "\t" FNR "\t" $0 }' {} +) > "$k" 2>/dev/null \
+    f && $0 == "---" { f = 0 } f { print FILENAME "\t" FNR "\t" $0 }' {} +) > "$k" 2>/dev/null \
     || { echo "$who: $ip cannot be walked"; return 1; }
   fm="$(awk '{ l = $0; sub(/^[^\t]*\t[^\t]*\t/, "", l) } l ~ /hooks["\047]?[ \t]*:/ { sub(/\t.*$/, ""); print; exit }' "$k")"
-  [ -z "$fm" ] || { echo "$who: frontmatter hooks in $fm"; return 1; }
+  [ -z "$fm" ] || { echo "$who: frontmatter hooks in ${fm#./}"; return 1; }
   out="$out"$'\n'"frontmatter $(LC_ALL=C sort "$k" | team_evidence_sha)"
   printf '%s\n' "${out#$'\n'}"
 }
