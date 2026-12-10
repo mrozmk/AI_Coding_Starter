@@ -98,6 +98,10 @@ def delegable(c, root, main, extra, path):
             return False, REFUSED + str(why) if hard else str(why)
         if hard:
             return False, REFUSED + str(hard[0])
+        try:
+            c.rules(root, extra)
+        except c.Refuse as e:  # an unreadable policy: no refusal, and never delegable (#578)
+            return False, str(e)
         return True, ""
     except Exception as e:  # noqa: BLE001 — never delegable from a failure
         return False, "checker failed (%s)" % e.__class__.__name__
