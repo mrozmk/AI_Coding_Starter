@@ -1260,7 +1260,7 @@ REF581="tier: operator — refuse: ANSI-C escapes in"
 ok '[[ "$f1" == "$REF581"* ]] && [[ "$f2" == "tier: operator — refuse (deny):"* || "$f2" == "$REF581"* ]] && [[ "$f3" == "tier: operator — refuse (egress"* || "$f3" == "$REF581"* ]] && [[ "$f4" == "tier: operator — refuse (deny):"* ]] && [[ "$f5" == "tier: operator — refuse (deny):"* || "$f5" == "$REF581"* ]] && [ "$f6" = "tier: lead" ]' \
   "#581: a \$'…' inside a decoded bash -c or flock -c string stays refused, a line continuation or a comment ending in a backslash hides no command from the SQL and egress readers, and a decoded word ending in \$ is no ANSI-C ($f1 | $f2 | $f3 | $f4 | $f5 | $f6)"
 d1="$(tier Bash "$(ac "cat $MAIN/x581 && $HIDE")" "$CLONE")"; d2="$(delegable_of Bash "$(ac "cat $MAIN/x581 && $HIDE")" "$CLONE")"
-ok '[[ "$d1" == *"outside clone"* ]] && [[ "$d2" == "delegable: no — refuse (deny):"* ]]' "#581: a delegable first cause hides no decoded SQL refusal ($d1 | $d2)"
+ok '[[ "$d1" == *"outside clone"* ]] && [[ "$d2" == "delegable: no — refused: refuse (deny):"* ]]' "#581: a delegable first cause hides no decoded SQL refusal ($d1 | $d2)"
 u581="$(python3 -I - "$MAIN/.claude/lib" <<'PY' 2>&1
 import sys
 sys.path.insert(0, sys.argv[1])
