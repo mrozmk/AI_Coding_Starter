@@ -273,7 +273,7 @@ def load_batch(d, did):
         return None
     if not isinstance(state, dict) or state.get("revoked_at"):
         return None
-    return obj, state, fm, hashlib.sha256(raw).hexdigest()
+    return obj, state, fm, sha(raw)
 
 
 def entry_matches(obj, state, approved_at, k, inp, now):
@@ -374,7 +374,7 @@ def show(a):
         obj = json.loads(raw.decode("utf-8"))
     except ValueError:
         return 1
-    digest = hashlib.sha256(raw).hexdigest()
+    digest = sha(raw)
     print(render(a.id, obj, digest))
     print("sha256: " + digest)
     return 0

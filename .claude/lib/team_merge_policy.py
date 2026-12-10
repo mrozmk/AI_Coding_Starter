@@ -1092,10 +1092,11 @@ def gate_verdict(record, decision, card, mis, published, answers, indet=None):
     trees = " · project-tree %s · starter-tree %s" % ((hv.get("project") or {}).get("tree") or "-",
                                                       (hv.get("starter") or {}).get("tree") or "-")
     out = record["outcome"]
+    la = latest(answers, (card or {}).get("id")) or {}
+    delegated = la.get("via") == "supervisor-delegated"
+    by = "the Supervisor (delegated %s)" % la.get("mandate") if delegated else "the Operator"
     if decision == "closed":
-        la = latest(answers, card.get("id")) or {}
-        who = "the Supervisor (delegated %s)" % la.get("mandate") if la.get("via") == "supervisor-delegated" else "the Operator"
-        why = "closed by %s (%s)" % (who, card.get("id"))
+        why = "closed by %s (%s)" % (by, card.get("id"))
     elif out in ("error", "blocked"):
         why = "%s — %s" % (out, record["reason"])
     elif mis:
@@ -1105,8 +1106,7 @@ def gate_verdict(record, decision, card, mis, published, answers, indet=None):
     elif not record["obligations"]:
         return 0, "merge policy: proceed" + trees
     elif decision == "approved":
-        la = latest(answers, card.get("id")) or {}
-        if la.get("via") == "supervisor-delegated":
+        if delegated:
             return 0, "merge policy: approved by the Supervisor (delegated %s, %s, %s)%s" % (
                 la.get("mandate"), card.get("id"), la.get("recorded_at"), trees)
         return 0, "merge policy: approved by the Operator (%s, %s)%s" % (card.get("id"), la.get("recorded_at"), trees)
@@ -1116,11 +1116,8 @@ def gate_verdict(record, decision, card, mis, published, answers, indet=None):
             r = o.rsplit("@", 1)[0]
             if r not in rules:
                 rules.append(r)
-        la = latest(answers, (card or {}).get("id")) or {}
-        held = "held by the Supervisor (delegated %s)" % la.get("mandate") if la.get("via") == "supervisor-delegated" \
-            else "held by the Operator"
         why = "ask — %s (card %s, %s)" % (", ".join(rules), (card or {}).get("id") or "none",
-                                         held if decision == "held" else "unanswered")
+                                         "held by " + by if decision == "held" else "unanswered")
     return 1, "merge policy: refused — " + why + (" · starter published, project pending" if published else "")
 
 

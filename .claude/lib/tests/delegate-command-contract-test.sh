@@ -53,8 +53,6 @@ check $? "#437 /delegate show and revoke run team-delegate.sh"
 has "$CMD" 'bash .claude/lib/team-delegate.sh grant'
 check $? "#437 /delegate records the typed line with team-delegate.sh grant"
 
-# #578: the What question rebuilt to four options with the Narrow follow-up, no Until revoked and
-# a summary card for No human needed only, and the scope ladder stated once.
 DM=.agents/reference/team-decision-model.md; SUP=.agents/reference/roles/supervisor.md
 ordered "$CMD" 'header `What`' '`Both`' '`Everything`' '`No human needed`' '`Narrow…`'
 check $? "#578 What options"

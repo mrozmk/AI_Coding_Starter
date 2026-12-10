@@ -118,10 +118,23 @@ if [ "$VERB" = sent ]; then
   python3 -I "$CORE" sent "$root/.agents/team/merge-policy/$TEAM-$arun.json" "$TEAM" "$SCARD"
   exit $?
 fi
-# mandate_sh <script> — runs <script> with the main checkout's mandate libraries sourced (#578).
+# mandate_sh <function> — runs <function> in a subshell with the main checkout's mandate libraries
+# sourced (#578).
 mandate_sh() {
   ( for f in team-lib.sh team-lead-lib.sh team-evidence.sh team-mandate.sh; do . "$root/.claude/lib/$f" || exit 9; done
-    eval "$1" )
+    "$@" )
+}
+delegated_grant_covers() { mandate_covering "$root" merge-policy "$TEAM" "$arun" "$DMID" >/dev/null 2>&1; }
+# The uuid of the Supervisor's standalone call reading exactly $DARGS, after the card was issued.
+delegated_call_uuid() {
+  local floor u i=0
+  floor="$(team_run_floor "$RUN" "$ISS")"; [ -n "$floor" ] || return 7
+  while :; do
+    u="$(team_evidence_tool_call "$TX" "$floor" "$root" "$DARGS" team-merge-policy.sh)"
+    [ -z "$u" ] && [ "$i" -lt $(( ${TEAM_DELEGATE_WAIT_SECS:-6} * 5 )) ] || break
+    sleep 0.2; i=$((i + 1))
+  done
+  printf '%s' "$u"
 }
 if [ -n "$DMID" ]; then
   # The call's own text is the evidence: every value exactly as typed, nothing a shell would rewrite.
@@ -152,7 +165,7 @@ if [ "$VERB" = answer ]; then
     # The grant in force, derived from the Operator's message now, names merge-policy for the team's
     # anchored run with exactly this id; the core checks it again under its lock.
     arun="$(jq -r '.run // ""' "$root/.agents/team/anchors/$TEAM.json" 2>/dev/null)" || arun=""
-    mandate_sh 'mandate_covering "$root" merge-policy "$TEAM" "$arun" "$DMID" >/dev/null 2>&1' \
+    mandate_sh delegated_grant_covers \
       || { echo "answer: no no-human-needed grant in force covers merge-policy for $TEAM run ${arun:-none} ($DMID) — nothing recorded"; exit 7; }
     ANSJ="$(jq -c --arg m "$DMID" --arg w "$DWHY" '. + {delegated: {mandate: $m, uuid: "", why: $w}}' <<<"$ANSJ")"
   fi
@@ -270,13 +283,7 @@ if [ -n "$DMID" ]; then
     | [(.obligations // [])[] | split("@")[0] | select(. == "gate" or . == "settings" or . == "guards")] | unique | join(", ")' "$REC" 2>/dev/null)" || HELD=""
   [ -z "$HELD" ] || { echo "answer: $ACARD holds $HELD — such a card lands only on the Operator's word; send it and record not-done — nothing recorded"; exit 7; }
   DARGS="$TEAM answer --delegated --mandate $DMID --text \"$TEXT\" --why \""
-  DUUID="$(mandate_sh 'floor="$(team_run_floor "$RUN" "$ISS")"; [ -n "$floor" ] || exit 7; i=0
-    while :; do
-      u="$(team_evidence_tool_call "$TX" "$floor" "$root" "$DARGS" team-merge-policy.sh)"
-      [ -z "$u" ] && [ "$i" -lt $(( ${TEAM_DELEGATE_WAIT_SECS:-6} * 5 )) ] || break
-      sleep 0.2; i=$((i + 1))
-    done
-    printf "%s" "$u"')" || DUUID=""
+  DUUID="$(mandate_sh delegated_call_uuid)" || DUUID=""
   [ -n "$DUUID" ] || { echo "answer: the Supervisor session's transcript holds no standalone call that reads exactly: bash .claude/lib/team-merge-policy.sh $DARGS<line>\" — run it from the main checkout as one command — nothing recorded"; exit 7; }
   ANSJ="$(jq -c --arg u "$DUUID" '.delegated.uuid = $u' <<<"$ANSJ")"
 fi

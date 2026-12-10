@@ -453,11 +453,12 @@ d_eligible() {
 }
 
 # d_route <a-n|""> <touch reason> <source> <options> <gate> <notify> <recommendation> [<kind>] →
-# "<class>\t<mandate id>" when the Operator's mandate in force covers the decision's class
-# (d_class) for its kind (the ask's, or unbound) and d_eligible admits it; rc 1 otherwise (no
-# mandate, no class, an older lead) — the decision then goes to the Operator as before.
+# "<class>\t<mandate id>\t<free|>" when the Operator's mandate in force covers the decision's class
+# (d_class) for its kind (the ask's, or unbound) and d_eligible admits it — `free` when that
+# mandate is no-human-needed (#578: any reply its parser takes); rc 1 otherwise (no mandate, no
+# class, an older lead) — the decision then goes to the Operator as before.
 d_route() {
-  local c m mj kind=unbound team
+  local c m mj kind=unbound team free=""
   [ -n "${MAIN:-}" ] && command -v mandate_ask_class >/dev/null 2>&1 || return 1
   team="$(jq -r .team "$TD/team.json")"
   c="$(d_class - "$1" "$2" "$5" "$6" "$3" "$4" "${8:-}")"
@@ -465,7 +466,8 @@ d_route() {
   [ -z "$1" ] || kind="$(ask_get "$1" kind)"
   mj="$(mandate_covering "$MAIN" "$c" "$team" "$RUN" "" "$kind")" && m="$(jq -er .id <<<"$mj")" || return 1
   d_eligible "$c" - "$1" "$3" "$7" "$mj" || return 1
-  printf '%s\t%s\n' "$c" "$m"
+  ! mandate_no_human "$mj" || free=free
+  printf '%s\t%s\t%s\n' "$c" "$m" "$free"
 }
 
 # d_options <decision file> → its ## Options as a|b.
@@ -499,7 +501,7 @@ d_reply_follows() {
 
 decision_open() {
   local src="" q="" opts="" rec="" notify=human_decision gate="" ask="" n f tmp v rel bind="" kind=""
-  local reply="" reason="" new="" qgiven="" dq="" dialog="" dl="" dcls="" dman="" batch="" bo="" bsha="" block="" dargs="" dsuf=""
+  local reply="" reason="" new="" qgiven="" dq="" dialog="" dl="" dcls="" dman="" dfree="" batch="" bo="" bsha="" block="" dargs="" dsuf=""
   while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage
     case "$1" in
@@ -591,7 +593,7 @@ ask_kind: $kind"
   # A class the Operator's mandate covers goes to the Supervisor first; a gate or an abandon
   # decision only as class operator, under the everything grant (d_class).
   if dl="$(d_route "$ask" "$reason" "$src" "$opts" "$gate" "$notify" "$rec" "$kind")"; then
-    dcls="${dl%%$'\t'*}"; dman="${dl#*$'\t'}"
+    IFS=$'\t' read -r dcls dman dfree <<<"$dl"
   fi
   { echo "---"; echo "id: d-$n"; echo "status: pending"
     echo "stage: $(jq -r '.role // "-"' "$TD/session.json" 2>/dev/null || echo -)"
@@ -643,7 +645,7 @@ ask_kind: $kind"
       dargs="$(team_delegate_args "$(jq -r .team "$TD/team.json")" "d-$n" "$RUN" "" "" "" "$(d_issued_digest "$f")" "d-$n <reply>" "$dman" "$dcls")"
     fi
     # The rule the reply follows: free under no-human-needed (#578), the recommendation under everything.
-    if mandate_no_human "$(mandate_verified "$MAIN" 2>/dev/null || true)"; then
+    if [ -n "$dfree" ]; then
       dsuf=" — decide it — any reply its parser takes; no handback (team-delegate.sh not-done for a missing tool)"
       [ "$dcls" != batch ] || dsuf="$dsuf — review its entries first: bash .claude/lib/team-delegate.sh batch $(jq -r .team "$TD/team.json") d-$n"
     elif [ "$dcls" = operator ]; then
