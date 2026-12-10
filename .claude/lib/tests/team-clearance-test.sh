@@ -421,7 +421,7 @@ if want enforce; then
   nums() { local x; for x in "$@"; do case "$x" in ''|*[!0-9]*) return 1 ;; esac; done; }
   rings() { wc -l < "$RINGS" | tr -d ' '; }
   TLP="$CLONE/.agents/team/teamlead.settings.json"; [ ! -f "$TLP" ] || cp "$TLP" "$T/tlp.keep"
-  cp "$T/Advisor.settings.json" "$TLP"; RDT="$(python3 -I "$CLEAR" rules-digest --project "$CLONE" --rules "$TLP")"
+  cp "$T/Advisor.settings.json" "$TLP"; RDT="$(python3 -I "$CLEAR" rules-digest --project "$CLONE" --rules "$TLP" --main "$MAIN")"
   # <name>|<role env>|<project>|<launch digest>|<profile>|<ctx>|<result>|<reason, a fixed-string match>
   for rc in "Supervisor|Supervisor|$MAIN|$RDS|$PROFD/Supervisor.settings.json|supervisor|none|reason: no class matches" \
             "Advisor|Fable|$MAIN|$RDF|$PROFD/Fable.settings.json|advisor|none|reason: no class matches" \
