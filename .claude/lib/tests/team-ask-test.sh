@@ -2848,6 +2848,10 @@ jq '.teams.tracker = "none" | .teams.gates //= "auto" | .teams.trunk //= "main" 
   "$MAIN/.claude/project-profile.json" > "$T/pp584" && cp "$T/pp584" "$MAIN/.claude/project-profile.json" \
   && git -C "$MAIN" commit -qm p584 -- .claude/project-profile.json || die "main profile 584"
 git clone -q "$T/origin.git" "$T/ovline" || die "line worker 584"
+# Earlier cases rebuild feat/x from BASE after it was pushed: continue from the published tip.
+if git -C "$CLONE" fetch -q origin "+refs/heads/feat/x:refs/remotes/origin/feat/x" 2>/dev/null; then
+  git -C "$CLONE" switch -q -f -C feat/x refs/remotes/origin/feat/x || die "feat/x 584"
+fi
 ALFA="$T/link-alfa"; OVN=0; OVITEM=""; OVL=""; OVF=""
 ovline() {  # ovline <file> <text> — a commit on origin main by the line worker
   git -C "$T/ovline" pull -q --ff-only origin main && printf '%s\n' "$2" > "$T/ovline/$1" \
