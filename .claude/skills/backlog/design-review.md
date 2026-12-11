@@ -81,7 +81,9 @@ step 8 Codex pass when the design set is non-empty. The rule and its severities 
   whose Owner, Item and traced requirement actually deliver that element. A shared trace alone is
   not enough.
 - In a scoped run, report kind 2 only for a mockup tied to an in-scope Task, or for an untied one
-  you propose to tie to an in-scope Task.
+  you propose to tie to an in-scope Task. The recorder pays for this narrowing: a scoped review
+  over a non-empty design set maintains no baseline once a Task of the baseline changed or went
+  away (`/check-backlog` step 10).
 
 ## The labels
 

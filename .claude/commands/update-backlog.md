@@ -319,7 +319,8 @@ then rename it over the target.
    Task, it ends with `Next step: /check-backlog` instead: `--since` selects only outside rows linked to its Tasks, so a changed outside row could miss both reviewers.
    `/setup:delivery-plan`, `/jira sync` and `/github-sync` refuse a backlog changed since its
    review baseline until a review covers the change (`/check-backlog --since D-k` maintains the
-   baseline when the change is inside its scope).
+   baseline when the change is inside its scope and, over a non-empty design set,
+   no Task held by the baseline changed or went away — otherwise run a whole `/check-backlog`).
    A run that left `backlog.md` and the Epic files byte-identical (a confirmation-only or editorial
    `D-n`) keeps an existing fresh review. Leave the line out when this run is `/check-backlog`'s own apply (its step 6 or step 8) — the calling review records the line itself (its step 10).
 
