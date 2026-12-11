@@ -60,8 +60,8 @@ of `<file>` before `/.agents/team/inbox/`. `pending` then no longer lists it.
 An `overlap-finding` item is a cross-run reader finding on this run: read the ledger entry `r<n>`
 its message names (`reviews[]` item with that `id`), note it in `teamlead-notes.md`, then adapt
 (plan `revise` or a rework item) while the run is in progress, escalate when it is ready with
-`decision open <team> --source teamlead-notes.md --options "close|merge-with-follow-up" --recommend <one>
---finding <the base name of the inbox item file>` (close and restart, or merge with a follow-up),
+`decision open <team> --source teamlead-notes.md --question "Overlap finding r<n> on a ready run — close and restart, or merge with a follow-up?"
+--options "close|merge-with-follow-up" --recommend <one> --finding <the base name of the inbox item file>` (close and restart, or merge with a follow-up),
 or dispute it. On a ready run, once it is answered (the Operator's `decision answer`, or a
 `relayed: d-<n>` of a delegated answer): clear the finding
 (`bash .claude/lib/team-inbox.sh --main <main> done <team> <item>`), then
