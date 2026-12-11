@@ -110,5 +110,7 @@ in repair mode it keeps every Epic block, criterion, id and protected row.
   `needs /update-backlog: <item>`.
 - A checker report in a later message: fix only the errors, under the same `LIMIT` and `PROTECTED`;
   a warning is never a repair item in repair mode.
+- Phase 7.1's later gaps and the Operator's carry answers in a later message are `REPAIR` items too:
+  apply them under the same `LIMIT` and `PROTECTED`; an item you already deferred stays deferred.
 
 Your final message lists the files you wrote, each item applied and each `needs /update-backlog:` item.

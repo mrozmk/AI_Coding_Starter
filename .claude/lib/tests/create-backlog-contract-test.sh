@@ -183,6 +183,8 @@ for s in 'It repairs no `PROTECTED` Task (the set above:' 'or Stage 2 detail)' \
   'an item the author defers as `needs /update-backlog:`' 'it is never resent (step 1) or asked (step 2)'; do
   in_slice "$P71" "$s" || rc=1
 done
+has "$BA" "Phase 7.1's later gaps and the Operator's carry answers in a later message are \`REPAIR\` items too:" || rc=1
+has "$BA" 'an item you already deferred stays deferred' || rc=1
 check $rc 'resumed coverage repair stops on a protected deferral'
 
 rc=0
