@@ -1102,6 +1102,30 @@ for l in 'own .claude/agents/overlap-reader.md' 'own .claude/team/overlap-reader
 done
 [ -z "$why" ] && pass "reader agent pin" || bad "reader agent pin" "$why"
 
+# 69 — #584: every record holds the one ledger lock of the main checkout (a kernel flock): a held
+# lock refuses after TEAM_OVERLAP_LOCK_SECS, a released one lets the writer through, and a holder
+# killed with -9 leaves nothing to reclaim — two concurrent writers both land.
+r69=0; L69="#584 record lock serializes writers"
+c1s c69; chk; d="$(dig)"; LK="$M/.agents/team/overlap/.record.lock"; mkdir -p "$M/.agents/team/overlap"
+hold() {  # hold <secs> <flag file> — a background holder of the lock → HP
+  python3 -I -c 'import fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600); fcntl.flock(fd, fcntl.LOCK_EX)
+open(sys.argv[2], "w").close(); time.sleep(float(sys.argv[3]))' "$LK" "$2" "$1" & HP=$!
+  local i=0; while [ ! -e "$2" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+}
+hold 3 "$D/held1"
+TEAM_OVERLAP_LOCK_SECS=1 rec --list "$d" --by op --note "while held"; ok "$L69" 3 "refused: the overlap ledger is locked" || r69=1
+TEAM_OVERLAP_LOCK_SECS=5 rec --list "$d" --by op --note "after release"; ok "$L69" 0 "recorded:" || r69=1
+wait "$HP" 2>/dev/null
+hold 30 "$D/held2"; kill -9 "$HP" 2>/dev/null; wait "$HP" 2>/dev/null
+( cd "$M" && bash "$CLI" record alfa --list "$d" --by op --note "writer a" ) > "$D/wa.out" 2>&1 & P1=$!
+( cd "$M" && bash "$CLI" record alfa --list "$d" --by op --note "writer b" ) > "$D/wb.out" 2>&1 & P2=$!
+wait "$P1"; A1=$?; wait "$P2"; A2=$?; checks=$((checks + 1))
+[ "$A1" = 0 ] && [ "$A2" = 0 ] && jt '[.reviews[] | select(.note == "writer a" or .note == "writer b")] | length == 2' "$(led)" \
+  && ! jt '[.reviews[] | select(.note == "while held")] | length > 0' "$(led)" \
+  || { r69=1; bad "$L69" "concurrent writers: $A1 $A2 $(cat "$D/wa.out" "$D/wb.out")"; }
+[ "$r69" = 1 ] || pass "$L69"
+
 echo "team-overlap-test: $checks checks"
 [ "$fail" = 0 ] || { echo "team-overlap-test: FAIL"; exit 1; }
 echo "team-overlap-test: all passed"

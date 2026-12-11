@@ -11,10 +11,13 @@ asking model's recommendation, else the Supervisor handed the decision back.
 
 **Now:** `/delegate` also offers `No human needed` — the line
 `delegate no-human-needed for <N>h|<N>d team <all|names>` (timed only, at most 7 days). The
-Supervisor decides every decision a TeamLead opens but an overlap decision — the merge-policy card
-(`team-merge-policy.sh <team> answer --delegated …`) and batch decisions included — freely, with no
-handback; whatever needs a tool the session lacks is recorded `not done — no tool: …`; every
-decision goes to the run's ledger (`team-delegate.sh ledger`). Older scopes are unchanged.
+Supervisor decides every decision a TeamLead opens — the merge-policy card
+(`team-merge-policy.sh <team> answer --delegated …`), batch decisions and (#584) a ready run's
+overlap decision included — freely, with no handback; an overlap answer is acted on (the PR close,
+the overlap record) only after `team-delegate.sh overlap` verifies it, and a no-human-needed line
+typed before that version keeps the overlap decision with the Operator. Whatever needs a tool the
+session lacks is recorded `not done — no tool: …`; every decision goes to the run's ledger
+(`team-delegate.sh ledger`). Older scopes are unchanged.
 
 **Do:**
 - No new file: `/setup:teams` carries the changed scripts as before.

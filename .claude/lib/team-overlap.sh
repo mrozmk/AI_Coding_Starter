@@ -10,11 +10,20 @@
 #            [--goal <side id>=<file>]… | [--defer-to <peer team>]
 #        bash .claude/lib/team-overlap.sh pack <team> [<pins>] --list <digest> --out <new dir>
 #                                         [--order <id,…>] [--goal <side id>=<file>]…
-#   <pins> = [--source <sha> --target <sha>] [--starter <path>] [--worktree <path>]
+#        bash .claude/lib/team-overlap.sh record <team> --current --list <digest> --by Supervisor
+#                                         --note "<text>" --delegated <team> <run> d-<n>
+#   <pins> = [--source <sha> --target <sha> | --current] [--starter <path>] [--worktree <path>]
 #            [--starter-source <sha> | --starter-merge <sha>] [--starter-target <sha>]
 #   e.g. bash .claude/lib/team-overlap.sh check alfa
 #   Without pins: the clone's local branch tip against its origin/<line> (no fetch), the starter
 #   half from the landing receipt, else the worktree <starter>-<team>-<ticket>, else none.
+#   --current (#584): the published tips, as the merge check reads them — git ls-remote origin of
+#   the branch and the line in the clone (both fetched), the starter's origin/main fetched first.
+#   --delegated (#584): the record of the Supervisor's delegated merge-with-follow-up answer to an
+#   overlap decision of <team> <run> — verified (mandate_overlap_verified), every outstanding
+#   finding that run's and taken by its lead, no open deferral, rechecked right before the write.
+#   Every record holds one kernel lock per main checkout (.agents/team/overlap/.record.lock) from
+#   its run and tip resolution to its write (TEAM_OVERLAP_LOCK_SECS, default 10).
 #   record and pack take the same pins as the check; --list is that check's `list:` digest.
 #   pack writes the cross-run reader's input; record --reader validates the reader's verdict
 #   (roles/supervisor.md → Cross-run reader).
@@ -27,17 +36,24 @@
 #   pack: 0 written · 2 usage, --out exists · 3 refused (digest, nothing due) · 4 git failure
 #   record with a reader: 0 clean · 3 findings or refused · 4 unresolved · 2 usage, Codex required
 #   record --defer-to: 0 written · 3 refused
+#   record --delegated: 0 written · 3 refused (also: the ledger lock not taken in time)
 set -euo pipefail
 
-usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
 
+ARGV=("$@")
 [ $# -ge 2 ] || usage
 VERB="$1"; TEAM="$2"; shift 2
 case "$VERB" in check|record|pack) ;; *) usage ;; esac
 SRC=""; TGT=""; ST_OPT=""; WT_OPT=""; SSRC=""; SMERGE=""; STGT=""; PASS=()
+CURRENT=""; DLG_T=""; DLG_R=""; DLG_D=""; BY=""; READER=""; DEFER=""; LIST=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --current)        CURRENT=1; shift ;;
+    --delegated)
+      [ "$VERB" = record ] && [ $# -ge 4 ] || usage
+      DLG_T="$2"; DLG_R="$3"; DLG_D="$4"; shift 4 ;;
     --source)         SRC="${2:-}"; shift 2 || usage ;;
     --target)         TGT="${2:-}"; shift 2 || usage ;;
     --starter)        ST_OPT="${2:-}"; shift 2 || usage ;;
@@ -47,9 +63,13 @@ while [ $# -gt 0 ]; do
     --starter-target) STGT="${2:-}"; shift 2 || usage ;;
     --save-list)      [ "$VERB" = check ] || usage; PASS+=("$1"); shift ;;
     --list|--order|--goal)
-      [ "$VERB" != check ] && [ $# -ge 2 ] || usage; PASS+=("$1" "$2"); shift 2 ;;
+      [ "$VERB" != check ] && [ $# -ge 2 ] || usage
+      [ "$1" != --list ] || LIST="$2"
+      PASS+=("$1" "$2"); shift 2 ;;
     --by|--note|--reader|--reader-failed|--codex|--codex-absent|--defer-to)
-      [ "$VERB" = record ] && [ $# -ge 2 ] || usage; PASS+=("$1" "$2"); shift 2 ;;
+      [ "$VERB" = record ] && [ $# -ge 2 ] || usage
+      case "$1" in --by) BY="$2" ;; --reader|--reader-failed) READER=1 ;; --defer-to) DEFER=1 ;; esac
+      PASS+=("$1" "$2"); shift 2 ;;
     --out)
       [ "$VERB" = pack ] && [ $# -ge 2 ] || usage; PASS+=("$1" "$2"); shift 2 ;;
     *) usage ;;
@@ -57,11 +77,23 @@ while [ $# -gt 0 ]; do
 done
 [ -z "$SRC" ] && [ -z "$TGT" ] || { [ -n "$SRC" ] && [ -n "$TGT" ]; } || usage
 [ -z "$SSRC" ] || [ -z "$SMERGE" ] || usage
+[ -z "$CURRENT" ] || [ -z "$SRC" ] || usage
+if [ -n "$DLG_T" ]; then
+  # The delegated record: the current tips only, the Supervisor's own, no reader or deferral.
+  [ -n "$CURRENT" ] && [ "$BY" = Supervisor ] && [ -z "$READER$DEFER$ST_OPT$WT_OPT$SSRC$SMERGE$STGT" ] \
+    && [[ "$DLG_D" =~ ^d-[0-9]+$ ]] || usage
+  PASS+=(--delegated "$DLG_T:$DLG_R:$DLG_D")
+fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || die 2 "not inside a git checkout"
 [ ! -f "$root/.agents/team/team.json" ] \
   || die 2 "team clone — run team-overlap.sh from the main checkout"
+LEDGER="$root/.agents/team/overlap"
+# A kernel lock: released when its holder dies, never reclaimed by pid.
+if [ "$VERB" = record ] && [ "${TEAM_OVERLAP_LOCKED:-}" != "$LEDGER/.record.lock" ]; then
+  exec python3 -I "$HERE/team_overlap.py" with-lock "$LEDGER/.record.lock" -- bash "$HERE/team-overlap.sh" "${ARGV[@]}"
+fi
 . "$HERE/team-lib.sh"
 team_check_name "$TEAM" || exit 2
 team_profile_load "$root"
@@ -73,12 +105,23 @@ TICKET="$(tj ticket "$TD/team.json")"; BRANCH="$(tj branch "$TD/team.json")"
 LINE="$(tj line "$TD/team.json")"; BASE="$(tj base_sha "$TD/team.json")"
 RUN="$(cat "$TD/run" 2>/dev/null || true)"
 [ -n "$RUN" ] || die 2 "no run id in $TD/run"
-LEDGER="$root/.agents/team/overlap"
 
 unresolved() { echo "overlap: unresolved — $1"; exit 4; }
 sha() { git -C "$1" rev-parse --verify -q "$2^{commit}" 2>/dev/null; }
 
 # ---- the project candidate -------------------------------------------------------------------------
+if [ -n "$CURRENT" ]; then
+  # The published tips, as the merge check reads them, fetched so their objects are local.
+  lr="$(git -C "$CLONE" ls-remote origin "refs/heads/$BRANCH" "refs/heads/$LINE" 2>/dev/null)" \
+    || unresolved "current tips: git ls-remote origin failed in $CLONE"
+  SRC="$(awk -v r="refs/heads/$BRANCH" '$2 == r { print $1; exit }' <<<"$lr")"
+  TGT="$(awk -v r="refs/heads/$LINE" '$2 == r { print $1; exit }' <<<"$lr")"
+  [ -n "$SRC" ] && [ -n "$TGT" ] \
+    || unresolved "current tips: $([ -n "$SRC" ] || printf '%s ' "$BRANCH")$([ -n "$TGT" ] || printf '%s ' "$LINE")missing on origin"
+  # No auto-maintenance: a detached gc would inherit the record lock and hold it past the record.
+  git -C "$CLONE" -c gc.auto=0 -c maintenance.auto=false fetch -q origin "refs/heads/$BRANCH" "refs/heads/$LINE" 2>/dev/null \
+    || unresolved "current tips: git fetch origin failed in $CLONE"
+fi
 if [ -z "$SRC" ]; then
   SRC="$(sha "$CLONE" "refs/heads/$BRANCH")" || unresolved "cannot read branch $BRANCH in $CLONE"
   TGT="$(sha "$CLONE" "refs/remotes/origin/$LINE")" || unresolved "cannot read origin/$LINE in $CLONE"
@@ -123,6 +166,8 @@ if [ -n "$ST" ]; then
   WT_REG="$(git -C "$ST" worktree list --porcelain -z 2>/dev/null | tr '\0' '\n')" \
     || unresolved "cannot read the worktree registry of $ST"
   WT_REG="$WT_REG"$'\n'
+  [ -z "$CURRENT" ] || git -C "$ST" -c gc.auto=0 -c maintenance.auto=false fetch -q origin main 2>/dev/null \
+    || unresolved "current tips: git fetch origin main failed in $ST"
   [ -n "$STGT" ] || STGT="$(sha "$ST" refs/remotes/origin/main)" \
     || unresolved "cannot read origin/main in $ST"
   WT="${WT_OPT:-$ST-$TEAM-$TICKET}"
@@ -210,6 +255,18 @@ jq -n --arg team "$TEAM" --arg ticket "$TICKET" --arg run "$RUN" --arg root "$ro
   --arg led "$LEDGER" --argjson repos "$REPOS" --argjson peers "$PEERS" --arg clone "$CLONE" \
   '{team: $team, ticket: $ticket, run: $run, main_root: $root, ledger_dir: $led,
     repos: $repos, peers: $peers, clone: $clone}' > "$IN"
+if [ -n "$DLG_T" ]; then
+  # A fast pre-check before anything is computed: the delegated answer, verified now.
+  . "$HERE/team-lead-lib.sh" && . "$HERE/team-evidence.sh" && . "$HERE/team-mandate.sh" \
+    || { echo "refused: delegated $DLG_D — choice — the mandate library is missing"; exit 3; }
+  dclone="$(jq -r '.clone // empty' "$root/.agents/team/anchors/$DLG_T.json" 2>/dev/null || true)"
+  if ! v="$(set +eu +o pipefail; mandate_overlap_verified "$root" "$dclone" "$DLG_T" "$DLG_R" "$DLG_D" "$TEAM" "$LIST" 2> "$TMPD/why")"; then
+    echo "refused: delegated $DLG_D — $(head -n 1 "$TMPD/why")"; exit 3
+  fi
+  [ "$(cut -f1 <<<"$v")" = merge-with-follow-up ] \
+    || { echo "refused: delegated $DLG_D — choice — the answer is $(cut -f1 <<<"$v"); act on it with team-delegate.sh overlap"; exit 3; }
+  PASS+=(--lib "$HERE")
+fi
 rc=0
 python3 -I "$HERE/team_overlap.py" "$VERB" "$IN" ${PASS[@]+"${PASS[@]}"} || rc=$?
 exit "$rc"

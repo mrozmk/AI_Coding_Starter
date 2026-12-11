@@ -8,6 +8,11 @@ Usage: python3 -I team_overlap.py check <inputs.json> [--save-list]
                                   | [--defer-to <peer team>]
        python3 -I team_overlap.py pack <inputs.json> --list <digest> --out <new dir> [--order <id,…>]
                                   [--goal <side>=<file>]…
+       python3 -I team_overlap.py record <inputs.json> --list <digest> --by Supervisor --note <text>
+                                  --delegated <team>:<run>:<d-n> --lib <main .claude/lib>   (#584)
+       python3 -I team_overlap.py with-lock <lock file> -- <command…>
+                                  (runs the command holding an flock on the file; exit 3 when it is
+                                  not taken within TEAM_OVERLAP_LOCK_SECS, default 10)
 The inputs JSON is written by team-overlap.sh (the CLI); every revision in it is a pinned sha.
 Exit: 0 none / not applicable / reviewed (record: written) · 2 usage · 3 review due (record:
 refused) · 4 unresolved. `pack`: 0 written · 2 usage, --out exists · 3 refused (digest, nothing
@@ -20,6 +25,7 @@ import argparse
 import collections
 import copy
 import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -27,6 +33,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.dont_write_bytecode = True
 
@@ -1130,6 +1137,11 @@ def cmd_record(inp, a):
     if not (a.by or "").strip() or not (a.note or "").strip():
         print("error: --by and --note must not be empty", file=sys.stderr)
         return 2
+    if a.delegated is not None:
+        if reader or a.defer_to is not None or not a.lib:
+            print("error: --delegated takes --lib and no reader or deferral", file=sys.stderr)
+            return 2
+        return record_delegated(inp, a)
     if reader:
         return record_reader(inp, a)
     if a.defer_to is not None:
@@ -1166,17 +1178,192 @@ def inbox_taken(inp, peer, rid):
         return False
     for n in names:
         raw = read_file(os.path.join(d, n)) if n.endswith(".md") else None
-        if raw is None:
-            continue
-        lines = raw.decode("utf-8", "replace").split("\n")
-        marks = [i for i, l in enumerate(lines) if l == "---"][:2]
-        if len(marks) < 2 or marks[0] != 0:
-            continue
-        head = dict(l.split(": ", 1) for l in lines[1:marks[1]] if ": " in l)
-        if all(head.get(k) == v for k, v in want.items()) \
-                and any(l.startswith("entry %s:" % rid) for l in lines[marks[1] + 1:]):
+        got = item_head(raw) if raw is not None else None
+        if got and all(got[0].get(k) == v for k, v in want.items()) \
+                and any(l.startswith("entry %s:" % rid) for l in got[1]):
             return True
     return False
+
+
+def item_head(raw):
+    """→ (frontmatter dict, the body lines after the closing `---`) of a team-inbox.sh item, or
+    None when it does not read as one; body[1] is the message line after the generated summary."""
+    lines = raw.decode("utf-8", "replace").split("\n")
+    marks = [i for i, l in enumerate(lines) if l == "---"][:2]
+    if len(marks) < 2 or marks[0] != 0:
+        return None
+    head = dict(l.split(": ", 1) for l in lines[1:marks[1]] if ": " in l)
+    return head, lines[marks[1] + 1:]
+
+
+def entry_routed_elsewhere(inp, team, rid):
+    """→ whether an overlap-finding item for entry `rid` of this ledger sits in another address's
+    inbox (new/ or done/) than `team`'s (#584: a finding routed to two teams is no one run's)."""
+    rel = os.path.relpath(ledger_path(inp), inp["main_root"])
+    base = os.path.join(inp["main_root"], ".agents", "team", "inbox")
+    try:
+        addrs = sorted(os.listdir(base))
+    except OSError:
+        return False
+    for ad in addrs:
+        if ad == team:
+            continue
+        for sub in ("new", "done"):
+            d = os.path.join(base, ad, sub)
+            try:
+                names = sorted(os.listdir(d))
+            except OSError:
+                continue
+            for n in names:
+                raw = read_file(os.path.join(d, n)) if n.endswith(".md") else None
+                got = item_head(raw) if raw is not None else None
+                if got and got[0].get("event") == "overlap-finding" and got[0].get("ref") == rel \
+                        and len(got[1]) > 1 and got[1][1].startswith("entry %s:" % rid):
+                    return True
+    return False
+
+
+def outstanding_findings(inp, res):
+    """→ (refusal reason | None, order, due fingerprints, [(entry id, finding)], [entry ids]): the
+    reader findings that decide this list's due places — no unresolved entry due, every due place
+    decided by a reader finding (record_defer, and the delegated record of #584)."""
+    entries = run_entries(inp)
+    disp = dispositions(entries)
+    order = planned_order(entries, res)
+    due, due_u = due_state(res, order, disp, [])
+    if due_u:
+        return "unresolved entry still due — %s" % due_u[0]["reason"], order, set(), [], []
+    for pl in due:
+        d = disp.get(pl["fingerprint"])
+        if d is None or d.state != "findings":
+            return "%s has no reader finding — read it first" % place_line(pl), order, set(), [], []
+    deciding = {disp[pl["fingerprint"]].index: disp[pl["fingerprint"]].entry for pl in due}
+    due_fps = {pl["fingerprint"] for pl in due}
+    out, rids = [], []
+    for i in sorted(deciding):
+        e = deciding[i]
+        for f in e["reader"].get("findings") or []:
+            fp = f.get("fingerprint") if isinstance(f, dict) else None
+            fd = disp.get(fp)
+            if fd is not None and fd.index == i and fp in due_fps:  # a place gone from the list is moot
+                out.append((e.get("id"), f))
+                if e.get("id") not in rids:
+                    rids.append(e.get("id"))
+    if not out:
+        return "no outstanding finding", order, due_fps, [], []
+    return None, order, due_fps, out, rids
+
+
+def record_delegated(inp, a):
+    """#584: the record of the Supervisor's delegated merge-with-follow-up answer to the overlap
+    decision of `<team>:<run>:<d-n>` — under the ledger lock (team-overlap.sh): the list is the
+    current one, no open deferral, every outstanding finding names the answering run's ticket and
+    one of its sides and was taken by its lead only; right before the write the list, the deferrals
+    and the answer (mandate_overlap_verified) are checked again."""
+    team, run, dn = (a.delegated.split(":") + ["", "", ""])[:3]
+
+    def refuse(check, why):
+        print("refused: delegated %s — %s — %s" % (dn, check, why))
+        return 3
+
+    res = compute(inp)
+    cur = digest(res)
+    if a.list != cur:
+        rc = refuse("list", "the current list is %s, not %s" % (cur, a.list))
+        explain_mismatch(inp, res, a.list)
+        return rc
+    if open_deferrals(inp):
+        return refuse("coverage", "an open deferral is on the list")
+    why, order, _due_fps, out, rids = outstanding_findings(inp, res)
+    if why:
+        return refuse("coverage", why)
+    try:
+        with open(os.path.join(inp["main_root"], ".agents", "team", "anchors", team + ".json"), encoding="utf-8") as fh:
+            anchor = json.load(fh)
+    except (OSError, ValueError):
+        anchor = {}
+    if not isinstance(anchor, dict) or not anchor.get("clone"):
+        return refuse("run", "team %s has no anchor naming its clone" % team)
+    want = norm_ticket(str(anchor.get("ticket") or ""))
+    label = "cand" if team == inp["team"] else "peer:" + team
+    asides = {sid for sid, s in res["side_objs"].items() if s.label == label}
+    for rid, f in out:
+        t = [norm_ticket(str(x)) for x in f.get("tickets") or []]
+        sides = {x.get("side") for x in f.get("places") or [] if isinstance(x, dict)}
+        if want not in t or not sides & asides:
+            return refuse("coverage", "finding %s is not run %s's (#%s)" % (rid, run, anchor.get("ticket")))
+    for rid in rids:
+        if not inbox_taken(inp, {"team": team, "run": run}, rid):
+            return refuse("coverage", "%s has not taken finding %s" % (team, rid))
+        if entry_routed_elsewhere(inp, team, rid):
+            return refuse("coverage", "finding %s was routed to another team too" % rid)
+    entry = dict(entry_base(inp, res, order, a), fingerprints=fingerprints(res))
+    wait = os.environ.get("TEAM_OVERLAP_COMMIT_WAIT")  # test-only: a handshake before the final check
+    if wait:
+        os.makedirs(wait, exist_ok=True)
+        open(os.path.join(wait, "reached"), "w").close()
+        while not os.path.exists(os.path.join(wait, "go")):
+            time.sleep(0.1)
+    # The final check, immediately before the append: the whole list again (peers, closures and
+    # starter worktrees included), the deferrals, and the answer with its grant.
+    p = subprocess.run(["bash", os.path.join(a.lib, "team-overlap.sh"), "check", inp["team"], "--current"],
+                       cwd=inp["main_root"], capture_output=True, text=True)
+    lists = [l[len("list: "):] for l in p.stdout.splitlines() if l.startswith("list: ")]
+    if not lists or lists[-1] != a.list:
+        return refuse("list", "the list changed during the record")
+    if open_deferrals(inp):
+        return refuse("coverage", "an open deferral appeared during the record")
+    v = subprocess.run(
+        ["bash", "-c", '. "$1/team-lib.sh" && . "$1/team-lead-lib.sh" && . "$1/team-evidence.sh" '
+         '&& . "$1/team-mandate.sh" && shift && mandate_overlap_verified "$@"', "_", a.lib,
+         inp["main_root"], anchor["clone"], team, run, dn, inp["team"], a.list],
+        cwd=inp["main_root"], capture_output=True, text=True)
+    if v.returncode != 0:
+        line = (v.stderr.strip().splitlines() or ["choice — the answer could not be verified"])[-1]
+        print("refused: delegated %s — %s" % (dn, line))
+        return 3
+    fields = (v.stdout.strip().split("\t") + [""] * 6)[:6]
+    rel = os.path.relpath(ledger_path(inp), inp["main_root"])
+    if fields[0] != "merge-with-follow-up":
+        return refuse("choice", "the answer is %s — act on it with team-delegate.sh overlap" % fields[0])
+    if fields[3] != rel:
+        return refuse("list", "the answer is for %s, not %s" % (fields[3], rel))
+    led = read_ledger(inp)
+    entry.update(id="r%d" % (len(led["reviews"]) + 1),
+                 delegated={"team": team, "run": run, "decision": dn, "mandate": fields[1], "uuid": fields[5]})
+    led["reviews"].append(entry)
+    write_atomic(ledger_path(inp), led)
+    print("recorded: %d places, %d unresolved → %s (delegated %s %s, %s)" % (
+        len(res["places"]), len(res["unresolved"]), rel, team, dn, fields[1]))
+    return 0
+
+
+def with_lock(argv):
+    """`with-lock <lock file> -- <command…>`: runs the command holding an exclusive flock on the
+    file (the fd is inherited, TEAM_OVERLAP_LOCKED names the file); the kernel releases it when its
+    holders die, so nothing is reclaimed by pid."""
+    if len(argv) < 3 or argv[1] != "--":
+        print("error: with-lock <lock file> -- <command…>", file=sys.stderr)
+        return 2
+    lock, cmd = argv[0], argv[2:]
+    os.makedirs(os.path.dirname(lock) or ".", mode=0o700, exist_ok=True)
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        secs = float(os.environ.get("TEAM_OVERLAP_LOCK_SECS") or 10)
+    except ValueError:
+        secs = 10.0
+    end = time.monotonic() + secs
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            if time.monotonic() >= end:
+                print("refused: the overlap ledger is locked (%s) — another record holds it; retry" % lock)
+                return 3
+            time.sleep(0.2)
+    rc = subprocess.call(cmd, env=dict(os.environ, TEAM_OVERLAP_LOCKED=lock), pass_fds=(fd,))
+    return rc if rc >= 0 else 1
 
 
 def record_defer(inp, a):
@@ -1192,32 +1379,9 @@ def record_defer(inp, a):
     if p is None or not psides:
         print("refused: %s is not a peer of this list" % pt)
         return 3
-    entries = run_entries(inp)
-    disp = dispositions(entries)
-    order = planned_order(entries, res)
-    due, due_u = due_state(res, order, disp, [])
-    if due_u:
-        print("refused: unresolved entry still due — %s" % due_u[0]["reason"])
-        return 3
-    for pl in due:
-        d = disp.get(pl["fingerprint"])
-        if d is None or d.state != "findings":
-            print("refused: %s has no reader finding — read it first" % place_line(pl))
-            return 3
-    deciding = {disp[pl["fingerprint"]].index: disp[pl["fingerprint"]].entry for pl in due}
-    due_fps = {pl["fingerprint"] for pl in due}
-    out, rids = [], []
-    for i in sorted(deciding):
-        e = deciding[i]
-        for f in e["reader"].get("findings") or []:
-            fp = f.get("fingerprint") if isinstance(f, dict) else None
-            fd = disp.get(fp)
-            if fd is not None and fd.index == i and fp in due_fps:  # a place gone from the list is moot
-                out.append((e.get("id"), f))
-                if e.get("id") not in rids:
-                    rids.append(e.get("id"))
-    if not out:
-        print("refused: no outstanding finding")
+    why, order, due_fps, out, rids = outstanding_findings(inp, res)
+    if why:
+        print("refused: " + why)
         return 3
     want = norm_ticket(str(p.get("ticket") or ""))
     for rid, f in out:
@@ -1805,6 +1969,8 @@ class Parser(argparse.ArgumentParser):
 
 
 def main(argv):
+    if len(argv) > 1 and argv[1] == "with-lock":
+        return with_lock(argv[2:])
     ap = Parser(prog="team_overlap.py")
     sub = ap.add_subparsers(dest="verb", required=True)
     c = sub.add_parser("check")
@@ -1824,6 +1990,8 @@ def main(argv):
     xg.add_argument("--codex-absent")
     r.add_argument("--goal", action="append")
     r.add_argument("--defer-to")
+    r.add_argument("--delegated")
+    r.add_argument("--lib")
     pk = sub.add_parser("pack")
     pk.add_argument("inputs")
     pk.add_argument("--list", required=True)

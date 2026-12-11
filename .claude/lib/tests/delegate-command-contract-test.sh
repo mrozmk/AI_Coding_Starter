@@ -70,6 +70,10 @@ has "$DM" '### Scope ladder' && has "$DM" 'questions < permissions < both < ever
   && has "$SUP" 'not done — no tool:' && has .claude/team/prompts/teamlead.md '**No human needed.**'
 check $? "#578 ladder once"
 
+! grep -qF 'an overlap decision stays yours' "$ROOT/$CMD" \
+  && grep -E 'what the AI will decide:.*overlap decision.*verif' "$ROOT/$CMD" >/dev/null
+check $? "#584 card overlap decision"
+
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done
 [ "${#FAILS[@]}" -eq 0 ] || exit 1
 echo "delegate-command-contract-test: OK ($N checks)"
