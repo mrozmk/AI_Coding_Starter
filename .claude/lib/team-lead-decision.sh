@@ -4,6 +4,8 @@
 #   decision open <team> --source <run file|attention:<n>> --question "<text>" [--options "<a|b>"]
 #     [--recommend "<text>"] [--notify human_decision|abandon_decision] [--gate plan]
 #     [--reason human-only|no-rule|lead-unsure|channel-failed|guard]
+#     [--finding <overlap-finding item>]   (#584: --source teamlead-notes.md, --options
+#     "close|merge-with-follow-up"; the base name of the Supervisor's routed item in the team's inbox)
 #   decision open <team> --ask a-<n> [--question "<text>"] [--options "<a|b>"] [--recommend "<text>"]
 #     [--reason human-only|no-rule|lead-unsure|channel-failed|guard]
 #     (an operator-tier ask, or a workflow human gate in a question: bound to the ask; --question
@@ -51,7 +53,14 @@
 # checker confirms as refused: the only reply is deny). Any reply the decision's parser takes is
 # accepted (no recommendation rule); handback refuses but --unreachable; every answer writes its
 # ledger rows (mandate_ledger_from_pin), a no-tool deny a not-done row too. An overlap decision
-# stays the Operator's under every grant.
+# stays the Operator's under every grant but no-human-needed (#584, class overlap).
+# #584, for a lead launched with the `Delegated overlap` rule, under a no-human-needed line typed
+# after the scope marker: a ready run's overlap decision opened with --finding <item> (the
+# Supervisor's routed overlap-finding item for this run, its reader entry with findings naming this
+# ticket, the runner's accepted event on file) is class overlap. Its reply is close or
+# merge-with-follow-up (no answer_outcome); its --request binds the ledger entry's list digest
+# (mandate_overlap_digest); the Supervisor acts on it only after team-delegate.sh overlap and
+# team-overlap.sh record --delegated verify it (mandate_overlap_verified).
 # A lead launched with teamlead.json ask_operator (the new path; an older lead keeps the contract
 # below unchanged): open needs the Operator's choices — --options "a|b" (2–4), derived for an ask
 # (permission/plan allow|deny, a question its labels), for --notify abandon_decision
@@ -343,6 +352,9 @@ d_unbound_digest() {
 d_issued_digest() {
   local a; a="$(dfm "$1" bind_ask)"
   if [ -n "$a" ]; then d_request_digest "$ASK_D/$a.json"
+  elif [ -n "$(dfm "$1" overlap_entry)" ]; then
+    . "$LIB/team-evidence.sh" 2>/dev/null || return 1
+    mandate_overlap_digest "$MAIN" "$1"
   elif [ "$(dfm "$1" kind)" = batch ]; then
     . "$LIB/team-evidence.sh" 2>/dev/null || return 1
     mandate_batch_digest "$1"
@@ -388,17 +400,59 @@ d_is_batch() {
   [ "$1" != - ] && [ "$(dfm "$1" kind)" = batch ]
 }
 
+# d_overlap_item <item base name> → "<ledger>\t<entry id>" of the Supervisor's overlap-finding item
+# routed to this team for this run (#584): <main>/.agents/team/inbox/<team>/{new,done}/<name>, its
+# frontmatter event overlap-finding, from Supervisor, this ticket and run, a ref under
+# .agents/team/overlap/ that exists, and its message line (after the generated summary,
+# team-inbox.sh) starting `entry r<n>:`. rc 2 with the reason on stderr otherwise.
+d_overlap_item() {
+  local n="$1" team tk p="" x hd ref msg
+  case "$n" in ''|*/*|*..*) echo "--finding takes the base name of an inbox item" >&2; return 2 ;; esac
+  team="$(jq -r .team "$TD/team.json")"; tk="$(jq -r '.ticket // ""' "$TD/team.json")"
+  for x in new done; do
+    if [ -f "$MAIN/.agents/team/inbox/$team/$x/$n" ] && [ ! -L "$MAIN/.agents/team/inbox/$team/$x/$n" ]; then
+      p="$MAIN/.agents/team/inbox/$team/$x/$n"; break
+    fi
+  done
+  [ -n "$p" ] || { echo "no inbox item $n of team $team" >&2; return 2; }
+  hd="$(awk 'NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } { print }' "$p")"
+  msg="$(awk '$0 == "---" { n++; if (n == 2) { getline; getline; print; exit } }' "$p")"
+  ref="$(sed -n 's/^ref: //p' <<<"$hd" | head -n 1)"
+  [ "$(sed -n 's/^event: //p' <<<"$hd" | head -n 1)" = overlap-finding ] \
+    && [ "$(sed -n 's/^from: //p' <<<"$hd" | head -n 1)" = Supervisor ] \
+    && [ "$(sed -n 's/^ticket: //p' <<<"$hd" | head -n 1)" = "$tk" ] \
+    && [ "$(sed -n 's/^run: //p' <<<"$hd" | head -n 1)" = "$RUN" ] \
+    && [[ "$ref" =~ ^\.agents/team/overlap/[^/]+\.json$ ]] && [ -f "$MAIN/$ref" ] \
+    || { echo "$n is no overlap-finding item the Supervisor routed to team $team for run $RUN" >&2; return 2; }
+  [[ "$msg" =~ ^entry\ (r[0-9]+): ]] || { echo "$n names no ledger entry (entry r<n>:)" >&2; return 2; }
+  printf '%s\t%s\n' "$ref" "${BASH_REMATCH[1]}"
+}
+
+# d_run_accepted → 0 when the runner's accepted event of this team's run is in the Supervisor's
+# inbox (new/ or done/): the run is ready (#584).
+d_run_accepted() {
+  local team x
+  team="$(jq -r .team "$TD/team.json")"
+  for x in "$MAIN"/.agents/team/inbox/Supervisor/new/*.md "$MAIN"/.agents/team/inbox/Supervisor/done/*.md; do
+    [ -f "$x" ] || continue
+    awk -v t="$team" -v r="$RUN" 'NR == 1 { if ($0 != "---") exit; next } $0 == "---" { d = 1; exit }
+      $0 == "event: accepted" { e = 1 } $0 == ("from: " t) { f = 1 } $0 == ("run: " r) { u = 1 }
+      END { exit !(d && e && f && u) }' "$x" && return 0
+  done
+  return 1
+}
+
 # d_class <decision file|-> <a-n|""> <touch reason> <gate> <notify> <source> <options a|b> <kind>
 # → the mandate class of a decision, nothing when no mandate can cover it (#517). A batch: batch
-# (#578 — only a no-human-needed grant lists it); an overlap decision (merge-with-follow-up: the
-# merge gates record its review) never; a plan gate or
+# (#578 — only a no-human-needed grant lists it); an overlap decision (merge-with-follow-up):
+# overlap (#584 — only a no-human-needed grant lists it, d_eligible needs its finding); a plan gate or
 # an abandon decision: operator; an ask: mandate_ask_class (its lead-tier reason, operator, or
 # no-tool for a refused permission); an
 # unbound decision d_unbound_routable admits: its lead-tier reason; any other: operator. The same
 # selection at open (file -) and at the delegated answer (the decision file).
 d_class() {
   if d_is_batch "$1" "$6" "$8"; then echo batch; return 0; fi
-  ! tr '|' '\n' <<<"$7" | grep -qx '[[:space:]]*merge-with-follow-up[[:space:]]*' || return 0
+  if tr '|' '\n' <<<"$7" | grep -qx '[[:space:]]*merge-with-follow-up[[:space:]]*'; then echo overlap; return 0; fi
   if [ -n "$4" ] || [ "$5" = abandon_decision ]; then echo operator; return 0; fi
   if [ -n "$2" ]; then
     mandate_ask_class "$MAIN" "${TD%/.agents/team}" "$ASK_D/$2.json" "$3"; return 0
@@ -417,11 +471,25 @@ d_class() {
 # launched with the `No human needed` rule; a batch bound to no ask, a no-tool decision bound to a
 # permission ask the main checkout's checker confirms as refused now.
 d_eligible() {
-  local cls="$1" f="$2" ask="$3" src="$4" kind=""
+  local cls="$1" f="$2" ask="$3" src="$4" kind="" oi ol oe x
   if [ -n "$ask" ]; then
     # An ask the Supervisor handed back is the Operator's for good.
     [ -z "$(ask_get "$ask" no_delegate)" ] || return 1
     kind="$(ask_get "$ask" kind)"
+  fi
+  if [ "$cls" = overlap ]; then
+    # #584: the lead's rules, its finding still the routed item of this run, a reader entry with
+    # findings naming this ticket, the run ready (the runner's accepted event), never handed back.
+    d_lead_knows 'No human needed' && d_lead_knows 'Delegated overlap' && d_lead_knows 'Delegated to the Supervisor' || return 1
+    [ -z "$ask" ] || return 1
+    if [ "$f" = - ]; then oi="${D_OV_ITEM:-}"; ol="${D_OV_LEDGER:-}"; oe="${D_OV_ENTRY:-}"
+    else oi="$(dfm "$f" overlap_item)"; ol="$(dfm "$f" overlap_ledger)"; oe="$(dfm "$f" overlap_entry)"; fi
+    [ -n "$oi" ] && [ -n "$ol" ] && [ -n "$oe" ] || return 1
+    x="$(d_overlap_item "$oi" 2>/dev/null)" && [ "$x" = "$ol"$'\t'"$oe" ] || return 1
+    mandate_overlap_entry_ok "$MAIN" "$ol" "$oe" "$(jq -r '.ticket // ""' "$TD/team.json")" || return 1
+    d_run_accepted || return 1
+    ! d_source_handed_back "$src"
+    return
   fi
   if [ "$cls" = batch ] || [ "$cls" = no-tool ]; then
     d_lead_knows 'No human needed' && d_lead_knows 'Delegated to the Supervisor' || return 1
@@ -502,12 +570,13 @@ d_reply_follows() {
 decision_open() {
   local src="" q="" opts="" rec="" notify=human_decision gate="" ask="" n f tmp v rel bind="" kind=""
   local reply="" reason="" new="" qgiven="" dq="" dialog="" dl="" dcls="" dman="" dfree="" batch="" bo="" bsha="" block="" dargs="" dsuf=""
+  local finding=""
   while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage
     case "$1" in
       --source) src="$2" ;; --question) q="$2" ;; --options) opts="$2" ;; --recommend) rec="$2" ;;
       --notify) notify="$2" ;; --gate) gate="$2" ;; --ask) ask="$2" ;;
-      --reason) reason="$2" ;; --batch) batch="$2" ;;
+      --reason) reason="$2" ;; --batch) batch="$2" ;; --finding) finding="$2" ;;
       *) usage ;;
     esac
     shift 2
@@ -524,6 +593,15 @@ decision_open() {
     *) d_bad 2 "--reason human-only|no-rule|lead-unsure|channel-failed|guard" ;; esac
   case "$notify" in human_decision|abandon_decision) ;; *) d_bad 2 "--notify human_decision|abandon_decision" ;; esac
   case "$gate" in ""|plan) ;; *) d_bad 2 "--gate plan" ;; esac
+  # #584: an overlap decision names the Supervisor's routed finding item; it is validated now.
+  if [ -n "$finding" ]; then
+    [ -z "$ask$gate$batch" ] && [ "$notify" != abandon_decision ] \
+      || d_bad 2 "--finding goes without --ask, --gate, --batch and --notify abandon_decision"
+    [ "$opts" = "close|merge-with-follow-up" ] && [ "$src" = teamlead-notes.md ] \
+      || d_bad 2 "--finding needs --source teamlead-notes.md and --options \"close|merge-with-follow-up\""
+    v="$(d_overlap_item "$finding" 2>&1)" || d_bad 2 "$v"
+    D_OV_ITEM="$finding"; D_OV_LEDGER="$(cut -f1 <<<"$v")"; D_OV_ENTRY="$(cut -f2 <<<"$v")"
+  fi
   # The new path only for a lead the new runner launched: a reused older lead keeps its contract.
   ! jq -e '.ask_operator == true' "$TD/teamlead.json" >/dev/null 2>&1 || new=1
   qgiven="$q"
@@ -604,6 +682,7 @@ ask_kind: $kind"
     [ -z "$gate" ] || echo "gate: $gate"
     [ -z "$bind" ] || printf '%s\n' "$bind"
     [ -z "$batch" ] || { echo "kind: batch"; echo "batch_sha256: $bsha"; }
+    [ -z "$finding" ] || { echo "overlap_item: $D_OV_ITEM"; echo "overlap_ledger: $D_OV_LEDGER"; echo "overlap_entry: $D_OV_ENTRY"; }
     echo "---"; echo "## Question"; echo "$q"
     [ -z "$batch" ] || { echo; echo "$block"; }
     [ -z "$opts" ] || { echo; echo "## Options"; tr '|' '\n' <<<"$opts" | sed 's/^/- /'; }
@@ -651,6 +730,8 @@ ask_kind: $kind"
     elif [ "$dcls" = operator ]; then
       dsuf=" — answer with the recommendation ($rec) or hand it back"
     fi
+    [ "$dcls" != overlap ] \
+      || dsuf=" — decide it — reply close or merge-with-follow-up; act only after: bash .claude/lib/team-delegate.sh overlap $(jq -r .team "$TD/team.json") $RUN d-$n"
     if ! bash "$MAIN/.claude/lib/team-inbox.sh" --main "$MAIN" write Supervisor delegated \
         --from "$(jq -r .team "$TD/team.json")" --ticket "$(jq -r '.ticket // ""' "$TD/team.json")" \
         --run "$RUN" --ref "$f" --message "d-$n [$dcls, mandate $dman]: ${q:0:120} — answer, from the main checkout, as one standalone command: bash .claude/lib/team-lead.sh $dargs<line>\"$dsuf" >/dev/null 2>&1; then
@@ -1007,7 +1088,7 @@ decision_delegated() {
   local id="$1" text="$2" why="$3" run="$4" aask="$5" aatt="$6" asess="$7" areq="$8" aman="$9" acls="${10}"
   local f team ask kind lf u sid cwd cfg tx floor uuid="" p cls m x i=0 tmp args mainp
   local outcome="" aval="" amap="" w="" wait="${TEAM_DELEGATE_WAIT_SECS:-6}" opts="" rec="" mj="" everything=""
-  local tk q sq nhn="" what="" rep="null" bsha=""
+  local tk q sq nhn="" what="" rep="null" bsha="" ovp="null"
   d_supervisor_caller || d_bad 3 "a delegated answer is the Supervisor's, from the main checkout"
   one_line "$text" && one_line "$why" || d_bad 2 "decision answer --delegated needs a one-line --text and --why"
   # The call's own text is the evidence, so every value is passed exactly as typed: nothing a
@@ -1120,6 +1201,13 @@ decision_delegated() {
     aval="${text#"$id deny"}"; aval="${aval#:}"; aval="${aval#"${aval%%[![:space:]]*}"}"
     [ "$outcome" = deny ] || aval=""
     p=""
+  elif [ "$cls" = overlap ]; then
+    # #584: exactly one of the two options, never an outcome — the Supervisor acts on it only after
+    # team-delegate.sh overlap verifies it (close is a control word, so this runs first).
+    aval="${text#"$id "}"; p=""
+    [ -n "$aval" ] && [ "$(mandate_selected_option "$opts" "$aval")" = "$aval" ] \
+      || d_bad 7 "reply must read $id close|merge-with-follow-up"
+    outcome=""
   else
     aval="${text#"$id "}"; p=""
     # Class operator (#517): a reply equal to one of the decision's options selects it, and a
@@ -1201,17 +1289,25 @@ decision_delegated() {
     # decision are at hand; a batch also pins its copy's sha (the claim checks the bytes it reads).
     [ -z "$nhn" ] || rep="$(d_ledger_report "$f" "$ask" "$kind" "$cls" "$outcome" "$opts")" || rep="null"
     [ "$cls" != batch ] || bsha="$(team_evidence_sha < "$DD/$id.batch.json" 2>/dev/null)"
+    # #584: the finding the answer is for — the item, the ledger entry and the list digest it was read on.
+    ovp="null"
+    if [ "$cls" = overlap ]; then
+      ovp="$(jq -cn --arg i "$(dfm "$f" overlap_item)" --arg l "$(dfm "$f" overlap_ledger)" --arg e "$(dfm "$f" overlap_entry)" \
+        --arg g "$(mandate_overlap_entry "$MAIN" "$(dfm "$f" overlap_ledger)" "$(dfm "$f" overlap_entry)" | jq -r '.digest // ""')" \
+        '{item: $i, ledger: $l, entry: $e, digest: $g}')" || ovp="null"
+    fi
     ( umask 077
       jq -n --arg t "$team" --arg r "$RUN" --arg d "$id" --arg a "$ask" --arg at "$aatt" --arg as "$asess" \
         --arg c "$cls" --arg m "$m" --arg s "$sid" --arg u "$uuid" --arg p "$text" --arg w "$why" \
         --arg q "$areq" --arg now "$(team_utc)" --arg tk "$tk" --arg k "$kind" --arg qq "$q" \
         --arg rc "$rec" --arg sr "$sq" --arg o "$opts" --arg oc "$outcome" --arg wh "$what" \
-        --argjson rp "${rep:-null}" --arg bs "$bsha" \
+        --argjson rp "${rep:-null}" --arg bs "$bsha" --argjson ov "${ovp:-null}" \
         '{team: $t, run: $r, decision: $d, ask: $a, attempt: $at, ask_session: $as, class: $c, mandate: $m,
           session_id: $s, uuid: $u, reply: $p, why: $w, request: $q, answered_at: $now, ticket: $tk,
           kind: $k, question: $qq, recommendation: $rc, stage_recommendation: $sr, options: $o,
           outcome: $oc, what: $wh} + (if $rp == null then {} else {report: $rp} end)
-          + (if $bs == "" then {} else {batch_sha256: $bs} end)' > "$tmp" ) \
+          + (if $bs == "" then {} else {batch_sha256: $bs} end)
+          + (if $ov == null then {} else {overlap: $ov} end)' > "$tmp" ) \
       && ln "$tmp" "$lf" 2>/dev/null
     x=$?; rm -f "$tmp"
     [ "$x" = 0 ] || { ask_unlock; d_bad 4 "delegation ledger $lf could not be written once"; }
@@ -1265,6 +1361,7 @@ d_ledger_report() {
         *) tier="operator — $(d_touch_reason "$f") escalation" ;; esac
       fi ;;
     batch) tier=batch ;;
+    overlap) tier="overlap — $(dfm "$f" overlap_entry) $(dfm "$f" overlap_ledger)" ;;
     no-tool) tier="no-tool — ${cause:-refused}"; miss="${cause:-refused}" ;;
     *) tier="$cls — escalated by the lead" ;;
   esac
@@ -1276,7 +1373,8 @@ d_ledger_report() {
   esac
   [ "$cls" != batch ] || o="allow|deny"
   [ -n "$o" ] || o="free text"
-  if [ "$cls" = no-tool ]; then act="denied — not done"
+  if [ "$cls" = overlap ]; then act="answer recorded — the Supervisor acts on it once team-delegate.sh overlap verifies it"
+  elif [ "$cls" = no-tool ]; then act="denied — not done"
   elif [ "$cls" = batch ] && [ "$out" = allow ]; then act="batch allowed — its entries are claimable"
   elif [ "$cls" = batch ]; then act="batch declined — no entry authorized"
   elif [ -n "$ask" ]; then act="answer recorded — the lead is rung to deliver it to ask $ask"

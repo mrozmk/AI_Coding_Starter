@@ -23,9 +23,11 @@ mkdir -p "$HOME" "$T/bin" || die "dirs"
 printf '[user]\n  name = t\n  email = t@example.invalid\n[init]\n  defaultBranch = main\n[url "%s"]\n  insteadOf = https://github.com/acme/widgets\n' \
   "$T/origin.git" > "$GIT_CONFIG_GLOBAL"
 n=0; fail=0; n322=0
-# A #322 case also prints its PASS line, so the gate can read the #322 cases ran (AC-5/8/9).
+# A #322 case also prints its PASS line, so the gate can read the #322 cases ran (AC-5/8/9); a
+# #584 case too (its named proofs).
 ok() { n=$((n + 1)); if ! eval "$1"; then echo "FAIL [$2]"; fail=1
-  elif [[ "$2" == "#322"* ]]; then n322=$((n322 + 1)); echo "PASS [$2]"; fi; }
+  elif [[ "$2" == "#322"* ]]; then n322=$((n322 + 1)); echo "PASS [$2]"
+  elif [[ "$2" == "#584"* ]]; then echo "PASS [$2]"; fi; }
 
 # ---- fixture: main checkout, origin, clone ------------------------------------------------------
 MAIN="$T/main"; CLONE="$T/clone"; RINGS="$T/rings.log"; : > "$RINGS"
@@ -2192,12 +2194,24 @@ oargs() {  # oargs <d-n> <text> [<class>] — the canonical argv of the Supervis
   else
     q="$(sed -n '/^## Question$/{n;p;q;}' "$RD/decisions/$1.md")"
     printf 'decision answer beta %s --delegated --run %s --request %s --mandate %s --class %s --text "%s" --why "inside the mandate"' \
-      "$1" "$RUN" "$(if [ "$(dfm_t "$1" kind)" = batch ]; then bdig "$1"; else udig "$(dfm_t "$1" source)" "$q"; fi)" "${SDMAN-m-g$GN}" "${3:-operator}" "$2"
+      "$1" "$RUN" "$(rdig "$1")" "${SDMAN-m-g$GN}" "${3:-operator}" "$2"
   fi
 }
 bdig() {  # bdig <d-n> — a batch decision's request digest (#578): {batch_sha256 of its copy's bytes, question, source}
   jq -cnS --arg b "$(shasum -a 256 < "$RD/decisions/$1.batch.json" | cut -d' ' -f1)" --arg q "$(sed -n '/^## Question$/{n;p;q;}' "$RD/decisions/$1.md")" \
     --arg s "$(dfm_t "$1" source)" '{batch_sha256: $b, question: $q, source: $s}' | shasum -a 256 | cut -d' ' -f1
+}
+odig() {  # odig <d-n> — an overlap decision's request digest (#584): {digest of its ledger entry, entry, ledger, question, source}
+  local led ent
+  led="$(dfm_t "$1" overlap_ledger)"; ent="$(dfm_t "$1" overlap_entry)"
+  jq -cnS --arg d "$(jq -r --arg e "$ent" '[.reviews[] | select(.id == $e)] | last | .digest' "$MAIN/$led")" --arg e "$ent" --arg l "$led" \
+    --arg q "$(sed -n '/^## Question$/{n;p;q;}' "$RD/decisions/$1.md")" --arg s "$(dfm_t "$1" source)" \
+    '{digest: $d, entry: $e, ledger: $l, question: $q, source: $s}' | shasum -a 256 | cut -d' ' -f1
+}
+rdig() {  # rdig <d-n> — the request digest of a decision bound to no ask: overlap, batch or plain
+  if [ -n "$(dfm_t "$1" overlap_entry)" ]; then odig "$1"
+  elif [ "$(dfm_t "$1" kind)" = batch ]; then bdig "$1"
+  else udig "$(dfm_t "$1" source)" "$(sed -n '/^## Question$/{n;p;q;}' "$RD/decisions/$1.md")"; fi
 }
 OA() {  # OA <d-n> <text> [<class>] — the call in the Supervisor's transcript (none with OANOCALL), then the answer → SDRC
   local a q r
@@ -2209,8 +2223,7 @@ OA() {  # OA <d-n> <text> [<class>] — the call in the Supervisor's transcript 
         --session sid-1 --request "$(dig "$a")" --mandate "${SDMAN-m-g$GN}" --class "${3:-operator}" --text "$2" \
         --why "inside the mandate") > "$T/sd.out" 2>&1; SDRC=$?
   else
-    q="$(sed -n '/^## Question$/{n;p;q;}' "$RD/decisions/$1.md")"; r="$(udig "$(dfm_t "$1" source)" "$q")"
-    [ "$(dfm_t "$1" kind)" != batch ] || r="$(bdig "$1")"
+    r="$(rdig "$1")"
     (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor CLAUDE_CODE_SESSION_ID=sup-1 TEAM_DELEGATE_WAIT_SECS="${OAW:-0}" \
       bash "$MAIN/.claude/lib/team-lead.sh" decision answer beta "$1" --delegated --run "$RUN" --request "$r" \
         --mandate "${SDMAN-m-g$GN}" --class "${3:-operator}" --text "$2" --why "inside the mandate") > "$T/sd.out" 2>&1; SDRC=$?
@@ -2559,7 +2572,7 @@ ok '[ "$R1" = 2 ] && [ "$R2" = 2 ] && [ "$VRC" = 0 ]' "#437 guard: a team clone 
 # a free reply, no handback (but --unreachable) and one decision ledger per run.
 mrun4() { mrun3 "$1"; echo "- **No human needed.** apply it" >> "$RD/lead-1.prompt.md"; }   # a lead with the #578 rule
 jq -n --arg c "scp $CLONE/README.md dl.example.invalid:x.txt" --arg w "$CLONE" '{entries: [{command: $c, cwd: $w, pins: [], outputs: []}]}' > "$T/b578.json"
-NHN_CLASSES='["lead-unsure","no-rule","operator","batch","merge-policy","no-tool"]'
+NHN_CLASSES='["lead-unsure","no-rule","operator","batch","merge-policy","no-tool","overlap"]'
 mrun4 20990101-007101; GL "delegate no-human-needed for 7d team all"; R0="$DGRC"
 C0="$(jq -c .classes "$MF")"; W0="$(jq -r .what "$MF")"; K0="$(jq -c .kinds "$MF")"; [ -f "$MAIN/.agents/team/clearance.json" ]; CL0=$?
 GL "delegate no-human-needed for 8d team all"; R1="$DGRC"; GL "delegate no-human-needed for 7d team all,beta"; R2="$DGRC"
@@ -2728,10 +2741,6 @@ TL decision open beta --source qa-1-1.json --question "open item AC-23: a manual
 stopq "$HN8"
 ok 'kept "$d1" "$o1" && kept "$d2" "$o2" && routed "$d3" "$o3"' "#578 old lead routes no new class ($o1 / $o2 / $o3)"
 
-mrun4 20990101-007221; GL "delegate no-human-needed for 7d team all"; qrec qa-1-1.json; tlj '.ask_operator = true'
-TL decision open beta --source qa-1-1.json --question "Overlap finding r1: both runs edit the ask hook" --options "close|merge-with-follow-up" --recommend close; d1="$(did)"; o1="$(cat "$T/tl.out")"
-ok 'kept "$d1" "$o1"' "#578 overlap never routed ($o1)"
-
 mrun4 20990101-007231; GL "delegate no-human-needed for 7d team all"; qrec qa-1-1.json; tlj '.ask_operator = true'
 SUBF=""
 TL decision open beta --source qa-1-1.json --question "open item AC-30: rename it" --options "rename|keep" --recommend rename --reason human-only; DB="$(did)"
@@ -2811,6 +2820,304 @@ HBK "$d3" --why "unsure"; r3="$HBRC"
 ok 'kept "$d1" "$o1" && [ "$r2" = 7 ] && [ "$r3" = 0 ] && [ "$(dst "$d3")" = withdrawn ]' "#578 everything unchanged ($o1 / $r2 $r3)"
 
 rm -f "$MF" "$GA" "$MAIN/.sup-alive" "$MAIN/.agents/team/clearance.json"
+pkill -f "$MAIN/.claude/hooks/team-ask-hook.sh" 2>/dev/null; sleep 0.2
+
+# ---- the ready-run overlap decision under no-human-needed (#584) ---------------------------------
+# Class overlap: a lead with the `Delegated overlap` rule opens the overlap decision with --finding
+# <the Supervisor's routed item>; the Supervisor answers it freely (close | merge-with-follow-up)
+# and acts only after team-delegate.sh overlap / team-overlap.sh record --delegated verify it. The
+# list is real (team-overlap.sh check --current on the fixture's origin); the reader's verdict is
+# the one hand-built part (a model step). Teams other than beta are parked so no stray anchor joins
+# the list; alfa (ovpeer) comes last.
+mrun5() { mrun4 "$1"; echo "- **Delegated overlap.** apply it" >> "$RD/lead-1.prompt.md"; }   # a lead with the #584 rule
+OVK="$T/ov-keep"; OVA="$T/ov-anchors"; mkdir -p "$OVK" "$OVA" "$DLG"
+for a in "$MAIN"/.agents/team/anchors/*.json; do [ ! -f "$a" ] || [ "$(basename "$a")" = beta.json ] || mv "$a" "$OVA/"; done
+cat > "$T/bin/gh" <<'EOF' || die "gh stub 584"
+#!/bin/sh
+[ ! -e "$GH_FAIL" ] || { echo "gh: network" >&2; exit 1; }
+case "$*" in
+  *"pr list"*) cat "$GH_LIST" ;;
+  *"pr view"*) if [ -f "$GH_LIST.view" ]; then cat "$GH_LIST.view"; else echo "{}"; fi ;;
+  *) echo "{}" ;;
+esac
+EOF
+cp "$MAIN/.claude/project-profile.json" "$OVK/profile.keep"
+jq '.teams.tracker = "none" | .teams.gates //= "auto" | .teams.trunk //= "main" | .teams.build_check //= "true"
+  | .teams.test_gate //= "none" | .teams.env_file_required //= false | .teams.branch_types //= ["feat"]
+  | .teams.required_tools //= ["git", "jq"] | .teams.pr_provider = "github" | .teams.github = {repo: "acme/widgets"}' \
+  "$MAIN/.claude/project-profile.json" > "$T/pp584" && cp "$T/pp584" "$MAIN/.claude/project-profile.json" \
+  && git -C "$MAIN" commit -qm p584 -- .claude/project-profile.json || die "main profile 584"
+git clone -q "$T/origin.git" "$T/ovline" || die "line worker 584"
+ALFA="$T/link-alfa"; OVN=0; OVITEM=""; OVL=""; OVF=""
+ovline() {  # ovline <file> <text> — a commit on origin main by the line worker
+  git -C "$T/ovline" pull -q --ff-only origin main && printf '%s\n' "$2" > "$T/ovline/$1" \
+    && git -C "$T/ovline" add "$1" && git -C "$T/ovline" commit -qm "line $1" -- "$1" && git -C "$T/ovline" push -q origin main
+}
+OVC() { (cd "$MAIN" && bash "$MAIN/.claude/lib/team-overlap.sh" check "$@") > "$T/ovc.out" 2>&1; OVCRC=$?; }   # OVC <team> [options]
+ovread() {  # ovread <team> <ticket> <run> <tickets json> — the reader entry r1 on that run's ledger, built from its saved current list → OVL
+  local led="$MAIN/.agents/team/overlap/$1-$3.json" snap
+  OVC "$1" --current --save-list; OVL="$(sed -n 's/^list: //p' "$T/ovc.out" | tail -n 1)"
+  snap="$MAIN/.agents/team/overlap/$1-$3.list-$OVL.json"
+  [ -n "$OVL" ] && [ -f "$snap" ] || return 1
+  [ -f "$led" ] || echo '{"reviews": []}' > "$led"
+  jq --slurpfile s "$snap" --arg t "$1" --arg k "$2" --arg r "$3" --argjson tk "$4" '.reviews += [{id: "r1", team: $t, ticket: $k,
+      run: $r, digest: $s[0].digest, places: $s[0].places, unresolved: [], judged: [$s[0].places[].fingerprint],
+      listed: [$s[0].places[].fingerprint], by: "Supervisor", note: "reader", at: "2099-01-01T12:10:00Z",
+      reader: {outcome: "findings", why: "", claude: "findings", codex: "not-required", rejected: [], notes: [],
+        findings: [$s[0].places[] | {question: 1, fingerprint, tickets: $tk,
+          places: [.locations[] | {side: (split(": ")[0]), loc: (split(": ")[1:] | join(": "))}], condition: "c", effect: "e"}]}}]' \
+    "$led" > "$led.t" && mv "$led.t" "$led"
+}
+ovitem() {  # ovitem <team-run of the ledger> <entry> [<from>] [<run>] [<address>] → OVITEM, an overlap-finding item
+  OVITEM="$(basename "$(bash "$MAIN/.claude/lib/team-inbox.sh" --main "$MAIN" write "${5:-beta}" overlap-finding --from "${3:-Supervisor}" \
+    --ticket 1 --run "${4:-$RUN}" --ref ".agents/team/overlap/$1.json" --message "entry $2: both runs edit the same file" 2>/dev/null | head -n 1)")"
+}
+ovready() {  # ovready — the runner's accepted event of beta's run, read by the Supervisor (done/)
+  local f; f="$(bash "$MAIN/.claude/lib/team-inbox.sh" --main "$MAIN" write Supervisor accepted --from beta --ticket 1 --run "$RUN" \
+    --ref "runs/$RUN/acceptance-brief.md" 2>/dev/null | head -n 1)"
+  bash "$MAIN/.claude/lib/team-inbox.sh" --main "$MAIN" done Supervisor "$f" > /dev/null 2>&1
+}
+ovqa() {  # ovqa — beta's accepted qa record naming PR 41, and the host's answer for that PR
+  jq -n '{role: "qa", attempt: 1, verdict: "done", pr_id: 41, message: "m", written_at: "2099-01-01T00:00:00Z"}' > "$RD/qa-1-1.json" \
+    && : > "$RD/qa-1-1.json.accepted"
+  jq -n --arg s "$(git -C "$CLONE" rev-parse HEAD)" '{number: 41, state: "OPEN", isDraft: true, headRefName: "feat/x",
+    baseRefName: "main", headRefOid: $s, headRepository: {name: "widgets"}, headRepositoryOwner: {login: "acme"}}' > "$GH_LIST.view"
+}
+ovfx() {  # ovfx — beta's real list: w<N>.txt on feat/x (pushed) and on origin main; the reader entry r1, the routed item, the run's accepted event (none with OVNOREADY)
+  OVN=$((OVN + 1)); OVF="w$OVN.txt"
+  printf 'beta %s\n' "$OVN" > "$CLONE/$OVF" && git -C "$CLONE" add "$OVF" && git -C "$CLONE" commit -qm "beta $OVF" -- "$OVF" \
+    && git -C "$CLONE" push -q origin feat/x && ovline "$OVF" "line $OVN" || return 1
+  ovread beta 1 "$RUN" '["main", "1"]' && grep -q "$OVF" "$T/ovc.out" || return 1
+  ovitem "beta-$RUN" r1
+  [ -n "${OVNOREADY:-}" ] || ovready
+  ovqa
+}
+ovgrant() {  # ovgrant <run id> [<grant line>] — a lead with the #584 rule on the dialog path, the scope marker before the line, the Supervisor alive
+  mrun5 "$1"; tlj '.ask_operator = true'; touch "$MAIN/.sup-alive"
+  printf '2099-01-01T11:00:00Z\n' > "$DLG/overlap-scope.since"
+  GL "${2:-delegate no-human-needed for 7d team all}"
+}
+ovsetup() { ovgrant "$@" && ovfx; }   # ovsetup <run id> [<grant line>] — a ready #584 run with its routed overlap finding
+ovopen() {  # ovopen [<extra open options>] → OD, OO: the lead's overlap decision on OVITEM
+  [ -f "$RD/teamlead-notes.md" ] || : > "$RD/teamlead-notes.md"
+  TL decision open beta --source teamlead-notes.md --question "Overlap finding r1 on a ready run — close and restart, or merge with a follow-up?" \
+    --options "close|merge-with-follow-up" --recommend close --finding "$OVITEM" "$@"; OD="$(did)"; OO="$(cat "$T/tl.out")"
+}
+ovack() {  # ovack <d-n> <answer> — the lead's delegated path: the finding taken, the collision event, then the decision resolved
+  bash "$MAIN/.claude/lib/team-inbox.sh" --main "$MAIN" done beta "$OVITEM" > /dev/null 2>&1
+  VD event collision --ref ".agents/team/runs/$RUN/decisions/$1.md" --message "overlap finding answered — $2 — r1"; OVE="$VR"
+  VD decision resolved --for teamlead-notes.md --decision "$1" --message "overlap r1: $2"; OVR="$VR"
+}
+ovprep() {  # ovprep <run id> <answer> — the known-good state just before the verb and the record → OD1, LC (the ledger's checksum)
+  OD1=""; ovsetup "$1" && ovopen && OD1="$OD" && OA "$OD1" "$OD1 $2" overlap && ovack "$OD1" "$2"; LC="$(LEDB)"
+}
+ovev() {  # ovev <d-n> <event> → 0 when a Supervisor inbox item of that event names the decision (delegated: with --class overlap)
+  local f
+  for f in "$SINBOX"/*.md "$MAIN/.agents/team/inbox/Supervisor/done"/*.md; do
+    [ -f "$f" ] && grep -qF "runs/$RUN/decisions/$1.md" "$f" && grep -qx "event: $2" "$f" || continue
+    [ "$2" != delegated ] || grep -qF -- "--class overlap" "$f" || continue
+    return 0
+  done
+  return 1
+}
+ovfm() {  # ovfm <d-n> <key> <value> — set one frontmatter key of a decision file (a fixture state)
+  FM_K="$2" FM_V="$3" awk '/^---$/ { n++; if (n == 2 && !d) print ENVIRON["FM_K"] ": " ENVIRON["FM_V"]; print; next }
+    n == 1 && index($0, ENVIRON["FM_K"] ": ") == 1 { print ENVIRON["FM_K"] ": " ENVIRON["FM_V"]; d = 1; next } { print }' \
+    "$RD/decisions/$1.md" > "$T/ovfm" && mv "$T/ovfm" "$RD/decisions/$1.md"
+}
+OV() { (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor CLAUDE_CODE_SESSION_ID=sup-1 bash "$MAIN/.claude/lib/team-delegate.sh" overlap "$@") > "$T/ov.out" 2>&1 < /dev/null; OVRC=$?; }
+ORC() { (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor CLAUDE_CODE_SESSION_ID=sup-1 bash "$MAIN/.claude/lib/team-overlap.sh" record "${OVCK:-beta}" --current "$@") > "$T/or.out" 2>&1; ORRC=$?; }
+LEDB() { cksum < "$MAIN/.agents/team/overlap/${OVCK:-beta}-${OVCR:-$RUN}.json" 2>/dev/null; }   # the checked ledger's checksum
+ovbg() {  # ovbg <d-n> <wait dir> — the delegated record in the background, held at its commit point → OBP (rc 0 once it is held)
+  ( cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor CLAUDE_CODE_SESSION_ID=sup-1 TEAM_OVERLAP_COMMIT_WAIT="$2" \
+      bash "$MAIN/.claude/lib/team-overlap.sh" record "${OVCK:-beta}" --current --list "$OVL" --by Supervisor \
+        --note "merge with follow-up X-2 — r1" --delegated beta "$RUN" "$1" ) > "$T/obg.out" 2>&1 &
+  OBP=$!
+  wf "$2/reached" 150
+}
+
+# routed, answered and kept
+ovsetup 20990101-008101
+ok '[ -e "$MAIN/.sup-alive" ] && jq -e ".ask_operator == true" "$TD/teamlead.json" >/dev/null && [ -f "$DLG/overlap-scope.since" ] && [ -n "$OVITEM" ] && [ -n "$OVL" ] && [ "$OVCRC" = 3 ]' \
+  "#584 overlap fixture: a ready run with a routed finding (list $OVL, item $OVITEM; $(cat "$T/ovc.out"))"
+ovopen; D1="$OD"; O1="$OO"
+ok 'routed "$D1" "$O1" overlap && [ "$(dfm_t "$D1" overlap_item)" = "$OVITEM" ] && [ "$(dfm_t "$D1" overlap_ledger)" = ".agents/team/overlap/beta-$RUN.json" ] && [ "$(dfm_t "$D1" overlap_entry)" = r1 ] && ovev "$D1" delegated && ! ovev "$D1" decision && grep -rqF "act only after: bash .claude/lib/team-delegate.sh overlap beta $RUN $D1" "$SINBOX"' \
+  "#584 overlap routed under no-human-needed ($O1)"
+GL "delegate everything for 7d team all"; ovopen; D2="$OD"; O2="$OO"; OA "$D2" "$D2 close" overlap; R2="$SDRC"
+ok 'kept "$D2" "$O2" && [ "$R2" = 7 ]' "#584 overlap kept under everything ($O2 / $(cat "$T/sd.out"))"
+
+SUBF=""
+mrun4 20990101-008201; tlj '.ask_operator = true'; touch "$MAIN/.sup-alive"; printf '2099-01-01T11:00:00Z\n' > "$DLG/overlap-scope.since"
+GL "delegate no-human-needed for 7d team all"; ovfx; ovopen
+sub 'kept "$OD" "$OO"' "a lead without the Delegated overlap rule ($OO)"
+ovsetup 20990101-008202; I1="$OVITEM"; : > "$RD/teamlead-notes.md"
+TL decision open beta --source teamlead-notes.md --question "Overlap finding r1 — close or merge?" --options "close|merge-with-follow-up" --recommend close
+sub 'kept "$(did)" "$(cat "$T/tl.out")"' "no --finding ($(cat "$T/tl.out"))"
+ovitem "beta-$RUN" r1 Supervisor beta-20990101-000001; ovopen; sub '[ "$TLRC" = 2 ] && [ -z "$OD" ]' "an item routed to another run ($OO)"
+ovitem "beta-$RUN" r1 alfa; ovopen; sub '[ "$TLRC" = 2 ]' "an item written by alfa ($OO)"
+OVITEM="$I1"; ovopen --options "close|keep"; sub '[ "$TLRC" = 2 ]' "--options close|keep with --finding ($OO)"
+L584="$MAIN/.agents/team/overlap/beta-$RUN.json"
+jq '.reviews += [(.reviews[0] | .id = "r2" | .reader.findings |= map(.tickets = ["main", "7"])),
+  (.reviews[0] | .id = "r3" | .unresolved = [{fingerprint: "u1", repo: "-", side: "peer:x", reason: "r"}])]' "$L584" > "$L584.t" && mv "$L584.t" "$L584"
+ovitem "beta-$RUN" r2; ovopen; sub '[ "$TLRC" = 0 ] && kept "$OD" "$OO"' "an entry whose findings name other tickets only ($OO)"
+ovitem "beta-$RUN" r3; ovopen; sub '[ "$TLRC" = 0 ] && kept "$OD" "$OO"' "an entry with an unresolved part ($OO)"
+OVNOREADY=1 ovsetup 20990101-008203; ovopen; sub 'kept "$OD" "$OO"' "a run without its accepted event ($OO)"
+ok '[ -z "$SUBF" ]' "#584 overlap kept without rule, finding, routing or ready$SUBF"
+
+# the answer: a free choice of the two options, no outcome, one ledger row
+ovsetup 20990101-008301; ovopen; D1="$OD"; OA "$D1" "$D1 merge-with-follow-up" overlap; R3="$SDRC"; S3="$(cat "$T/sd.out")"
+PIN="$DLG/beta-$RUN-$D1.json"
+ovopen; D0="$OD"; OA "$D0" "$D0 approve" overlap; R1="$SDRC"; OA "$D0" "$D0 close and restart" overlap; R2="$SDRC"; S2="$(cat "$T/sd.out")"
+ovopen --recommend merge-with-follow-up; D2="$OD"; OA "$D2" "$D2 close" overlap; R4="$SDRC"
+VD decision close --for teamlead-notes.md --decision "$D2" --message "x"; R5="$VR"; V5="$(cat "$T/v.out")"
+VD decision resolved --for teamlead-notes.md --decision "$D2" --message "overlap r1: close"; R6="$VR"
+ok '[ "$R3" = 0 ] && [ "$(dfm_t "$D1" answer_value)" = merge-with-follow-up ] && [ -z "$(dfm_t "$D1" answer_outcome)" ] && jq -e --arg i "$OVITEM" --arg l ".agents/team/overlap/beta-$RUN.json" --arg g "$OVL" ".overlap == {item: \$i, ledger: \$l, entry: \"r1\", digest: \$g}" "$PIN" >/dev/null && [ "$R1" = 7 ] && [ "$R2" = 7 ] && grep -q "reply must read $D0 close|merge-with-follow-up" <<<"$S2" && [ "$R4" = 0 ] && [ "$(dfm_t "$D2" answer_value)" = close ] && [ -z "$(dfm_t "$D2" answer_outcome)" ] && [ "$R5" != 0 ] && grep -q "was answered with outcome" <<<"$V5" && [ "$R6" = 0 ]' \
+  "#584 overlap reply rule and no outcome ($R3 $R1 $R2 $R4 $R5 $R6; $S3 / $S2 / $V5)"
+LE="$(LJR | jq -cs --arg d "$D1" '[.[] | select(.type == "decision" and .ref == $d)]')"
+OA "$D1" "$D1 merge-with-follow-up" overlap; R7="$SDRC"
+ok '[ "$(jq length <<<"$LE")" = 1 ] && jq -e ".[0] | (.tier | startswith(\"overlap — r1 \")) and .options == \"close|merge-with-follow-up\" and .chosen == \"merge-with-follow-up\" and (.action | contains(\"team-delegate.sh overlap\")) and ([.id, .mandate, .why, .asked, .ref, .recommendation] | all(type == \"string\" and . != \"\"))" <<<"$LE" >/dev/null && [ "$R7" = 0 ] && [ "$(LJR | jq -cs --arg d "$D1" "[.[] | select(.type == \"decision\" and .ref == \$d)] | length")" = 1 ]' \
+  "#584 overlap ledger entry ($R7; $LE)"
+
+ovsetup 20990101-008302; ovopen; D1="$OD"; O1="$OO"; routed "$D1" "$O1" overlap; R0=$?
+say_sup rv584a "revoke delegation" 2099-01-01T13:00:00Z
+OA "$D1" "$D1 close" overlap; R1="$SDRC"; HBK "$D1" --why "the mandate is no longer in force"; R2="$HBRC"
+ok '[ "$R0" = 0 ] && [ "$R1" = 7 ] && [ "$R2" = 0 ] && [ "$(dfm_t "$D1" delegate)" = handed-back ]' \
+  "#584 overlap lapse after ready handed back ($R1 $R2; $(cat "$T/hb.out"))"
+
+mrun5 20990101-008303; tlj '.ask_operator = true'; touch "$MAIN/.sup-alive"
+GL "delegate no-human-needed for 7d team all" 2099-01-01T12:00:00Z
+printf '2099-01-01T12:00:01Z\n' > "$DLG/overlap-scope.since"
+LCOV overlap beta "$RUN" unbound; R1="$LCRC"; LCOV operator beta "$RUN" unbound; R2="$LCRC"
+DG pause; DG grant; LCOV overlap beta "$RUN" unbound; R3="$LCRC"
+GL "delegate no-human-needed for 7d team all" 2099-01-01T12:00:02Z; LCOV overlap beta "$RUN" unbound; R4="$LCRC"
+mv "$DLG/overlap-scope.since" "$OVK/"; LCOV overlap beta "$RUN" unbound; R5="$LCRC"
+printf '2099-01-01T12:00:02Z\n' > "$DLG/overlap-scope.since"; LCOV overlap beta "$RUN" unbound; R6="$LCRC"
+ok '[ "$R1" = 1 ] && [ "$R2" = 0 ] && [ "$R3" = 1 ] && [ "$R4" = 0 ] && [ "$R5" = 1 ] && [ "$R6" = 1 ]' \
+  "#584 grant recorded before this version keeps overlap out ($R1 $R2 $R3 $R4 $R5 $R6)"
+
+# the verified consumers: team-delegate.sh overlap and team-overlap.sh record --delegated
+ovprep 20990101-008401 merge-with-follow-up; R0="$SDRC"
+OV beta "$RUN" "$OD1"; R1="$OVRC"; O1="$(cat "$T/ov.out")"
+ORC --list "$OVL" --by Supervisor --note "merge with follow-up X-1 — r1" --delegated beta "$RUN" "$OD1"; R2="$ORRC"; O2="$(cat "$T/or.out")"
+LB="$MAIN/.agents/team/overlap/beta-$RUN.json"
+OVC beta --current; R3="$OVCRC"; O3="$(cat "$T/ovc.out")"
+E2E="$RUN"; E2D="$OD1"; E2L="$OVL"; C0="$(cksum < "$LB")"
+OV beta "$RUN" "$E2D"; Q1="$OVRC"; Q1O="$(cat "$T/ov.out")"
+ORC --list "$E2L" --by Supervisor --note "merge with follow-up X-1 — r1" --delegated beta "$RUN" "$E2D"; Q2="$ORRC"; Q2O="$(cat "$T/or.out")"; C1="$(cksum < "$LB")"
+(cd "$MAIN" && bash "$MAIN/.claude/lib/team-overlap.sh" record beta --current --list "$E2L" --by Supervisor --note "manual note 584") > "$T/om.out" 2>&1; Q3=$?
+ovprep 20990101-008402 close; OV beta "$RUN" "$OD1"; R4="$OVRC"; O4="$(cat "$T/ov.out")"
+ok '[ "$R0" = 0 ] && [ "$OVE" = 0 ] && [ "$OVR" = 0 ] && [ "$R1" = 0 ] && grep -q "^verified: merge-with-follow-up — " <<<"$O1" && grep -qF -- "--delegated beta $E2E $E2D" <<<"$O1" && [ "$R2" = 0 ] && grep -q "recorded: .* (delegated beta $E2D, m-" <<<"$O2" && jq -e --arg r "$E2E" --arg d "$E2D" "([.reviews[] | select(has(\"delegated\"))] | last).delegated | (keys == [\"decision\", \"mandate\", \"run\", \"team\", \"uuid\"]) and .team == \"beta\" and .run == \$r and .decision == \$d" "$LB" >/dev/null && [ "$R3" = 0 ] && grep -q "^overlap: reviewed" <<<"$O3" && [ "$R4" = 0 ] && grep -q "^verified: close — team beta run $RUN PR 41 " <<<"$O4" && grep -qF "gh pr close 41" <<<"$O4"' \
+  "#584 overlap verified and recorded end to end ($O1 / $O2 / $O3 / $O4)"
+ok '[ "$Q1" = 0 ] && grep -q "^already acted — r2 " <<<"$Q1O" && [ "$Q2" = 3 ] && grep -q "refused: delegated $E2D — list" <<<"$Q2O" && [ "$C0" = "$C1" ] && [ "$Q3" = 0 ] && jq -e ".reviews[-1] | .by == \"Supervisor\" and .note == \"manual note 584\" and (has(\"delegated\") | not)" "$LB" >/dev/null' \
+  "#584 overlap record keeps its arguments under the lock ($Q1O / $Q2O / $(cat "$T/om.out"))"
+
+SUBF=""
+ovprep 20990101-008501 close; say_sup rv584b "revoke delegation" 2099-01-01T13:00:00Z
+OV beta "$RUN" "$OD1"; ORC --list "$OVL" --by Supervisor --note n --delegated beta "$RUN" "$OD1"
+sub '[ "$OVRC" = 7 ] && grep -q "^refused: grant" "$T/ov.out" && ! grep -qE "PR |gh pr close" "$T/ov.out" && [ "$ORRC" = 3 ] && grep -q "refused: delegated $OD1 — grant" "$T/or.out" && [ "$(LEDB)" = "$LC" ]' \
+  "a revoked grant ($(cat "$T/ov.out") / $(cat "$T/or.out"))"
+ovprep 20990101-008502 merge-with-follow-up; ovline "$OVF" "line moved after the answer"
+OV beta "$RUN" "$OD1"; ORC --list "$OVL" --by Supervisor --note n --delegated beta "$RUN" "$OD1"
+sub '[ "$OVRC" = 7 ] && grep -q "^refused: list" "$T/ov.out" && ! grep -qE "PR |gh pr close" "$T/ov.out" && [ "$ORRC" = 3 ] && grep -q "refused: delegated $OD1 — list" "$T/or.out" && [ "$(LEDB)" = "$LC" ]' \
+  "a commit on the shared place pushed to origin main ($(cat "$T/ov.out") / $(cat "$T/or.out"))"
+ovprep 20990101-008503 merge-with-follow-up; L584="$MAIN/.agents/team/overlap/beta-$RUN.json"
+jq '.reviews += [(.reviews[0] | del(.id, .reader, .judged) | .fingerprints = [] | .note = "a newer manual entry")]' "$L584" > "$L584.t" && mv "$L584.t" "$L584"; LC="$(LEDB)"
+OV beta "$RUN" "$OD1"; ORC --list "$OVL" --by Supervisor --note n --delegated beta "$RUN" "$OD1"
+sub '[ "$OVRC" = 7 ] && grep -q "^refused: list" "$T/ov.out" && [ "$ORRC" = 3 ] && grep -q "refused: delegated $OD1 — list" "$T/or.out" && [ "$(LEDB)" = "$LC" ]' \
+  "a newer manual entry on the ledger ($(cat "$T/ov.out") / $(cat "$T/or.out"))"
+ovprep 20990101-008504 close; ORC --list "$OVL" --by Supervisor --note n --delegated beta "$RUN" "$OD1"
+sub '[ "$ORRC" = 3 ] && grep -q "refused: delegated $OD1 — choice" "$T/or.out" && [ "$(LEDB)" = "$LC" ]' "the record on a close answer ($(cat "$T/or.out"))"
+ovprep 20990101-008505 merge-with-follow-up; ovitem "beta-$RUN" r1 Supervisor "$RUN" gamma
+ORC --list "$OVL" --by Supervisor --note n --delegated beta "$RUN" "$OD1"
+sub '[ "$ORRC" = 3 ] && grep -q "refused: delegated $OD1 — coverage" "$T/or.out" && [ "$(LEDB)" = "$LC" ]' "a second item for r1 routed to gamma ($(cat "$T/or.out"))"
+ovprep 20990101-008506 merge-with-follow-up
+jq -n '{reviews: [{id: "r1", team: "zeta", ticket: "9", run: "zeta-run1", deferred: {team: "beta", ticket: "1", run: "x", entries: ["r1"], findings: []}}]}' \
+  > "$MAIN/.agents/team/overlap/zeta-zeta-run1.json"
+ORC --list "$OVL" --by Supervisor --note n --delegated beta "$RUN" "$OD1"
+sub '[ "$ORRC" = 3 ] && grep -q "refused: delegated $OD1 — coverage" "$T/or.out" && [ "$(LEDB)" = "$LC" ]' "an open deferral to beta's ticket ($(cat "$T/or.out"))"
+mv "$MAIN/.agents/team/overlap/zeta-zeta-run1.json" "$OVK/"
+ORC --source "$BASE" --target "$BASE" --list "$OVL" --by Supervisor --note n --delegated beta "$RUN" "$OD1"
+sub '[ "$ORRC" = 2 ] && [ "$(LEDB)" = "$LC" ]' "explicit pins beside --delegated ($ORRC)"
+# a timed grant past its term (no clock override): valid while in force, refused once it has expired
+GE=$(( $(date +%s) - 3540 )); GTS="$(date -u -r "$GE" +%Y-%m-%dT%H:%M:%SZ)"
+mrun5 20990101-008507; tlj '.ask_operator = true'; touch "$MAIN/.sup-alive"
+date -u -r $(( GE - 3600 )) +%Y-%m-%dT%H:%M:%SZ > "$DLG/overlap-scope.since"
+GL "delegate no-human-needed for 1h team all" "$GTS"; ovfx; ovopen; OD1="$OD"; OA "$OD1" "$OD1 merge-with-follow-up" overlap; ovack "$OD1" merge-with-follow-up; LC="$(LEDB)"
+OV beta "$RUN" "$OD1"; X0="$OVRC"; XO="$(cat "$T/ov.out")"
+while [ "$(date +%s)" -le $(( GE + 3601 )) ]; do sleep 1; done
+OV beta "$RUN" "$OD1"; ORC --list "$OVL" --by Supervisor --note n --delegated beta "$RUN" "$OD1"
+sub '[ "$X0" = 0 ] && grep -q "^verified: " <<<"$XO" && [ "$OVRC" = 7 ] && grep -q "^refused: grant" "$T/ov.out" && [ "$ORRC" = 3 ] && grep -q "refused: delegated $OD1 — grant" "$T/or.out" && [ "$(LEDB)" = "$LC" ]' \
+  "an expired grant ($XO / $(cat "$T/ov.out") / $(cat "$T/or.out"))"
+ok '[ -z "$SUBF" ]' "#584 overlap refusals keep the ledger$SUBF"
+
+mrun4 20990101-008601; tlj '.ask_operator = true'; touch "$MAIN/.sup-alive"; printf '2099-01-01T11:00:00Z\n' > "$DLG/overlap-scope.since"
+GL "delegate no-human-needed for 7d team all"; ovfx; ovopen; D1="$OD"; K1="$OO"
+ovfm "$D1" status answered; ovfm "$D1" answered_via "teamlead-window u9"
+OV beta "$RUN" "$D1"; R1="$OVRC"; O1="$(cat "$T/ov.out")"
+ovfm "$D1" answered_via "supervisor-delegated x"; OV beta "$RUN" "$D1"; R2="$OVRC"; O2="$(cat "$T/ov.out")"
+ovfm "$D1" answered_via "teamlead-window u9"
+jq -n --arg r "$RUN" --arg d "$D1" '{team: "beta", run: $r, decision: $d, ask: "", class: "overlap", uuid: "u9"}' > "$DLG/beta-$RUN-$D1.json"
+OV beta "$RUN" "$D1"; R3="$OVRC"; O3="$(cat "$T/ov.out")"; mv "$DLG/beta-$RUN-$D1.json" "$OVK/"
+OV beta beta-20990101-000001 "$D1"; R4="$OVRC"; OV beta "$RUN" d-99; R5="$OVRC"
+ok 'kept "$D1" "$K1" && [ "$R1" = 0 ] && grep -qx "operator: $D1 has no delegated answer — act on the Operator.s answer as today" <<<"$O1" && ! grep -qE "verified|merge-with-follow-up| close" <<<"$O1" && [ "$R2" = 7 ] && grep -q "^refused: inconsistent evidence" <<<"$O2" && [ "$R3" = 7 ] && grep -q "^refused: inconsistent evidence" <<<"$O3" && [ "$R4" = 7 ] && [ "$R5" = 7 ]' \
+  "#584 overlap verb dispatch ($O1 / $O2 / $O3)"
+
+SUBF=""
+ovprep 20990101-008701 merge-with-follow-up; ovbg "$OD1" "$T/cw1"; R0=$?
+say_sup rv584c "revoke delegation" 2099-01-01T13:00:00Z; touch "$T/cw1/go"; wait "$OBP"; R1=$?
+sub '[ "$R0" = 0 ] && [ "$R1" = 3 ] && grep -q "refused: delegated $OD1 — grant" "$T/obg.out" && [ "$(LEDB)" = "$LC" ]' "a revoke at the commit point ($R0 $R1; $(cat "$T/obg.out"))"
+ovprep 20990101-008702 merge-with-follow-up; ovbg "$OD1" "$T/cw2"; R0=$?
+ovline "$OVF" "line moved at the commit point"; touch "$T/cw2/go"; wait "$OBP"; R1=$?
+sub '[ "$R0" = 0 ] && [ "$R1" = 3 ] && grep -q "refused: delegated $OD1 — list" "$T/obg.out" && [ "$(LEDB)" = "$LC" ]' "a line commit at the commit point ($R0 $R1; $(cat "$T/obg.out"))"
+
+# a second team (ovpeer): beta answers a finding on alfa's ledger — the grant must cover both runs
+ovalfa() {  # ovalfa <run stamp> — team alfa (ticket 2) on $ALFA; its branch and beta's both edit p<N>.txt (both pushed) → ARUN, OVP
+  ARUN="alfa-20990101-$1"; OVN=$((OVN + 1)); OVP="p$OVN.txt"
+  [ -d "$ALFA/.git" ] || { git clone -q "$T/origin.git" "$ALFA" && git -C "$ALFA" switch -q -c feat/a "$BASE"; } || return 1
+  mkdir -p "$ALFA/.agents/team/runs/$ARUN" && echo "$ARUN" > "$ALFA/.agents/team/run"
+  jq -n --arg b "$BASE" '{team: "alfa", ticket: "2", branch: "feat/a", line: "main", base_sha: $b, mode: "brainstorm"}' > "$ALFA/.agents/team/team.json"
+  jq -n --arg b "$BASE" --arg c "$ALFA" --arg r "$ARUN" '{team: "alfa", ticket: "2", branch: "feat/a", line: "main", base_sha: $b,
+    clone: $c, run: $r}' > "$MAIN/.agents/team/anchors/alfa.json"
+  printf 'alfa %s\n' "$OVN" > "$ALFA/$OVP" && git -C "$ALFA" add "$OVP" && git -C "$ALFA" commit -qm "alfa $OVP" -- "$OVP" \
+    && git -C "$ALFA" push -q origin feat/a \
+    && printf 'beta %s\n' "$OVN" > "$CLONE/$OVP" && git -C "$CLONE" add "$OVP" && git -C "$CLONE" commit -qm "beta $OVP" -- "$OVP" \
+    && git -C "$CLONE" push -q origin feat/x
+}
+ovpeer() {  # ovpeer <run stamp> [<grant line>] — beta's run and alfa's: alfa's list, its reader entry r1 naming both tickets, routed to beta
+  ovgrant "20990101-$1" "${2:-}" && ovalfa "$1" && ovread alfa 2 "$ARUN" '["2", "1"]' || return 1
+  ovitem "alfa-$ARUN" r1; ovready; ovqa
+}
+OVCK=alfa
+OVCR="alfa-20990101-008801"; ovpeer 008801; ovopen; D1="$OD"; O1="$OO"; OA "$D1" "$D1 merge-with-follow-up" overlap; R0="$SDRC"; ovack "$D1" merge-with-follow-up
+OV beta "$RUN" "$D1"; R1="$OVRC"; P1="$(cat "$T/ov.out")"
+ORC --list "$OVL" --by Supervisor --note "merge with follow-up X-3 — r1" --delegated beta "$RUN" "$D1"; R2="$ORRC"; P2="$(cat "$T/or.out")"
+OVCR="alfa-20990101-008802"; ovpeer 008802 "delegate no-human-needed for 7d team beta"; ovopen; D2="$OD"; OA "$D2" "$D2 merge-with-follow-up" overlap; ovack "$D2" merge-with-follow-up; LC="$(LEDB)"
+OV beta "$RUN" "$D2"; R3="$OVRC"; P3="$(cat "$T/ov.out")"
+ORC --list "$OVL" --by Supervisor --note n --delegated beta "$RUN" "$D2"; R4="$ORRC"; P4="$(cat "$T/or.out")"
+ok 'routed "$D1" "$O1" overlap && [ "$R0" = 0 ] && [ "$R1" = 0 ] && grep -q "^verified: merge-with-follow-up — .* record alfa --current" <<<"$P1" && [ "$R2" = 0 ] && grep -q "recorded: .* (delegated beta $D1, m-" <<<"$P2" && [ "$R3" = 7 ] && grep -q "^refused: grant" <<<"$P3" && [ "$R4" = 3 ] && grep -q "refused: delegated $D2 — grant" <<<"$P4" && [ "$(LEDB)" = "$LC" ]' \
+  "#584 overlap grant covers both runs ($P1 / $P2 / $P3 / $P4)"
+OVCR="alfa-20990101-008803"; ovpeer 008803; ovopen; D1="$OD"; OA "$D1" "$D1 merge-with-follow-up" overlap; ovack "$D1" merge-with-follow-up; LC="$(LEDB)"
+ovbg "$D1" "$T/cw3"; R0=$?
+printf 'beta moved %s\n' "$OVN" > "$CLONE/$OVP" && git -C "$CLONE" commit -qm "beta moves $OVP" -- "$OVP"
+touch "$T/cw3/go"; wait "$OBP"; R1=$?
+sub '[ "$R0" = 0 ] && [ "$R1" = 3 ] && grep -q "refused: delegated $D1 — list" "$T/obg.out" && [ "$(LEDB)" = "$LC" ]' "a peer commit at the commit point ($R0 $R1; $(cat "$T/obg.out"))"
+# a deferral to beta on alfa's ledger completed while beta's delegated record holds the lock: it waits
+OVCK=beta; OVCR=""
+ovgrant 20990101-008804 && ovalfa 008804 && ovfx; ovopen; D1="$OD"; OA "$D1" "$D1 merge-with-follow-up" overlap; ovack "$D1" merge-with-follow-up
+BL="$OVL"; ovread alfa 2 "$ARUN" '["2", "1"]'; AL="$OVL"; ovitem "alfa-$ARUN" r1
+bash "$MAIN/.claude/lib/team-inbox.sh" --main "$MAIN" done beta "$OVITEM" > /dev/null 2>&1; OVL="$BL"
+ovbg "$D1" "$T/cw4"; R0=$?
+( cd "$MAIN" && bash "$MAIN/.claude/lib/team-overlap.sh" record alfa --current --list "$AL" --by Supervisor --note "beta adds it" --defer-to beta ) > "$T/odf.out" 2>&1 &
+DFP=$!; sleep 2; kill -0 "$DFP" 2>/dev/null; ALIVE=$?
+touch "$T/cw4/go"; wait "$OBP"; R1=$?; wait "$DFP"; R2=$?
+sub '[ "$R0" = 0 ] && [ "$ALIVE" = 0 ] && [ "$R2" = 0 ] && grep -q "recorded: deferred" "$T/odf.out" && { { [ "$R1" = 0 ] && grep -q "(delegated beta $D1, m-" "$T/obg.out"; } || { [ "$R1" = 3 ] && grep -q "— coverage" "$T/obg.out"; }; }' \
+  "a deferral waits for the delegated record's lock ($R0 $ALIVE $R1 $R2; $(cat "$T/obg.out") / $(cat "$T/odf.out"))"
+ok '[ -z "$SUBF" ]' "#584 overlap commit point rechecks the grant$SUBF"
+
+mv "$ALFA" "$T/alfa-gone"; rm -f "$MAIN/.agents/team/anchors/alfa.json" "$GH_LIST.view"
+for a in "$OVA"/*.json; do [ ! -f "$a" ] || mv "$a" "$MAIN/.agents/team/anchors/"; done
+cp "$OVK/profile.keep" "$MAIN/.claude/project-profile.json" && git -C "$MAIN" commit -qm p584-back -- .claude/project-profile.json
+rm -f "$MF" "$MAIN/.sup-alive" "$MAIN/.agents/team/clearance.json"
 pkill -f "$MAIN/.claude/hooks/team-ask-hook.sh" 2>/dev/null; sleep 0.2
 
 # … and before a start: team-lead.sh preflight refuses an unclean profile with the cause and the fix

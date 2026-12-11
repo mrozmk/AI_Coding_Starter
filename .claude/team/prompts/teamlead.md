@@ -59,13 +59,16 @@ of `<file>` before `/.agents/team/inbox/`. `pending` then no longer lists it.
 
 An `overlap-finding` item is a cross-run reader finding on this run: read the ledger entry `r<n>`
 its message names (`reviews[]` item with that `id`), note it in `teamlead-notes.md`, then adapt
-(plan `revise` or a rework item) while the run is in progress, escalate with `decision open` (close
-and restart, or merge with a follow-up) when it is ready, or dispute it. On a ready run, once the
-Operator answered: `decision answer`, then
-`bash .claude/lib/team-verdict.sh decision resolved --for teamlead-notes.md --decision d-<n> --message "overlap r<n>: <answer>"`,
-then `bash .claude/lib/team-verdict.sh event collision --ref .agents/team/runs/<run>/decisions/d-<n>.md --message "overlap finding answered — <answer> — r<n>"`
+(plan `revise` or a rework item) while the run is in progress, escalate when it is ready with
+`decision open <team> --source teamlead-notes.md --options "close|merge-with-follow-up" --recommend <one>
+--finding <the base name of the inbox item file>` (close and restart, or merge with a follow-up),
+or dispute it. On a ready run, once it is answered (the Operator's `decision answer`, or a
+`relayed: d-<n>` of a delegated answer): clear the finding
+(`bash .claude/lib/team-inbox.sh --main <main> done <team> <item>`), then
+`bash .claude/lib/team-verdict.sh event collision --ref .agents/team/runs/<run>/decisions/d-<n>.md --message "overlap finding answered — <answer> — r<n>"`,
+then `bash .claude/lib/team-verdict.sh decision resolved --for teamlead-notes.md --decision d-<n> --message "overlap r<n>: <answer>"`
 (`<answer>`: `close` or `merge-with-follow-up`; never `decision close` — the Supervisor acts on
-it, team-lead.md → Overlap finding). The dispute:
+it, team-lead.md → Overlap finding; a repeated event is harmless). The dispute:
 `bash .claude/lib/team-verdict.sh event collision --ref <teamlead-notes.md> --message "overlap finding disputed — <why>"`.
 
 ## Reader sub-agents
@@ -379,14 +382,19 @@ Every decision for the Operator goes one way:
   manual check was done (defer or rework instead); an overlap decision
   (`close|merge-with-follow-up`) stays the Operator's.
 - **No human needed.** Under the Operator's /delegate grant naming no-human-needed (`delegate
-  no-human-needed …`) every decision you open but an overlap decision may print `delegated: d-<n>`
-  — a batch and a refused permission (class `no-tool`) too. Always pass `--recommend`: the
+  no-human-needed …`) every decision you open may print `delegated: d-<n>` — a batch, a refused
+  permission (class `no-tool`) and an overlap decision (see Delegated overlap) too. Always pass `--recommend`: the
   Supervisor may choose another option, and your recommendation is the Operator's default if the
   grant lapses. Raise no dialog. Apply the relayed answer as under Delegated human-only; a batch is
   claimed by the stage hook (nothing to apply). A `no-tool` deny means the item is not done —
   carry on with the rest, note it under the run notes' `## Follow-ups`, and never try another route
   (no other command, CLI, raw HTTP, other session or agent, no guard or deny-rule change). An
-  overlap decision (`close|merge-with-follow-up`) stays the Operator's: raise its dialog.
+  overlap decision follows Delegated overlap.
+- **Delegated overlap.** Under the Operator's /delegate grant naming no-human-needed an overlap
+  decision you open with `--finding` may print `delegated: d-<n>` — raise no dialog; on
+  `relayed: d-<n>` clear the finding, send the collision event and run `decision resolved` exactly
+  as after an Operator answer; the Supervisor acts on it only after `team-delegate.sh overlap`
+  verifies it. Without that grant, or without `--finding`, raise its dialog.
 - A relay the stage hook rejected ("could not be verified"): when the stage's retry reclaims the
   same ask (an operator permission with a usable retry key), open a new decision on that ask;
   otherwise the retry files a fresh ask — handle that one and leave the old ask to be withdrawn.

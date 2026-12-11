@@ -43,6 +43,10 @@
 #   merge-policy and no-tool; under it any reply the decision's parser takes is accepted, a
 #   handback refuses but --unreachable, and every decision and not-done item goes to the run's
 #   ledger <main>/.agents/team/delegated/<team>-<run>.ledger.jsonl (mandate_ledger_append).
+#   #584: it also lists class overlap (a ready run's overlap decision), covered only by a line
+#   typed after the scope marker <main>/.agents/team/delegated/overlap-scope.since (written once by
+#   the first team-delegate.sh run of that version) — a grant typed before it keeps the overlap
+#   decision with the Operator; its answer is acted on only after mandate_overlap_verified.
 #   One ordered pass over all three families (mandate, clearance, delegat) decides, per switch:
 #   the latest instruction governing the mandate wins — a later `mandate …` or `delegate standing`
 #   with a mandate class replaces an earlier one, the typed message `revoke mandate` or
@@ -320,7 +324,7 @@ mandate_derive() {
       grant_core($r; $s; $h; $t)
         + {id: ("m-" + $r.uuid), what: $w, kinds: ($k | split(",")),
            classes: (if $w == "everything" then ["lead-unsure", "no-rule", "operator"]
-             elif $w == "no-human-needed" then ["lead-unsure", "no-rule", "operator", "batch", "merge-policy", "no-tool"]
+             elif $w == "no-human-needed" then ["lead-unsure", "no-rule", "operator", "batch", "merge-policy", "no-tool", "overlap"]
              else ["lead-unsure", "no-rule"] end)}' 2>/dev/null \
       || { echo "the Operator's latest mandate has expired" >&2; return 1; }
     return
@@ -432,12 +436,25 @@ mandate_covers() {
 # JSON (the very derivation mandate_covers judged), so a caller reads its id and its fields from
 # one read of the Operator's message (#517). rc 1 when it does not cover.
 mandate_covering() {
-  local m
+  local m since=""
   [ -n "$2" ] || return 1
   m="$(mandate_verified "$1" 2>/dev/null)" && mandate_bound "$1" "$3" "$4" "$m" || return 1
-  jq -ec --arg c "$2" --arg i "${5:-}" --arg k "${6:-}" '
+  # Class overlap (#584): only a line typed after this version's scope marker (no marker: none).
+  if [ "$2" = overlap ]; then since="$(mandate_overlap_scope_since "$1")" || return 1; fi
+  jq -ec --arg c "$2" --arg i "${5:-}" --arg k "${6:-}" --arg s "$since" '
     select(($i == "" or .id == $i) and (.classes | index($c) != null)
-      and ($k == "" or .kinds == null or (.kinds | index($k) != null)))' <<<"$m" 2>/dev/null || return 1
+      and ($k == "" or .kinds == null or (.kinds | index($k) != null))
+      and ($s == "" or (.granted_at // "") > $s))' <<<"$m" 2>/dev/null || return 1
+}
+
+# mandate_overlap_scope_since <main> → the UTC second the scope marker of #584 names
+# (<main>/.agents/team/delegated/overlap-scope.since); rc 1 when there is none or it does not read.
+mandate_overlap_scope_since() {
+  local f="$1/.agents/team/delegated/overlap-scope.since" s
+  [ -f "$f" ] && [ ! -L "$f" ] || return 1
+  s="$(head -n 1 "$f" 2>/dev/null)"
+  [[ "$s" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
+  echo "$s"
 }
 
 # mandate_everything <mandate json> → 0 for a /delegate line naming everything (#517).
@@ -676,6 +693,106 @@ mandate_batch_verified() {
   floor="$(team_run_floor "$run" "$(mandate_dfm "$f" created_at)")"; [ -n "$floor" ] || return 1
   [ -n "$(team_evidence_tool_call "$t" "$floor" "$main" "$(team_delegate_args "$team" "$d" "$run" "" "" "" "$dig" "$reply" "$mid" batch)")" ] || return 1
   jq -r '"\(.batch_sha256 // "")\t\(.answered_at // "")"' "$lf"
+}
+
+# mandate_overlap_entry <main> <ledger> <entry id> → the overlap ledger entry with that id (compact
+# JSON, the newest of that id) from <main>/<ledger>, a regular file under .agents/team/overlap/; rc 1
+# otherwise.
+mandate_overlap_entry() {
+  local p="$1/$2"
+  [[ "$2" =~ ^\.agents/team/overlap/[^/]+\.json$ ]] && [ -f "$p" ] && [ ! -L "$p" ] || return 1
+  jq -ec --arg e "$3" '[(.reviews // [])[] | objects | select(.id == $e)] | last // empty' "$p" 2>/dev/null
+}
+
+# mandate_overlap_entry_ok <main> <ledger> <entry id> <ticket> → 0 when the entry is a reader entry
+# with findings, no unresolved part, and a finding naming the ticket (#584).
+mandate_overlap_entry_ok() {
+  local e
+  e="$(mandate_overlap_entry "$1" "$2" "$3")" || return 1
+  jq -e --arg t "$4" 'def nt: tostring | gsub("^\\s+|\\s+$"; "") | ltrimstr("#") | ascii_downcase;
+    (.reader | type) == "object" and .reader.outcome == "findings" and ((.unresolved // []) | length) == 0
+    and any((.reader.findings // [])[]; any((.tickets // [])[]; nt == ($t | nt)))' <<<"$e" >/dev/null 2>&1
+}
+
+# mandate_overlap_digest <main> <decision file> → the request digest of an overlap decision (#584),
+# canonical: sha256 of the sorted compact JSON {digest, entry, ledger, question, source} — the list
+# digest the pinned ledger entry was read on, its id and ledger, the ## Question line and the
+# source. rc 1 when a piece is missing.
+mandate_overlap_digest() {
+  local led ent e dg out
+  led="$(mandate_dfm "$2" overlap_ledger)"; ent="$(mandate_dfm "$2" overlap_entry)"
+  [ -n "$led" ] && [ -n "$ent" ] && e="$(mandate_overlap_entry "$1" "$led" "$ent")" || return 1
+  dg="$(jq -r '.digest // ""' <<<"$e")"; [ -n "$dg" ] || return 1
+  out="$(jq -cnS --arg d "$dg" --arg e "$ent" --arg l "$led" --arg q "$(sed -n '/^## Question$/{n;p;q;}' "$2")" \
+    --arg s "$(mandate_dfm "$2" source)" '{digest: $d, entry: $e, ledger: $l, question: $q, source: $s}' | team_evidence_sha)"
+  [ -n "$out" ] && echo "$out"
+}
+
+mandate_ov_refuse() { echo "$1 — $2" >&2; return 1; }
+
+# mandate_overlap_verified <main> <clone> <team> <run> <d-n> <checked team> <list digest|""> →
+# "<answer>\t<mandate>\t<digest>\t<ledger>\t<entry>\t<uuid>" when the Supervisor's delegated answer
+# to that overlap decision may be acted on (#584); rc 1 with one stderr line `<check> — <why>`.
+# Checks, in order: choice (the pin, class overlap, a reply close|merge-with-follow-up, the clone
+# decision recording it), request (the digest recomputed now, the pinned finding), call (the
+# registered Supervisor transcript holds the call), run (the answering team's and the checked
+# team's active runs), grant (class overlap covers both runs now, the scope marker included), list
+# (no unsubstantiated starter merge; with a digest: it is the pinned one and the pinned entry is the
+# checked run's newest). Sourced from the main checkout, after team-lib.sh, team-lead-lib.sh and
+# team-evidence.sh.
+mandate_overlap_verified() {
+  local main="$1" clone="$2" team="$3" run="$4" d="$5" ck="$6" list="$7"
+  local lf f reply opt dig led ent e g mid t floor cr newest
+  command -v team_evidence_tool_call >/dev/null 2>&1 && command -v team_relay_pins >/dev/null 2>&1 \
+    || { mandate_ov_refuse choice "the evidence library is not loaded"; return 1; }
+  [ -d "$main/.claude/lib" ] && [ ! -f "$main/.agents/team/team.json" ] \
+    || { mandate_ov_refuse choice "not run from the main checkout"; return 1; }
+  [[ "$d" =~ ^d-[0-9]+$ ]] || { mandate_ov_refuse choice "the decision id must be d-<n>"; return 1; }
+  lf="$main/.agents/team/delegated/$team-$run-$d.json"; f="$clone/.agents/team/runs/$run/decisions/$d.md"
+  [ -f "$lf" ] && [ ! -L "$lf" ] && team_relay_pins "$lf" "$team" "$run" "$d" "" \
+    || { mandate_ov_refuse choice "no delegated answer of $team $run $d is pinned"; return 1; }
+  [ "$(jq -r '.class // ""' "$lf")" = overlap ] \
+    || { mandate_ov_refuse choice "the pinned answer of $d is class $(jq -r '.class // "?"' "$lf"), not overlap"; return 1; }
+  reply="$(jq -r '.reply // ""' "$lf")"
+  opt="$(mandate_selected_option "close|merge-with-follow-up" "${reply#"$d "}")"
+  [ -n "$opt" ] && [ "$reply" = "$d $opt" ] \
+    || { mandate_ov_refuse choice "the pinned reply is not $d close|merge-with-follow-up"; return 1; }
+  [ -f "$f" ] && [ "$(mandate_dfm "$f" answered_via)" = "supervisor-delegated $(jq -r '.uuid // ""' "$lf")" ] \
+    || { mandate_ov_refuse choice "the decision $d of run $run does not record the pinned answer"; return 1; }
+  dig="$(mandate_overlap_digest "$main" "$f")" && [ "$dig" = "$(jq -r '.request // ""' "$lf")" ] \
+    || { mandate_ov_refuse request "the request digest of $d recomputed now is not the pinned one"; return 1; }
+  led="$(mandate_dfm "$f" overlap_ledger)"; ent="$(mandate_dfm "$f" overlap_entry)"
+  e="$(mandate_overlap_entry "$main" "$led" "$ent")" && g="$(jq -r '.digest // ""' <<<"$e")" \
+    && jq -e --arg i "$(mandate_dfm "$f" overlap_item)" --arg l "$led" --arg e "$ent" --arg g "$g" \
+      '.overlap == {item: $i, ledger: $l, entry: $e, digest: $g}' "$lf" >/dev/null 2>&1 \
+    || { mandate_ov_refuse request "the pinned finding is not the decision's ($led $ent)"; return 1; }
+  mid="$(jq -r '.mandate // ""' "$lf")"
+  t="$(mandate_transcript "$main" 2>/dev/null)" && floor="$(team_run_floor "$run" "$(mandate_dfm "$f" created_at)")" \
+    && [ -n "$floor" ] \
+    && [ -n "$(team_evidence_tool_call "$t" "$floor" "$main" "$(team_delegate_args "$team" "$d" "$run" "" "" "" "$dig" "$reply" "$mid" overlap)")" ] \
+    || { mandate_ov_refuse call "the registered Supervisor transcript holds no call that answered $d"; return 1; }
+  mandate_anchor_run "$main" "$team" "$run" "$clone" \
+    || { mandate_ov_refuse run "team $team is not on run $run"; return 1; }
+  cr="$(basename "$led" .json)"; cr="${cr#"$ck"-}"
+  [ "$(basename "$led" .json)" = "$ck-$cr" ] && [ "$(jq -r '.team // ""' <<<"$e")" = "$ck" ] \
+    && [ "$(jq -r '.run // ""' <<<"$e")" = "$cr" ] && [ "$(mandate_active_run "$main" "$ck" 2>/dev/null)" = "$cr" ] \
+    || { mandate_ov_refuse run "the ledger $led is not team $ck's active run"; return 1; }
+  [ -n "$mid" ] && [ "$(mandate_covers "$main" overlap "$team" "$run" "$mid" unbound)" = "$mid" ] \
+    || { mandate_ov_refuse grant "the grant $mid no longer covers class overlap for team $team run $run"; return 1; }
+  if [ "$ck" != "$team" ] || [ "$cr" != "$run" ]; then
+    [ "$(mandate_covers "$main" overlap "$ck" "$cr" "$mid" unbound)" = "$mid" ] \
+      || { mandate_ov_refuse grant "the grant $mid does not cover class overlap for team $ck run $cr"; return 1; }
+  fi
+  if jq -e '[(.sources // [])[] | tostring | select(test("^starter cand landed .* M "))] | length > 0' <<<"$e" >/dev/null 2>&1 \
+     && [ ! -f "$main/.agents/team/overlap/$ck-$cr.starter.json" ]; then
+    mandate_ov_refuse list "the finding was read on a resolved starter merge; the Operator decides"; return 1
+  fi
+  if [ -n "$list" ]; then
+    [ "$list" = "$g" ] || { mandate_ov_refuse list "the current list $list is not the one answered ($g)"; return 1; }
+    newest="$(jq -r --arg t "$ck" --arg r "$cr" '[(.reviews // [])[] | objects | select(.team == $t and .run == $r)] | last | .id // ""' "$main/$led" 2>/dev/null)"
+    [ "$newest" = "$ent" ] || { mandate_ov_refuse list "a newer entry is on the ledger than $ent"; return 1; }
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$opt" "$mid" "$g" "$led" "$ent" "$(jq -r '.uuid // ""' "$lf")"
 }
 
 # mandate_dfm <file> <key> → one frontmatter value of a decision file.

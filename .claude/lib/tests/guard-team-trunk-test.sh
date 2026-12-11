@@ -15,7 +15,7 @@ echo '{}' > "$D/between/.agents/team/team.json"
 run() { # <fixture> <command> → exit code; stderr in $D/err
   # A file, not a pipe: the hook may exit before reading stdin, and pipefail would report SIGPIPE.
   jq -nc --arg c "$2" '{session_id:"s-test",tool_name:"Bash",tool_input:{command:$c}}' > "$D/payload"
-  (cd /tmp && CLAUDE_PROJECT_DIR="$D/$1" bash "$H") <"$D/payload" 2>"$D/err" >/dev/null
+  (cd /tmp && CLAUDE_PROJECT_DIR="$D/$1" TEAM_SESSION_ROLE="${TEAM_SESSION_ROLE:-}" bash "$H") <"$D/payload" 2>"$D/err" >/dev/null
 }
 expect() { # <rc> <fixture> <stderr text or ""> <command>
   local rc; run "$2" "$4"; rc=$?
@@ -112,6 +112,13 @@ expect 0 main "" 'bash .claude/lib/team-merge-policy.sh alfa'
 
 # --- the verdict rule is intact
 expect 2 role "not it (refused)" 'TEAM_SESSION_ROLE=TeamLead bash .claude/lib/team-verdict.sh plan approve'
+
+# #584 lead opens an overlap decision by item name
+mkdir -p "$D/lead/.agents/team" && git -C "$D/lead" init -q && echo '{}' > "$D/lead/.agents/team/team.json" \
+  && echo r1 > "$D/lead/.agents/team/run" && echo '{"run":"r1","session_id":"s-test"}' > "$D/lead/.agents/team/teamlead.json"
+C='bash .claude/lib/team-lead.sh decision open beta --source teamlead-notes.md --question "Overlap finding r1 on a ready run" --options "close|merge-with-follow-up" --recommend close --finding 20261211T120000Z-Supervisor-overlap-finding.md'
+TEAM_SESSION_ROLE=TeamLead expect 0 lead "" "$C"
+expect 2 role "per-run TeamLead" "$C"
 
 echo "passed=$pass"
 [ "$fail" = 0 ] || { echo "guard-team-trunk-test: FAILED"; exit 1; }

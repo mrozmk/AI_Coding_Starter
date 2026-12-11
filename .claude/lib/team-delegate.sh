@@ -6,6 +6,7 @@
 #        bash .claude/lib/team-delegate.sh ledger result <team> <entry id> --text "<line>"
 #        bash .claude/lib/team-delegate.sh not-done <team> --item "<x>" --missing "<y>" [--ref d-<n>|merge-<n>] [--run <run>]
 #        bash .claude/lib/team-delegate.sh batch <team> d-<n>
+#        bash .claude/lib/team-delegate.sh overlap <team> <run> d-<n>
 #   The grant IS the Operator's typed message in the registered Supervisor window — the whole
 #   message, exactly (any case; at most 7 days; `all` only alone; one final period at most):
 #       delegate <questions|permissions|both|everything|no-human-needed> for <N>h|<N>d team <all|name[,name…]>
@@ -46,6 +47,15 @@
 #   names its decision or merge card); the run goes on and the item stays open for the Operator.
 #   batch <team> d-<n>: the entries of a batch decision as the delegated answer binds them — one
 #   read of its copy, and its sha256 (review this, never the decision's Markdown list).
+#   overlap <team> <run> d-<n> (#584): run first on every `overlap finding answered` event. A
+#   delegated answer (class overlap) is verified from the main checkout — the pinned choice, the
+#   request, the call, both runs, the grant, the current list (team-overlap.sh check --current) —
+#   then `verified: close …` names the run's PR and the host close step, or `verified:
+#   merge-with-follow-up …` the follow-up and the `team-overlap.sh record --current … --delegated`
+#   command; an Operator's answer prints `operator: …` (today's path); `already acted — …` when
+#   the record or the close result is on file; anything else `refused: <check> — <why>` (exit 7).
+#   Every run of this version writes the scope marker delegated/overlap-scope.since once: a
+#   no-human-needed line typed before it never covers the overlap decision.
 #   Supervisor only, from the main checkout; a team clone is refused. The writers (summary --ended,
 #   ledger result, not-done) are the registered Supervisor session's only.
 # Exit 0 ok · 1 refused · 2 usage · 4 state · 7 the Operator's binding is missing
@@ -56,7 +66,7 @@ LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   || { echo "error: team-lib.sh, team-lead-lib.sh, team-evidence.sh, team-mandate.sh or team-clearance.sh missing" >&2; exit 4; }
 set -euo pipefail
 
-usage() { sed -n '2,52p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,62p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
 case "${1:-}" in
   grant|show|pause|teams) [ $# -eq 1 ] || usage ;;
@@ -66,6 +76,7 @@ case "${1:-}" in
     else [ $# -le 4 ] || usage; fi ;;
   not-done) [ $# -ge 6 ] && [ $# -le 10 ] || usage ;;
   batch) [ $# -eq 3 ] || usage ;;
+  overlap) [ $# -eq 4 ] || usage ;;
   *) usage ;;
 esac
 # The writer is the registered Supervisor session's only — refused before anything is looked up.
@@ -79,6 +90,12 @@ trap 'rm -f "$WHY"' EXIT
 NEED="the Operator runs /delegate and types the line it prints, as a whole message in the Supervisor window"
 
 DD_L="$MAIN/.agents/team/delegated"
+# #584: the scope marker, written once (ln: never replaced) — a no-human-needed line typed before
+# this version's first run keeps the overlap decision with the Operator (mandate_covering).
+if [ ! -e "$DD_L/overlap-scope.since" ]; then
+  ( umask 077; mkdir -p "$DD_L" && date -u +%Y-%m-%dT%H:%M:%SZ > "$DD_L/.overlap-scope.$$" \
+      && ln "$DD_L/.overlap-scope.$$" "$DD_L/overlap-scope.since"; rm -f "$DD_L/.overlap-scope.$$" ) 2>/dev/null || true
+fi
 # One summary row of a ledger entry (#517).
 SUMMARY_JQ='def row: (.decision + " ") as $d
   | "\(.answered_at) · \(.team) #\(.ticket // "") · \(.decision) · \(.question // "") · recommended "
@@ -262,7 +279,7 @@ show_grant() {
       + "\nquestions: " + ([.kinds[] | select(. != "permission")] | if length == 0 then "off" else "covered — " + join(", ") end)
       + "\npermissions: " + (if (.kinds | index("permission")) != null then "lead-tier asks covered" else "off" end)
       + "\n" + (if .what == "everything" then "human-only: covered — every decision a TeamLead opens (except a batch), answered with its recommendation"
-        elif .what == "no-human-needed" then "human-only: covered — every decision a TeamLead opens but an overlap decision, batch decisions and the merge-policy card included, decided freely — no handback\nledger: .agents/team/delegated/<team>-<run>.ledger.jsonl — shown first\ntool boundary: what needs a tool this session lacks is recorded not done — no tool"
+        elif .what == "no-human-needed" then "human-only: covered — every decision a TeamLead opens, batch decisions, the merge-policy card and the overlap decision of a ready run included, decided freely — no handback; an overlap answer is acted on only after team-delegate.sh overlap verifies it\nledger: .agents/team/delegated/<team>-<run>.ledger.jsonl — shown first\ntool boundary: what needs a tool this session lacks is recorded not done — no tool"
         else "human-only: off" end)' <<<"$m"
     if c="$(clearance_verified "$MAIN" 2> "$WHY")"; then
       if [ "$(jq -r .uuid <<<"$c")" = "$(jq -r .uuid <<<"$m")" ]; then
@@ -292,6 +309,75 @@ show_grant() {
     echo "the delegation of Supervisor session $old ended with that session — the Operator types it again"
   elif [ -n "${m:-}" ]; then
     echo "an older mandate form is in force: bash .claude/lib/team-mandate.sh show"
+  fi
+}
+
+ov_refuse() { echo "refused: $1"; exit 7; }
+
+# overlap_verb <team> <run> <d-n> — #584: what the Supervisor may do with an answered overlap
+# decision of the team's active run. A reader that names the next step; it never closes a PR.
+overlap_verb() {
+  local team="$1" run="$2" d="$3" ar clone f lf x e u via led ent ck out lst ans rref rec pr br ln
+  [[ "$d" =~ ^d-[0-9]+$ ]] || ov_refuse "choice — the decision id must be d-<n>"
+  ar="$(mandate_active_run "$MAIN" "$team" 2>/dev/null)" && [ "$ar" = "$run" ] \
+    || ov_refuse "run — $run is not team $team's active run"
+  clone="$(jq -r '.clone // empty' "$MAIN/.agents/team/anchors/$team.json" 2>/dev/null || true)"
+  f="$clone/.agents/team/runs/$run/decisions/$d.md"
+  [ -n "$clone" ] && [ -f "$f" ] || ov_refuse "choice — no decision $d in team $team's run $run"
+  lf="$DD_L/$team-$run-$d.json"
+  # Acted on already: its delegated overlap record, or a result row on the pinned answer.
+  for x in "$MAIN"/.agents/team/overlap/*.json; do
+    case "$x" in *.starter.json|*.list-*) continue ;; esac
+    [ -f "$x" ] || continue
+    e="$(jq -r --arg t "$team" --arg r "$run" --arg d "$d" '[(.reviews // [])[] | objects
+      | select((.delegated | type) == "object" and .delegated.team == $t and .delegated.run == $r and .delegated.decision == $d)]
+      | last | .id // empty' "$x" 2>/dev/null || true)"
+    [ -z "$e" ] || { echo "already acted — $e ($(basename "$x"))"; return 0; }
+  done
+  if [ -f "$lf" ]; then
+    u="$(jq -r '.uuid // ""' "$lf" 2>/dev/null || true)"
+    e="$(jq -rR --arg u "$u" 'fromjson? | select(type == "object" and .type == "result" and .of == $u) | .text' \
+      "$DD_L/$team-$run.ledger.jsonl" 2>/dev/null | tail -n 1 || true)"
+    [ -z "$u" ] || [ -z "$e" ] || { echo "already acted — result: $e"; return 0; }
+  fi
+  via="$(mandate_dfm "$f" answered_via)"
+  if [ ! -f "$lf" ]; then
+    case "$via" in
+      supervisor-delegated*) ov_refuse "inconsistent evidence — $d reads answered_via $via with no pinned delegated answer" ;;
+      "teamlead-ask "*|"teamlead-window "*|terminal*|"supervisor-window "*)
+        if [ "$(sed -n '/^## Options$/,/^## /s/^- //p' "$f" | paste -sd '|' -)" = "close|merge-with-follow-up" ] \
+           && [ "$(mandate_dfm "$f" source)" = teamlead-notes.md ]; then
+          case "$(mandate_dfm "$f" status)" in answered|resolved)
+            echo "operator: $d has no delegated answer — act on the Operator's answer as today"; return 0 ;;
+          esac
+        fi ;;
+    esac
+    ov_refuse "inconsistent evidence — $d is no answered overlap decision (answered_via ${via:-none}, no pinned delegated answer)"
+  fi
+  case "$via" in "supervisor-delegated "*) ;;
+    *) ov_refuse "inconsistent evidence — a delegated answer is pinned for $d, but the decision reads answered_via ${via:-none}" ;;
+  esac
+  led="$(mandate_dfm "$f" overlap_ledger)"; ent="$(mandate_dfm "$f" overlap_entry)"
+  ck="$(mandate_overlap_entry "$MAIN" "$led" "$ent" 2>/dev/null | jq -r '.team // empty' 2>/dev/null || true)"
+  [ -n "$ck" ] || ov_refuse "request — the finding of $d ($led $ent) is not on the overlap ledger"
+  out="$(mandate_overlap_verified "$MAIN" "$clone" "$team" "$run" "$d" "$ck" "" 2> "$WHY")" || ov_refuse "$(head -n 1 "$WHY")"
+  # The list the merge path computes now (its current tips): the check exits 3 or 4 on a due list.
+  lst="$( { (cd "$MAIN" && bash "$LIB/team-overlap.sh" check "$ck" --current 2>/dev/null) || true; } | sed -n 's/^list: //p' | tail -n 1)"
+  [ -n "$lst" ] || ov_refuse "list — team-overlap.sh check $ck --current printed no list"
+  out="$(mandate_overlap_verified "$MAIN" "$clone" "$team" "$run" "$d" "$ck" "$lst" 2> "$WHY")" || ov_refuse "$(head -n 1 "$WHY")"
+  ans="$(cut -f1 <<<"$out")"; u="$(cut -f6 <<<"$out")"
+  if [ "$ans" = close ]; then
+    rref="$(team_run_ref "$clone/.agents/team" "$run")"
+    rec="$(ls -1 "$clone/.agents/team/runs/$rref"/qa-*.json.accepted 2>/dev/null | tail -n 1 || true)"; rec="${rec%.accepted}"
+    [ -n "$rec" ] && [ -f "$rec" ] && [ "$(jq -r '.verdict // ""' "$rec" 2>/dev/null)" = done ] \
+      || ov_refuse "pr — run $run has no accepted qa record"
+    pr="$(jq -r '.pr_id // empty' "$rec" 2>/dev/null || true)"; [ -n "$pr" ] || ov_refuse "pr — the qa record of run $run names no PR"
+    br="$(jq -r '.branch // ""' "$clone/.agents/team/team.json")"; ln="$(jq -r '.line // ""' "$clone/.agents/team/team.json")"
+    (cd "$clone" && TEAM_PR_PROFILE_ROOT="$MAIN" bash "$LIB/team-pr.sh" identity "$pr" "$br" "$ln") > /dev/null 2> "$WHY" \
+      || ov_refuse "pr — PR $pr is not run $run's open PR on $br → $ln ($(tail -n 1 "$WHY"))"
+    echo "verified: close — team $team run $run PR $pr — close it unmerged on the host (gh pr close $pr | Azure DevOps Abandon), then: bash .claude/lib/team-delegate.sh ledger result $team $u --text \"PR $pr closed unmerged\""
+  else
+    echo "verified: merge-with-follow-up — file the follow-up (/create-task), then: bash .claude/lib/team-overlap.sh record $ck --current --list $lst --by Supervisor --note \"merge with follow-up <key> — $ent\" --delegated $team $run $d"
   fi
 }
 
@@ -352,6 +438,7 @@ case "$1" in
     fi ;;
   not-done) shift; not_done "$@" ;;
   batch) batch_show "$2" "$3" ;;
+  overlap) overlap_verb "$2" "$3" "$4" ;;
   teams)
     for f in "$MAIN"/.agents/team/anchors/*.json; do
       if [ -f "$f" ]; then basename "$f" .json; fi

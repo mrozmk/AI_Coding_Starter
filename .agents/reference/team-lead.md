@@ -320,18 +320,28 @@ plan gate is the first lead check.
   - **escalate** when the run is ready (reopening a ready run is not supported):
     `bash .claude/lib/team-lead.sh decision open <team> --source teamlead-notes.md --question
     "Overlap finding r<n> on a ready run — close and restart, or merge with a follow-up?"
-    --options "close|merge-with-follow-up" --recommend "<one>"`. Once the Operator answered,
-    the run does not act on it — the Supervisor does. You never `decision close` here: past the
-    mode choice it is refused for a run-level source. In this order:
-    1. record the answer as for any decision (§7): `bash .claude/lib/team-lead.sh decision answer
-       <team> d-<n> --from-ask` (or `--text "<Operator's words>"`); `close` carries outcome
-       `close`, `merge-with-follow-up` none;
-    2. close the decision without changing the run:
-       `bash .claude/lib/team-verdict.sh decision resolved --for teamlead-notes.md --decision d-<n> --message "overlap r<n>: <answer>"`;
-    3. hand the answer to the Supervisor:
+    --options "close|merge-with-follow-up" --recommend "<one>" --finding <item>`, `<item>` being
+    the base name of the inbox item file (#584: under a no-human-needed grant the decision may
+    print `delegated: d-<n>` — the Supervisor answers it, class `overlap`; raise no dialog then,
+    and apply its `relayed: d-<n>` with steps 2–4 below). Once it is answered, the run does not act
+    on it — the Supervisor does, a delegated answer only after `team-delegate.sh overlap` verifies
+    it (§7). You never `decision close` here: past the mode choice it is refused for a run-level
+    source. In this order:
+    1. record the Operator's answer as for any decision (§7): `bash .claude/lib/team-lead.sh
+       decision answer <team> d-<n> --from-ask` (or `--text "<Operator's words>"`); `close`
+       carries outcome `close`, `merge-with-follow-up` none (a delegated answer is already
+       recorded, with no outcome);
+    2. clear the finding item: `bash .claude/lib/team-inbox.sh --main <main> done <team> <item>`
+       (the Supervisor's record needs it taken);
+    3. hand the answer to the Supervisor — the event wakes it at once:
        `bash .claude/lib/team-verdict.sh event collision --ref .agents/team/runs/<run>/decisions/d-<n>.md --message "overlap finding answered — <answer> — r<n>"`,
        `<answer>` being `close` or `merge-with-follow-up` verbatim
        ([roles/supervisor.md](roles/supervisor.md) → Cross-run reader acts on it);
+    4. close the decision without changing the run:
+       `bash .claude/lib/team-verdict.sh decision resolved --for teamlead-notes.md --decision d-<n> --message "overlap r<n>: <answer>"`.
+       A lead that stops before this step still lists the answered decision and sends the event
+       again: harmless — `team-delegate.sh overlap` answers `already acted` once the record or the
+       close is done;
   - **dispute** a finding you can show is wrong: write the reason into `teamlead-notes.md` and run
     `bash .claude/lib/team-verdict.sh event collision --ref <that file> --message "overlap finding disputed — <why>"`.
 
@@ -887,8 +897,9 @@ decision in plain text and the Operator types the reply.
   (null when standing). It is bound like the standing form, to a named team only and before its
   expiry; `mandate_covers` takes the decision's kind (a record without `kinds` covers every kind).
   **`everything` (#517)** adds class `operator` to the record's classes. Routing
-  (`team-lead-decision.sh` `d_class`, then `d_eligible`, both run again at the answer): a batch
-  and an overlap decision (`merge-with-follow-up`) have no class; a plan gate or an abandon
+  (`team-lead-decision.sh` `d_class`, then `d_eligible`, both run again at the answer): a batch is
+  class `batch` and an overlap decision (`merge-with-follow-up`) class `overlap`, both listed only
+  by a no-human-needed grant (below); a plan gate or an abandon
   decision is `operator`; an ask is its lead-tier reason when the checker tiers it lead, else
   `operator` (a permission only when `team_prompt_check.py --delegable` says yes — never a deny
   rule, destructive SQL, an egress deny or a failed checker, each command checked in full); an
@@ -922,7 +933,21 @@ decision in plain text and the Operator types the reply.
   ledger (`<main>/.agents/team/delegated/<team>-<run>.ledger.jsonl`, `mandate_ledger_from_pin`; a
   no-tool deny also its `not-done` row). The merge-policy card is answered by
   `team-merge-policy.sh <team> answer --delegated …`, counted at each consumption only while its
-  grant still covers it. An overlap decision stays the Operator's under every grant.
+  grant still covers it. **Class `overlap` (#584)**: a ready run's overlap decision a lead launched
+  with the `Delegated overlap` rule opens with `--finding <item>` — the Supervisor's routed
+  `overlap-finding` item for this run, its ledger entry a reader entry with findings naming this
+  ticket and no unresolved part, the runner's `accepted` event on file — covered only by a
+  no-human-needed line typed after the scope marker `delegated/overlap-scope.since` (written once
+  by the first `team-delegate.sh` run of that version: a line typed before it keeps the overlap
+  decision with the Operator). Its reply is `close` or `merge-with-follow-up` (no
+  `answer_outcome`); its `--request` binds the ledger entry's list digest
+  (`mandate_overlap_digest`) and its pin carries `overlap: {item, ledger, entry, digest}`. The
+  Supervisor acts on it only after `team-delegate.sh overlap <team> <run> d-<n>` prints
+  `verified:` — the pinned choice, the request, the call, both runs, the grant and the current
+  list (`team-overlap.sh check --current`), re-checked from the main checkout
+  (`mandate_overlap_verified`) — and `team-overlap.sh record --current … --delegated` checks it
+  again under the ledger lock right before its write. Under every other grant an overlap decision
+  stays the Operator's.
   The Operator may grant the Supervisor a mandate. **Threat model (the Operator's
   decision, 2026-11-25): the same-account model** — every writer runs under the Operator's macOS
   account; the checks below are aimed at the clone-side roles (the lead, the stages) and at a

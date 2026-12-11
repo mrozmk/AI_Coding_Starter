@@ -379,9 +379,11 @@ Operator. A failed start stays in the denominator with its row and reason, on bo
   merge-policy card, the `--settings-approved` confirmation, a batch decision and deny rules (with
   blocked commands): every other decision a TeamLead opens is yours, answered with its
   recommendation or handed back.
-- **Under `no-human-needed` (#578)** you decide every decision a TeamLead opens but an overlap
-  decision — the merge-policy card and batch decisions included — with any reply its parser takes,
-  and you hand nothing back. What the scopes add and keep: the
+- **Under `no-human-needed` (#578)** you decide every decision a TeamLead opens — the merge-policy
+  card, batch decisions and (#584) a ready run's overlap decision included — with any reply its
+  parser takes, and you hand nothing back; an overlap answer you act on only after
+  `bash .claude/lib/team-delegate.sh overlap <team> <run> d-<n>` verifies it (Cross-run reader →
+  The answer). What the scopes add and keep: the
   [scope ladder](../team-decision-model.md#scope-ladder) (`team-decision-model.md#scope-ladder`).
 - **The tool boundary.** You act only through what this session really has: commands the permission
   rules and guards allow, MCP servers connected now, credentials present. A decision or action that
@@ -426,7 +428,12 @@ above); no other mandate, standing delegation or `/delegate` line does.
   under the grant in force, and `show` ends with them.
 - **`delegate no-human-needed for <N>h|<N>d team <all|names>` (#578).** Timed only (at most 7
   days; `… standing …` is refused). Everything's classes plus `batch`, `merge-policy` and `no-tool`
-  for a lead launched with the `No human needed` rule. **Your reply is free** — any reply the
+  for a lead launched with the `No human needed` rule, and (#584) class `overlap`: a ready run's
+  overlap decision a lead with the `Delegated overlap` rule opens with `--finding` — reply
+  `d-<n> close` or `d-<n> merge-with-follow-up`. A grant typed before this version (before
+  `.agents/team/delegated/overlap-scope.since`) keeps the overlap decision with the Operator; when
+  the grant lapses after the run is ready, the delegated overlap decision goes back with an ordinary
+  `decision handback`. **Your reply is free** — any reply the
   decision's parser takes, with `--why` naming your reason (the lead's recommendation is recorded
   beside it, not required). Reply forms: a batch `d-<n> allow` or `d-<n> deny` (review its entries
   first with `bash .claude/lib/team-delegate.sh batch <team> d-<n>` — the copy and its sha, never the
@@ -790,8 +797,22 @@ yourself — the pinned `overlap-reader` agent does (#395), and a script records
   `## Pool decisions`.
 - **The answer** of a ready run arrives as a `collision` event whose message starts
   `overlap finding answered — close` or `overlap finding answered — merge-with-follow-up` (`ref` = the
-  lead's decision file; the decision is already `resolved` — the lead does nothing more); your own
-  question of a `cli` run ends in the same two answers, the Operator's typed word. Then:
+  lead's decision file; the decision is `resolved` or about to be — the lead does nothing more);
+  your own question of a `cli` run ends in the same two answers, the Operator's typed word. **On
+  every `overlap finding answered` event run
+  `bash .claude/lib/team-delegate.sh overlap <team> <run> d-<n>` first** (the event's team, run
+  and decision, #584):
+  - `verified: close …` — close the PR it names unmerged on the host in the same turn, then the
+    `team-delegate.sh ledger result …` line it prints; the rest as for `close` below;
+  - `verified: merge-with-follow-up …` — `/create-task` for the follow-up, then the printed
+    `team-overlap.sh record <team> --current … --delegated <team> <run> d-<n>` command (it checks
+    the answer, the list and the coverage again under the ledger lock; a `refused:` writes
+    nothing), then `ledger result`, then rerun the merge path;
+  - `operator: …` — the Operator answered: today's path below, unchanged;
+  - `already acted — …` — nothing to do (a repeated event);
+  - `refused: …` — act on nothing; ask the Operator.
+
+  The Operator's answer (and your own `cli` question) then:
   - `close` — no merge. You close the run's PR unmerged on the host (GitHub `gh pr close <id>`;
     Azure DevOps: Abandon). The restart is the Operator's: `/start-team <another free team> <KEY>
     --takeover` (only the Operator types `--takeover`; it supersedes the old claim, and the fresh

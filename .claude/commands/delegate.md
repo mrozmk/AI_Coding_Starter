@@ -30,9 +30,12 @@ Under `everything` (#517) the Supervisor answers every decision a TeamLead opens
 ones too, each with the asking model's recommendation or handed back, and reports them — so only
 the merge-policy card, the `--settings-approved` confirmation, a batch decision, deny rules and
 blocked commands stay the Operator's (`.agents/reference/roles/supervisor.md` → Who unblocks a team).
-Under `no-human-needed` (#578) the Supervisor decides every decision a TeamLead opens but an overlap
-decision — the merge-policy card and batch decisions included — freely, with no handback; whatever
-needs a tool the session lacks is left undone and recorded `not done — no tool: <what is missing>`.
+Under `no-human-needed` (#578) the Supervisor decides every decision a TeamLead opens — the
+merge-policy card, batch decisions and (#584) a ready run's overlap decision included — freely, with
+no handback; it acts on an overlap answer (the PR close or the overlap record) only after
+`team-delegate.sh overlap` verifies it, and a grant recorded before that version keeps the overlap
+decision with the Operator. Whatever needs a tool the session lacks is left undone and recorded
+`not done — no tool: <what is missing>`.
 
 ## Steps
 
@@ -62,7 +65,7 @@ needs a tool the session lacks is left undone and recorded `not done — no tool
    never a default scope.
    ### No human needed — summary card
    Only when What is `No human needed`, before the line is printed, show a short card:
-   - what the AI will decide: every decision it has the tools for — the merge-policy card (but a card hit by the gate, settings or guards rule), batch decisions, plan gates and stop/close included; an overlap decision stays yours;
+   - what the AI will decide: every decision it has the tools for — the merge-policy card (but a card hit by the gate, settings or guards rule), batch decisions, plan gates and stop/close included, and a ready run's overlap decision, acted on only after the Supervisor's verification (a grant recorded before this version keeps it yours);
    - what it will not do: anything it has no tool for, recorded as `not done — no tool: <what is missing>`;
    - the hard rules are unchanged (no force push, no history rewrite of the starter, no hand push to `main`, no committed secret, no `--force` worktree removal);
    - the decision ledger is written to `.agents/team/delegated/<team>-<run>.ledger.jsonl` and is shown to you first at the end of the grant or on your return.
