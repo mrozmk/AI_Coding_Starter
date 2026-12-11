@@ -271,7 +271,7 @@ Carriers only, whatever the header says: every active `BR-n`, every PRD non-goal
 - A gap that needs a structural change — a new Task, a split, a new dependency, a points change — is never written here: on a resumed run a structural repair goes to /update-backlog. The gap is listed with that way and the run stops before S2.1; `/update-backlog` owns the table after creation (impact, protected audits, candidate validation), and the next `/setup:create-backlog` reruns the gate.
 - When the Phase 7 gate runs or reruns on a resumed run, a `regression tag:` error the resumed backlog already carried before any repair is no stop — S2.1–S2.3 own it. Any new error still blocks.
 - No live Task has a criterion yet (every `--next-ids` `missing` list holds `criteria`) → Stage 2 never started: the previous run stopped at Phase 7.1 or earlier, so a resumed run whose Stage 2 never started runs Phase 7a and 7b after Phase 7.1 (green), then S2.1 — its 7a is the resume width step, and 7b's step 5 keeps its order.
-- It repairs no protected Task (the **Protection** rule of `.claude/commands/update-backlog.md` Phase 3). A gap only a protected Task could carry is listed with its way, `/update-backlog`, and the run stops before S2.1.
+- It repairs no `PROTECTED` Task (the set above: the **Protection** rule of `.claude/commands/update-backlog.md` Phase 3, or Stage 2 detail). A gap only a protected Task could carry — an item the author defers as `needs /update-backlog:` — is listed with its way, `/update-backlog`, and the run stops before S2.1; it is never resent (step 1) or asked (step 2).
 
 Script missing (a workflow older than this command) → the report line `Discovery coverage: not checked — backlog-coverage.mjs missing`, and the run stops before Stage 2.
 

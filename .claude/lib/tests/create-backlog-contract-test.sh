@@ -177,6 +177,14 @@ has "$CR" "(a resumed run's Phase 7b repair computes \`PROTECTED\` — Phase 7b 
 has "$CR" "(one exception: a resumed run's Phase 7b repair before Stage 2 applies accepted cut fixes in place" || rc=1
 check $rc 'SendMessage only to an author this run spawned'
 
+P71="$(slice "$ROOT/$CR" "$H71" "$H7A")"
+rc=0
+for s in 'It repairs no `PROTECTED` Task (the set above:' 'or Stage 2 detail)' \
+  'an item the author defers as `needs /update-backlog:`' 'it is never resent (step 1) or asked (step 2)'; do
+  in_slice "$P71" "$s" || rc=1
+done
+check $rc 'resumed coverage repair stops on a protected deferral'
+
 rc=0
 MROW="$(grep -F '| `MODE` |' "$ROOT/$BA")"
 [ "$(printf '%s\n' "$MROW" | grep -c .)" = 1 ] || rc=1
