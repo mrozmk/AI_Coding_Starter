@@ -163,7 +163,7 @@ not_done() {
                || die 1 "$ref is no merge card of run $run — nothing recorded" ;;
   esac
   tk="$(jq -r '.ticket // ""' "$MAIN/.agents/team/anchors/$team.json" 2>/dev/null || true)"
-  id="$(new_uuid)"; [ -n "$id" ] || die 4 "no id could be made (uuidgen)"
+  id="$(new_uuid)"; [ -n "$id" ] || die 4 "no id could be made (new_uuid)"
   e="$(jq -cn --arg i "$id" --arg at "$(team_utc)" --arg t "$team" --arg r "$run" --arg tk "$tk" \
     --arg m "$(jq -r .id <<<"$m")" --arg ref "$ref" --arg it "$item" --arg mi "$missing" \
     '{id: $i, type: "not-done", at: $at, team: $t, run: $r, ticket: $tk, mandate: $m, ref: $ref, item: $it, missing: $mi}')"
@@ -178,7 +178,7 @@ ledger_result() {
   sup_session "ledger result"
   src="$(jq -c --arg t "$team" --arg i "$of" '[.[] | select(.team == $t and .id == $i and .type != "result" and .type != "interrupted")] | first // empty' <<<"$(ledger_entries)")"
   [ -n "$src" ] || die 1 "no ledger entry $of of team $team"
-  id="$(new_uuid)"; [ -n "$id" ] || die 4 "no id could be made (uuidgen)"
+  id="$(new_uuid)"; [ -n "$id" ] || die 4 "no id could be made (new_uuid)"
   e="$(jq -c --arg i "$id" --arg at "$(team_utc)" --arg x "$text" \
     '{id: $i, type: "result", at: $at, team, run, ticket: (.ticket // ""), mandate, of: .id, text: $x}' <<<"$src")"
   mandate_ledger_append "$MAIN" "$e" 2> "$WHY" || die 4 "nothing recorded — $(head -n 1 "$WHY")"
