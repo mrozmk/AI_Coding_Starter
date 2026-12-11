@@ -368,7 +368,7 @@ overlap_verb() {
   ans="$(cut -f1 <<<"$out")"; u="$(cut -f6 <<<"$out")"
   if [ "$ans" = close ]; then
     rref="$(team_run_ref "$clone/.agents/team" "$run")"
-    rec="$(ls -1 "$clone/.agents/team/runs/$rref"/qa-*.json.accepted 2>/dev/null | tail -n 1 || true)"; rec="${rec%.accepted}"
+    rec="$(cd "$clone" 2>/dev/null && team_accepted_record "$rref" qa || true)"
     [ -n "$rec" ] && [ -f "$rec" ] && [ "$(jq -r '.verdict // ""' "$rec" 2>/dev/null)" = done ] \
       || ov_refuse "pr — run $run has no accepted qa record"
     pr="$(jq -r '.pr_id // empty' "$rec" 2>/dev/null || true)"; [ -n "$pr" ] || ov_refuse "pr — the qa record of run $run names no PR"
@@ -377,7 +377,7 @@ overlap_verb() {
       || ov_refuse "pr — PR $pr is not run $run's open PR on $br → $ln ($(tail -n 1 "$WHY"))"
     echo "verified: close — team $team run $run PR $pr — close it unmerged on the host (gh pr close $pr | Azure DevOps Abandon), then: bash .claude/lib/team-delegate.sh ledger result $team $u --text \"PR $pr closed unmerged\""
   else
-    echo "verified: merge-with-follow-up — file the follow-up (/create-task), then: bash .claude/lib/team-overlap.sh record $ck --current --list $lst --by Supervisor --note \"merge with follow-up <key> — $ent\" --delegated $team $run $d"
+    echo "verified: merge-with-follow-up — file the follow-up (/create-task), then: bash .claude/lib/team-overlap.sh record $ck --current --list $lst --by Supervisor --note \"merge with follow-up <key> — $ent\" --delegated $team $run $d, then: bash .claude/lib/team-delegate.sh ledger result $team $u --text \"<record id> — follow-up <key>\""
   fi
 }
 

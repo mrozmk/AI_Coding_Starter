@@ -47,7 +47,7 @@ ARGV=("$@")
 VERB="$1"; TEAM="$2"; shift 2
 case "$VERB" in check|record|pack) ;; *) usage ;; esac
 SRC=""; TGT=""; ST_OPT=""; WT_OPT=""; SSRC=""; SMERGE=""; STGT=""; PASS=()
-CURRENT=""; DLG_T=""; DLG_R=""; DLG_D=""; BY=""; READER=""; DEFER=""
+CURRENT=""; DLG_T=""; DLG_R=""; DLG_D=""; BY=""; READER=""; DEFER=""; LIST=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --current)        CURRENT=1; shift ;;
@@ -63,7 +63,9 @@ while [ $# -gt 0 ]; do
     --starter-target) STGT="${2:-}"; shift 2 || usage ;;
     --save-list)      [ "$VERB" = check ] || usage; PASS+=("$1"); shift ;;
     --list|--order|--goal)
-      [ "$VERB" != check ] && [ $# -ge 2 ] || usage; PASS+=("$1" "$2"); shift 2 ;;
+      [ "$VERB" != check ] && [ $# -ge 2 ] || usage
+      [ "$1" != --list ] || LIST="$2"
+      PASS+=("$1" "$2"); shift 2 ;;
     --by|--note|--reader|--reader-failed|--codex|--codex-absent|--defer-to)
       [ "$VERB" = record ] && [ $# -ge 2 ] || usage
       case "$1" in --by) BY="$2" ;; --reader|--reader-failed) READER=1 ;; --defer-to) DEFER=1 ;; esac
@@ -88,8 +90,7 @@ root="$(git rev-parse --show-toplevel 2>/dev/null)" || die 2 "not inside a git c
 [ ! -f "$root/.agents/team/team.json" ] \
   || die 2 "team clone — run team-overlap.sh from the main checkout"
 LEDGER="$root/.agents/team/overlap"
-# Every record runs under the one ledger lock of this main checkout, from its run and tip
-# resolution to its write (a kernel lock: released when its holder dies, never reclaimed by pid).
+# A kernel lock: released when its holder dies, never reclaimed by pid.
 if [ "$VERB" = record ] && [ "${TEAM_OVERLAP_LOCKED:-}" != "$LEDGER/.record.lock" ]; then
   exec python3 -I "$HERE/team_overlap.py" with-lock "$LEDGER/.record.lock" -- bash "$HERE/team-overlap.sh" "${ARGV[@]}"
 fi
@@ -117,7 +118,8 @@ if [ -n "$CURRENT" ]; then
   TGT="$(awk -v r="refs/heads/$LINE" '$2 == r { print $1; exit }' <<<"$lr")"
   [ -n "$SRC" ] && [ -n "$TGT" ] \
     || unresolved "current tips: $([ -n "$SRC" ] || printf '%s ' "$BRANCH")$([ -n "$TGT" ] || printf '%s ' "$LINE")missing on origin"
-  git -C "$CLONE" fetch -q origin "refs/heads/$BRANCH" "refs/heads/$LINE" 2>/dev/null \
+  # No auto-maintenance: a detached gc would inherit the record lock and hold it past the record.
+  git -C "$CLONE" -c gc.auto=0 -c maintenance.auto=false fetch -q origin "refs/heads/$BRANCH" "refs/heads/$LINE" 2>/dev/null \
     || unresolved "current tips: git fetch origin failed in $CLONE"
 fi
 if [ -z "$SRC" ]; then
@@ -164,7 +166,7 @@ if [ -n "$ST" ]; then
   WT_REG="$(git -C "$ST" worktree list --porcelain -z 2>/dev/null | tr '\0' '\n')" \
     || unresolved "cannot read the worktree registry of $ST"
   WT_REG="$WT_REG"$'\n'
-  [ -z "$CURRENT" ] || git -C "$ST" fetch -q origin main 2>/dev/null \
+  [ -z "$CURRENT" ] || git -C "$ST" -c gc.auto=0 -c maintenance.auto=false fetch -q origin main 2>/dev/null \
     || unresolved "current tips: git fetch origin main failed in $ST"
   [ -n "$STGT" ] || STGT="$(sha "$ST" refs/remotes/origin/main)" \
     || unresolved "cannot read origin/main in $ST"
@@ -258,8 +260,7 @@ if [ -n "$DLG_T" ]; then
   . "$HERE/team-lead-lib.sh" && . "$HERE/team-evidence.sh" && . "$HERE/team-mandate.sh" \
     || { echo "refused: delegated $DLG_D — choice — the mandate library is missing"; exit 3; }
   dclone="$(jq -r '.clone // empty' "$root/.agents/team/anchors/$DLG_T.json" 2>/dev/null || true)"
-  lst=""; for ((i = 0; i < ${#PASS[@]}; i++)); do [ "${PASS[$i]}" != --list ] || lst="${PASS[$((i + 1))]}"; done
-  if ! v="$(set +eu +o pipefail; mandate_overlap_verified "$root" "$dclone" "$DLG_T" "$DLG_R" "$DLG_D" "$TEAM" "$lst" 2> "$TMPD/why")"; then
+  if ! v="$(set +eu +o pipefail; mandate_overlap_verified "$root" "$dclone" "$DLG_T" "$DLG_R" "$DLG_D" "$TEAM" "$LIST" 2> "$TMPD/why")"; then
     echo "refused: delegated $DLG_D — $(head -n 1 "$TMPD/why")"; exit 3
   fi
   [ "$(cut -f1 <<<"$v")" = merge-with-follow-up ] \

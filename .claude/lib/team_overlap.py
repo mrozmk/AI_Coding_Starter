@@ -1178,29 +1178,22 @@ def inbox_taken(inp, peer, rid):
         return False
     for n in names:
         raw = read_file(os.path.join(d, n)) if n.endswith(".md") else None
-        if raw is None:
-            continue
-        lines = raw.decode("utf-8", "replace").split("\n")
-        marks = [i for i, l in enumerate(lines) if l == "---"][:2]
-        if len(marks) < 2 or marks[0] != 0:
-            continue
-        head = dict(l.split(": ", 1) for l in lines[1:marks[1]] if ": " in l)
-        if all(head.get(k) == v for k, v in want.items()) \
-                and any(l.startswith("entry %s:" % rid) for l in lines[marks[1] + 1:]):
+        got = item_head(raw) if raw is not None else None
+        if got and all(got[0].get(k) == v for k, v in want.items()) \
+                and any(l.startswith("entry %s:" % rid) for l in got[1]):
             return True
     return False
 
 
 def item_head(raw):
-    """→ (frontmatter dict, the message line after the generated summary) of a team-inbox.sh item,
-    or None when it does not read as one."""
+    """→ (frontmatter dict, the body lines after the closing `---`) of a team-inbox.sh item, or
+    None when it does not read as one; body[1] is the message line after the generated summary."""
     lines = raw.decode("utf-8", "replace").split("\n")
     marks = [i for i, l in enumerate(lines) if l == "---"][:2]
     if len(marks) < 2 or marks[0] != 0:
         return None
     head = dict(l.split(": ", 1) for l in lines[1:marks[1]] if ": " in l)
-    msg = lines[marks[1] + 2] if len(lines) > marks[1] + 2 else ""
-    return head, msg
+    return head, lines[marks[1] + 1:]
 
 
 def entry_routed_elsewhere(inp, team, rid):
@@ -1225,13 +1218,13 @@ def entry_routed_elsewhere(inp, team, rid):
                 raw = read_file(os.path.join(d, n)) if n.endswith(".md") else None
                 got = item_head(raw) if raw is not None else None
                 if got and got[0].get("event") == "overlap-finding" and got[0].get("ref") == rel \
-                        and got[1].startswith("entry %s:" % rid):
+                        and len(got[1]) > 1 and got[1][1].startswith("entry %s:" % rid):
                     return True
     return False
 
 
 def outstanding_findings(inp, res):
-    """→ (refusal line | None, order, due fingerprints, [(entry id, finding)], [entry ids]): the
+    """→ (refusal reason | None, order, due fingerprints, [(entry id, finding)], [entry ids]): the
     reader findings that decide this list's due places — no unresolved entry due, every due place
     decided by a reader finding (record_defer, and the delegated record of #584)."""
     entries = run_entries(inp)
@@ -1239,11 +1232,11 @@ def outstanding_findings(inp, res):
     order = planned_order(entries, res)
     due, due_u = due_state(res, order, disp, [])
     if due_u:
-        return "refused: unresolved entry still due — %s" % due_u[0]["reason"], order, set(), [], []
+        return "unresolved entry still due — %s" % due_u[0]["reason"], order, set(), [], []
     for pl in due:
         d = disp.get(pl["fingerprint"])
         if d is None or d.state != "findings":
-            return "refused: %s has no reader finding — read it first" % place_line(pl), order, set(), [], []
+            return "%s has no reader finding — read it first" % place_line(pl), order, set(), [], []
     deciding = {disp[pl["fingerprint"]].index: disp[pl["fingerprint"]].entry for pl in due}
     due_fps = {pl["fingerprint"] for pl in due}
     out, rids = [], []
@@ -1257,7 +1250,7 @@ def outstanding_findings(inp, res):
                 if e.get("id") not in rids:
                     rids.append(e.get("id"))
     if not out:
-        return "refused: no outstanding finding", order, due_fps, [], []
+        return "no outstanding finding", order, due_fps, [], []
     return None, order, due_fps, out, rids
 
 
@@ -1283,7 +1276,7 @@ def record_delegated(inp, a):
         return refuse("coverage", "an open deferral is on the list")
     why, order, _due_fps, out, rids = outstanding_findings(inp, res)
     if why:
-        return refuse("coverage", why[len("refused: "):] if why.startswith("refused: ") else why)
+        return refuse("coverage", why)
     try:
         with open(os.path.join(inp["main_root"], ".agents", "team", "anchors", team + ".json"), encoding="utf-8") as fh:
             anchor = json.load(fh)
@@ -1388,7 +1381,7 @@ def record_defer(inp, a):
         return 3
     why, order, due_fps, out, rids = outstanding_findings(inp, res)
     if why:
-        print(why)
+        print("refused: " + why)
         return 3
     want = norm_ticket(str(p.get("ticket") or ""))
     for rid, f in out:

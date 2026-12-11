@@ -406,7 +406,7 @@ d_is_batch() {
 # .agents/team/overlap/ that exists, and its message line (after the generated summary,
 # team-inbox.sh) starting `entry r<n>:`. rc 2 with the reason on stderr otherwise.
 d_overlap_item() {
-  local n="$1" team tk p="" x hd ref msg
+  local n="$1" team tk p="" x ref msg
   case "$n" in ''|*/*|*..*) echo "--finding takes the base name of an inbox item" >&2; return 2 ;; esac
   team="$(jq -r .team "$TD/team.json")"; tk="$(jq -r '.ticket // ""' "$TD/team.json")"
   for x in new done; do
@@ -415,13 +415,12 @@ d_overlap_item() {
     fi
   done
   [ -n "$p" ] || { echo "no inbox item $n of team $team" >&2; return 2; }
-  hd="$(awk 'NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } { print }' "$p")"
   msg="$(awk '$0 == "---" { n++; if (n == 2) { getline; getline; print; exit } }' "$p")"
-  ref="$(sed -n 's/^ref: //p' <<<"$hd" | head -n 1)"
-  [ "$(sed -n 's/^event: //p' <<<"$hd" | head -n 1)" = overlap-finding ] \
-    && [ "$(sed -n 's/^from: //p' <<<"$hd" | head -n 1)" = Supervisor ] \
-    && [ "$(sed -n 's/^ticket: //p' <<<"$hd" | head -n 1)" = "$tk" ] \
-    && [ "$(sed -n 's/^run: //p' <<<"$hd" | head -n 1)" = "$RUN" ] \
+  ref="$(dfm "$p" ref)"
+  [ "$(head -n 1 "$p")" = "---" ] && [ "$(dfm "$p" event)" = overlap-finding ] \
+    && [ "$(dfm "$p" from)" = Supervisor ] \
+    && [ "$(dfm "$p" ticket)" = "$tk" ] \
+    && [ "$(dfm "$p" run)" = "$RUN" ] \
     && [[ "$ref" =~ ^\.agents/team/overlap/[^/]+\.json$ ]] && [ -f "$MAIN/$ref" ] \
     || { echo "$n is no overlap-finding item the Supervisor routed to team $team for run $RUN" >&2; return 2; }
   [[ "$msg" =~ ^entry\ (r[0-9]+): ]] || { echo "$n names no ledger entry (entry r<n>:)" >&2; return 2; }
@@ -724,14 +723,14 @@ ask_kind: $kind"
       dargs="$(team_delegate_args "$(jq -r .team "$TD/team.json")" "d-$n" "$RUN" "" "" "" "$(d_issued_digest "$f")" "d-$n <reply>" "$dman" "$dcls")"
     fi
     # The rule the reply follows: free under no-human-needed (#578), the recommendation under everything.
-    if [ -n "$dfree" ]; then
+    if [ "$dcls" = overlap ]; then
+      dsuf=" — decide it — reply close or merge-with-follow-up; act only after: bash .claude/lib/team-delegate.sh overlap $(jq -r .team "$TD/team.json") $RUN d-$n"
+    elif [ -n "$dfree" ]; then
       dsuf=" — decide it — any reply its parser takes; no handback (team-delegate.sh not-done for a missing tool)"
       [ "$dcls" != batch ] || dsuf="$dsuf — review its entries first: bash .claude/lib/team-delegate.sh batch $(jq -r .team "$TD/team.json") d-$n"
     elif [ "$dcls" = operator ]; then
       dsuf=" — answer with the recommendation ($rec) or hand it back"
     fi
-    [ "$dcls" != overlap ] \
-      || dsuf=" — decide it — reply close or merge-with-follow-up; act only after: bash .claude/lib/team-delegate.sh overlap $(jq -r .team "$TD/team.json") $RUN d-$n"
     if ! bash "$MAIN/.claude/lib/team-inbox.sh" --main "$MAIN" write Supervisor delegated \
         --from "$(jq -r .team "$TD/team.json")" --ticket "$(jq -r '.ticket // ""' "$TD/team.json")" \
         --run "$RUN" --ref "$f" --message "d-$n [$dcls, mandate $dman]: ${q:0:120} — answer, from the main checkout, as one standalone command: bash .claude/lib/team-lead.sh $dargs<line>\"$dsuf" >/dev/null 2>&1; then
