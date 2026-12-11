@@ -147,6 +147,52 @@ check $rc 'width check measures the cut'
   && has "$BA" 'MODE: touches' && in_slice "$P0" "Phase 7a's resume width step"; }
 check $? 'report states the width'
 
+# One mode channel; a resumed run reaches the author only through a MODE spawn (#575).
+HP3='### Phase 3: What a Task is'
+H71='### Phase 7.1: Discovery coverage gate'
+P25="$(slice "$ROOT/$CR" "$HP25" "$HP3")"
+P7="$(slice "$ROOT/$CR" "$H7" "$H71")"
+rc=0
+for s in 'a fresh `@backlog-author` spawn for this job alone with `MODE: repair` and `LIMIT: cut fixes`' \
+  'never a `SendMessage` to an author this run did not spawn, and never the Phase 2.5 spawn' \
+  'then Phase 7.1 again, then 7a again'; do in_slice "$S7B" "$s" || rc=1; done
+check $rc 'resumed cut fix goes through MODE: repair'
+
+rc=0
+for s in 'runs only on a new build or a confirmed rebuild; a resumed run never spawns it' \
+  'never to an author this run did not spawn' 'the main session owns every later Stage 1 fix of the run'; do
+  in_slice "$P25" "$s" || rc=1
+done
+for s in '**Resumed run, before any repair spawn of the run.**' 'A checker error stops the run before any write' \
+  '(`/update-backlog`, or a hand edit and then `node .claude/lib/backlog-check.mjs --write`)' 'Next step: /setup:create-backlog' \
+  '**Resumed run, every gate run.**' "passed to the cut critic's \`PRIOR\`, never sent to an author" \
+  "warning waits for Phase 7a's resume width step" 'or the main session when the spawn failed' \
+  "a main-session takeover keeps the repair's \`LIMIT\` and \`PROTECTED\`" \
+  'keep them out of every repair message and retry count' \
+  "pre-existing placement drift is reported, never sent to an author"; do in_slice "$P7" "$s" || rc=1; done
+in_slice "$S7B" 'its errors to whoever applied the fix' || rc=1
+has "$CR" "except an \`exception\` gap, which stays the caller's \`/discover\` stop" || rc=1
+in_slice "$P25" 'counts as unavailable: its step' || rc=1
+has "$CR" "(a resumed run's Phase 7b repair computes \`PROTECTED\` — Phase 7b step 5)" || rc=1
+has "$CR" "(one exception: a resumed run's Phase 7b repair before Stage 2 applies accepted cut fixes in place" || rc=1
+check $rc 'SendMessage only to an author this run spawned'
+
+rc=0
+MROW="$(grep -F '| `MODE` |' "$ROOT/$BA")"
+[ "$(printf '%s\n' "$MROW" | grep -c .)" = 1 ] || rc=1
+for s in 'absent — the full Stage 1 run' '`touches` — `## MODE: touches`' '`repair` — `## MODE: repair`'; do
+  in_slice "$MROW" "$s" || rc=1
+done
+[ "$(grep -cE '^## `MODE: ' "$ROOT/$BA")" = 2 ] || rc=1
+{ grep -qxF '## `MODE: touches`' "$ROOT/$BA" && grep -qxF '## `MODE: repair`' "$ROOT/$BA"; } || rc=1
+for s in 'Only a spawn without `MODE` (Phase 2.5) runs this method' 'not spawned: no MODE and no Phase 2.5 inputs' \
+  'A later message (`SendMessage`) keeps the mode of your spawn' 'defer the whole item and write none of it' \
+  'never write the `**Detail:**` header' 'a warning is never a repair item in repair mode'; do has "$BA" "$s" || rc=1; done
+check $rc 'backlog-author states every mode once'
+
+{ ! has "$CR" 'repair only:' && ! has "$BA" 'repair only:'; }
+check $? 'no repair only: prefix'
+
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done
 [ "${#FAILS[@]}" -eq 0 ] || { echo "create-backlog-contract-test: FAIL (${#FAILS[@]} of $N)"; exit 1; }
 echo "create-backlog-contract-test: OK ($N checks)"

@@ -47,7 +47,9 @@ A resumed run runs Phase 7.1 before S2.1
 node .claude/lib/backlog-coverage.mjs --cut --json
 advance only on exit 0 with parseable JSON
 Phase 7a always measures the cut after Phase 7.1's last repair
-repair only: change only the rows and lines the gaps name
+with `MODE: repair` and `LIMIT: non-structural`: change only the rows and lines the gaps name
+`**Out of scope:**` or `**Mockups:**` line, or any criterion, withdrawn included
+go to the repair's owner — the id of its spawn
 on a resumed run a structural repair goes to /update-backlog
 a resumed run whose Stage 2 never started runs Phase 7a and 7b after Phase 7.1
 on any stop at the criterion gate write **Detail:** structure
@@ -71,6 +73,7 @@ has "$RU" 'What `backlog-coverage.mjs` reports'; check $? 'rubric: What `backlog
 has "$RU" 'is a trace, not a bracket label'; check $? 'rubric: is a trace, not a bracket label'
 has "$BA" 'it never writes an exclusion line'; check $? 'backlog-author: it never writes an exclusion line'
 has "$BA" 'in repair mode it keeps every Epic block, criterion, id and protected row'; check $? 'backlog-author: in repair mode it keeps every Epic block, criterion, id and protected row'
+! has "$CR" 'repair only:' && ! has "$BA" 'repair only:'; check $? 'no repair only: prefix in the command or the agent'
 has "$EA" '(R-5, BR-4)'; check $? 'backlog-epic-author: (R-5, BR-4)'
 has "$EF" 'a criterion it withdraws and re-adds keeps its id cites'; check $? 'backlog-epic-fixer: a criterion it withdraws and re-adds keeps its id cites'
 
@@ -83,7 +86,7 @@ check $? 'create-backlog: Phase 7 < Phase 7.1 < Phase 7a'
 
 # --- one order for a resumed structure run: Phase 7 gate, Phase 7.1, resume width step, S2.1 --------
 ORDER='the Phase 7 gate, then Phase 7.1'
-has "$CR" "$ORDER (its \`repair only:\` repair), then Phase 7a's resume width step on the repaired cut, then S2.1"
+has "$CR" "$ORDER (its \`MODE: repair\` repair), then Phase 7a's resume width step on the repaired cut, then S2.1"
 check $? 'create-backlog: Phase 0 item 3 gives the resumed order'
 has "$CR" "On a resumed \`**Detail:** structure\` run the order is $ORDER, then Phase 7a's resume width step, then S2.1."
 check $? 'create-backlog: Phase 7.1 order paragraph gives the resumed order'

@@ -22,13 +22,22 @@ details the Epics after you.
 | `METHOD` | `.claude/commands/setup/create-backlog.md` — Phases 3–6 are your method |
 | `OUTPUT` | `.agents/backlog.md` and `.agents/backlog/E<n>-<slug>.md`, one per Epic |
 | `REGRESSION` | adopted · web — not adopted · off (from the main session) |
-| `MODE` | `touches` — only the `**Touches:**` lines of the Tasks the prompt lists (a resumed run); absent = the full Stage 1 run |
+| `MODE` | absent — the full Stage 1 run (Phase 2.5 of a new build or a confirmed rebuild); `touches` — `## MODE: touches`; `repair` — `## MODE: repair` |
+| `REPAIR` | `MODE: repair` only — the items to apply, verbatim: Phase 7.1's gaps, or Phase 7b's findings each with its `fix` |
+| `LIMIT` | `MODE: repair` only — `non-structural` (Phase 7.1) or `cut fixes` (Phase 7b) |
+| `PROTECTED` | `MODE: repair` only — the Task ids no item may edit, or `none` |
+
+A first prompt with neither a `MODE` nor the Phase 2.5 inputs (`SOURCES`, `ANSWERS`, `METHOD`,
+`OUTPUT`) is not a spawn: a checker report, findings or gaps reached you because the author they
+were meant for is not running. Write nothing and answer `not spawned: no MODE and no Phase 2.5 inputs`.
 
 A checker report in a later message (`SendMessage`) means: fix exactly those errors, quality warnings and
 missing `**Touches:**` lines in the files you wrote, then answer as below. Accepted cut-review findings arrive the same way
-(the findings verbatim, each with its `fix`): apply exactly those.
+(the findings verbatim, each with its `fix`): apply exactly those. A later message (`SendMessage`) keeps the mode of your spawn.
 
 ## Method — in this order
+
+Only a spawn without `MODE` (Phase 2.5) runs this method; a `MODE` spawn follows its own section below and none of these write steps.
 
 1. **Read the method file's Phases 3–6 in full**, then every file in `SOURCES` in full. Only
    `active` register ids are raw material (Phase 1 of the method file says how to tell history).
@@ -64,14 +73,11 @@ missing `**Touches:**` lines in the files you wrote, then answer as below. Accep
   it when no `R-n` the Task traces names it; every non-quality Task traces at least one active
   `R-`/`FL-`/`BR-`/`AD-`/`NFR-` id. An excluded rule or screen is the Operator's call:
   it never writes an exclusion line — it proposes one with its reason in its final message.
-- A message that starts `repair only:` (Phase 7.1 on a resumed run): in repair mode it keeps every Epic block, criterion, id and protected row.
-  It edits only the Task-table cells, rows and out-of-scope lines the gaps name, never rewrites
-  the backlog or an Epic file wholesale, and never touches a Task it is told is protected.
 - A `**Touches:**` line names a place only when the Task's deliverable edits that file; a
   `per module` place still goes on the line. Never add a `Depends on` only to separate two Tasks
   that touch one place — the delivery plan keeps them apart.
 
-Your final message lists the files you wrote and every open question you recorded, nothing else.
+Your final message lists the files you wrote and every open question you recorded, nothing else (a `MODE` spawn: its section's final message).
 
 ## `MODE: touches`
 
@@ -80,3 +86,29 @@ the full id list. Write only the `**Touches:**` line of each listed Task, right 
 `**Summary:**`, by the rule above. Never rewrite `.agents/backlog.md`, the header, a heading, a
 Summary or a criterion, and skip the `**Detail:** structure` index write of step 3. Your final
 message lists the lines you wrote.
+
+## `MODE: repair`
+
+A resumed run hands you `REPAIR`, `LIMIT` and `PROTECTED`, with `SOURCES`, `METHOD` and `OUTPUT`
+as in Phase 2.5. Apply exactly the `REPAIR` items, in place:
+in repair mode it keeps every Epic block, criterion, id and protected row.
+
+- Never rewrite `.agents/backlog.md` or an Epic file wholesale,
+  never write the `**Detail:**` header, never re-derive the cut from `SOURCES` (read them only
+  to apply an item), never write an exclusion line. `METHOD`'s Phases 3–6 are the rules for the
+  edits you make, not a write sequence.
+- Before writing any part of an item, list every edit it requires, the indirect ones the method
+  demands included (a new sink product Task in an open closing audit's `Depends on`, a split's
+  dependents). When any of them touches a `PROTECTED` Task,
+  defer the whole item and write none of it.
+- `LIMIT: non-structural` — a `Traces` cell or a non-goal line only.
+- `LIMIT: cut fixes` — every listed fix by the rules of Phases 3–6, structural fixes included: a
+  split, a `Depends on`, a size, a new Task with the next free id and its Epic-file block (a
+  `**Summary:**` and, when `docs/architecture.md` has `## Shared places`, a `**Touches:**` line;
+  no criteria).
+- An item outside `LIMIT`, or deferred for `PROTECTED`, goes in your final message as
+  `needs /update-backlog: <item>`.
+- A checker report in a later message: fix only the errors, under the same `LIMIT` and `PROTECTED`;
+  a warning is never a repair item in repair mode.
+
+Your final message lists the files you wrote, each item applied and each `needs /update-backlog:` item.
