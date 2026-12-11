@@ -345,8 +345,11 @@ wrote goes with it; an older inline `· **Last check:** …` field is moved onto
 
 and the review baseline. Report its `Baseline:` line verbatim. Only a whole (`scope: all`) review
 ending `ship`, with the design step run on a non-empty design set and no input changed since the
-snapshot, records a baseline; a scoped `ship` review only maintains one whose changes it covered;
-`revise` / `rethink` clears it. `--fingerprint` still prints the line's hash; the gate reads the
+snapshot, records a baseline; a scoped `ship` review only maintains one whose changes it covered
+and — over a non-empty design set — in which no Task of the baseline changed or went away (scoped
+K13 judges kind 2 only on in-scope screens, so such a change can drop a screen's only coverage
+unseen: `Baseline: kept — Tasks changed over a non-empty design set: …`; run a whole
+`/check-backlog`); `revise` / `rethink` clears it. `--fingerprint` still prints the line's hash; the gate reads the
 baseline.
 
 The consumers read the baseline, not this line: a scoped `ship` review with no baseline authorizes

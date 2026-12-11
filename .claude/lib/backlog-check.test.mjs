@@ -3151,6 +3151,81 @@ test('review baseline: a scoped ship review maintains only within its scope', ()
   assert.ok(ins.out.includes('Baseline: maintained'), `an in-scope insertion is no order change: ${ins.out}`);
 });
 
+const FAILED_SIGN_IN = 'Given wrong credentials, when the user signs in, then no session and a generic error.';
+const RESEND = 'Given a pending sign-in, when the user taps Resend sign-in code, then a new code is sent.';
+/** A mockup tied only to E2-1 whose one action only E1-1.AC2 covers, under a whole recorded review. */
+function resendProject() {
+  const dir = tied({ 'E2-1': 'docs/m/A.html' });
+  touch(dir, 'docs/m/A.html', '<button>Resend sign-in code</button>');
+  assert.deepEqual(runJson(dir, '--mockups', '--dir', 'docs/m').mockups, [{ path: 'docs/m/A.html', tasks: ['E2-1'] }]);
+  edit(dir, `${EPIC_DIR}/E1-ordering.md`, FAILED_SIGN_IN, RESEND);
+  assert.ok(record(dir, { design: 'ran:1', dir: 'docs/m' }).out.includes('Baseline: recorded'));
+  assert.equal(gate(dir).code, 0, gate(dir).out);
+  return dir;
+}
+const E1_4_ROW = '| E1-4 | E1 | Cancel order | story | M | 4 | E0-1 | MUST | orders | R-2 | TODO | — | — |';
+const E1_4_BLOCK = '## E1-4 — Cancel order\n**Summary:** Cancel order for the shop.\n### Acceptance criteria\n- **E1-4.AC1** — Given an order, when cancelled, then it is void.\n\n## E1-2 — ';
+/** Insert E1-4 between existing blocks: a Task the baseline never held. */
+function insertE14(dir) {
+  edit(dir, '.agents/backlog.md', '| E1-2 | E1 | Place order |', `${E1_4_ROW}\n| E1-2 | E1 | Place order |`);
+  edit(dir, '.agents/backlog.md', `${E1_ROW} | 16 |`, `${E1_ROW} | 20 |`);
+  edit(dir, `${EPIC_DIR}/E1-ordering.md`, '## E1-2 — ', E1_4_BLOCK);
+}
+
+test('review baseline: a scoped review keeps no baseline when a held Task changed over a non-empty design set', () => {
+  const KEPT = 'Baseline: kept — Tasks changed over a non-empty design set: ';
+  for (const opts of [{ scope: 'since D-4', tasks: 'E1-1' }, { scope: 'E1' }]) {
+    const dir = resendProject();
+    edit(dir, `${EPIC_DIR}/E1-ordering.md`, RESEND, FAILED_SIGN_IN);
+    const before = bytes(dir).sidecar;
+    const r = record(dir, { ...opts, design: 'ran:1', dir: 'docs/m' });
+    assert.equal(r.code, 0, r.out);
+    assert.ok(r.out.includes(`${KEPT}E1-1`), `${opts.scope}: ${r.out}`);
+    assert.deepEqual(bytes(dir).sidecar, before, 'the sidecar is unchanged');
+    const g = gate(dir);
+    assert.equal(g.code, 1, g.out);
+    assert.ok(g.out.includes('stale') && g.out.includes('E1-1'), g.out);
+    const line = lastCheck(dir);
+    assert.equal(line.length, 1, line.join('\n'));
+    for (const part of [`scope: ${opts.scope}`, 'verdict: ship', 'design: ran (1 mockups)']) assert.ok(line[0].includes(part), `${part}: ${line[0]}`);
+  }
+
+  const dir3 = resendProject();
+  insertE14(dir3);
+  edit(dir3, `${EPIC_DIR}/E1-ordering.md`, RESEND, FAILED_SIGN_IN);
+  const before3 = bytes(dir3).sidecar;
+  const mixed = record(dir3, { scope: 'E1', design: 'ran:1', dir: 'docs/m' });
+  assert.ok(mixed.out.includes(`${KEPT}E1-1;`), `only the held Task is listed: ${mixed.out}`);
+  assert.deepEqual(bytes(dir3).sidecar, before3, 'the sidecar is unchanged');
+  assert.equal(gate(dir3).code, 1, gate(dir3).out);
+
+  const dir2 = resendProject();
+  const epicFile = path.join(dir2, EPIC_DIR, 'E1-ordering.md');
+  const expected = fs.readFileSync(epicFile, 'utf8').replace(/## E1-3 — [\s\S]*?(?=\n## |$)/, '').replace(/\n+$/, '\n');
+  dropTask(dir2, 'E1-3', E1_ROW, 16, 12);
+  fs.writeFileSync(epicFile, expected);
+  const g2 = gate(dir2);
+  assert.ok(g2.out.includes('E1-3') && !g2.out.includes('E1-2'), `only the removed Task moved: ${g2.out}`);
+  const removed = record(dir2, { scope: 'E1', design: 'ran:1', dir: 'docs/m' });
+  assert.ok(removed.out.includes(`${KEPT}E1-3;`), removed.out);
+});
+
+test('review baseline: added-only and Epic-only changes still maintain over a non-empty design set', () => {
+  const dir = resendProject();
+  const held = JSON.parse(fs.readFileSync(sidecarFile(dir), 'utf8')).units.tasks;
+  insertE14(dir);
+  const added = record(dir, { scope: 'E1', design: 'ran:1', dir: 'docs/m' });
+  assert.ok(added.out.includes('Baseline: maintained'), added.out);
+  const now = JSON.parse(fs.readFileSync(sidecarFile(dir), 'utf8')).units.tasks;
+  for (const [id, h] of Object.entries(held)) assert.equal(now[id], h, `${id} kept its hash`);
+  assert.equal(gate(dir).code, 0, gate(dir).out);
+
+  edit(dir, '.agents/backlog.md', '| first order placed (G-1) |', '| first order placed fast (G-1) |');
+  const epic = record(dir, { scope: 'E1', design: 'ran:1', dir: 'docs/m' });
+  assert.ok(epic.out.includes('Baseline: maintained'), epic.out);
+  assert.equal(gate(dir).code, 0, gate(dir).out);
+});
+
 test('review baseline: an input changed during the review leaves no new baseline', () => {
   const dir = project();
   assert.ok(record(dir).out.includes('Baseline: recorded'));

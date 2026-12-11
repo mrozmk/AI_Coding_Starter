@@ -4,7 +4,8 @@
 # /jira sync, /jira send incl. --ops-only, /github-sync) run `backlog-check.mjs --review-gate` and
 # pass --unchecked through; /check-backlog step 10 replaces its line whole and records nothing after
 # a failed critic; both writers (/check-backlog, /setup:create-backlog's final review) record through
-# `--record-review`; /setup:delivery-plan records nothing; a partial review is refused.
+# `--record-review`; /setup:delivery-plan records nothing; a partial review is refused; a scoped
+# review keeps no baseline over a non-empty design set once a Task of the baseline changed.
 # Text checks only; slices fail closed. Prints `ok: <label>` per passing case.
 #
 # Usage: bash .claude/lib/tests/backlog-review-gate-contract-test.sh [root]   (default: this checkout)
@@ -100,6 +101,8 @@ CB10=$(slice "$ROOT/$CB" '## 10. Record' '## Notes')
 { [ -n "$CB2" ] && in_slice "$CB2" '--review-snapshot' && [ -n "$CB10" ] && in_slice "$CB10" '--record-review' \
   && in_slice "$CB10" '--by /check-backlog' && has "$CB" 'review-baseline.json'; }
 check $? 'check-backlog records the review baseline through the recorder'
+{ [ -n "$CB10" ] && in_slice "$CB10" 'over a non-empty design set — in which no Task of the baseline changed or went away'; }
+check $? 'a scoped review maintains no baseline over a non-empty design set once a held Task changed'
 
 DP0=$(slice "$ROOT/$DP" '## 0. Preconditions' '## 1. Machines and teams')
 CRF=$(slice "$ROOT/$CR" '### Final review — the one engine' '### Phase 8: Report')
