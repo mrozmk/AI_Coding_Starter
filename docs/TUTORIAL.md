@@ -815,7 +815,7 @@ The discovery and the PRD are the common foundation of all scenarios. The differ
 
 ✅ **How you know it's OK:** a `.agents/backlog.md` was created with a table of epics and tasks.
 
-⏭️ **Next:** `/check-backlog` (the independent review — `/setup:delivery-plan` and `/jira sync` refuse an unreviewed backlog), then `/setup:delivery-plan`, then Step 4 — mirror into Jira.
+⏭️ **Next:** `/setup:delivery-plan` when the `/setup:create-backlog` review recorded (its report's `Next step:` line names it); `/check-backlog` first only when that line names it (the review did not record) or the backlog changed since (the independent review — `/setup:delivery-plan` and `/jira sync` refuse a backlog whose review is missing or stale). Then Step 4 — mirror into Jira.
 
 > 🔑 **The backlog is the source of truth, Jira is its mirror.** The Jira issues are created **from** the backlog (one-way: backlog → Jira). You don't maintain two parallel lists — the backlog is first and authoritative, Jira is its mirror for the team.
 
@@ -855,7 +855,7 @@ Every issue `/jira sync` creates carries a label `<namespace>:<task id>` (the na
 ## 🎉 Congratulations — you have a ready backlog and tasks for the team!
 
 You went through the analyst path without writing code:
-**materials (`sources/`) → discovery + PRD (`/discover`) → product context (`prime-ba`) → backlog (source of truth) → review (`/check-backlog`) → delivery plan (`/setup:delivery-plan`) → 🔁 `/jira sync` (mirror).**
+**materials (`sources/`) → discovery + PRD (`/discover`) → product context (`prime-ba`) → backlog (source of truth) (→ review with `/check-backlog` only when the create-backlog review did not record or the backlog changed since) → delivery plan (`/setup:delivery-plan`) → 🔁 `/jira sync` (mirror).**
 
 **What's next?** Developers take your backlog and enter the S1–S4 paths: fresh chat → `/prime` → empty `/brainstorm` (which takes the **next free task from the backlog** itself) → `/plan-feature` → `/execute` → … Your structure drives their work without retyping.
 

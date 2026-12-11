@@ -54,7 +54,7 @@ the `.claude/` and `.agents/` folders that shape how the AI works.
 /discover              business analysis — flows, rules, scope
 /architect             bounded contexts, stack choice, decision records, qualities, infrastructure, environments
 /setup:create-backlog  epics and tasks with sizes, dependencies and a one-line summary each
-/check-backlog         an independent critic grades the backlog before anyone builds from it
+/check-backlog         only when the create-backlog review did not record or the backlog changed since — an independent critic grades the backlog
 /setup:delivery-plan   acceptance criteria per epic, then the order per person and the working days
 /jira sync             mirror the backlog into Jira epics and tasks
 /github-sync           or into GitHub issues
