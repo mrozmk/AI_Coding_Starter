@@ -1802,7 +1802,8 @@ export function checkBacklog({ backlog, inventory, system, regression = { adopte
     if (!(REGISTER_ID.test(id) || AD_ID.test(id)) || def.state !== 'superseded') continue;
     if (def.successor === id) errors.push(`${id}: superseded by itself`);
     else if (!inv.ids.has(def.successor)) errors.push(`${id}: superseded by ${def.successor}, which is not defined`);
-    else if (id.split('-')[0] !== def.successor.split('-')[0]) errors.push(`${id}: superseded by ${def.successor}, a different kind`);
+    // Architecture ids only (#531): a PRD line may be superseded by another kind (prd-template.md).
+    else if (def.source === 'architecture' && id.split('-')[0] !== def.successor.split('-')[0]) errors.push(`${id}: superseded by ${def.successor}, a different kind`);
   }
   if (b.scopeRev && inv.scopeRev && b.scopeRev !== inv.scopeRev) {
     warnings.push(`backlog generated at scope ${b.scopeRev}, register is ${inv.scopeRev} — reconcile the backlog (/update-backlog)`);

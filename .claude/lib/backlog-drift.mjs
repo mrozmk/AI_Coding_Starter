@@ -428,7 +428,8 @@ function setRowCells(md, id, values) {
   const out = md.split('\n');
   const cells = splitCells(out[row._line - 1]);
   for (const [col, v] of Object.entries(values)) cells[table.header.indexOf(col)] = v;
-  out[row._line - 1] = `| ${cells.join(' | ')} |`;
+  // A CRLF backlog keeps its line ending, or the review carry sees a changed row.
+  out[row._line - 1] = `| ${cells.join(' | ')} |${out[row._line - 1].endsWith('\r') ? '\r' : ''}`;
   return out.join('\n');
 }
 

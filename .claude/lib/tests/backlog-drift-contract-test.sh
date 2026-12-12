@@ -75,6 +75,11 @@ check $? 'the Supervisor adds the backlog drift line'
 { has "$WU" 'then `Backlog impact: none`' && has "$WU" 'carries that same `Backlog impact:` line' && has "$WU" 'Follow-ups: none'; }
 check $? 'the wrapup writes the Backlog impact and Follow-ups lines'
 
+EXEMPT='not counting the fixed `Operator touches:`, `Backlog impact:` and `Follow-ups:` lines'
+{ has .claude/team/tracker/github-wrapup.md "$EXEMPT" && has .claude/team/tracker/jira-wrapup.md "$EXEMPT" \
+  && has .claude/team/tracker/none-wrapup.md "$EXEMPT"; }
+check $? 'the Wrap-up line cap exempts the fixed lines in every tracker fragment'
+
 { has "$BD" 'no local backlog to reconcile' && has "$BD" 'architecture not reviewed — not a source'; }
 check $? 'the drift script names its refusal and the draft rule'
 

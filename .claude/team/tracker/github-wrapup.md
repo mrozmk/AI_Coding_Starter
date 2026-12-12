@@ -56,7 +56,7 @@
      window or in parallel with yourself: the runner holds one role at a time (see
      `.agents/reference/team-mode.md` §2a), and that is what makes read-then-create idempotent.
 5. PR description: replace the `## Learnings` section with `## Wrap-up` (at most 6 lines, English,
-   ending "Full summary: GitHub issue #{{TICKET}}"; when there are supervised decisions, one of the
+   not counting the fixed `Operator touches:`, `Backlog impact:` and `Follow-ups:` lines; ending "Full summary: GitHub issue #{{TICKET}}"; when there are supervised decisions, one of the
    lines is `Supervised decisions: <n> (tier 1: a, tier 2: b, revoked: c) — list in GitHub issue
    #{{TICKET}}` — n = a + b + c; a / b count tier 1 / tier 2 answers neither revoked nor superseded
    at tier 3, c the revoked ones).

@@ -240,6 +240,21 @@ test('a landed Task whose row says TODO is synced without a model call', () => {
   assert.ok(!/check-backlog/.test(wrote.out), 'no review is started');
 });
 
+test('a sync in a CRLF backlog keeps the line ending and carries the review', () => {
+  const crlf = (d) => { for (const rel of ['.agents/backlog.md', ...fs.readdirSync(path.join(d, '.agents/backlog')).map((f) => `.agents/backlog/${f}`)]) rewrite(d, rel, (t) => t.replace(/\r?\n/g, '\r\n')); };
+  const { dir, prs } = deliveredE13({ edit: crlf });
+  const snap = path.join(tmp('drift-snap-'), 'snap.json');
+  const shot = spawnSync(process.execPath, [CHECK, '--root', dir, '--review-snapshot', '--out', snap], { encoding: 'utf8' });
+  assert.equal(shot.status, 0, shot.stdout + shot.stderr);
+  const rec = spawnSync(process.execPath, [CHECK, '--root', dir, '--record-review', '--mode', 'detail', '--scope', 'all', '--verdict', 'ship', '--design', 'skipped', '--snapshot', snap, '--by', '/check-backlog'], { encoding: 'utf8' });
+  assert.equal(rec.status, 0, rec.stdout + rec.stderr);
+  const { file } = report(dir, prs);
+  const wrote = ok(run('sync', dir, '--from', file, '--write'));
+  const line = read(dir, '.agents/backlog.md').split('\n').find((l) => l.startsWith('| E1-3 |'));
+  assert.ok(line.endsWith('\r'), 'the rewritten row keeps its CRLF');
+  assert.ok(wrote.out.includes('Review: carried (light: status,ref E1-3)'), wrote.out);
+});
+
 test('sync ignores a done plan that is not on the line', () => {
   const { dir, prs } = deliveredE13();
   write(dir, '.agents/plans/done/p9.md', plan('E1-4'));
@@ -624,6 +639,16 @@ test('the legacy retirement is proposed for a pending successor', () => {
   assert.ok(!after.some((i) => i.kind === 'retire-legacy'), JSON.stringify(after));
   ok(run('arch', active, '--candidate', cand, '--apply'));
   assert.deepEqual(archJson(active, '--candidate', cand).intents.filter((i) => i.kind === 'retrace' || i.kind === 'drop-trace'), []);
+});
+
+test('the kind check covers architecture ids only; a register id may move to another kind', () => {
+  // prd-template.md allows `(superseded by X-m per D-k)` on a G-n / R-n line: no new error.
+  const register = project({ fixture: 'legacy', edit: (d) => rewrite(d, 'docs/PRD.md', (t) => t.replace(/(- \*\*G-1\*\*[^\n]*\n)/, '$1- **G-2** — (superseded by R-1 per D-1) Customers order by phone · Added: v1.0\n')) });
+  const ok1 = spawnSync(process.execPath, [CHECK, '--root', register], { encoding: 'utf8' });
+  assert.ok(!/G-2: superseded by R-1, a different kind/.test(ok1.stdout + ok1.stderr), ok1.stdout + ok1.stderr);
+  const arch = project({ edit: (d) => rewrite(d, 'docs/architecture.md', (t) => editRow(t, 'AD-2', setCell(ARCH_STATUS, 'superseded by NFR-1'))) });
+  const bad = spawnSync(process.execPath, [CHECK, '--root', arch], { encoding: 'utf8' });
+  assert.match(bad.stdout + bad.stderr, /AD-2: superseded by NFR-1, a different kind/);
 });
 
 test('a successor chain resolves to its terminal row', () => {
