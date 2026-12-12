@@ -16,6 +16,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readBacklogFiles, parseBacklog, resolveTask } from '../backlog-check.mjs';
+import { planOwner } from '../plan-owner.mjs';
 import { CONFIG_PATH, PRIORITIES, NEED_KEY, loadConfig, catalogSettings } from './config.mjs';
 
 const REQUIRED = ['Priority', 'Viewport', 'Status', 'Effect', 'Goal', 'Steps', 'Expected', 'Source', 'Spec'];
@@ -282,6 +283,13 @@ export function fingerprint(block, criterionLine) {
 /** The parsed backlog (cached in ctx), or null when absent or not in the current format. */
 function backlogOf(root, ctx) {
   if (ctx.backlog === undefined) {
+    // R2/R3/R5 (.agents/reference/plan-owner.md): only a local or legacy owner makes the file the plan.
+    const o = planOwner(root);
+    if (o.owner !== 'local' && o.owner !== 'legacy') {
+      ctx.backlog = null;
+      ctx.backlogReason = `plan owner ${o.owner}`;
+      return ctx.backlog;
+    }
     const { md, epicFiles } = readBacklogFiles(path.resolve(root, BACKLOG));
     const parsed = md === null ? null : parseBacklog(md, { epicFiles });
     ctx.backlog = !parsed || parsed.legacy || parsed.preScope || parsed.preDetail ? null : parsed;
@@ -295,7 +303,7 @@ export function currentFingerprint(root, id, ctx = {}) {
   if (ctx.fps.has(id)) return ctx.fps.get(id);
   const res = (() => {
     const backlog = backlogOf(root, ctx);
-    if (!backlog) return { error: `criterion ${id} not resolvable — no current-format ${BACKLOG}` };
+    if (!backlog) return { error: `criterion ${id} not resolvable — ${ctx.backlogReason ?? `no current-format ${BACKLOG}`}` };
     const taskId = id.split('.')[0];
     const task = backlog.tasks.find((t) => t.id === taskId);
     if (!task) return { error: `criterion ${id} no longer found — Task ${taskId} absent` };

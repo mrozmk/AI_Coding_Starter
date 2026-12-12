@@ -1,7 +1,7 @@
 ---
 description: Switch regression on in this project — the catalog stage writes .claude/regression.json, the baseline stage adds the runner and environments and copies the runner templates; --inventory catalogs an existing app from its code and a guarded walk; --check lists what the foundation still lacks
 argument-hint: "[--check | --inventory | --visual]"
-allowed-tools: Bash(node .claude/lib/regression/setup.mjs:*), Bash(node .claude/lib/regression/catalog.mjs:*), Bash(node .claude/lib/regression/run.mjs walk:*), Bash(node .claude/lib/regression/inventory.mjs:*), Bash(node .claude/lib/backlog-check.mjs:*), Bash(node .claude/lib/arch-environments.mjs:*), Bash(jq:*), Bash(bash .claude/lib/costs/runtime-mark.sh stage end *), AskUserQuestion, Agent, Read, Write, Edit, Glob, Grep
+allowed-tools: Bash(node .claude/lib/regression/setup.mjs:*), Bash(node .claude/lib/regression/catalog.mjs:*), Bash(node .claude/lib/regression/run.mjs walk:*), Bash(node .claude/lib/regression/inventory.mjs:*), Bash(node .claude/lib/backlog-check.mjs:*), Bash(node .claude/lib/arch-environments.mjs:*), Bash(jq:*), Bash(bash .claude/lib/costs/runtime-mark.sh stage end *), AskUserQuestion, Agent, Read, Write, Edit, Glob, Grep, Bash(bash .claude/lib/backlog-source.sh owner)
 ---
 
 # Setup: Regression — switch the regression kit on
@@ -169,6 +169,7 @@ regression.md §14. Nothing is committed; the proposal and the walk stay in
    criterion, else `MODE=full`. Spawn `@regression-inventory` with `PHASE=scenarios`, `MODE`,
    `CATALOG`, `ROUTES` (the staged file), `OBSERVATIONS`, `BACKLOG` (gaps) and `ROUND 1`; write its
    markdown block to `<stage>/proposal.md` and its JSON to `<stage>/proposal.json`.
+   **Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), before picking `MODE`: under `tracker`, `none` or `invalid` `MODE=full` whatever `.agents/backlog.md` holds (no `BACKLOG`, no backlog files to the critic), and step 11's baseline Tasks go through `/create-task`; `local` and `legacy` → as written.
 8. **Dry run, then the critic** (at most two rounds, no human gate):
    1. `node .claude/lib/regression/inventory.mjs apply --dry-run --stage <stage> --walk <walk run dir>`.
       A mechanical refusal goes back to the agent (`PRIOR` = the refusal) before any critic sees the

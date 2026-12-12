@@ -10,6 +10,8 @@ grooming. A file per issue is the grooming table — edit it in the editor, re-c
 
 ---
 
+**Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), before any draft command: `tracker`, `none` or `invalid` → refuse as `SKILL.md` → Flow H states (the drafts mirror a local plan that is not this project's); `local` and `legacy` → as below.
+
 ## Layout and identity
 
 ```

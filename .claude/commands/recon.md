@@ -1,6 +1,7 @@
 ---
 description: Assemble broad context BEFORE /brainstorm — fan out research agents over memory, prior specs/tests, the integration surface, external docs, the open web, and (for technical features) similar GitHub repos, then synthesize an IN-SESSION cited recon brief. Writes no files.
 argument-hint: "[feature idea | empty → next free backlog task]  [--web forces external docs | --github forces repo scouting | --local repo-only]"
+allowed-tools: Bash(bash .claude/lib/backlog-source.sh owner)
 ---
 
 # Recon: Assemble Context Before You Design
@@ -26,6 +27,8 @@ Run recon when the idea **leans on prior work** ("we tested a lot of variants", 
 ### Step 0: Resolve the topic
 
 Same resolution order as `/brainstorm` Step 0 — mirror it, do not re-derive. Recon stays **read-only**: it never writes `Status`/`Ref` cells.
+
+**Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), once, before the format detection below: `tracker` → paths 0 and 3 are off and `.agents/backlog.md` is not read; a key is the issue itself; an empty argument asks for the tracker issue as `/brainstorm` 3a's tracker branch does. `none` / `invalid` (print the `repair=` line once) → paths 0 and 3 are off; an empty argument asks for the topic. `local` and `legacy` → the paths below as written. Under plan owner tracker, none or invalid, an argument shaped like a backlog Task id (E<n>-<m>) is never resolved against the local table (under local and under legacy — no recorded owner — today's Task lookup stands): with tracker jira it is a Jira issue key and is read from the tracker; with tracker github or none the command stops with "plan owner is <owner> — <id> is a local backlog id; pass the tracker key or a topic". Under a local plan owner the backlog must be readable before any fallback: backlog_file=absent (absent or empty) stops with /setup:create-backlog; a file node .claude/lib/backlog-check.mjs refuses (or a legacy / pre-Scope header) stops with its repair — never the issue or 3a fallback. Agent D (Step 2) follows the same owner: under `tracker` it answers from the tracker's epics only, under `none` / `invalid` it is skipped.
 
 **Format detection first, when `.agents/backlog.md` exists:** a Task table header with `| Size |` and `| Depends on |` is the new format — but a header with `Wave` / `Slice` and no `Scope` is a pre-Scope backlog → stop: "run `node .claude/lib/backlog-migrate.mjs --write` first"; a `## Work packages` heading or a `| Dependencies |` column is the legacy format (eligibility reads `Dependencies`, completion evidence matches done-plans by task id / work-package name, no `Jira` column); a header matching neither shape is malformed → report it and treat the file as absent, exactly as `brainstorm.md` Step 0 does. Never mix the two rule sets in one run.
 

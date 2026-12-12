@@ -1,6 +1,7 @@
 ---
 description: Prime agent with codebase understanding (quick by default, /prime full for full load)
 argument-hint: [full]
+allowed-tools: Bash(bash .claude/lib/backlog-source.sh owner)
 ---
 
 # Prime: Load Project Context
@@ -127,6 +128,8 @@ Branch sync — the `## <branch>...<upstream> [ahead N, behind M]` header (no `.
 Upkeep due — one `UPKEEP_DUE<TAB><command><TAB><reason>` row per due item, nothing when none (`.claude/lib/upkeep.sh`; silent without a profile and in a team clone). The rows include one `/maintain:checks-verification` row per control mechanism not in order (reason `<label>: <state>`):
 !`bash .claude/lib/upkeep.sh due --format prime`
 
+**Plan owner** — run `bash .claude/lib/backlog-source.sh owner` as one Bash call (rules: `.agents/reference/plan-owner.md`; a plain call, not a probe), and `test -f .agents/wiki/index.md` for the knowledge line. Under `local` only, also run `node .claude/lib/backlog-check.mjs --json` (read-only) to pick the next step: `backlog_file=absent` → `/setup:create-backlog`; a non-zero exit → its first error line; `"legacy": true` → regenerate with `/setup:create-backlog`; `"preScope": true` → `node .claude/lib/backlog-migrate.mjs --write`; clean → `/brainstorm` (next free Task). `tracker` → `/start-task <KEY>`; `none` → `/brainstorm <topic>`; `legacy` → `plan owner: unset — commands follow the backlog file; record it with /setup:start --rerun`; `invalid` → its `repair=` line goes under Warnings.
+
 ### 8. Skipped deliberately
 
 - `.agents/sources/` — raw inputs for `/discover` and `/prime-ba`, never loaded by engineering `/prime`.
@@ -175,6 +178,7 @@ Say `*.md` documents, not `files` — the probes count only top-level Markdown, 
 - **Branch sync** — explicitly flag if local is ahead of / behind origin (e.g. "7 commits unpushed"), or if the tree is dirty
 - Last commit: <short hash> — <subject> (<age>)
 - Uncommitted: <count> files
+- Plan owner: <owner> · knowledge: <wiki present | no wiki (/setup:createwikillm)> · next: <action from Step 7>
 
 ### Warnings (omit section if no warnings)
 - ⚠️ `project-brief.md` empty — run `/maintain:refresh-brief`

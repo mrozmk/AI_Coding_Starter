@@ -2,7 +2,7 @@
 description: "Create a comprehensive implementation plan from an approved spec, then grill it (mandatory) — surface critical gaps with self-critique loop, apply user-accepted fixes in-place"
 argument-hint: "[path-to-spec | optional — defaults to newest file in .agents/specs/]"
 effort: medium
-allowed-tools: Bash(node .claude/lib/regression/catalog.mjs:*)
+allowed-tools: Bash(node .claude/lib/regression/catalog.mjs:*), Bash(bash .claude/lib/backlog-source.sh owner)
 ---
 
 # Plan a new task (with built-in grilling)
@@ -40,6 +40,8 @@ Transform an approved design spec into a **comprehensive, grilled, size-bounded 
 3. If the spec is missing the `External docs required` field, STOP and tell the user: "Spec does not declare `External docs required`. Update the spec via `/brainstorm` or add the field manually, then rerun `/plan-feature`."
 4. **Backlog write-back (opt-in — skip silently if no backlog).** If `.agents/backlog.md` does not exist → do nothing (a project without a backlog has an untouched pipeline); never create the backlog here. If it exists, **detect the format first**: a Task table header with `| Size |` and `| Depends on |` is the new format; a `## Work packages` heading or a `| Dependencies |` column is the legacy format → write nothing, say once "legacy WP backlog — write-back skipped; regenerate with `/setup:create-backlog`", and continue. A header matching neither shape is malformed → write nothing, say so, and continue. Never mix the two rule sets. New format → **WIP rule:** for each id in the spec's `**Tasks:**` line, set that Task row's `Status` → `WIP` and add the spec path to its `Ref` cell. No `**Tasks:**` line in the spec → fall back to matching the spec topic against Task titles; one clear match → use it, say which, and carry that id into the plan's `**Tasks:**` line (otherwise the DONE write-back never finds it); ambiguous or none → skip the write-back and say so. Touch only `Status` / `Ref` cells — never the table structure. For a Task with a `Jira` cell the local `Status` is a cache (Jira owns the workflow) — do **not** transition the Jira issue from here.
 
+   **Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), run at write time (R6): write only under `local` or `legacy`; any other owner writes nothing and reports `Backlog: plan owner <owner> — no backlog write`. Under `local` the backlog must be ready before the Task lookup (title fallback included) and the write: absent or empty → the report names `/setup:create-backlog` instead of a silent no-op; a pre-Scope or legacy file (`node .claude/lib/backlog-check.mjs --json` prints `"legacy": true` or `"preScope": true`) or a checker refusal → no write, the report names the repair (`node .claude/lib/backlog-migrate.mjs --write`, regenerate with `/setup:create-backlog`, or the checker's first error line). Under `legacy` the header predicate above stands. The same answer governs the reads: under `tracker`, `none` or `invalid` the `Relates` rows (Phase 1) and the title match are not read, and a requirements spec's Tasks (step 1's stop) go to the tracker (`tracker`) or "no plan — design them as topics" (`none` / `invalid`); the `/update-backlog` half of that stop holds only under `local` and `legacy`.
+
 > The spec is the single source of truth for **what** to build and **why**. This command's job is to decide **how**.
 
 ---
@@ -76,7 +78,7 @@ Treat the spec as given — do not re-litigate the design. Your job here is to f
 
 **5. Integration Points**
 
-- A backlog Task with a `Relates` cell → read the related Tasks' rows and their `Ref` specs/plans before planning (shared context; never a dependency).
+- A backlog Task with a `Relates` cell → read the related Tasks' rows and their `Ref` specs/plans before planning (shared context; never a dependency). **Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`): only under `local` or `legacy`; under any other owner the `Relates` rows are not read (a spec's `**Tasks:**` line from before a switch steers nothing).
 - Identify existing files that need updates and new files to create (use the spec's "Files" section as the starting point; extend with what you discover in the codebase).
 - Map router / API registration patterns, database / model patterns, auth / authorization patterns — whatever applies. Check `.agents/memory/patterns.md` and any relevant `domain/*.md` first; supplement with codebase reading only when memory is thin or silent on the integration. **If the project exposes an LSP**, use `goToDefinition` + `incomingCalls` on an existing registration/integration point to read its real contract and who depends on it, instead of inferring from grep.
 
@@ -947,6 +949,7 @@ After Phase 6 completes (plan finalized post-grilling), provide:
 - Key implementation risks or considerations (post-grilling — should be minimal if the user accepted critical fixes)
 - Estimated confidence score for one-pass success (POST-grilling — typically +1.5 to +2.5 vs pre-grilling)
 - **Backlog write-back (opt-in)** — if `.agents/backlog.md` exists in the new format, write the finalized plan path(s) into the `Ref` cell (alongside the spec path from Phase 0) for the spec's Tasks (the ids on its `**Tasks:**` line), and confirm each `Status` is `WIP`. Legacy format → repeat the one-line "legacy WP backlog — write-back skipped" note from Phase 0. If no backlog exists, skip silently and omit this line. Do **not** touch the backlog's DAG/structure — only `Ref`/`Status`.
+  **Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), run again at write time (R6): write only under `local` or `legacy`; any other owner writes nothing and the line reads `Backlog: plan owner <owner> — no backlog write`. Under `local` the backlog must be ready before the Task lookup and the write, as in Phase 0 step 4: absent or empty → the line names `/setup:create-backlog`; pre-Scope, legacy or a checker refusal → no write, the line names the repair.
 
 ## Stage end marker (token usage)
 

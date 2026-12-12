@@ -45,7 +45,12 @@ lead nobody answers questions and the tool is disabled.
    `**Source spec:**` names one) and the plan's `done/` path in place of its `active/` path —
    keep every other entry in the cell. Then `node .claude/lib/backlog-check.mjs` (when present)
    must print no `delivered by` warning for those ids; the backlog change goes into the same
-   `/commit`.
+   `/commit`. **Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules:
+   `.agents/reference/plan-owner.md`), run before confirming (R6): only `local` or `legacy` writes;
+   any other owner → no backlog change, and the role record's message says
+   `Backlog: plan owner <owner> — no backlog write`. Under `local` the backlog must be ready before the Task lookup and the
+   write: absent, empty, pre-Scope, legacy or refused by the checker → no write, the notes name
+   `/setup:create-backlog` or the repair under `## Follow-ups`.
 4. Run `/commit`, then `/push` — to the same branch in every round.
 5. In round 1: {{PR_CREATE}}
    In a later round do not run `/pr-create`: the push has already updated PR {{PR}}.

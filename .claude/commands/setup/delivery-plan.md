@@ -1,6 +1,7 @@
 ---
 description: Plan agent teams on machines from the reviewed .agents/backlog.md — waves (which Tasks start together, on which machine, in what merge order), CORE on one machine, and working days / weeks / sprints labelled as an assumption; no calendar, no money
 argument-hint: "[plan] [--unchecked]"
+allowed-tools: Bash(bash .claude/lib/backlog-source.sh owner)
 ---
 
 # Delivery Plan: Waves per Machine and Team
@@ -32,6 +33,8 @@ This command writes the skip field step 0.3 writes under --unchecked, the genera
 ---
 
 ## 0. Preconditions
+
+**Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), first, and again before every write — `--set-profile`, `--write` and any hand edit of `.agents/backlog/delivery-plan.md` (R6; the script refuses too): `tracker` → stop: "plan owner is tracker — the tracker owns the plan; take requirement work to /brainstorm-ba"; `none` → stop: "plan owner is none — this project keeps no plan; record a local owner with /setup:start --rerun first"; `invalid` → stop with the `repair=` line; `local` and `legacy` → the preconditions below.
 
 1. `/prime` ran and `.agents/backlog.md` exists — otherwise say which and stop.
 2. `node .claude/lib/backlog-check.mjs` exits 0. Errors → print them verbatim and stop; a

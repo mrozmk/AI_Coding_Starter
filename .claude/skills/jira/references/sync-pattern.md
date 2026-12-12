@@ -64,6 +64,8 @@ and for post-create verification (Step 6).
 
 ### Step 0 — Recover (every run, before planning)
 
+**Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), before this step: `tracker`, `none` or `invalid` → the sync refuses as `SKILL.md` → Flow H states. It runs again after Step 5's confirmation and before each Step 6 write-back of a key into the backlog (R6): any owner but `local` or `legacy` → stop, write nothing more, report `Backlog: plan owner <owner> — no backlog write` and list the issues already created in this run for recovery.
+
 A previous run may have crashed between `jira_create_issue` returning and the cell being written.
 Reconcile before planning anything new, or the sync creates duplicates.
 

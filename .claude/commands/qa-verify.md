@@ -1,5 +1,6 @@
 ---
 description: 'Verify the acceptance criteria of a ticket — classify each into an evidence family, dispatch its verifier, grill the findings, decide them in one pass and leave a fingerprinted record on the ticket (re-checks a ticket that already has one); with no argument it reads the QA pool, groups the tickets into features and verifies a group together; with batch [<rev>] it walks the flows of the merged tickets since its last run, grouped into features, and opens a bug per failed flow'
+allowed-tools: Bash(bash .claude/lib/backlog-source.sh owner)
 argument-hint: '[none = the QA pool | 2–5 keys = one group | tracker key | GitHub issue number | path to spec | backlog task id | batch [<rev>] | batch --spec <spec path>]'
 ---
 
@@ -39,6 +40,8 @@ Read a task's acceptance criteria, assign each a stable id, classify each into a
 **Registry check.** `.agents/reference/qa-evidence-families.md` must exist. If it does not: explain that the evidence taxonomy is what makes classification something other than guessing, offer to scaffold it from the starter, and **stop**. Classify nothing. It must also carry the `## 7.` heading (dispositions, the record, the fingerprint): a registry that ends at §6 is an older sync — stop: "registry §7c is missing or broken — sync `.agents/reference/qa-evidence-families.md` from the starter".
 
 **Tracker.** `.claude/project-profile.json` → `teams.tracker` when a `teams` block exists, else the top-level `tracker`; missing = `none`. It decides how a bare number resolves (below) and where the record goes (Step 0.7).
+
+**Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), once, before the AC source below: `tracker`, `none` and `invalid` (print the `repair=` line once) → items 1, 3 and 6 are off and `.agents/backlog.md` is not read; a key is the live issue and its criteria (items 2, 4), a spec path stays item 5. `local` and `legacy` → the order below as written. Under plan owner tracker, none or invalid, an argument shaped like a backlog Task id (E<n>-<m>) is never resolved against the local table (under local and under legacy — no recorded owner — today's Task lookup stands): with tracker jira it is a Jira issue key and is read from the tracker; with tracker github or none the command stops with "plan owner is <owner> — <id> is a local backlog id; pass the tracker key or a topic". Under a local plan owner the backlog must be readable before any fallback: backlog_file=absent (absent or empty) stops with /setup:create-backlog; a file node .claude/lib/backlog-check.mjs refuses (or a legacy / pre-Scope header) stops with its repair — never the issue or 3a fallback.
 
 **Resolve the AC source** from `$ARGUMENTS` — each argument on its own in a group run (Step 0.1) — in this precedence order:
 

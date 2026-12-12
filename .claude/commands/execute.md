@@ -1,6 +1,7 @@
 ---
 description: Execute an implementation plan (optionally delegating the writing to Codex: /execute codex)
 argument-hint: [path-to-plan] [codex]
+allowed-tools: Bash(bash .claude/lib/backlog-source.sh owner)
 ---
 
 # Execute: Implement from Plan
@@ -216,6 +217,8 @@ This marks the feature as fully implemented.
 
 **Backlog write-back (opt-in) — after the `mv`.** No `.agents/backlog.md` → silent no-op. Otherwise detect the format first: a Task table header with `| Size |` and `| Depends on |` is the new format; a `## Work packages` heading or a `| Dependencies |` column is the legacy format → write nothing and say once "legacy WP backlog — write-back skipped; regenerate with `/setup:create-backlog`". A header matching neither shape is malformed → write nothing and report it. Never mix the two rule sets. New format → **DONE rule (whole-Task completion):** for each id on the moved plan's `**Tasks:**` line, grep `.agents/plans/active/` for any other file whose `**Tasks:**` line lists that id — none → set the Task's `Status` to `DONE`; one or more → keep `Status: WIP` (another plan still owns part of the Task). In both cases update `Ref`: `/plan-feature` wrote this plan's `active/` path there — replace it with the `done/` path (append if it is missing). A plan with no `**Tasks:**` line → nothing to write; say so. Touch only `Status` / `Ref` cells — never the table structure. The write is **not committed** here — leave it in the tree for `/commit`. A Task with a `Jira` cell keeps its local `Status` as a cache only: never transition the Jira issue from here.
 
+**Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), run at write time (R6), after the `mv`: write only under `local` or `legacy`; any other owner writes nothing and reports `Backlog: plan owner <owner> — no backlog write` (an owner switched since `/plan-feature` included). Under `local` the backlog must be ready before the Task lookup and the write: absent or empty → the report names `/setup:create-backlog` instead of a silent no-op; a pre-Scope or legacy file (`node .claude/lib/backlog-check.mjs --json` prints `"legacy": true` or `"preScope": true`) or a checker refusal → no write, the report names the repair (`node .claude/lib/backlog-migrate.mjs --write`, regenerate with `/setup:create-backlog`, or the checker's first error line). Under `legacy` the header predicate above stands.
+
 **Exception — an explicitly-passed sub-step** (the third branch of the Phase 0 umbrella guard): do **not** `mv` it. Flip that row's `Status` to `done` in the umbrella's `## Execution Plan` table, then re-read the table. Rows still not `done` (or `skipped`) → leave the whole family in `active/` and report the remaining step ids — moving one slice would report a feature as shipped while the rest of it is still unwritten. Every row now `done` (or `skipped`) → this run moves the family: `mv` the umbrella, every sub-step file its `File` column names and `<umbrella>.run.md` (when present) to `.agents/plans/done/`, then run the backlog write-back above once, on the umbrella's `**Tasks:**` line. **No backlog write-back for a sub-step on its own** — the family's `**Tasks:**` are written back once, when the whole family moves.
 
 ### 7. Memory reflection
@@ -251,7 +254,7 @@ Provide summary. First line: `Executor: <claude | codex · effort medium · <ela
 - Confirm all validations pass
 - Tracker comments (opt-in only): <none new (<read UTC>, n) | new/edited ids → <decision> | uncertain → continued without the check | skipped — <reason>>
 - Memory: <appended 1 entry to <file> / nothing worth remembering / skipped — running /check-implementation next>
-- Backlog: <ids → DONE | ids kept WIP (other plan active: <path>) | no `**Tasks:**` line | legacy — skipped | no backlog | sub-step — deferred to the family move>
+- Backlog: <ids → DONE | ids kept WIP (other plan active: <path>) | no `**Tasks:**` line | legacy — skipped | no backlog | sub-step — deferred to the family move | plan owner <owner> — no backlog write | not ready — <create / repair>> (**Plan owner** — `bash .claude/lib/backlog-source.sh owner`, rules `.agents/reference/plan-owner.md`: the answer §6 got at write time)
 - Ready for `/commit` command
 
 ## Notes

@@ -1,6 +1,7 @@
 ---
 description: Prime agent with QA context and verify the QA environment before any acceptance-criteria verification
 argument-hint: '[deep]'
+allowed-tools: Bash(bash .claude/lib/backlog-source.sh owner)
 ---
 
 # Prime QA: Load QA Context + Environment Preflight
@@ -106,6 +107,8 @@ One dot-separated line prefixed with the mode: `Loaded (qa): index.md · project
 - **Browser driver:** `<browser-driver line value>` · **Playwright:** `<resolves (pkg version) | below 1.49 | not resolvable | not checked>`
 - **Browser launch:** `<defaults | the set keys>`
 - **Readiness:** `<name>=<ok|FAILED|UNREACHABLE|MALFORMED>` · … (or `none configured`)
+
+- **Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), one call: criteria source: `<the live tracker issue (tracker) | spec paths and ad-hoc keys (none, invalid — plus its repair line under Warnings) | the Task's current criteria in the backlog (local, legacy)>`
 
 ### MCP roster
 - `<Browser automation | tracker | design tool>`: `<available | absent>` each.

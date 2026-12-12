@@ -5,7 +5,7 @@ when_to_use: |
   Triggered by "/create-task …", "open a task / ticket / issue for …", "file this as a task",
   "załóż task", "otwórz ticket". First argument: free text or a draft file path; then flags.
 argument-hint: "<text | draft file> [--type bug|enhancement|none] [--status todo|started] [--label <l>]… [--parent <key>] [--review] [--dry-run]"
-allowed-tools: Bash(bash .claude/lib/team-tracker.sh which), Bash(bash .claude/lib/team-tracker.sh create-issue:*), Bash(bash .claude/lib/team-tracker.sh add-labels:*), Bash(bash .claude/lib/team-tracker.sh set-status:*), Bash(bash .claude/lib/team-tracker.sh add-sub-issue:*), Bash(bash .claude/lib/team-tracker.sh item-status:*), Write, Skill, AskUserQuestion
+allowed-tools: Bash(bash .claude/lib/team-tracker.sh which), Bash(bash .claude/lib/team-tracker.sh create-issue:*), Bash(bash .claude/lib/team-tracker.sh add-labels:*), Bash(bash .claude/lib/team-tracker.sh set-status:*), Bash(bash .claude/lib/team-tracker.sh add-sub-issue:*), Bash(bash .claude/lib/team-tracker.sh item-status:*), Bash(bash .claude/lib/backlog-source.sh owner), Write, Skill, AskUserQuestion
 ---
 
 # create-task skill
@@ -30,6 +30,10 @@ Each refusal ends the skill: no draft, no adapter call.
   synced issue): "a backlog Task is created by `/github-sync` (github) or `/jira sync` (jira), which
   bind it to its row". A plain link to related work is not a marker. `/create-task` is the ad-hoc
   path.
+  **Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`),
+  run before this refusal: under `local` and `legacy` it stands exactly as written; under `tracker`,
+  `none` or `invalid` an `E<n>-<m>` reference or a copied correlation marker is not a local row — no
+  sync cue (R2): point to the existing issue by its tracker key, or ask what the new task is.
 
 ## 2. Arguments
 
@@ -105,7 +109,8 @@ approve → route; edit → apply, re-print, ask again; cancel → stop, nothing
   permission prompt stay (the no-prompt guarantee is github's).
 - `tracker: none` → no write. With `.agents/backlog.md` and `docs/PRD.md`: "run `/update-backlog`
   and state the printed task as the decision in chat"; otherwise: "no tracker — keep the draft,
-  start it with `/brainstorm <draft file>`".
+  start it with `/brainstorm <draft file>`". The backlog branch holds only under plan owner `local`
+  or `legacy` (§1's owner); `none` or `invalid` → always the draft branch.
 
 ## 7. Report
 
