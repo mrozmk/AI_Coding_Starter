@@ -26,7 +26,7 @@ import {
   parseBacklog, readBacklogFiles, loadInventory, loadSystem, deliveryFacts, planRecord, JIRA_CELL_KEY,
   writeAtomic, carryCapture, carryReview, sourcePrdOf, splitCells, findTaskTable, parseTables, cleanId,
   qualitiesRows, fenceMask, EPIC_DIR, within, realPath, listCell, sha256, sha12, rowProtected, ARCH_ID, NFR_ID,
-  OUTSIDE_ID,
+  OUTSIDE_ID, JIRA_ISSUE_KEY_SOURCE,
 } from './backlog-check.mjs';
 import { globToRegExp } from './arch-assess.mjs';
 import { codeRoots } from './prime-ba.mjs';
@@ -173,6 +173,8 @@ function landingsOf(r, from, isRecord) {
     out.push({
       sha: c, merge: parents.length > 1, delivered: parents.length > 1 ? `${c}^2` : c,
       subject: git(r.abs, ['log', '-1', '--format=%s', c]).out, paths, plans, records,
+      // The landing's own message and, for a merge, every branch commit's: their tracker keys map it.
+      messages: git(r.abs, ['log', '--format=%B', `${c}^1..${c}`]).out,
       implementation: paths.filter((p) => !isRecord(p)),
       decision: paths.includes('.agents/memory/decisions.md') || paths.includes('docs/architecture.md'),
     });
@@ -277,9 +279,13 @@ function activePlansAt(r) {
 /** One report signal; `extra` sets its landing, tasks, paths, plans and detail. */
 const signal = (kind, root, extra) => ({ kind, root, landing: null, tasks: [], paths: [], plans: [], detail: '', ...extra });
 /** The tracker key of a Task row's Jira cell: a Jira key, or the issue number of a GitHub `#n` cell. */
-const trackerKey = (t) => jiraKey(t) ?? /^#(\d+)\b/.exec(cleanId(t.jira))?.[1] ?? null;
+const trackerKey = (t) => jiraKey(t) ?? issueNo(t);
 /** The Jira key a Task row's Jira cell leads with, or null. */
 const jiraKey = (t) => JIRA_CELL_KEY.exec(t.jira ?? '')?.[1] ?? null;
+/** The GitHub issue number of a Task row's `#n` Jira cell, or null. */
+const issueNo = (t) => /^#(\d+)\b/.exec(cleanId(t.jira))?.[1] ?? null;
+/** A tracker key in a commit message: a Jira key, or the number of a `#n` reference. */
+const MESSAGE_KEY = new RegExp(`\\b(${JIRA_ISSUE_KEY_SOURCE})\\b|#(\\d+)\\b`, 'g');
 
 /** The root's interval and its counted landings, with no signals yet (`count` stops here). */
 function intervalOf(root, r, wm, globs) {
@@ -315,6 +321,7 @@ function signalsOf(root, r, a, { prs, backlog, globs }) {
       const why = qaOpen(r, l, p);
       if (why) sig('qa-open', l, { plans: [p], tasks: rec.ids, detail: why });
     }
+    for (const m of l.messages.matchAll(MESSAGE_KEY)) { const id = jiraOf.get(m[1] ?? m[2]); if (id) tasks.add(id); }
     const got = reader.lookup(l);
     if (got.pr) {
       for (const k of [].concat(got.pr.closes ?? [])) { const id = jiraOf.get(String(k)); if (id) tasks.add(id); }
@@ -381,6 +388,7 @@ function buildReport(root, { prs }) {
   }
   const a = archAssess(root);
   if (a.reviewed && a.intents.length) rr.signals.push(signal('architecture', '.', { detail: `${a.intents.length} architecture intent(s) — arch` }));
+  for (const e of a.errors) rr.signals.push(signal('architecture', '.', { detail: `architecture error: ${e}` }));
   const analysed = roots.every((r) => r.state === 'analysed');
   const all = roots.flatMap((r) => r.signals);
   return {
@@ -540,14 +548,14 @@ function archAssess(root, { candidate = null } = {}) {
   const live = parsed.tasks.filter((t) => !t.withdrawn);
   const rows = live.map((t) => {
     const protectedRow = rowProtected(t);
-    const key = jiraKey(t);
+    const key = jiraKey(t) ?? (issueNo(t) ? `#${issueNo(t)}` : null);
     return { t, protectedRow, tracker: !protectedRow && key ? { tracker: key } : {} };
   });
   // An outside row has no build history: an inactive trace there re-traces or is asked about, as on
   // an unprotected Task — and its active traces cover a quality as the checker counts them.
   for (const t of parsed.outside) rows.push({ t, protectedRow: false, tracker: {} });
   const traces = new Map(rows.map(({ t }) => [t.id, [...t.traces]]));
-  const covered = new Set();
+  const successors = [];
   for (const { t, protectedRow, tracker } of rows) {
     for (const id of t.traces.filter((x) => ARCH_ID.test(x))) {
       const def = ids.get(id);
@@ -559,10 +567,7 @@ function archAssess(root, { candidate = null } = {}) {
       const term = terminalOf(ids, id);
       if (term.error) { errors.push(term.error); continue; }
       if (protectedRow) {
-        if (term.state !== 'active') continue;
-        const linked = live.some((d) => d.relates.includes(t.id) && d.traces.includes(term.id));
-        if (!linked) intents.push({ kind: 'delta-linked', relates: t.id, traces: term.id });
-        covered.add(term.id);
+        if (term.state === 'active') successors.push({ relates: t.id, traces: term.id });
         continue;
       }
       const list = traces.get(t.id);
@@ -578,7 +583,13 @@ function archAssess(root, { candidate = null } = {}) {
       intents.push({ kind: 'question', target: t.id, id: null, why: 'a tech Task left with no trace', ...tracker });
     }
   }
-  for (const list of traces.values()) for (const id of list) covered.add(id);
+  // Coverage is judged on the re-traced state: a protected Task's successor gets one delta-linked
+  // Task only when no live Task or outside row traces it there.
+  const covered = new Set([...traces.values()].flat());
+  for (const s of successors) {
+    if (!covered.has(s.traces)) intents.push({ kind: 'delta-linked', ...s });
+    covered.add(s.traces);
+  }
   for (const [id, def] of ids) {
     if (NFR_ID.test(id) && def.state === 'active' && !covered.has(id)) intents.push({ kind: 'add', nfr: id });
   }

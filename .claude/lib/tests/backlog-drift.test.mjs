@@ -583,6 +583,14 @@ test('a Jira-keyed unstarted Task is left to the command\'s live check', () => {
   const before = fs.readFileSync(path.join(cand, 'backlog.md'), 'utf8');
   ok(run('arch', dir, '--candidate', cand, '--apply'));
   assert.equal(fs.readFileSync(path.join(cand, 'backlog.md'), 'utf8'), before, '--apply skips a tracker intent');
+
+  const gh = project({ edit: (d) => { withNfr10(d, { nfr3: 'superseded by NFR-10' }); rewrite(d, '.agents/backlog.md', (t) => editRow(t, 'E1-10', setCell(JIRA, '#10'))); } });
+  assert.deepEqual(archJson(gh).intents, [{ kind: 'retrace', target: 'E1-10', from: 'NFR-3', to: 'NFR-10', tracker: '#10' }]);
+  const gc = path.join(tmp('drift-cand-'), 'c');
+  buildCandidate(gh, gc);
+  const ghBefore = fs.readFileSync(path.join(gc, 'backlog.md'), 'utf8');
+  ok(run('arch', gh, '--candidate', gc, '--apply'));
+  assert.equal(fs.readFileSync(path.join(gc, 'backlog.md'), 'utf8'), ghBefore, '--apply skips a GitHub-keyed tracker intent');
 });
 
 test('a draft architecture produces no intent', () => {
@@ -627,6 +635,31 @@ test('a successor chain resolves to its terminal row', () => {
   const data = JSON.parse(cycle.out);
   assert.deepEqual(data.intents, []);
   assert.ok(data.errors.some((e) => /cycle/.test(e)), JSON.stringify(data.errors));
+});
+
+test('a broken successor chain keeps the interval from being clean', () => {
+  const AD4 = '| AD-4 | Ordering | data ownership | continuous backup | every order write | a lost paid order | Write before confirming. | superseded by AD-2 | `NFR-1` |';
+  const dir = project({ edit: (d) => rewrite(d, 'docs/architecture.md', (t) => editRow(t, 'AD-2', setCell(ARCH_STATUS, 'superseded by AD-4')).replace(/(\| AD-3 \|[^\n]*\n)/, `$1${AD4}\n`)) });
+  const { data } = report(dir, prsFile(dir));
+  assert.equal(data.clean, false);
+  assert.ok(signals(data).some((s) => s.kind === 'architecture' && /^architecture error: .*cycle/.test(s.detail)), JSON.stringify(signals(data)));
+});
+
+test('a delta-linked Task is proposed once, and only for a successor no row traces', () => {
+  const protectedE111 = E1_11_ROW.replace('NFR-10, AD-2 | TODO', 'NFR-3, AD-2 | WIP');
+  const both = project({ edit: (d) => { withNfr10(d, { nfr3: 'superseded by NFR-10' }); rewrite(d, '.agents/backlog.md', (t) => editRow(t, 'E1-10', setCell(STATUS, 'WIP')).replace(/(\| E1-10 \|[^\n]*\n)/, `$1${protectedE111}\n`)); } });
+  assert.deepEqual(archJson(both).intents, [{ kind: 'delta-linked', relates: 'E1-10', traces: 'NFR-10' }]);
+  const covered = project({ edit: (d) => { withNfr10(d, { nfr3: 'superseded by NFR-10' }); rewrite(d, '.agents/backlog.md', (t) => editRow(t, 'E1-10', setCell(STATUS, 'WIP')).replace(/(\| E1-10 \|[^\n]*\n)/, `$1${E1_11_ROW}\n`)); } });
+  assert.deepEqual(archJson(covered).intents, []);
+});
+
+test('a commit message naming a Task\'s tracker key maps the landing', () => {
+  const dir = project({ edit: (d) => rewrite(d, '.agents/backlog.md', (t) => editRow(editRow(t, 'E1-3', setCell(JIRA, 'BAK-3')), 'E1-4', setCell(JIRA, '#44'))) });
+  land(dir, { 'src/pay.js': '// pay\n' }, { msg: 'take the card payment (BAK-3)' });
+  commit(dir, { 'src/confirm.js': '// confirm\n' }, 'send the confirmation, closes #44');
+  const { data } = report(dir, prsFile(dir));
+  assert.deepEqual(data.roots[0].landings.map((l) => l.tasks), [['E1-3'], ['E1-4']]);
+  assert.ok(!signals(data).some((s) => s.kind === 'untracked'), JSON.stringify(signals(data)));
 });
 
 test('a watermark that is not an ancestor is refused', () => {
