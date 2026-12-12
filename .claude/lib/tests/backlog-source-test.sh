@@ -272,6 +272,99 @@ for d in "$C12" "$C15" "$C17"; do
 done
 check "$ok" "read-only: no op changes the fixture tree"
 
+# ---- the owner op (#460) ----
+oline3() {  # oline3 <owner> <backlog_file> → RC 0 and exactly three lines in the contract order
+  [ "$RC" -eq 0 ] && [ "$(nlines)" -eq 3 ] \
+    && [ "$(printf '%s\n' "$OUT" | sed -n 1p)" = "owner=$1" ] \
+    && [ "$(printf '%s\n' "$OUT" | sed -n 2p)" = "backlog_file=$2" ] \
+    && printf '%s\n' "$OUT" | sed -n 3p | grep -q '^repair='
+}
+REP_VALUE='must be tracker, local or none — repair: run /setup:start --rerun'
+REP_NONE='needs a tracker, but the effective tracker is none — repair:'
+REP_JSON='is not valid JSON (one JSON object expected) — repair:'
+
+# ---- 30 ----
+ok=0
+d="$(fx o1)"; run "$d" owner
+oline3 legacy absent && line repair=none || { ok=1; echo "  no profile: $OUT / $ERR"; }
+d="$(fx o1b '{"tracker":"jira","workflow":{"preset":"trunk"}}')"; run "$d" owner
+oline3 legacy absent && line repair=none || ok=1
+mkdir -p "$W/o1c"; run "$W/o1c" owner
+oline3 legacy absent && line repair=none || { ok=1; echo "  not a repo: $OUT / $ERR"; }
+check "$ok" "owner: no key gives legacy with exit 0"
+
+# ---- 31 ----
+ok=0
+d="$(fx o2 '{"workflow":{"backlog_source":"local"}}')"; backlog "$d"; O2="$d"; run "$d" owner
+oline3 local present && line repair=none || ok=1
+d="$(fx o2b '{"workflow":{"backlog_source":"none"}}')"; run "$d" owner
+oline3 none absent && line repair=none || ok=1
+d="$(fx o2c '{"tracker":"jira","workflow":{"backlog_source":"tracker"}}')"; backlog "$d"; O2C="$d"; run "$d" owner
+oline3 tracker present && line repair=none || { ok=1; echo "  tracker jira: $OUT / $ERR"; }
+p="$(jq -c '{tracker:"none", workflow:{backlog_source:"tracker"}, teams:(.teams|del(.github)|.tracker="jira"|.pr_provider="none")}' "$ROOT/.claude/project-profile.json.example")"
+d="$(fx o2d "$p")"; run "$d" owner
+oline3 tracker absent && line repair=none || { ok=1; echo "  teams jira: $OUT / $ERR"; }
+d="$(fx o2e '{"workflow":{"backlog_source":"local"}}')"; mkdir -p "$d/.agents"; : > "$d/.agents/backlog.md"; run "$d" owner
+oline3 local absent || ok=1
+check "$ok" "owner: local, none and tracker give their owner with exit 0"
+
+# ---- 32 ----
+ok=0
+d="$(fx o3 '{"tracker":"none","workflow":{"backlog_source":"tracker"}}')"; run "$d" owner
+oline3 invalid absent && printf '%s\n' "$OUT" | grep -q "^repair=.*$REP_NONE" || { ok=1; echo "  $OUT"; }
+check "$ok" "owner: tracker with tracker none gives invalid and the repair line"
+
+# ---- 33 ----
+ok=0
+d="$(fx o4 '{"tracker":"github","workflow":{"backlog_source":"tracker"}}')"; run "$d" owner
+oline3 tracker absent && ! line repair=none && ! line repair= && printf '%s\n' "$OUT" | grep -q '^repair=.*github.repo' \
+  || { ok=1; echo "  $OUT / $ERR"; }
+check "$ok" "owner: tracker whose tracker does not resolve keeps tracker with the adapter message"
+
+# ---- 34 ----
+ok=0
+for v in '"jira"' 'null' '""' '3'; do
+  d="$(fx "o5-$v" "{\"workflow\":{\"backlog_source\":$v}}")"; run "$d" owner
+  oline3 invalid absent && printf '%s\n' "$OUT" | grep -qF "$REP_VALUE" || { ok=1; echo "  value $v: $OUT"; }
+done
+d="$(fx o5j '{')"; run "$d" owner
+oline3 invalid absent && printf '%s\n' "$OUT" | grep -qF "repair=.claude/project-profile.json $REP_JSON" \
+  && ! printf '%s\n' "$OUT" | grep -q 'error:' || { ok=1; echo "  json: $OUT / $ERR"; }
+check "$ok" "owner: other values and bad JSON give invalid with exit 0"
+
+# ---- 35 ----
+ok=0
+OUT="$(cd "$W" && bash "$RES" owner --root "$O2" 2> "$W/err")"; RC=$?
+oline3 local present || { ok=1; echo "  --root: $OUT"; }
+OUT="$(cd "$W" && bash "$RES" owner --root "$W/no-such-dir" 2> "$W/err")"; RC=$?
+oline3 invalid absent && line "repair=--root $W/no-such-dir is not a directory" || { ok=1; echo "  missing root: $OUT"; }
+par="$(fx o6 '{}')"; mkdir -p "$par/child/.claude"
+printf '%s\n' '{"tracker":"jira","workflow":{"backlog_source":"tracker"}}' > "$par/child/.claude/project-profile.json"
+OUT="$(cd "$par" && bash "$RES" owner --root "$par/child" 2> "$W/err")"; RC=$?
+child="$(cd "$par/child" && pwd -P)"
+oline3 tracker absent && line "repair=tracker not verifiable — $child is not a git toplevel" || { ok=1; echo "  nested: $OUT"; }
+run "$par" owner
+oline3 legacy absent || ok=1
+check "$ok" "owner: --root reads the given directory and a non-toplevel tracker is not verifiable"
+
+# ---- 36 ----
+ok=0
+d="$(fx o7 '{}')"
+run "$d" owner extra; [ "$RC" -eq 2 ] && eline usage || ok=1
+run "$d" owner --to local; [ "$RC" -eq 2 ] && eline usage || ok=1
+run "$d" owner --root; [ "$RC" -eq 2 ] && eline usage || ok=1
+run "$d" effect --to local --root .; [ "$RC" -eq 2 ] && eline usage || ok=1
+check "$ok" "owner: an extra argument exits 2"
+
+# ---- 37 ----
+ok=0
+for d in "$O2" "$O2C" "$C17"; do
+  before="$(snap "$d")"
+  run "$d" owner; run "$d" owner --root "$d"
+  [ "$(snap "$d")" = "$before" ] || ok=1
+done
+check "$ok" "read-only: owner changes no fixture file"
+
 # ---- the /setup:start blocks ----
 ok=0
 extract "$START" '# setup-start:profile-fresh' "$W/fresh.sh" || ok=1
@@ -356,7 +449,7 @@ for lit in 'allowed-tools: Bash(bash .claude/lib/backlog-source.sh:*)' \
   '→ `workflow.backlog_source` (`tracker` | `local` | `none`)' \
   'bash .claude/lib/backlog-source.sh recommend --mode' \
   'bash .claude/lib/backlog-source.sh effect --to' \
-  'plan owner: tracker — no local backlog to build; take the work from the tracker' \
+  '`/prime-ba` → `/brainstorm-ba` → `/jira create`' \
   'Zostaw bez zmian / Leave unset (legacy)' \
   'Keep is not offered for Q9 whenever recommend prints current_source=invalid' \
   'After every Q4 change on Screen 3, run recommend again' \

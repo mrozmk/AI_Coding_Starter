@@ -1,4 +1,5 @@
 ---
+allowed-tools: Bash(bash .claude/lib/backlog-source.sh owner)
 description: Create global rules (CLAUDE.md + architecture.md + project README) from codebase analysis
 ---
 
@@ -210,6 +211,8 @@ This phase produces **three files** — `CLAUDE.md` (rules), `.agents/memory/arc
 ### 3.1 Create `CLAUDE.md`
 
 Use the template at `.claude/templates/CLAUDE-template.md` as a starting point.
+
+**Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), once, when filling the template's `**Flow:**` line: `tracker` → write the tracker route `sources/` → `/discover` → `/architect` → `/maintain:refresh-brief` → `/prime-ba` → `/brainstorm-ba` → `/jira create` (tracker jira) or `/create-task` (tracker github) → `/start-task <KEY>` | `/start-team` → `/qa-verify <KEY>`; `none` or `invalid` → the template line without `[/setup:create-backlog]`, its `[/check-backlog]` clause, `[/setup:delivery-plan]` and `[tracker sync]`; `local` and `legacy` → the template line as it stands. The template itself is not changed.
 
 **Output path**: `CLAUDE.md` (project root)
 

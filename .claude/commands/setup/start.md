@@ -351,7 +351,9 @@ Nothing changed → `kept`; else `created (<auto|policy: N ask rules removed | c
 
 Print one numbered list. Run nothing. State that the listed commands continue in this same primed conversation, or that `/prime` must be repeated after a fresh chat (`/discover`, `/architect`, `/setup:create-backlog` and `/brainstorm` stop without it).
 
-**Plan owner.** Read `bash .claude/lib/backlog-source.sh show` on the written profile. The steps marked *(local plan)* print only when `backlog_source` is `local` or `unset`; with `tracker` print in their place the one line `plan owner: tracker — no local backlog to build; take the work from the tracker`; with `none` leave them out.
+**Plan owner.** Read `bash .claude/lib/backlog-source.sh show` on the written profile. The steps marked *(local plan)* print only when `backlog_source` is `local` or `unset`; with `tracker` print in their place the tracker route below; with `none` leave them out.
+
+**Plan owner — route** (`bash .claude/lib/backlog-source.sh owner`; rules: `.agents/reference/plan-owner.md`). Under `tracker` the *(local plan)* steps are replaced by the saved route `/prime-ba` → `/brainstorm-ba` → `/jira create` (tracker jira) or `/create-task` (tracker github) → `/start-task <KEY>` → `/maintain:checks-verification` → `/qa-verify <KEY>`. Under `none` the *(local plan)* steps are omitted and the work starts with `/brainstorm <topic>`. Under `tracker` and `none` the solo lines of greenfield step 11 take the tracker key (`tracker`) or the topic (`none`) in place of `<Task>`. Under `local` (and `unset`) the lists stand as written.
 
 **Greenfield:**
 1. `/prime` — this command ran unprimed; `/discover` and `/architect` need the Loader Convention context

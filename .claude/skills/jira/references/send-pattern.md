@@ -36,6 +36,8 @@ op) — an update with only `fields` wipes them.
 
 ## Steps (per Epic folder)
 
+**Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), before step 1: `tracker`, `none` or `invalid` → the send refuses as `SKILL.md` → Flow H states; `local` and `legacy` → the steps below.
+
 ### 1. Validate locally — before any MCP call
 
 - **Revisions:** the PRD's `**Current:**` > the backlog's `**Scope rev:**` → stop "backlog trails the
@@ -131,6 +133,8 @@ The Epic key into every Task's `parent_epic_key`.
 The sync Step 6 primitive per file: backlog `Jira` cell + frontmatter `KEY (unverified)` → verify →
 `KEY`, `status: sent`, `sent_at`. A 4xx stops that row (`last_error`); the user decides whether to
 continue. **Never `jira_batch_create_issues`.**
+
+**Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), run again after step 6's `y` and before each sequential write-back of a key into the backlog (R6): write only under `local` or `legacy`; any other owner → stop, write nothing more (no further create, no cell), report `Backlog: plan owner <owner> — no backlog write` and list every issue already created in this run (key + row id) for recovery.
 
 ### 10. Post-create operations — in this order
 

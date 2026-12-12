@@ -81,10 +81,10 @@ check "$ok" "skill calls only its six adapter ops"
 want="$(printf '%s\n' 'Bash(bash .claude/lib/team-tracker.sh which)' \
   'Bash(bash .claude/lib/team-tracker.sh create-issue:*)' 'Bash(bash .claude/lib/team-tracker.sh add-labels:*)' \
   'Bash(bash .claude/lib/team-tracker.sh set-status:*)' 'Bash(bash .claude/lib/team-tracker.sh add-sub-issue:*)' \
-  'Bash(bash .claude/lib/team-tracker.sh item-status:*)' | sort)"
+  'Bash(bash .claude/lib/team-tracker.sh item-status:*)' 'Bash(bash .claude/lib/backlog-source.sh owner)' | sort)"
 got="$(printf '%s' "$AL" | grep -oE 'Bash\([^)]*\)' | sort)"
 [ -n "$got" ] && [ "$got" = "$want" ]
-check $? "frontmatter Bash patterns are exactly the six"
+check $? "frontmatter Bash patterns are exactly the seven"
 
 ordered "$SK" 'Refusals — stop before anything is written' '\.agents/team/team\.json' \
   'ask the Supervisor or the Advisor' '/jira sync' 'bash \.claude/lib/team-tracker\.sh which' \

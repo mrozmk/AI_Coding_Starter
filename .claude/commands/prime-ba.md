@@ -152,6 +152,7 @@ the PRD or the brief (already in context), no closing summary. Narrate only an a
 - Skipped per reason (`SKIPPED_CAP` / `SKIPPED_MAXLOAD` / `SKIPPED_BUDGET`), naming the skipped items up to `MAXSKIP`
 
 ### Register & backlog — facts
+- First, the `OWNER` row: `Plan owner: <owner> · <knowledge> · <next>` (**Plan owner** — the plan's `OWNER` row is `bash .claude/lib/backlog-source.sh owner` read by `prime-ba.mjs`; rules: `.agents/reference/plan-owner.md`). Under `tracker`, `none` or `invalid` the backlog lines below are replaced by `backlog: not the plan (plan owner <owner>)`
 - The register header line, the counts per kind and state, the newest `D-n` titles with their `**Approval:**`
 - `backlog-check` output verbatim (errors and warnings), or "clean"
 - `**Detail:**`, `**Last check:**` fresh / stale / none (with the reason) / never checked, `Current` vs `Scope rev` (behind → `/update-backlog`)
@@ -174,10 +175,12 @@ the PRD or the brief (already in context), no closing summary. Narrate only an a
 - Local workspace: from step 4
 
 ### Warnings (omit section if none)
-- One line per `WARN` row, and one per skip reason with its own count and bytes — never collapsed
+- One line per `WARN` row, and one per skip reason with its own count and bytes — never collapsed (a `WARN plan-owner` row prints its repair line once)
 - One line per `ERROR` and `MISSING` row (what is absent and the command that creates it)
 
 ### Next steps
+**Plan owner** — the `OWNER` row (`bash .claude/lib/backlog-source.sh owner`; rules: `.agents/reference/plan-owner.md`) filters this list first: under `tracker`, `none` or `invalid` drop `/setup:create-backlog`, `/jira sync` and `/jira create epic` and lead with `/brainstorm-ba <input>` (`invalid`: the repair line comes first). Under `local` with a `MISSING backlog` row, the create / repair step is the only source-dependent cue — no `/jira sync`, `/jira create epic`, `/brainstorm <Task>` or "ready" fallback until the backlog is ready. `legacy` → the list as written.
+
 At most 3, the earliest that apply in this route order:
 - `/discover` — no PRD yet, product direction unclear
 - `/discover --import <file>` — requirements exist outside the repo (doc, CSV, spreadsheet) and carry no ids yet

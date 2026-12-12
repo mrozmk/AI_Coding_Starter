@@ -2,8 +2,8 @@
 # The plan-owner resolver — the ONLY reader of workflow.backlog_source (tracker | local | none;
 # absent = legacy). /setup:start is the key's only writer; no command parses the key itself.
 #
-# Usage: bash .claude/lib/backlog-source.sh [show|recommend|effect] [--mode brownfield|greenfield]
-#          [--tracker jira|github|none] [--to tracker|local|none]
+# Usage: bash .claude/lib/backlog-source.sh [show|recommend|effect|owner] [--mode brownfield|greenfield]
+#          [--tracker jira|github|none] [--to tracker|local|none] [--root <dir>]
 #   show                                    (default) the recorded owner, its source, the effective
 #                                           tracker (team-tracker.sh which) and the backlog file
 #                                           → backlog_source= source=profile|legacy
@@ -13,36 +13,42 @@
 #                                             evidence=none|<text> current= current_source=legacy|profile|invalid
 #   effect --to <owner>                     what a switch touches → from= to= mapped_epics= mapped_tasks=
 #                                             mapped_check= open_runs= open_runs_check= run=<team> <ticket> <run>… writes=none
+#   owner [--root <dir>]                    the plan owner for consumers (.agents/reference/plan-owner.md)
+#                                           → owner=local|tracker|none|legacy|invalid
+#                                             backlog_file=present|absent repair=none|<line>; always exit 0
 #
 # One key=value record per line. A stored value that is not a plain printable string is printed as
 # JSON (null, "", 3, "a\nb"), so every record stays one line.
 #
 # Exit codes: 0 ok · 2 usage, an invalid profile, or (show) an invalid owner / an unloadable tracker
-#   profile — each with an `error: … — repair: …` line on stderr.
+#   profile — each with an `error: … — repair: …` line on stderr. `owner` exits 2 only on a usage
+#   error: every other failure is `owner=invalid` with a `repair=` line.
 # Read-only: writes no project file, makes no network call. Bash 3.2 compatible (macOS /bin/bash).
 set -uo pipefail
 
 # Physical: backlog-check.mjs's entry guard compares the module path and prints nothing through a symlink.
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
-USAGE="usage: backlog-source.sh [show|recommend|effect] [--mode brownfield|greenfield] [--tracker jira|github|none] [--to tracker|local|none]"
+USAGE="usage: backlog-source.sh [show|recommend|effect|owner] [--mode brownfield|greenfield] [--tracker jira|github|none] [--to tracker|local|none] [--root <dir>]"
 
 die() { echo "error: $2" >&2; exit "$1"; }
 usage() { die 2 "$USAGE${1:+ — $1}"; }
 
 OP=show
 case "${1:-}" in
-  show|recommend|effect) OP="$1"; shift ;;
+  show|recommend|effect|owner) OP="$1"; shift ;;
   '') ;;
   --*) ;;
   *) usage "unknown op '$1'" ;;
 esac
-MODE=""; TRK=""; TO=""
+MODE=""; TRK=""; TO=""; ROOT_ARG=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --mode|--tracker|--to) [ $# -ge 2 ] || usage "$1 needs a value" ;;
+    --mode|--tracker|--to|--root) [ $# -ge 2 ] || usage "$1 needs a value" ;;
     *) usage "unknown argument '$1'" ;;
   esac
   case "$1" in
+    --root) [ "$OP" = owner ] || usage "--root is an owner flag"
+      ROOT_ARG="$2" ;;
     --mode) [ "$OP" = recommend ] || usage "--mode is a recommend flag"
       case "$2" in brownfield|greenfield) MODE="$2" ;; *) usage "--mode $2" ;; esac ;;
     --tracker) [ "$OP" = recommend ] || usage "--tracker is a recommend flag"
@@ -55,12 +61,29 @@ done
 if [ "$OP" = recommend ] && { [ -z "$MODE" ] || [ -z "$TRK" ]; }; then usage "recommend needs --mode and --tracker"; fi
 if [ "$OP" = effect ] && [ -z "$TO" ]; then usage "effect needs --to"; fi
 
-ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)"
+# owner_out <owner> <backlog_file> <repair> → the owner op's three records, then exit 0
+owner_out() {
+  echo "owner=$1"
+  echo "backlog_file=$2"
+  echo "repair=$(printf '%s' "$3" | tr '\n' ' ')"
+  exit 0
+}
+
+if [ -n "$ROOT_ARG" ]; then
+  ROOT="$(cd "$ROOT_ARG" 2>/dev/null && pwd -P)" || owner_out invalid absent "--root $ROOT_ARG is not a directory"
+else
+  ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)"
+fi
 P="$ROOT/.claude/project-profile.json"
 PROFILE='{}'
+JSON_REPAIR=".claude/project-profile.json is not valid JSON (one JSON object expected) — repair: fix the file, or run /setup:start --rerun"
+BACKLOG_FILE=absent
+[ ! -s "$ROOT/.agents/backlog.md" ] || BACKLOG_FILE=present
 if [ -f "$P" ]; then
-  jq -se 'length == 1 and (.[0] | type == "object")' "$P" > /dev/null 2>&1 \
-    || die 2 ".claude/project-profile.json is not valid JSON (one JSON object expected) — repair: fix the file, or run /setup:start --rerun"
+  if ! jq -se 'length == 1 and (.[0] | type == "object")' "$P" > /dev/null 2>&1; then
+    [ "$OP" != owner ] || owner_out invalid "$BACKLOG_FILE" "$JSON_REPAIR"
+    die 2 "$JSON_REPAIR"
+  fi
   PROFILE="$(cat "$P")"
 fi
 pj() { printf '%s\n' "$PROFILE" | jq -r "$1"; }
@@ -75,8 +98,8 @@ else
     KNOWN="$(pj .workflow.backlog_source)"
   fi
 fi
-BACKLOG_FILE=absent
-[ ! -s "$ROOT/.agents/backlog.md" ] || BACKLOG_FILE=present
+VALUE_REPAIR="workflow.backlog_source=$VALUE must be tracker, local or none — repair: run /setup:start --rerun and answer \"Who owns the work plan?\", or set the key by hand"
+NONE_REPAIR="workflow.backlog_source=tracker needs a tracker, but the effective tracker is none — repair: run /setup:start --rerun and choose local or none, or configure a tracker first"
 
 op_show() {
   local out tracker=unresolved errs=0
@@ -89,11 +112,11 @@ op_show() {
   echo "tracker=$tracker"
   echo "backlog_file=$BACKLOG_FILE"
   if [ "$SOURCE" = profile ] && [ -z "$KNOWN" ]; then
-    echo "error: workflow.backlog_source=$VALUE must be tracker, local or none — repair: run /setup:start --rerun and answer \"Who owns the work plan?\", or set the key by hand" >&2
+    echo "error: $VALUE_REPAIR" >&2
     errs=1
   fi
   if [ "$KNOWN" = tracker ] && [ "$tracker" = none ]; then
-    echo "error: workflow.backlog_source=tracker needs a tracker, but the effective tracker is none — repair: run /setup:start --rerun and choose local or none, or configure a tracker first" >&2
+    echo "error: $NONE_REPAIR" >&2
     errs=1
   fi
   if [ "$tracker" = unresolved ]; then
@@ -101,6 +124,28 @@ op_show() {
     errs=1
   fi
   [ "$errs" -eq 0 ] || exit 2
+}
+
+# `which` runs only in the tracker row, so legacy fixtures (no git, no profile) never reach the adapter.
+op_owner() {
+  local out top tracker
+  if [ "$SOURCE" = legacy ]; then owner_out legacy "$BACKLOG_FILE" none; fi
+  case "$KNOWN" in
+    local|none) owner_out "$KNOWN" "$BACKLOG_FILE" none ;;
+    tracker) ;;
+    *) owner_out invalid "$BACKLOG_FILE" "$VALUE_REPAIR" ;;
+  esac
+  if [ -n "$ROOT_ARG" ]; then
+    top="$(cd "$ROOT" && git rev-parse --show-toplevel 2>/dev/null)" && top="$(cd "$top" && pwd -P)" || top=""
+    [ "$top" = "$ROOT" ] || owner_out tracker "$BACKLOG_FILE" "tracker not verifiable — $ROOT is not a git toplevel"
+  fi
+  if out="$(cd "$ROOT" && bash "$HERE/team-tracker.sh" which 2>&1)"; then
+    tracker="$(printf '%s\n' "$out" | sed -n 's/^tracker=//p')"
+    [ "$tracker" != none ] || owner_out invalid "$BACKLOG_FILE" "$NONE_REPAIR"
+    owner_out tracker "$BACKLOG_FILE" none
+  fi
+  out="$(printf '%s\n' "$out" | sed -n '/./{p;q;}')"
+  owner_out tracker "$BACKLOG_FILE" "${out:-team-tracker.sh which failed}"
 }
 
 op_recommend() {
@@ -194,5 +239,6 @@ case "$OP" in
   show) op_show ;;
   recommend) op_recommend ;;
   effect) op_effect ;;
+  owner) op_owner ;;
 esac
 exit 0

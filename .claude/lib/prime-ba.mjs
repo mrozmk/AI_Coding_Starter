@@ -15,6 +15,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { planOwner } from './plan-owner.mjs';
+import { backlogIsPlan } from './plan-owner.mjs';
 
 export const DEFAULT_BUDGET = 163840;
 export const FULL_BUDGET = 327680;
@@ -409,7 +411,51 @@ export function extractDecisions(root) {
   return `${out.join('\n')}\n`;
 }
 
+/** Why a present backlog under a local owner is unreadable (R1, .agents/reference/plan-owner.md), or null. */
+function localBacklogProblem(root) {
+  const checker = path.join(HERE, 'backlog-check.mjs');
+  if (!fs.existsSync(checker)) return 'backlog-check.mjs absent — the backlog cannot be checked; run /maintain:sync-from-starter';
+  let text;
+  let code = 0;
+  try {
+    text = execFileSync(process.execPath, [checker, '--root', root, '--json'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (e) {
+    text = `${e.stdout ?? ''}`;
+    code = e.status ?? 1;
+    if (!text.trim()) return `${`${e.stderr ?? ''}`.split('\n').find((l) => l.trim()) ?? `backlog-check exit ${code}`}`;
+  }
+  let res;
+  try { res = JSON.parse(text); } catch { return `backlog-check printed no result (exit ${code})`; }
+  if (res.legacy) return 'legacy WP backlog — regenerate with /setup:create-backlog';
+  if (res.preScope) return 'pre-Scope backlog — run node .claude/lib/backlog-migrate.mjs --write';
+  // A malformed header (a table not found or missing a column) is unreadable; any other checker
+  // error, an Epic file's included, is a content finding: the file stays the plan and its output is
+  // shown whole. Parsed without the Epic files, so only the two tables' problems count.
+  if (code && BC) {
+    const { md } = BC.readBacklogFiles(path.join(root, '.agents', 'backlog.md'));
+    const { problems = [] } = BC.parseBacklog(md ?? '');
+    if (problems.length) return problems[0];
+  }
+  return null;
+}
+
+/**
+ * The plan owner and what it makes of `.agents/backlog.md`: `plan` true when the file is the plan to
+ * load; `problem` the MISSING text a local owner gets for an absent, empty or unreadable file.
+ */
+function backlogGate(root) {
+  const o = planOwner(root);
+  if (o.owner === 'legacy') return { o, plan: true, problem: null };
+  if (o.owner !== 'local') return { o, plan: false, problem: null };
+  if (o.backlogFile === 'absent') return { o, plan: false, problem: '.agents/backlog.md absent — /setup:create-backlog' };
+  const why = localBacklogProblem(root);
+  return { o, plan: !why, problem: why ? `.agents/backlog.md unreadable — ${why}` : null };
+}
+
 export function extractBacklog(root, { summary = false } = {}) {
+  const gate = backlogGate(root);
+  if (!backlogIsPlan(gate.o.owner)) return `plan owner ${gate.o.owner} — .agents/backlog.md is not the plan\n`;
+  if (gate.problem) return `${gate.problem}\n`;
   const backlogPath = path.join(root, '.agents', 'backlog.md');
   if (!readText(root, '.agents/backlog.md')) return 'no local backlog — .agents/backlog.md absent\n';
   const out = [];
@@ -884,8 +930,21 @@ export function buildPlan(root, mode = 'default', { rootArg = null, argsIgnored 
   if (!arch) missing.push('MISSING\tarchitecture\tdocs/architecture.md absent — /architect');
   const decisions = readText(root, '.agents/memory/decisions.md');
   if (!decisions) missing.push('MISSING\tdecisions\t.agents/memory/decisions.md absent');
-  const backlog = readText(root, '.agents/backlog.md');
-  if (!backlog) missing.push('MISSING\tbacklog\t.agents/backlog.md absent — /setup:create-backlog');
+  // The plan owner decides whether .agents/backlog.md is the plan at all (.agents/reference/plan-owner.md).
+  const gate = backlogGate(root);
+  const backlog = gate.plan ? readText(root, '.agents/backlog.md') : null;
+  if (gate.o.owner === 'legacy' && !backlog) missing.push('MISSING\tbacklog\t.agents/backlog.md absent — /setup:create-backlog');
+  if (gate.problem) missing.push(`MISSING\tbacklog\t${gate.problem}`);
+  const knowledge = readText(root, '.agents/wiki/index.md') ? 'knowledge: wiki present' : 'knowledge: no wiki (/setup:createwikillm)';
+  const NEXT = {
+    tracker: 'next: /brainstorm-ba <input> (work comes from the tracker by key)',
+    none: 'next: /brainstorm-ba <input> or /brainstorm <topic> (no plan)',
+    invalid: 'next: repair the plan owner first',
+    local: 'next: as the backlog cues below',
+    legacy: 'plan owner: unset — commands follow the backlog file; record it with /setup:start --rerun',
+  };
+  const ownerRows = [`OWNER\t${gate.o.owner}\t${knowledge}\t${NEXT[gate.o.owner]}`];
+  if (gate.o.repair) warns.push(`WARN\tplan-owner\t${gate.o.repair}`);
   const cr = guard('code roots', () => codeRoots(root), { roots: [], errors: [], profileMissing: false });
   if (cr.profileMissing) missing.push('MISSING\tprofile\t.claude/project-profile.json absent — /setup:start');
   errors.push(...cr.errors);
@@ -1035,6 +1094,7 @@ export function buildPlan(root, mode = 'default', { rootArg = null, argsIgnored 
       `PRIME_BA\tmode=${mode}\tbudget=${budget}\tpages=${pages}`,
       `CONST\t${Object.entries(CONSTANTS).map(([k, v]) => `${k}=${v}`).join(' ')}`,
       ...(argsIgnored ? ['ARGS_IGNORED\t/prime-ba takes no topic — the command that works on the topic loads it'] : []),
+      ...ownerRows,
       ...mand.flatMap(rowOf),
       ...chosen.flatMap(rowOf),
       ...(prd ? [`INDEX\t${prd.size}\tdocs/PRD.md\tregister index + newest ${CHANGELOG_NEWEST} D-n — narrative not loaded`

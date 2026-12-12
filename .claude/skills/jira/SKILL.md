@@ -4,7 +4,7 @@ description: Create, edit, search, comment, link, and transition Jira Cloud Epic
 when_to_use: |
   Triggered by phrases in Polish or English like "stwórz task", "create epic", "edytuj bug", "zaktualizuj", "dodaj komentarz", "add comment", "pokaż moje bugi", "show my bugs", "zmień status", "transition", "zablokuj przez", "blocked by", "powiąż z", "link to", or any reference to a Jira issue key (regex [A-Z]+-\d+). Also via explicit /jira invocation with optional subcommand as first argument: /jira bulk, /jira sync, /jira search, /jira transition, /jira comment, /jira link, /jira create, /jira update. Handles Epic / Task / Bug only — no sub-tasks.
 argument-hint: "[subcommand] [args...]"
-allowed-tools: mcp__atlassian__jira_get_issue mcp__atlassian__jira_search mcp__atlassian__jira_search_fields mcp__atlassian__jira_get_project_issue_types mcp__atlassian__jira_get_create_fields mcp__atlassian__jira_create_issue mcp__atlassian__jira_update_issue mcp__atlassian__jira_add_comment mcp__atlassian__jira_transition_issue mcp__atlassian__jira_get_transitions mcp__atlassian__jira_create_issue_link mcp__atlassian__jira_get_link_types mcp__atlassian__jira_get_all_projects mcp__atlassian__jira_batch_create_issues Bash(node .claude/skills/jira/scripts/ba-tasks.mjs:*) Bash(bash .claude/lib/team-tracker.sh which)
+allowed-tools: mcp__atlassian__jira_get_issue mcp__atlassian__jira_search mcp__atlassian__jira_search_fields mcp__atlassian__jira_get_project_issue_types mcp__atlassian__jira_get_create_fields mcp__atlassian__jira_create_issue mcp__atlassian__jira_update_issue mcp__atlassian__jira_add_comment mcp__atlassian__jira_transition_issue mcp__atlassian__jira_get_transitions mcp__atlassian__jira_create_issue_link mcp__atlassian__jira_get_link_types mcp__atlassian__jira_get_all_projects mcp__atlassian__jira_batch_create_issues Bash(node .claude/skills/jira/scripts/ba-tasks.mjs:*) Bash(bash .claude/lib/team-tracker.sh which) Bash(bash .claude/lib/backlog-source.sh owner)
 ---
 
 # Jira skill
@@ -324,6 +324,8 @@ Summary of invariants carried through: `jira_get_transitions` first → pick id 
 ---
 
 ## Flow H — Sync (backlog → Jira) = H1 draft + H2 send
+
+**Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), first in Flows H, H1, H2 and I: `tracker` → stop: "plan owner is tracker — the tracker owns the plan; take requirement work to /brainstorm-ba"; `none` → stop: "plan owner is none — this project keeps no plan; record a local owner with /setup:start --rerun first"; `invalid` → stop with the `repair=` line; `local` and `legacy` → the flow as written. R6: the op runs again after the user's confirmation and before each sequential write-back of a key into the backlog; on a switch the flow stops, writes nothing more and lists the issues already created for recovery. The ad-hoc flows (A–G: create, update, search, comment, link, transition) do not depend on the owner.
 
 First — before H1 writes any draft — `sync` runs `node .claude/lib/backlog-check.mjs` and then the
 review gate `node .claude/lib/backlog-check.mjs --review-gate "/jira sync"` (add `--unchecked` when

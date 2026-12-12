@@ -157,6 +157,8 @@ first (a reviewed architecture, so the successor is defined) and proposes the re
 row is marked `superseded by NFR-m per D-k` only by the register owner through an approved scope `D-n` (`/update-backlog`, which bumps `Current` per the register rules) — `/architect` never writes a PRD register line.
 Before a backlog exists, retiring a legacy row goes through the `/discover` update mode's register
 change (`discover.md:89-99`, a `D-n`), since `/update-backlog` needs `.agents/backlog.md`.
+"Before a backlog exists" holds while the plan owner is not `local` (legacy: while no backlog exists) —
+`bash .claude/lib/backlog-source.sh owner`, rules: `.agents/reference/plan-owner.md`.
 
 **One definition:** an id is defined in exactly one of the two files (PRD §6 or `## Qualities`).
 

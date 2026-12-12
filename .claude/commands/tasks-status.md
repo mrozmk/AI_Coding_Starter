@@ -1,6 +1,7 @@
 ---
 description: Task status report — what waits for the Operator, then what blocks Done for every open task (tracker jira, github or none), with team run state, PR state and one recommended next action each
 argument-hint: "(no arguments)"
+allowed-tools: Bash(bash .claude/lib/backlog-source.sh owner)
 ---
 
 # /tasks-status — what waits for you, and what blocks each task from Done
@@ -33,6 +34,8 @@ file stays English. Scratch files go to one `mktemp -d` directory, never into th
    - **none** — `.agents/backlog.md` Task rows whose `Status` is not `DONE` and whose `Task` cell
      is not `(withdrawn…)`. A legacy or malformed backlog (as `/execute` defines it) → say so and
      list nothing. No backlog → no tracker part; the report shows teams only.
+
+   **Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), once, before the list: with tracker `none` the backlog rows above are read only under owner `local` or `legacy`; owner `none` or `invalid` → no tracker part, teams only (`invalid` also prints its `repair=` line). With tracker `jira` or `github` the tracker list stands and local backlog rows are never joined to it.
 
 3. **Team state** — only when the profile has a `teams` block; otherwise skip this step and every
    team column. `bash .claude/lib/team-snapshot.sh --out <scratch>/snap.json`, once. Join
