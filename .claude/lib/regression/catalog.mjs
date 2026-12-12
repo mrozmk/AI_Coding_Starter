@@ -32,6 +32,7 @@ const CRITERION = /^E\d+-\d+\.AC\d+ \[[0-9a-f]{6}\]$/;
 export const CRITERION_BARE = /^E\d+-\d+\.AC\d+$/;
 const FLOW = /^FL-\d+(\.A\d+)?$/;
 const TRACKER = new RegExp(`^(${JIRA_ISSUE_KEY_SOURCE}|#\\d+)( \\[[0-9a-f]{6}\\])?$`);
+const TRACKER_KEY = new RegExp(`^(${JIRA_ISSUE_KEY_SOURCE}|#\\d+)$`);
 const WORDS = new Set(['live', 'code']);
 const SPEC = /^(\S+) › (.+)$/;
 const FIELD_SPLIT = / · (?=\*\*[A-Za-z]+:\*\*)/;
@@ -466,7 +467,7 @@ function parseArgs(argv) {
   for (const f of ['spec', 'plan', 'key']) if (args[f] !== undefined && !delta) throw new UsageError(`--${f} needs --delta`);
   if (args.planning && args.plan === undefined) throw new UsageError('--planning needs --delta and --plan');
   if (args.candidate !== undefined && !args.backlog) throw new UsageError('--candidate needs --backlog');
-  if (args.key !== undefined && !new RegExp(`^(${JIRA_ISSUE_KEY_SOURCE}|#\\d+)$`).test(args.key)) throw new UsageError(`--key ${args.key} is no tracker key (ABC-12 or #12)`);
+  if (args.key !== undefined && !TRACKER_KEY.test(args.key)) throw new UsageError(`--key ${args.key} is no tracker key (ABC-12 or #12)`);
   return args;
 }
 
