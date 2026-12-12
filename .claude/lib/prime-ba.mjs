@@ -429,10 +429,11 @@ function localBacklogProblem(root) {
   if (res.legacy) return 'legacy WP backlog — regenerate with /setup:create-backlog';
   if (res.preScope) return 'pre-Scope backlog — run node .claude/lib/backlog-migrate.mjs --write';
   // A malformed header (a table not found or missing a column) is unreadable; any other checker
-  // error is a content finding: the file stays the plan and its output is shown whole.
+  // error, an Epic file's included, is a content finding: the file stays the plan and its output is
+  // shown whole. Parsed without the Epic files, so only the two tables' problems count.
   if (code && BC) {
-    const { md, epicFiles } = BC.readBacklogFiles(path.join(root, '.agents', 'backlog.md'));
-    const { problems = [] } = BC.parseBacklog(md ?? '', { epicFiles });
+    const { md } = BC.readBacklogFiles(path.join(root, '.agents', 'backlog.md'));
+    const { problems = [] } = BC.parseBacklog(md ?? '');
     if (problems.length) return problems[0];
   }
   return null;

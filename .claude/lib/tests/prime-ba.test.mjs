@@ -1009,3 +1009,18 @@ test('owner local with a checker content finding keeps the backlog layer and the
   assert.ok(ex.stdout.includes('unknown dependency E9-9'), ex.stdout);
   assert.ok(ex.stdout.split('\n').includes('exit 1'), ex.stdout);
 });
+
+test('owner local with an Epic file finding keeps the backlog layer and the checker output', () => {
+  const d = ownerRepo({ workflow: { backlog_source: 'local' } });
+  write(d, '.agents/backlog.md', fs.readFileSync(BACKLOG_FIXTURE, 'utf8'));
+  const epic = path.join(path.dirname(BACKLOG_FIXTURE), 'backlog', 'E1-pre-orders.md');
+  write(d, '.agents/backlog/E1-pre-orders.md', `${fs.readFileSync(epic, 'utf8')}\n## Notes for later\n`);
+  const out = plan(d);
+  assert.deepEqual(missingBacklog(out), [], out);
+  assert.ok(backlogLayer(out), out);
+  const ex = run(['extract', 'backlog', '--root', d]);
+  assert.equal(ex.status, 0, ex.stderr);
+  assert.ok(!ex.stdout.includes('unreadable'), ex.stdout);
+  assert.ok(ex.stdout.startsWith('backlog-check:\n'), ex.stdout);
+  assert.ok(ex.stdout.includes('unexpected heading'), ex.stdout);
+});
