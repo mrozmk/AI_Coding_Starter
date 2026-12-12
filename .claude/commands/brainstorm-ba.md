@@ -85,7 +85,7 @@ direct command (`/update-backlog`, `/jira update`, a tracker comment); a tool or
 
 ### Step 1 — Existing-state verification
 
-**Plan owner** (Step 0's `bash .claude/lib/backlog-source.sh owner`; rules: `.agents/reference/plan-owner.md`): under `local` the backlog's readiness is established before source-dependent verification and Task shaping — on a fresh run and on both resume paths. An absent or empty file stops with `/setup:create-backlog`; an unrecognised header or a checker refusal stops with its repair; nothing is shaped or approved. After the repair the run re-verifies and shapes local update intents.
+**Plan owner** (Step 0's `bash .claude/lib/backlog-source.sh owner`; rules: `.agents/reference/plan-owner.md`): under `local` the backlog's readiness is established before source-dependent verification and Task shaping — on a fresh run and on both resume paths. An absent or empty file stops with `/setup:create-backlog`; an unrecognised header or no checker result stops with its repair (a content finding of the checker is not unreadable — R1); nothing is shaped or approved. After the repair the run re-verifies and shapes local update intents.
 
 Mandatory, before any question or proposal. Whenever a backlog, a tracker or a code root exists,
 establish **what is already there** for the area the input touches, on four surfaces:

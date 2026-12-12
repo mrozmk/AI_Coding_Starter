@@ -411,7 +411,7 @@ export function extractDecisions(root) {
   return `${out.join('\n')}\n`;
 }
 
-/** Why a present backlog under a local owner is not usable (R1, .agents/reference/plan-owner.md), or null. */
+/** Why a present backlog under a local owner is unreadable (R1, .agents/reference/plan-owner.md), or null. */
 function localBacklogProblem(root) {
   const checker = path.join(HERE, 'backlog-check.mjs');
   if (!fs.existsSync(checker)) return 'backlog-check.mjs absent — the backlog cannot be checked; run /maintain:sync-from-starter';
@@ -428,7 +428,13 @@ function localBacklogProblem(root) {
   try { res = JSON.parse(text); } catch { return `backlog-check printed no result (exit ${code})`; }
   if (res.legacy) return 'legacy WP backlog — regenerate with /setup:create-backlog';
   if (res.preScope) return 'pre-Scope backlog — run node .claude/lib/backlog-migrate.mjs --write';
-  if (code) return res.errors?.[0] ?? `backlog-check exit ${code}`;
+  // A malformed header (a table not found or missing a column) is unreadable; any other checker
+  // error is a content finding: the file stays the plan and its output is shown whole.
+  if (code && BC) {
+    const { md, epicFiles } = BC.readBacklogFiles(path.join(root, '.agents', 'backlog.md'));
+    const { problems = [] } = BC.parseBacklog(md ?? '', { epicFiles });
+    if (problems.length) return problems[0];
+  }
   return null;
 }
 

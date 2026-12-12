@@ -49,7 +49,8 @@ lead nobody answers questions and the tool is disabled.
    `.agents/reference/plan-owner.md`), run before confirming (R6): only `local` or `legacy` writes;
    any other owner → no backlog change, and the role record's message says
    `Backlog: plan owner <owner> — no backlog write`. Under `local` the backlog must be ready before the Task lookup and the
-   write: absent, empty, pre-Scope, legacy or refused by the checker → no write, the notes name
+   write: absent, empty, pre-Scope, legacy, a malformed header or no checker result (a content
+   finding is not unreadable — R1) → no write, the notes name
    `/setup:create-backlog` or the repair under `## Follow-ups`.
 4. Run `/commit`, then `/push` — to the same branch in every round.
 5. In round 1: {{PR_CREATE}}

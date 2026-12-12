@@ -994,3 +994,18 @@ test('owner local with an empty or malformed backlog prints MISSING and no backl
   const ex = run(['extract', 'backlog', '--root', d]);
   assert.ok(ex.stdout.includes('.agents/backlog.md unreadable — '), ex.stdout);
 });
+
+test('owner local with a checker content finding keeps the backlog layer and the checker output', () => {
+  const d = ownerRepo({ workflow: { backlog_source: 'local' } });
+  const md = fs.readFileSync(BACKLOG_FIXTURE, 'utf8').replace('| M | 4 | E1-1 | MUST |', '| M | 4 | E9-9 | MUST |');
+  write(d, '.agents/backlog.md', md);
+  const out = plan(d);
+  assert.deepEqual(missingBacklog(out), [], out);
+  assert.ok(backlogLayer(out), out);
+  const ex = run(['extract', 'backlog', '--root', d]);
+  assert.equal(ex.status, 0, ex.stderr);
+  assert.ok(!ex.stdout.includes('unreadable'), ex.stdout);
+  assert.ok(ex.stdout.startsWith('backlog-check:\n'), ex.stdout);
+  assert.ok(ex.stdout.includes('unknown dependency E9-9'), ex.stdout);
+  assert.ok(ex.stdout.split('\n').includes('exit 1'), ex.stdout);
+});

@@ -53,8 +53,10 @@ spawns the op with `--root`. A refusing script exits 1 with one stderr line
 - **R1 `local`** — the backlog is the plan. File present and readable → today's behaviour. File
   absent → the step names `/setup:create-backlog` (create) and stops where it would have used the
   file; never falls back to the tracker or to an ad-hoc topic. File present but unreadable
-  (malformed header, pre-Scope, legacy, checker refusal) → today's repair message (migrate,
-  regenerate, `/update-backlog`), never a fallback. R1 decides **before** any of the command's own
+  (malformed header — a table the checker cannot find or a missing column —, pre-Scope, legacy,
+  no checker result) → today's repair message (migrate, regenerate, `/update-backlog`), never a
+  fallback. Content findings of the checker (any other error it reports on a file it parsed) are
+  not "unreadable": the file is the plan and today's behaviour holds, the findings shown as today. R1 decides **before** any of the command's own
   fallbacks: a missing, empty or unreadable source stops with create / repair even where today's
   text treats such a file as absent and moves on (`/brainstorm` 3a, `/quick-change` "malformed →
   absent", `/brainstorm-ba` "unrecognised → legacy → tracker create", `/prime`'s next free Task).
