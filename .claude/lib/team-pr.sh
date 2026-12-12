@@ -21,7 +21,7 @@
 #   url                       → the host URL the prompts name
 #   preflight                 → the provider's start problems, one per line (none: no output)
 #   facts, url and preflight take no arguments; an adapter refuses a verb it does not implement
-#   (exit 2). `prs` and `merged` also run on a solo profile (no teams block): they go to the github
+#   (exit 2). `prs`, `merged` and `body-get` also run on a solo profile (no teams block): they go to the github
 #   adapter, which reads the repo itself.
 #
 # Three roots: the profile is read from $TEAM_PR_PROFILE_ROOT (the main checkout, set by the team
@@ -41,7 +41,7 @@ root="${TEAM_PR_PROFILE_ROOT:-$(git rev-parse --show-toplevel)}"
 die() { echo "error: $2" >&2; exit "$1"; }
 
 pf="$root/.claude/project-profile.json"
-case "${1:-}" in prs|merged) solo_op="$1" ;; *) solo_op= ;; esac
+case "${1:-}" in prs|merged|body-get) solo_op="$1" ;; *) solo_op= ;; esac
 if [ -n "$solo_op" ] && ! { [ -f "$pf" ] && jq -e '.teams | type == "object"' "$pf" >/dev/null 2>&1; }; then
   prov=github  # the solo read-only path is GitHub's; the adapter repeats its own repo detection
 else

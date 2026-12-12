@@ -368,8 +368,8 @@ issues names the *Changes* column alone, and one with neither ends on the spec.
 
 | Backlog | Tracker | New Tasks | Changes to existing issues |
 |---|---|---|---|
-| yes | jira | `/update-backlog <spec>` → its `Next step:` review → `/jira draft` → `/jira send` | `/update-backlog <spec>` records them (protected Tasks → delta Task, `Jira refresh` marker); the Jira side through `/jira resync` / `send --ops-only` |
-| yes | github | `/update-backlog <spec>` → its `Next step:` review → `/github-sync` | `/update-backlog <spec>`; `/github-sync` is create-only — edits to an existing issue are listed for the BA |
+| yes | jira | `/update-backlog <spec>` → its self-started review → `/jira draft` → `/jira send` | `/update-backlog <spec>` records them (protected Tasks → delta Task, `Jira refresh` marker); the Jira side through `/jira resync` / `send --ops-only` |
+| yes | github | `/update-backlog <spec>` → its self-started review → `/github-sync` | `/update-backlog <spec>`; `/github-sync` is create-only — edits to an existing issue are listed for the BA |
 | yes | none | `/update-backlog <spec>` | same |
 | no | jira | `/jira create --ba-spec <spec>` — the ready Tasks one by one, each body verbatim with its parent and labels (`--task <id>` for one); **not** `/jira draft`, which reads backlog rows and needs the namespace | `/jira update` / `/jira comment` per key |
 | no | github | `/create-task <draft>` per Task | listed for the BA (no edit command) |

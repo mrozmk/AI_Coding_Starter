@@ -3485,3 +3485,261 @@ test('touches: place names without a register warn and read as one file', () => 
     ['1 Task(s) name shared places but docs/architecture.md has no ## Shared places — every named place is read as one file']);
   assert.deepEqual(collidingPlaces(parsedOf(dir), loadInventory(dir).places).get('E1-2'), ['cache', 'router']);
 });
+
+// ---------------------------------------------------------------------------------------------
+// History rule and AD successors (#531) — on scratch copies of the prd-contract `new` example
+// ---------------------------------------------------------------------------------------------
+
+const EXAMPLES = path.join(path.dirname(SCRIPT), 'tests', 'fixtures', 'prd-contract');
+/** A scratch copy of one prd-contract example (`new` | `legacy`). */
+function example(name = 'new') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'backlog-example-'));
+  fs.cpSync(path.join(EXAMPLES, name), dir, { recursive: true });
+  return dir;
+}
+/** Rewrite one file of `dir` through `fn(text)`; asserts the text changed. */
+function rewrite(dir, rel, fn) {
+  const file = path.join(dir, rel);
+  const before = fs.readFileSync(file, 'utf8');
+  const after = fn(before);
+  assert.notEqual(after, before, `${rel}: the rewrite applied`);
+  fs.writeFileSync(file, after);
+}
+/** `text` with the table row whose first cell is `id` passed through `fn(cells)` (cells without the outer pipes). */
+const editRow = (text, id, fn) => text.split('\n').map((l) => {
+  if (!l.startsWith(`| ${id} |`)) return l;
+  return `| ${fn(l.slice(2, -2).split(' | ')).join(' | ')} |`;
+}).join('\n');
+const setCell = (index, value) => (cells) => cells.map((c, i) => (i === index ? value : c));
+// Column indexes: Task table Status 10, Ref 12; architecture Qualities and Decisions Status 7.
+const STATUS = 10;
+const REF = 12;
+const ARCH_STATUS = 7;
+const AD4_ROW = '| AD-4 | Ordering | data ownership | orders in a managed database with continuous backup | every order write | a lost paid order | Orders are written before the confirmation is shown. | active | `NFR-1` |';
+const E1_11_ROW = '| E1-11 | E1 | Move orders to continuous backup | tech | M | 4 | E1-4 | MUST | — | AD-4 | TODO | — | — |';
+const E1_11_BLOCK = `
+## E1-11 — Move orders to continuous backup
+> Size M (4) · Scope MUST · Depends on E1-4 · Traces AD-4
+**Summary:** Orders move to a database with continuous backup.
+**Goal:** the ordering store follows AD-4.
+**In scope:** the store switch.
+**Out of scope:** data archiving.
+### Acceptance criteria
+- **E1-11.AC1** — Given the switched store, when a paid order is written, then it is in the continuous backup.
+`;
+
+/** The history-rule example: AD-2 superseded by AD-4, NFR-2 withdrawn; `withE111` adds the Task tracing AD-4. */
+function historyExample({ e18 = ['WIP', '—'], withE111 = true, ad2 = 'superseded by AD-4', withAd4 = true } = {}) {
+  const dir = example('new');
+  rewrite(dir, 'docs/architecture.md', (t) => {
+    let out = editRow(t, 'AD-2', setCell(ARCH_STATUS, ad2));
+    out = editRow(out, 'NFR-2', setCell(ARCH_STATUS, 'withdrawn'));
+    if (withAd4) out = out.replace(/(\| AD-3 \|[^\n]*\n)/, `$1${AD4_ROW}\n`);
+    return out;
+  });
+  rewrite(dir, '.agents/backlog.md', (t) => {
+    let out = editRow(t, 'E1-8', (c) => setCell(REF, e18[1])(setCell(STATUS, e18[0])(c)));
+    out = editRow(out, 'E1-9', setCell(REF, '.agents/specs/x.md'));
+    if (withE111) out = out.replace(/(\| E1-10 \|[^\n]*\n)/, `$1${E1_11_ROW}\n`).replace('| one shop | 44 |', '| one shop | 48 |');
+    return out;
+  });
+  if (withE111) rewrite(dir, '.agents/backlog/E1-pre-orders.md', (t) => `${t.trimEnd()}\n${E1_11_BLOCK}`);
+  return dir;
+}
+
+test('history rule: a row-protected Task keeps a superseded or withdrawn architecture trace as a warning', () => {
+  const res = check(historyExample());
+  assert.ok(!res.errors.some((e) => /E1-8|E1-9/.test(e)), res.errors.join('\n'));
+  assert.deepEqual(res.errors, [], res.errors.join('\n'));
+  assert.ok(res.warnings.some((w) => w.includes('Task E1-8 (WIP) traces AD-2 (superseded) — history')), res.warnings.join('\n'));
+  assert.ok(res.warnings.some((w) => w.includes('Task E1-9 (TODO) traces NFR-2 (withdrawn) — history')), res.warnings.join('\n'));
+
+  // A protected predecessor never hides an uncovered active successor.
+  const uncovered = historyExample({ withE111: false });
+  rewrite(uncovered, 'docs/architecture.md', (t) => editRow(t, 'NFR-3', setCell(ARCH_STATUS, 'superseded by NFR-10'))
+    .replace(/(\| NFR-9 \|[^\n]*\n)/, '$1| NFR-10 | Performance efficiency | the day\'s order list loads at once | p95 < 0.5 s | load test | conversation | 2026-02-01 | active |\n'));
+  const cov = check(uncovered);
+  assert.ok(cov.errors.includes('NFR-10: no Task and no outside row traces it'), cov.errors.join('\n'));
+});
+
+test('history rule: an unprotected TODO Task tracing a superseded AD is still an error', () => {
+  const res = check(historyExample({ e18: ['TODO', '—'] }));
+  assert.ok(res.errors.includes('Task E1-8: traces AD-2, superseded by AD-4 — trace AD-4 instead'), res.errors.join('\n'));
+});
+
+test('AD successor must be defined', () => {
+  const res = check(historyExample({ ad2: 'superseded by AD-9', withAd4: false, withE111: false }));
+  assert.ok(res.errors.includes('AD-2: superseded by AD-9, which is not defined'), res.errors.join('\n'));
+});
+
+// ---------------------------------------------------------------------------------------------
+// Light-write carry (#531): --carry-capture / --carry-review on the prd-contract `new` example
+// ---------------------------------------------------------------------------------------------
+
+const EPIC_REL = '.agents/backlog/E1-pre-orders.md';
+const MOCKUP_REL = '.agents/specs/design/Ready/orders.html';
+/** A scratch `new` example with a fresh detail baseline recorded through the CLI. */
+function carryExample({ prepare, design = 'skipped', mdir } = {}) {
+  const dir = example('new');
+  prepare?.(dir);
+  const r = record(dir, { design, dir: mdir });
+  assert.ok(r.out.includes('Baseline: recorded'), r.out);
+  assert.equal(gate(dir).code, 0, gate(dir).out);
+  return dir;
+}
+function capture(dir) {
+  const out = path.join(dir, 'carry.json');
+  const r = run(dir, '--carry-capture', '--out', out);
+  assert.equal(r.code, 0, r.out);
+  return out;
+}
+const carry = (dir, from, kinds, tasks, by = '/update-backlog') => run(dir, '--carry-review', '--from', from, '--kinds', kinds, '--tasks', tasks, '--by', by);
+const writeFile = (dir, rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
+const syncRow = (dir, id, status, ref) => rewrite(dir, '.agents/backlog.md', (t) => editRow(t, id, (c) => setCell(REF, ref)(setCell(STATUS, status)(c))));
+const retag = (dir, ac = 'E1-8.AC1') => rewrite(dir, EPIC_REL, (t) => t.replace(`**${ac}** — `, `**${ac}** — [reg P1] `));
+const sidecarBytes = (dir) => fs.readFileSync(sidecarFile(dir));
+
+test('carry: a Status and Ref sync keeps the review fresh', () => {
+  const dir = carryExample();
+  const cap = capture(dir);
+  writeFile(dir, '.agents/plans/done/p.md', '# Plan\n\n**Tasks:** E1-3\n');
+  syncRow(dir, 'E1-3', 'DONE', '.agents/plans/done/p.md');
+  const r = carry(dir, cap, 'status,ref', 'E1-3');
+  assert.equal(r.code, 0, r.out);
+  assert.ok(r.out.includes('Review: carried (light: status,ref E1-3)'), r.out);
+  assert.equal(gate(dir).code, 0, gate(dir).out);
+});
+
+test('carry: a retag keeps the review fresh', () => {
+  const dir = carryExample();
+  const cap = capture(dir);
+  retag(dir);
+  assert.equal(gate(dir).code, 1, 'a retag alone makes it stale');
+  const r = carry(dir, cap, 'retag', 'E1-8');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(gate(dir).code, 0, gate(dir).out);
+});
+
+test('carry: a link keeps the review fresh', () => {
+  const dir = carryExample();
+  const cap = capture(dir);
+  writeFile(dir, MOCKUP_REL, '<p>orders</p>');
+  rewrite(dir, EPIC_REL, (t) => t.replace('**Out of scope:** printing.', `**Out of scope:** printing.\n**Mockups:** ${MOCKUP_REL}`));
+  const r = carry(dir, cap, 'link', 'E1-5');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(gate(dir).code, 0, gate(dir).out);
+});
+
+test('carry: a criterion edit next to a retag is not carried', () => {
+  const dir = carryExample();
+  const cap = capture(dir);
+  const before = sidecarBytes(dir);
+  retag(dir);
+  rewrite(dir, EPIC_REL, (t) => t.replace('restored to five minutes ago', 'restored to five days ago'));
+  const r = carry(dir, cap, 'retag', 'E1-8');
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.includes('Review: not carried —'), r.out);
+  assert.deepEqual(sidecarBytes(dir), before);
+  assert.equal(gate(dir).code, 1, gate(dir).out);
+});
+
+test('carry: a Ref spec that changes the effective criteria is not carried', () => {
+  const dir = carryExample();
+  const cap = capture(dir);
+  const spec = '.agents/specs/2026-02-01-pay.md';
+  writeFile(dir, spec, '# Design: pay\n\n**Date:** 2026-02-01\n**Status:** Approved\n\n## Acceptance Criteria\n\n- **E1-3.AC1** — Given a pre-order, when the customer pays by card or wallet, then the payment is taken.\n');
+  syncRow(dir, 'E1-3', 'TODO', spec);
+  const r = carry(dir, cap, 'ref', 'E1-3');
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.includes('E1-3: the new Ref changes its effective criteria — run /check-backlog --since'), r.out);
+  assert.equal(gate(dir).code, 1, gate(dir).out);
+});
+
+test('carry: a stale review is not carried', () => {
+  const dir = carryExample();
+  rewrite(dir, EPIC_REL, (t) => t.replace('whose cut-off has not passed', 'whose cut-off is still open'));
+  const cap = capture(dir);
+  syncRow(dir, 'E1-3', 'DONE', '—');
+  const r = carry(dir, cap, 'status', 'E1-3');
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.includes('Review: not carried —'), r.out);
+});
+
+test('carry: a baseline replaced after the capture is not overwritten', () => {
+  const dir = carryExample();
+  const cap = capture(dir);
+  const scoped = record(dir, { scope: 'E1' });
+  assert.ok(scoped.out.includes('Baseline: maintained'), scoped.out);
+  const before = sidecarBytes(dir);
+  syncRow(dir, 'E1-3', 'DONE', '—');
+  const r = carry(dir, cap, 'status', 'E1-3');
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.includes('Review: not carried —'), r.out);
+  assert.deepEqual(sidecarBytes(dir), before);
+});
+
+test('carry: a changed reviewed mockup is not carried by a link', () => {
+  const dir = carryExample({
+    design: 'ran:1',
+    prepare: (d) => {
+      writeFile(d, MOCKUP_REL, '<p>orders</p>');
+      rewrite(d, EPIC_REL, (t) => t.replace('**Out of scope:** printing.', `**Out of scope:** printing.\n**Mockups:** ${MOCKUP_REL}`));
+    },
+  });
+  const cap = capture(dir);
+  const before = sidecarBytes(dir);
+  writeFile(dir, MOCKUP_REL, '<p>orders, changed</p>');
+  writeFile(dir, '.agents/specs/design/Ready/list.html', '<p>list</p>');
+  rewrite(dir, EPIC_REL, (t) => t.replace(`**Mockups:** ${MOCKUP_REL}`, `**Mockups:** ${MOCKUP_REL}, .agents/specs/design/Ready/list.html`));
+  const r = carry(dir, cap, 'link', 'E1-5');
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.includes(MOCKUP_REL), r.out);
+  assert.deepEqual(sidecarBytes(dir), before);
+});
+
+test('carry: a custom mockup directory survives the carry', () => {
+  const dir = carryExample({ mdir: 'design/mockups' });
+  const cap = capture(dir);
+  syncRow(dir, 'E1-3', 'DONE', '—');
+  const r = carry(dir, cap, 'status', 'E1-3');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(JSON.parse(sidecarBytes(dir)).mockup_dir, 'design/mockups');
+  assert.equal(gate(dir).code, 0, gate(dir).out);
+});
+
+test('carry: a retag and a Ref sync on one Task are carried together', () => {
+  const both = (extra) => {
+    const dir = carryExample();
+    const cap = capture(dir);
+    writeFile(dir, '.agents/plans/done/p8.md', '# Plan\n\n**Tasks:** E1-8\n');
+    retag(dir);
+    syncRow(dir, 'E1-8', 'TODO', '.agents/plans/done/p8.md');
+    extra?.(dir);
+    return { dir, r: carry(dir, cap, 'retag,ref', 'E1-8') };
+  };
+  const ok = both();
+  assert.equal(ok.r.code, 0, ok.r.out);
+  assert.equal(gate(ok.dir).code, 0, gate(ok.dir).out);
+  const worded = both((dir) => rewrite(dir, EPIC_REL, (t) => t.replace('every paid order up to that point', 'every order up to that point')));
+  assert.equal(worded.r.code, 1, worded.r.out);
+});
+
+test('carry: usage errors exit 2 and name the flag', () => {
+  const dir = example('new');
+  const r = run(dir, '--carry-review');
+  assert.equal(r.code, 2, r.out);
+  assert.ok(r.out.includes('--carry-review'), r.out);
+  const bad = carry(dir, path.join(dir, 'x.json'), 'status,rename', 'E1-3');
+  assert.equal(bad.code, 2, bad.out);
+  const by = carry(dir, path.join(dir, 'x.json'), 'status', 'E1-3', '/check-backlog');
+  assert.equal(by.code, 2, by.out);
+});
+
+test('carry: no baseline is reported, not an error', () => {
+  const dir = example('new');
+  const cap = capture(dir);
+  syncRow(dir, 'E1-3', 'DONE', '—');
+  const r = carry(dir, cap, 'status', 'E1-3', 'backlog-drift');
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.includes('Review: not carried — no review baseline'), r.out);
+});

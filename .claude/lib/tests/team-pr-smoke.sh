@@ -2132,7 +2132,12 @@ jq -e 'length == 1 and .[0].number == 71' "$WORK/out" >/dev/null \
   || fail "merged: a solo profile lists the merged PRs of a line (rows)"
 grep -Eq '^gh pr list .*--repo acme/widgets' "$MG_LOG" || fail "merged: a solo profile reads github.repo"
 rm -f "$MG_FX"
-run "$MAIN" $PR body-get 70
+ro body-get 70
+expect 0 "" "body-get: a solo profile reads a PR body"
+grep -q 'no key here' "$WORK/out" || fail "body-get: a solo profile reads a PR body (text)"
+grep -Eq '^gh pr view 70 --repo acme/widgets' "$RO_LOG" || fail "body-get: a solo profile reads github.repo"
+echo body > "$WORK/body-70.md"
+run "$MAIN" $PR body-set 70 "$WORK/body-70.md"
 expect 2 "" "prs: a write or other op on a solo profile still refuses"
 echo '{"schema": 1, "tracker": "github", "github": {"repo": "acme/other"}}' > "$P"
 ro prs 176

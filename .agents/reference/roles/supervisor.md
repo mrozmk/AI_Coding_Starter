@@ -680,6 +680,13 @@ CLAUDE.md → Validation names no batch gate has no cadence; skip this section.
   a walk) since <sha7>` (`units=`, `walk=` and `since=` of its line). A refusal or `walk=0` adds nothing. You run `/qa-verify batch` in your
   own session only on the Operator's word — never in a role session or a team clone — and it never
   runs by itself (order: an automatic run is not ordered).
+- **Backlog drift.** At the same moment, run `node .claude/lib/backlog-drift.mjs count` in the main
+  checkout; with `merges=` ≥ 1 summed over its roots, add to the same line
+  `backlog drift: /update-backlog --drift — <N> merges (<M> decisions/plans) since <sha7>` (the
+  records root's `since=`; another root adds `, <root> <n> since <sha7>`). A refusal (the backlog is not local, a
+  team clone) or `merges=0` adds nothing. You run `/update-backlog --drift` only on the Operator's
+  word — never in a role session or a team clone, never by itself; before the next wave starts with
+  a non-empty report, propose the run.
 
 **The signal.** `bash .claude/lib/batch-gate.sh due` computes the rule above from git, the record
 `.agents/team/batch-gate.json` (per machine), the day plan and the hold; its line shows at your

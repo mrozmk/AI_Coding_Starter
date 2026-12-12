@@ -1,0 +1,600 @@
+// Tests of .claude/lib/backlog-drift.mjs (#531): the drift report, the Status / Ref sync, the
+// architecture reconcile and the watermark, through the CLI on scratch git repos built from the
+// prd-contract examples. No test calls gh: PR bodies come from a --prs file.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { buildCandidate } from '../backlog-drift.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const LIB = path.join(HERE, '..');
+const SCRIPT = path.join(LIB, 'backlog-drift.mjs');
+const CHECK = path.join(LIB, 'backlog-check.mjs');
+const LEDGER = path.join(LIB, 'qa-ledger.sh');
+const EXAMPLES = path.join(HERE, 'fixtures', 'prd-contract');
+const GIT = ['-c', 'user.name=Drift Test', '-c', 'user.email=drift@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=main'];
+
+function g(dir, ...args) {
+  const r = spawnSync('git', [...GIT, '-C', dir, ...args], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+  return r.stdout.trim();
+}
+const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+const read = (dir, rel) => fs.readFileSync(path.join(dir, rel), 'utf8');
+function write(dir, rel, text) {
+  fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+  fs.writeFileSync(path.join(dir, rel), text);
+}
+function rewrite(dir, rel, fn) {
+  const before = read(dir, rel);
+  const after = fn(before);
+  assert.notEqual(after, before, `${rel}: the rewrite applied`);
+  write(dir, rel, after);
+}
+/** `text` with the table row whose first cell is `id` passed through `fn(cells)`. */
+const editRow = (text, id, fn) => text.split('\n').map((l) => (l.startsWith(`| ${id} |`) ? `| ${fn(l.slice(2, -2).split(' | ')).join(' | ')} |` : l)).join('\n');
+const setCell = (i, v) => (c) => c.map((x, k) => (k === i ? v : x));
+const STATUS = 10;
+const JIRA = 11;
+const REF = 12;
+const ARCH_STATUS = 7;
+const row = (dir, id) => read(dir, '.agents/backlog.md').split('\n').find((l) => l.startsWith(`| ${id} |`)).slice(2, -2).split(' | ');
+const sha7 = (s) => s.slice(0, 7);
+
+/**
+ * A scratch git repo (branch main) from one prd-contract example, with a profile naming the
+ * backlog owner (`source` null = no key, a legacy profile); `edit(dir)` runs before the first
+ * commit, which adds the backlog.
+ */
+function project({ fixture = 'new', source = 'local', profile = {}, edit } = {}) {
+  const dir = tmp('backlog-drift-');
+  g(dir, 'init', '-q', '-b', 'main');
+  fs.cpSync(path.join(EXAMPLES, fixture), dir, { recursive: true });
+  const workflow = { trunk: 'main', ...(source === null ? {} : { backlog_source: source }) };
+  write(dir, '.claude/project-profile.json', `${JSON.stringify({ ...profile, workflow }, null, 2)}\n`);
+  edit?.(dir);
+  g(dir, 'add', '-A');
+  g(dir, 'commit', '-q', '-m', 'add the backlog');
+  return dir;
+}
+
+function run(op, dir, ...args) {
+  const r = spawnSync(process.execPath, [SCRIPT, op, '--root', dir, ...args], { encoding: 'utf8', cwd: dir });
+  return { code: r.status, out: r.stdout, err: r.stderr };
+}
+const ok = (r) => { assert.equal(r.code, 0, `${r.out}\n${r.err}`); return r; };
+
+/** A valid qa-ledger:v1 record of the branch tip for `plan` (built and checked by qa-ledger.sh itself). */
+function qaRecord(dir, plan, { met = 3, unconfirmed = 0, deferred = 0, unmet = 0, markerPlan = plan } = {}) {
+  const st = spawnSync('bash', [LEDGER, 'state', 'HEAD'], { encoding: 'utf8', cwd: dir }).stdout.trim();
+  assert.match(st, /^[0-9a-f]{12}$/);
+  const build = g(dir, 'rev-parse', 'HEAD');
+  const rows = [
+    ...Array.from({ length: met }, (_, i) => `- AC-${i + 1} [abcdef] — met — test — x-test.sh :: case ${i + 1}`),
+    ...Array.from({ length: unconfirmed }, (_, i) => `- AC-U${i + 1} [abcdef] — unconfirmed — manual — not observed`),
+    ...Array.from({ length: deferred }, (_, i) => `- AC-D${i + 1} [abcdef] — deferred — scenario — deferred — R1 not run`),
+    ...Array.from({ length: unmet }, (_, i) => `- AC-M${i + 1} [abcdef] — unmet — test — x-test.sh :: red`),
+  ];
+  return `## QA ledger — ${plan}
+
+- Run: 2026-12-12 · solo
+- Build: ${build} · clean · state ${st}
+- Environment: checkout (solo) — no host
+- Criteria from: .agents/plans/active/${markerPlan} (${rows.length} criteria)
+
+### Criteria
+${rows.join('\n')}
+
+### Checks
+- Runtime check: SKIPPED — not configured
+- Design comparison: not run — no reference design
+- Code gate: APPROVE · Tests: passed=3 failed=0
+
+qa-ledger:v1 record run=20261212T120000Z plan=${markerPlan} state=${st} build=${build} met=${met} unconfirmed=${unconfirmed} deferred=${deferred} unmet=${unmet}
+`;
+}
+
+let branchNo = 0;
+/**
+ * Land `files` ({ rel: text }) on main through a branch and a `--no-ff` merge; `qa` ({ plan, …opts })
+ * adds that plan's QA record on the branch after the first commit; `after` adds a later branch
+ * commit. Returns the merge commit.
+ */
+function land(dir, files, { qa, after, msg = 'land a change' } = {}) {
+  const b = `work-${branchNo += 1}`;
+  g(dir, 'checkout', '-q', '-b', b, 'main');
+  for (const [rel, text] of Object.entries(files)) write(dir, rel, text);
+  g(dir, 'add', '-A');
+  g(dir, 'commit', '-q', '-m', msg);
+  if (qa) {
+    write(dir, `.agents/qa/${qa.plan}`, qaRecord(dir, qa.plan, qa));
+    g(dir, 'add', '-A');
+    g(dir, 'commit', '-q', '-m', 'record the QA ledger');
+  }
+  if (after) {
+    for (const [rel, text] of Object.entries(after)) write(dir, rel, text);
+    g(dir, 'add', '-A');
+    g(dir, 'commit', '-q', '-m', 'a change after the record');
+  }
+  g(dir, 'checkout', '-q', 'main');
+  g(dir, 'merge', '-q', '--no-ff', b, '-m', `Merge ${b}`);
+  return g(dir, 'rev-parse', 'HEAD');
+}
+/** A direct commit of `files` on main. */
+function commit(dir, files, msg = 'a direct commit') {
+  for (const [rel, text] of Object.entries(files)) write(dir, rel, text);
+  g(dir, 'add', '-A');
+  g(dir, 'commit', '-q', '-m', msg);
+  return g(dir, 'rev-parse', 'HEAD');
+}
+const plan = (tasks, spec = '.agents/specs/s1.md') => `# Plan\n\n**Source spec:** \`${spec}\`\n**Tasks:** ${tasks}\n`;
+const E13_SPEC = '# Design: pay\n\n**Date:** 2026-02-01\n**Status:** Approved\n\n## Acceptance Criteria\n\n- **E1-3.AC1** — Given a pre-order with items, when the customer pays, then the provider\'s checkout takes the payment.\n';
+/** Land plan `name` delivering `tasks` with its spec, a code file and a valid QA record. */
+const landPlan = (dir, name, tasks = 'E1-3', { spec = '.agents/specs/s1.md', qa = {}, code = 'src/pay.js', extra = {} } = {}) => land(dir, {
+  [`.agents/plans/done/${name}`]: plan(tasks, spec),
+  ...(spec.startsWith('.agents/specs/') ? { [spec]: E13_SPEC } : {}),
+  [code]: `// ${name}\n`,
+  ...extra,
+}, { qa: qa === false ? undefined : { plan: name, ...qa } });
+
+/** A --prs file for every first-parent merge of main: `bodies[sha]`, else `Backlog impact: none`. */
+function prsFile(dir, bodies = {}) {
+  const merges = g(dir, 'rev-list', '--first-parent', '--merges', 'main').split('\n').filter(Boolean);
+  const file = path.join(tmp('drift-prs-'), 'prs.json');
+  fs.writeFileSync(file, JSON.stringify(merges.map((sha, i) => ({ merge_commit: sha, number: i + 1, body: bodies[sha] ?? '## Wrap-up\nBacklog impact: none\nFollow-ups: none' }))));
+  return file;
+}
+/** `report --json --out` into a scratch file: `{ file, data }`. */
+function report(dir, prs, ...extra) {
+  const file = path.join(tmp('drift-report-'), 'r.json');
+  ok(run('report', dir, '--json', '--out', file, '--prs', prs, ...extra));
+  return { file, data: JSON.parse(fs.readFileSync(file, 'utf8')) };
+}
+const signals = (data) => data.roots.flatMap((r) => r.signals ?? []);
+const kinds = (data) => [...new Set(signals(data).map((s) => s.kind))].sort();
+const status = (dir) => g(dir, 'status', '--porcelain');
+const archJson = (dir, ...extra) => JSON.parse(ok(run('arch', dir, '--json', ...extra)).out);
+
+// ---------------------------------------------------------------------------------------------
+// Refusals
+// ---------------------------------------------------------------------------------------------
+
+test('refuses a tracker-owned backlog with the reason', () => {
+  const none = project({ source: 'none' });
+  for (const op of ['count', 'report']) {
+    const r = run(op, none);
+    assert.equal(r.code, 3, `${op}: ${r.out}${r.err}`);
+    assert.ok(r.err.includes('owned by none'), r.err);
+  }
+  const legacy = run('count', project({ source: null }));
+  assert.equal(legacy.code, 3, legacy.err);
+  assert.ok(legacy.err.includes('backlog_source=unset'), legacy.err);
+  const tracker = run('count', project({ source: 'tracker' }));
+  assert.equal(tracker.code, 3, tracker.err);
+  assert.ok(tracker.err.includes('backlog_source unresolved'), tracker.err);
+});
+
+test('refuses in a team clone', () => {
+  const dir = project();
+  write(dir, '.agents/team/session.json', '{"role":"coder"}\n');
+  const r = run('count', dir);
+  assert.equal(r.code, 2, r.err);
+});
+
+test('usage: an unknown op or flag exits 2', () => {
+  const dir = project();
+  const op = run('nosuchop', dir);
+  assert.equal(op.code, 2);
+  assert.ok(op.err.includes('usage'), op.err);
+  const flag = run('count', dir, '--nosuch');
+  assert.equal(flag.code, 2);
+  assert.ok(flag.err.includes('usage'), flag.err);
+  const apply = run('arch', dir, '--apply');
+  assert.equal(apply.code, 2, 'apply needs a candidate');
+});
+
+// ---------------------------------------------------------------------------------------------
+// count, report, sync
+// ---------------------------------------------------------------------------------------------
+
+test('count prints merges, records and since', () => {
+  const dir = project();
+  const start = g(dir, 'rev-parse', 'HEAD');
+  landPlan(dir, 'p1.md', 'E1-3', { qa: false });
+  const r = ok(run('count', dir));
+  assert.equal(r.out, `root=. merges=1 records=1 since=${sha7(start)} (backlog-added)\n`);
+});
+
+/** The new example with plan p1 landed for E1-3 (spec, code, valid QA record) and its --prs file. */
+function deliveredE13(opts = {}) {
+  const dir = project(opts);
+  const merge = landPlan(dir, 'p1.md', 'E1-3');
+  return { dir, merge, prs: prsFile(dir) };
+}
+
+test('a landed Task whose row says TODO is synced without a model call', () => {
+  const { dir, prs } = deliveredE13();
+  const { file, data } = report(dir, prs);
+  assert.deepEqual(kinds(data), ['landed-unsynced'], JSON.stringify(signals(data), null, 2));
+  assert.deepEqual([...new Set(signals(data).flatMap((s) => s.tasks))], ['E1-3']);
+  assert.equal(data.syncOnly, true);
+  assert.equal(data.clean, false);
+
+  const before = read(dir, '.agents/backlog.md');
+  const dry = ok(run('sync', dir, '--from', file));
+  assert.ok(dry.out.includes('E1-3'), dry.out);
+  assert.equal(status(dir), '', 'a dry run writes nothing');
+
+  const wrote = ok(run('sync', dir, '--from', file, '--write'));
+  const cells = row(dir, 'E1-3');
+  assert.equal(cells[STATUS], 'DONE');
+  assert.ok(cells[REF].includes('.agents/plans/done/p1.md') && cells[REF].includes('.agents/specs/s1.md'), cells[REF]);
+  const changed = read(dir, '.agents/backlog.md').split('\n').filter((l, i) => l !== before.split('\n')[i]);
+  assert.equal(changed.length, 1, changed.join('\n'));
+  assert.ok(changed[0].startsWith('| E1-3 |'));
+  assert.ok(wrote.out.includes('Review: not carried — no review baseline'), wrote.out);
+  assert.ok(!/check-backlog/.test(wrote.out), 'no review is started');
+});
+
+test('sync ignores a done plan that is not on the line', () => {
+  const { dir, prs } = deliveredE13();
+  write(dir, '.agents/plans/done/p9.md', plan('E1-4'));
+  const { file, data } = report(dir, prs);
+  assert.ok(!signals(data).some((s) => s.tasks.includes('E1-4')), JSON.stringify(signals(data)));
+  const e14 = row(dir, 'E1-4').join(' | ');
+  ok(run('sync', dir, '--from', file, '--write'));
+  assert.equal(row(dir, 'E1-4').join(' | '), e14);
+
+  const moved = deliveredE13();
+  const r = report(moved.dir, moved.prs);
+  landPlan(moved.dir, 'p2.md', 'E1-5', { spec: '.agents/specs/s2.md' });
+  const before = read(moved.dir, '.agents/backlog.md');
+  const stale = run('sync', moved.dir, '--from', r.file, '--write');
+  assert.equal(stale.code, 1, stale.out + stale.err);
+  assert.equal(read(moved.dir, '.agents/backlog.md'), before);
+});
+
+test('a partly delivered Task is synced to WIP with every plan in Ref', () => {
+  const dir = project();
+  landPlan(dir, 'p1.md', 'E1-3', { extra: { '.agents/plans/active/a1.md': plan('E1-3') } });
+  const { file } = report(dir, prsFile(dir));
+  ok(run('sync', dir, '--from', file, '--write'));
+  assert.equal(row(dir, 'E1-3')[STATUS], 'WIP');
+
+  const two = project();
+  landPlan(two, 'p1.md', 'E1-3');
+  // p1 is synced by hand (Ref only) and recorded: the next interval holds p2 alone.
+  rewrite(two, '.agents/backlog.md', (t) => editRow(t, 'E1-3', setCell(REF, '.agents/plans/done/p1.md, .agents/specs/s1.md')));
+  ok(run('record', two, '--code-root', '.', '--rev', commit(two, {}, 'sync p1 by hand')));
+  commit(two, {}, 'record the drift watermark');
+  landPlan(two, 'p2.md', 'E1-3', { spec: '.agents/specs/s2.md', code: 'src/pay2.js' });
+  const r2 = report(two, prsFile(two));
+  ok(run('sync', two, '--from', r2.file, '--write'));
+  const ref = row(two, 'E1-3')[REF];
+  for (const p of ['.agents/plans/done/p1.md', '.agents/plans/done/p2.md', '.agents/specs/s1.md', '.agents/specs/s2.md']) assert.ok(ref.includes(p), ref);
+});
+
+test('a source path named as a plan\'s spec is never added', () => {
+  const dir = project();
+  landPlan(dir, 'p1.md', 'E1-3', { spec: '.agents/sources/bakery-brief.md' });
+  const { file } = report(dir, prsFile(dir));
+  const r = ok(run('sync', dir, '--from', file, '--write'));
+  assert.ok(r.out.includes('skipped spec outside .agents/specs/'), r.out);
+  assert.ok(!row(dir, 'E1-3')[REF].includes('.agents/sources/'), row(dir, 'E1-3')[REF]);
+
+  const src = path.join(dir, '.agents/sources/bakery-brief.md');
+  const refusedEverywhere = (named) => {
+    for (const [op, ...args] of [['count'], ['report'], ['arch'], ['sync', '--from', file], ['record', '--code-root', '.', '--rev', 'HEAD']]) {
+      const x = run(op, dir, ...args);
+      assert.equal(x.code, 3, `${op}: ${x.out}${x.err}`);
+      assert.ok(x.err.includes(named), `${op}: ${x.err}`);
+    }
+  };
+  fs.chmodSync(src, 0o000);
+  try {
+    rewrite(dir, '.agents/backlog.md', (t) => editRow(t, 'E1-5', setCell(REF, '.agents/sources/bakery-brief.md')));
+    refusedEverywhere('.agents/sources/bakery-brief.md');
+    rewrite(dir, '.agents/backlog.md', (t) => editRow(t, 'E1-5', setCell(REF, '.agents/specs/x.md')));
+    fs.mkdirSync(path.join(dir, '.agents/specs'), { recursive: true });
+    fs.symlinkSync('../sources/bakery-brief.md', path.join(dir, '.agents/specs/x.md'));
+    refusedEverywhere('.agents/specs/x.md');
+  } finally {
+    fs.chmodSync(src, 0o644);
+  }
+});
+
+test('sync writes only a sync-only report', () => {
+  const { dir, merge } = deliveredE13();
+  const mixed = report(dir, prsFile(dir, { [merge]: '## Wrap-up\nBacklog impact: split E1-3 — pickup slots moved to E1-11\nFollow-ups: none' }));
+  assert.equal(mixed.data.syncOnly, false);
+  const before = read(dir, '.agents/backlog.md');
+  const refused = run('sync', dir, '--from', mixed.file, '--write');
+  assert.equal(refused.code, 3, refused.out + refused.err);
+  assert.equal(read(dir, '.agents/backlog.md'), before);
+
+  const { file } = report(dir, prsFile(dir));
+  rewrite(dir, '.agents/backlog.md', (t) => t.replace('Prices with VAT', 'Prices with VAT shown'));
+  const moved = run('sync', dir, '--from', file);
+  assert.equal(moved.code, 1, moved.out + moved.err);
+
+  const jira = project({ edit: (d) => rewrite(d, '.agents/backlog.md', (t) => editRow(t, 'E1-4', setCell(JIRA, 'BAK-4'))) });
+  landPlan(jira, 'p1.md', 'E1-3');
+  landPlan(jira, 'p3.md', 'E1-4', { spec: '.agents/specs/s3.md', code: 'src/confirm.js' });
+  const r = report(jira, prsFile(jira));
+  assert.equal(r.data.syncOnly, true, JSON.stringify(signals(r.data)));
+  const e14 = row(jira, 'E1-4').join(' | ');
+  const out = ok(run('sync', jira, '--from', r.file, '--write')).out;
+  assert.equal(row(jira, 'E1-3')[STATUS], 'DONE');
+  assert.equal(row(jira, 'E1-4').join(' | '), e14);
+  assert.ok(out.includes('note: E1-4 (BAK-4)'), out);
+  assert.ok(!/check-backlog/.test(out), out);
+});
+
+test('an unanalysed code root blocks clean', () => {
+  const app = tmp('drift-app-');
+  g(app, 'init', '-q', '-b', 'main');
+  commit(app, { 'src/a.js': '// a\n' });
+  const dir = project({ profile: { ba: { code_repos: [{ name: 'app', path: app }] } } });
+  const { data } = report(dir, 'off');
+  assert.equal(data.clean, false);
+  assert.equal(data.syncOnly, false);
+  assert.equal(data.roots.find((r) => r.name === 'app').state, 'refused');
+  assert.equal(data.roots.find((r) => r.name === '.').state, 'analysed');
+});
+
+test('a Jira-keyed landed row is left unchanged with a note', () => {
+  for (const key of ['BAK-3', 'APP2-17 (unverified)']) {
+    const { dir, prs } = deliveredE13({ edit: (d) => rewrite(d, '.agents/backlog.md', (t) => editRow(t, 'E1-3', setCell(JIRA, key))) });
+    const before = read(dir, '.agents/backlog.md');
+    const { file } = report(dir, prs);
+    const r = ok(run('sync', dir, '--from', file, '--write'));
+    assert.equal(read(dir, '.agents/backlog.md'), before, key);
+    assert.ok(r.out.includes(`note: E1-3 (${key.split(' ')[0]}) landed`), r.out);
+  }
+});
+
+test('a Task delivered by two plans is reported as split in practice', () => {
+  const dir = project();
+  landPlan(dir, 'p1.md', 'E1-3');
+  landPlan(dir, 'p2.md', 'E1-3', { spec: '.agents/specs/s2.md', code: 'src/pay2.js' });
+  const { data } = report(dir, prsFile(dir));
+  const many = signals(data).filter((s) => s.kind === 'task-many-plans');
+  assert.equal(many.length, 1, JSON.stringify(signals(data)));
+  assert.deepEqual(many[0].tasks, ['E1-3']);
+  assert.deepEqual(many[0].plans, ['.agents/plans/done/p1.md', '.agents/plans/done/p2.md']);
+});
+
+test('a clean interval records only the watermark', () => {
+  const { dir, prs } = deliveredE13();
+  const first = report(dir, prs);
+  ok(run('sync', dir, '--from', first.file, '--write'));
+  const head = commit(dir, {}, 'sync E1-3');
+  const { data } = report(dir, prs);
+  assert.deepEqual(signals(data), [], JSON.stringify(signals(data)));
+  assert.equal(data.clean, true);
+  ok(run('record', dir, '--code-root', '.', '--rev', head));
+  assert.deepEqual(status(dir).split('\n').map((l) => l.slice(3)), ['.agents/backlog/drift.json']);
+  const wm = JSON.parse(read(dir, '.agents/backlog/drift.json'));
+  assert.equal(wm.roots['.'].rev, head);
+  commit(dir, {}, 'record the drift watermark');
+  const c = ok(run('count', dir));
+  assert.ok(c.out.startsWith(`root=. merges=0 records=0 since=${sha7(head)} (watermark)`), c.out);
+});
+
+test('qa-open and impact keep an interval from being clean', () => {
+  const qaOpen = (opts, after) => {
+    const dir = project();
+    if (opts === null) landPlan(dir, 'p1.md', 'E1-3', { qa: false });
+    else land(dir, { '.agents/plans/done/p1.md': plan('E1-3'), '.agents/specs/s1.md': E13_SPEC, 'src/pay.js': '//\n' }, { qa: { plan: 'p1.md', ...opts }, after });
+    const { data } = report(dir, prsFile(dir));
+    assert.equal(data.clean, false);
+    const s = signals(data).filter((x) => x.kind === 'qa-open');
+    assert.equal(s.length, 1, JSON.stringify(signals(data)));
+    return s[0].detail;
+  };
+  assert.match(qaOpen({ unconfirmed: 1 }), /unconfirmed=1/);
+  assert.match(qaOpen(null), /qa record missing/);
+  assert.match(qaOpen({ markerPlan: 'px.md' }), /invalid — record is for plan px\.md/);
+  assert.match(qaOpen({}, { 'src/late.js': '// after the record\n' }), /invalid — state/);
+
+  const { dir, merge } = deliveredE13();
+  const impact = report(dir, prsFile(dir, { [merge]: '## Wrap-up\nBacklog impact: split E1-3 — pickup slots moved to E1-11\nFollow-ups: none' })).data;
+  assert.ok(signals(impact).some((s) => s.kind === 'impact' && s.detail.includes('split E1-3')), JSON.stringify(signals(impact)));
+  assert.equal(impact.clean, false);
+
+  const unknown = project();
+  landPlan(unknown, 'p1.md', 'E9-9');
+  const u = report(unknown, prsFile(unknown)).data;
+  assert.ok(signals(u).some((s) => s.kind === 'untracked' && s.detail.includes('unknown Task E9-9')), JSON.stringify(signals(u)));
+  assert.equal(u.clean, false);
+});
+
+test('a code root keeps its own interval and watermark', () => {
+  const bare = tmp('drift-bare-');
+  g(bare, 'init', '-q', '--bare', '-b', 'main');
+  const seed = tmp('drift-seed-');
+  g(seed, 'init', '-q', '-b', 'main');
+  const c1 = commit(seed, { 'src/a.js': '// 1\n' });
+  g(seed, 'remote', 'add', 'origin', bare);
+  g(seed, 'push', '-q', 'origin', 'main');
+  const parent = tmp('drift-clone-');
+  spawnSync('git', [...GIT, 'clone', '-q', bare, path.join(parent, 'app')]);
+  const app = path.join(parent, 'app');
+  commit(seed, { 'src/b.js': '// 2\n' });
+  commit(seed, { 'src/c.js': '// 3\n' });
+  g(seed, 'push', '-q', 'origin', 'main');
+  g(app, 'fetch', '-q', 'origin');
+  assert.equal(g(app, 'rev-parse', 'main'), c1, 'the local main stays behind');
+
+  const dir = project({ profile: { ba: { code_repos: [{ name: 'app', path: app }] } } });
+  const before = ok(run('count', dir)).out;
+  assert.ok(before.includes('root=app refused — no watermark'), before);
+  ok(run('record', dir, '--code-root', 'app', '--rev', c1));
+  const after = ok(run('count', dir)).out;
+  assert.ok(after.includes(`root=app merges=2 records=0 since=${sha7(c1)} (watermark)`), after);
+});
+
+const SYSTEM = `schema: 1
+nodes:
+  - id: platform-core
+    name: Platform Core
+    kind: trunk
+  - id: ordering
+    name: Ordering
+    kind: leaf
+    parent: platform-core
+    code: [src/orders/**]
+`;
+
+test('unmapped implementation paths are reported, record paths are not', () => {
+  const dir = project({ edit: (d) => write(d, 'docs/map/system.yaml', SYSTEM) });
+  land(dir, { 'src/billing/x.js': '// billing\n' });
+  const a = report(dir, prsFile(dir)).data;
+  assert.ok(signals(a).some((s) => s.kind === 'unmapped-paths' && s.paths.includes('src/billing/x.js')), JSON.stringify(signals(a)));
+
+  const rec = project({ edit: (d) => write(d, 'docs/map/system.yaml', SYSTEM) });
+  land(rec, { '.agents/memory/decisions.md': '# Decisions\n\n- a decision\n' });
+  const b = report(rec, prsFile(rec)).data;
+  assert.deepEqual(kinds(b), ['decision'], JSON.stringify(signals(b)));
+});
+
+// ---------------------------------------------------------------------------------------------
+// arch — the architecture reconcile
+// ---------------------------------------------------------------------------------------------
+
+const NFR10 = '| NFR-10 | Reliability | orders survive a restart | 0 lost orders after a restart | restart drill | conversation | 2026-02-01 | active |';
+const NFR10_MAP = '| `NFR-10` | `AD-2` | |';
+/** The new example with NFR-10 added to ## Qualities and the map; `nfr3` sets NFR-3's Status. */
+function withNfr10(d, { nfr3 } = {}) {
+  rewrite(d, 'docs/architecture.md', (t) => {
+    let out = t.replace(/(\| NFR-9 \|[^\n]*\n)/, `$1${NFR10}\n`).replace(/(\| `NFR-9` \|[^\n]*)/, `$1\n${NFR10_MAP}`);
+    if (nfr3) out = editRow(out, 'NFR-3', setCell(ARCH_STATUS, nfr3));
+    return out;
+  });
+}
+const E1_11_ROW = '| E1-11 | E1 | Orders survive a restart | tech | M | 4 | E1-4 | MUST | — | NFR-10, AD-2 | TODO | — | — |';
+const E1_11_BLOCK = `
+## E1-11 — Orders survive a restart
+> Size M (4) · Scope MUST · Depends on E1-4 · Traces NFR-10, AD-2
+**Summary:** Paid orders survive a restart of the application.
+**Goal:** no order is lost on a restart.
+**In scope:** a restart drill.
+**Out of scope:** multi-region failover.
+### Acceptance criteria
+- **E1-11.AC1** — Given paid orders, when the application restarts, then every paid order is still listed.
+`;
+
+test('the architecture reconcile picks up an added quality', () => {
+  const dir = project({ edit: (d) => withNfr10(d) });
+  const first = archJson(dir);
+  assert.deepEqual(first.intents, [{ kind: 'add', nfr: 'NFR-10' }]);
+  assert.match(first.digest, /^sha256:[0-9a-f]{12}$/);
+  rewrite(dir, '.agents/backlog.md', (t) => t.replace(/(\| E1-10 \|[^\n]*\n)/, `$1${E1_11_ROW}\n`).replace('| one shop | 44 |', '| one shop | 48 |'));
+  rewrite(dir, '.agents/backlog/E1-pre-orders.md', (t) => `${t.trimEnd()}\n${E1_11_BLOCK}`);
+  assert.deepEqual(archJson(dir).intents, []);
+  const c = spawnSync(process.execPath, [CHECK, '--root', dir], { encoding: 'utf8' });
+  assert.equal(c.status, 0, c.stdout + c.stderr);
+});
+
+test('a superseded quality re-traces unprotected Tasks; protected Tasks stay', () => {
+  const dir = project({ edit: (d) => withNfr10(d, { nfr3: 'superseded by NFR-10' }) });
+  assert.deepEqual(archJson(dir).intents, [{ kind: 'retrace', target: 'E1-10', from: 'NFR-3', to: 'NFR-10' }]);
+  const cand = path.join(tmp('drift-cand-'), 'c');
+  buildCandidate(dir, cand);
+  ok(run('arch', dir, '--candidate', cand, '--apply'));
+  const c = spawnSync(process.execPath, [CHECK, '--root', dir, '--candidate', cand], { encoding: 'utf8' });
+  assert.equal(c.status, 0, c.stdout + c.stderr);
+  assert.deepEqual(archJson(dir, '--candidate', cand).intents, []);
+  assert.ok(fs.readFileSync(path.join(cand, 'backlog/E1-pre-orders.md'), 'utf8').includes('> Size M (4) · Scope MUST · Depends on E1-5 · Traces NFR-10, AD-1'));
+
+  const wip = project({ edit: (d) => { withNfr10(d, { nfr3: 'superseded by NFR-10' }); rewrite(d, '.agents/backlog.md', (t) => editRow(t, 'E1-10', setCell(STATUS, 'WIP'))); } });
+  assert.deepEqual(archJson(wip).intents, [{ kind: 'delta-linked', relates: 'E1-10', traces: 'NFR-10' }]);
+  const wc = path.join(tmp('drift-cand-'), 'c');
+  buildCandidate(wip, wc);
+  const rowBefore = fs.readFileSync(path.join(wc, 'backlog.md'), 'utf8');
+  const blockBefore = fs.readFileSync(path.join(wc, 'backlog/E1-pre-orders.md'));
+  ok(run('arch', wip, '--candidate', wc, '--apply'));
+  assert.equal(fs.readFileSync(path.join(wc, 'backlog.md'), 'utf8'), rowBefore);
+  assert.deepEqual(fs.readFileSync(path.join(wc, 'backlog/E1-pre-orders.md')), blockBefore);
+
+  // A Task this interval delivered: the candidate holds the sync cells, so it is protected now.
+  const delivered = project({ edit: (d) => withNfr10(d, { nfr3: 'superseded by NFR-10' }) });
+  const dc = path.join(tmp('drift-cand-'), 'c');
+  buildCandidate(delivered, dc);
+  rewrite(dc, 'backlog.md', (t) => editRow(t, 'E1-10', (x) => setCell(REF, '.agents/plans/done/p10.md')(setCell(STATUS, 'DONE')(x))));
+  assert.deepEqual(archJson(delivered, '--candidate', dc).intents, [{ kind: 'delta-linked', relates: 'E1-10', traces: 'NFR-10' }]);
+
+  const refusedAt = (cand) => { const r = run('arch', dir, '--candidate', cand); assert.equal(r.code, 2, `${cand}: ${r.out}${r.err}`); };
+  refusedAt('.agents');
+  const link = path.join(tmp('drift-link-'), 'agents');
+  fs.symlinkSync(path.join(dir, '.agents'), link);
+  refusedAt(link);
+});
+
+test('a Jira-keyed unstarted Task is left to the command\'s live check', () => {
+  const dir = project({ edit: (d) => { withNfr10(d, { nfr3: 'superseded by NFR-10' }); rewrite(d, '.agents/backlog.md', (t) => editRow(t, 'E1-10', setCell(JIRA, 'BAK-10'))); } });
+  assert.deepEqual(archJson(dir).intents, [{ kind: 'retrace', target: 'E1-10', from: 'NFR-3', to: 'NFR-10', tracker: 'BAK-10' }]);
+  const cand = path.join(tmp('drift-cand-'), 'c');
+  buildCandidate(dir, cand);
+  const before = fs.readFileSync(path.join(cand, 'backlog.md'), 'utf8');
+  ok(run('arch', dir, '--candidate', cand, '--apply'));
+  assert.equal(fs.readFileSync(path.join(cand, 'backlog.md'), 'utf8'), before, '--apply skips a tracker intent');
+});
+
+test('a draft architecture produces no intent', () => {
+  const variants = [
+    (t) => t.replace('**Status:** reviewed', '**Status:** draft'),
+    (t) => t.replace(/\*\*Status:\*\* reviewed[^\n]*\n/, ''),
+    (t) => t.replace(/\*\*Status:\*\* reviewed[^\n]*\n/, '').replace('## Subdomains', '## Subdomains\n\n**Status:** reviewed'),
+  ];
+  for (const v of variants) {
+    const dir = project({ edit: (d) => { withNfr10(d, { nfr3: 'superseded by NFR-10' }); rewrite(d, 'docs/architecture.md', v); } });
+    const r = ok(run('arch', dir));
+    assert.ok(r.out.includes('architecture not reviewed — not a source'), r.out);
+    assert.deepEqual(archJson(dir).intents, []);
+  }
+});
+
+test('the legacy retirement is proposed for a pending successor', () => {
+  const qualities = (req) => `\n## Qualities\n\n| ID | ISO 25010 characteristic | Requirement | Target | Measured by | Source | Added | Status |\n|---|---|---|---|---|---|---|---|\n| NFR-10 | Performance efficiency | ${req} | p95 < 0.5 s | load test | conversation | 2026-02-01 | active |\n`;
+  const legacy = (req) => project({ fixture: 'legacy', edit: (d) => rewrite(d, 'docs/architecture.md', (t) => t.replace('\n## Decisions', `${qualities(req)}\n## Decisions`)) });
+
+  const active = legacy('the order list loads at once (supersedes PRD §6 NFR-3, pending retirement — new target)');
+  assert.ok(archJson(active).intents.some((i) => i.kind === 'retire-legacy' && i.prd === 'NFR-3' && i.successor === 'NFR-10'), JSON.stringify(archJson(active).intents));
+  const na = legacy('N/A — no longer a target (supersedes PRD §6 NFR-3, pending retirement — dropped)');
+  assert.ok(archJson(na).intents.some((i) => i.kind === 'retire-legacy' && i.prd === 'NFR-3' && i.successor === 'NFR-10'), JSON.stringify(archJson(na).intents));
+
+  const cand = path.join(tmp('drift-cand-'), 'c');
+  buildCandidate(active, cand);
+  rewrite(cand, 'PRD.md', (t) => editRow(t, 'NFR-3', setCell(7, 'superseded by NFR-10 per D-9')));
+  const after = archJson(active, '--candidate', cand).intents;
+  assert.ok(after.some((i) => i.kind === 'retrace' && i.target === 'E1-10' && i.from === 'NFR-3' && i.to === 'NFR-10'), JSON.stringify(after));
+  assert.ok(!after.some((i) => i.kind === 'retire-legacy'), JSON.stringify(after));
+  ok(run('arch', active, '--candidate', cand, '--apply'));
+  assert.deepEqual(archJson(active, '--candidate', cand).intents.filter((i) => i.kind === 'retrace' || i.kind === 'drop-trace'), []);
+});
+
+test('a successor chain resolves to its terminal row', () => {
+  const AD4 = '| AD-4 | Ordering | data ownership | continuous backup | every order write | a lost paid order | Write before confirming. | superseded by AD-5 | `NFR-1` |';
+  const AD5 = (st) => `| AD-5 | Ordering | data ownership | replicated store | every order write | a lost paid order | Write before confirming. | ${st} | \`NFR-1\` |`;
+  const chain = (ad5) => project({ edit: (d) => rewrite(d, 'docs/architecture.md', (t) => editRow(t, 'AD-2', setCell(ARCH_STATUS, 'superseded by AD-4')).replace(/(\| AD-3 \|[^\n]*\n)/, `$1${AD4}\n${AD5(ad5)}\n`)) });
+  assert.deepEqual(archJson(chain('active')).intents, [{ kind: 'retrace', target: 'E1-8', from: 'AD-2', to: 'AD-5' }]);
+  const cycle = run('arch', chain('superseded by AD-4'), '--json');
+  const data = JSON.parse(cycle.out);
+  assert.deepEqual(data.intents, []);
+  assert.ok(data.errors.some((e) => /cycle/.test(e)), JSON.stringify(data.errors));
+});
+
+test('a watermark that is not an ancestor is refused', () => {
+  const dir = project();
+  g(dir, 'checkout', '-q', '--orphan', 'other');
+  const stray = commit(dir, { 'x.txt': 'x\n' }, 'an unrelated commit');
+  g(dir, 'checkout', '-q', '-f', 'main');
+  const r = run('record', dir, '--code-root', '.', '--rev', stray);
+  assert.equal(r.code, 3, r.out + r.err);
+  assert.ok(r.err.includes('record --code-root . --rev'), r.err);
+});

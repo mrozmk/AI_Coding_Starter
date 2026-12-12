@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Offline contract test of the backlog review gate in the command and skill texts: the writers end
-# with a `Next step: /check-backlog` line and ask nothing; the consumers (/setup:delivery-plan,
+# Offline contract test of the backlog review gate in the command and skill texts: create-backlog
+# ends with a `Next step: /check-backlog` line, update-backlog starts its review itself after a
+# structural write, and both ask nothing; the consumers (/setup:delivery-plan,
 # /jira sync, /jira send incl. --ops-only, /github-sync) run `backlog-check.mjs --review-gate` and
 # pass --unchecked through; /check-backlog step 10 replaces its line whole and records nothing after
 # a failed critic; both writers (/check-backlog, /setup:create-backlog's final review) record through
@@ -47,8 +48,8 @@ done
 { has "$CR" 'Next step: /check-backlog' && ! has "$CR" '**run it now** (Recommended)'; }
 check $? 'create-backlog ends with the next-step line and asks nothing'
 
-{ has "$UB" 'Next step: /check-backlog --since D-k' && has "$UB" 'it ends with `Next step: /check-backlog` instead'; }
-check $? 'update-backlog ends with the next-step line'
+{ has "$UB" 'instead of printing `Next step:`' && has "$UB" '/check-backlog --since D-k'; }
+check $? 'update-backlog starts its review after a structural write'
 
 { has "$UB" '`--since` selects only outside rows linked to its Tasks' && has "$UB" 'the earliest `D-n` this run wrote or amended'; }
 check $? 'update-backlog names the outside-row rule'
@@ -82,8 +83,8 @@ check $? 'check-backlog step 10 replaces the line whole'
   && has "$CB" 'Last check: not recorded — write pending recovery' && has "$CB" 'the previous review state still governs'; }
 check $? 'check-backlog records no line after a failed critic'
 
-{ has "$BA" '`/update-backlog <spec>` → its `Next step:` review → `/github-sync`' \
-  && has "$BA" '`/update-backlog <spec>` → its `Next step:` review → `/jira draft`'; }
+{ has "$BA" '`/update-backlog <spec>` → its self-started review → `/github-sync`' \
+  && has "$BA" '`/update-backlog <spec>` → its self-started review → `/jira draft`'; }
 check $? 'brainstorm-ba routes publication through the review'
 
 has "$BC" "'review-gate'"
