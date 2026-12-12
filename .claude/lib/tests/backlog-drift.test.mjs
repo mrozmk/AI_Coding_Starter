@@ -413,6 +413,24 @@ test('qa-open and impact keep an interval from being clean', () => {
   assert.equal(u.clean, false);
 });
 
+test('a PR closing a Task\'s GitHub issue maps the landing; a bulleted wrap-up is read', () => {
+  const dir = project({ edit: (d) => rewrite(d, '.agents/backlog.md', (t) => editRow(t, 'E1-3', setCell(JIRA, '#42'))) });
+  const merge = land(dir, { 'src/pay.js': '// pay\n' });
+  const prs = (body) => {
+    const file = path.join(tmp('drift-prs-'), 'prs.json');
+    fs.writeFileSync(file, JSON.stringify([{ merge_commit: merge, number: 7, closes: [42], body }]));
+    return file;
+  };
+  const { data } = report(dir, prs('## Wrap-up\n\n- Backlog impact: none\n- Follow-ups: none\n- Full summary: GitHub issue #42'));
+  assert.deepEqual(data.roots[0].landings[0].tasks, ['E1-3']);
+  assert.deepEqual(signals(data), [], JSON.stringify(signals(data)));
+  assert.equal(data.clean, true);
+
+  const split = report(dir, prs('## Wrap-up\n\n- Backlog impact: split E1-3 — refunds left out\n- Follow-ups: #43')).data;
+  assert.ok(signals(split).some((s) => s.kind === 'impact' && s.detail.endsWith('Backlog impact: split E1-3 — refunds left out')), JSON.stringify(signals(split)));
+  assert.ok(signals(split).some((s) => s.kind === 'follow-up' && s.detail.endsWith('follow-up #43')), JSON.stringify(signals(split)));
+});
+
 test('a code root keeps its own interval and watermark', () => {
   const bare = tmp('drift-bare-');
   g(bare, 'init', '-q', '--bare', '-b', 'main');
@@ -533,6 +551,28 @@ test('a superseded quality re-traces unprotected Tasks; protected Tasks stay', (
   const link = path.join(tmp('drift-link-'), 'agents');
   fs.symlinkSync(path.join(dir, '.agents'), link);
   refusedAt(link);
+});
+
+const X1_ROW = (traces) => `| X-1 | Ops | Restart drill on the hosting side | E1-4 | — | ${traces} | — |`;
+/** `## Outside the dev backlog` with row X-1 tracing `traces`, appended to the backlog. */
+const withOutside = (d, traces) => rewrite(d, '.agents/backlog.md', (t) => `${t.trimEnd()}\n\n## Outside the dev backlog\n\n| ID | Owner | Item | Needed by | Starts after | Traces | Notes |\n|----|-------|------|-----------|--------------|--------|-------|\n${X1_ROW(traces)}\n`);
+
+test('an outside row covers a quality and is re-traced like an unprotected Task', () => {
+  const covered = project({ edit: (d) => { withNfr10(d); withOutside(d, 'NFR-10'); } });
+  assert.deepEqual(archJson(covered).intents, []);
+
+  const dir = project({ edit: (d) => { withNfr10(d, { nfr3: 'superseded by NFR-10' }); withOutside(d, 'NFR-3'); } });
+  assert.deepEqual(archJson(dir).intents, [
+    { kind: 'retrace', target: 'E1-10', from: 'NFR-3', to: 'NFR-10' },
+    { kind: 'retrace', target: 'X-1', from: 'NFR-3', to: 'NFR-10' },
+  ]);
+  const cand = path.join(tmp('drift-cand-'), 'c');
+  buildCandidate(dir, cand);
+  ok(run('arch', dir, '--candidate', cand, '--apply'));
+  assert.ok(read(cand, 'backlog.md').includes(X1_ROW('NFR-10')), read(cand, 'backlog.md'));
+  assert.deepEqual(archJson(dir, '--candidate', cand).intents, []);
+  const c = spawnSync(process.execPath, [CHECK, '--root', dir, '--candidate', cand], { encoding: 'utf8' });
+  assert.equal(c.status, 0, c.stdout + c.stderr);
 });
 
 test('a Jira-keyed unstarted Task is left to the command\'s live check', () => {

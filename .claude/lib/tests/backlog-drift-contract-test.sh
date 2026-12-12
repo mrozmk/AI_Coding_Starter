@@ -52,8 +52,8 @@ check $? 'update-backlog re-checks the architecture digest and rolls an installe
 { has "$UB" 'superseded by NFR-m per D-k' && has "$UB" '**Approval:** approved by'; }
 check $? 'update-backlog writes a legacy retirement through an approved scope D-n'
 
-{ has "$UB" '--carry-review --from' && has "$UB" '--carry-capture' && has "$UB" '.agents/.update-after.json'; }
-check $? 'update-backlog carries a light write and journals its after-actions'
+{ has "$UB" '--carry-review --from .agents/.update-carry.json' && has "$UB" '--carry-capture' && has "$UB" '.agents/.update-after.json'; }
+check $? 'update-backlog carries a light write from a capture that outlives the pending dir, and journals its after-actions'
 
 { has "$UB" 'instead of printing `Next step:`' && ! has "$UB" 'Next step: /check-backlog --since D-k'; }
 check $? 'update-backlog starts its review itself after a structural write'

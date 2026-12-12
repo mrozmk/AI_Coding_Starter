@@ -20,13 +20,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   parseBacklog, readBacklogFiles, loadInventory, loadSystem, deliveryFacts, planRecord, JIRA_CELL_KEY,
   writeAtomic, carryCapture, carryReview, sourcePrdOf, splitCells, findTaskTable, parseTables, cleanId,
-  qualitiesRows, fenceMask, EPIC_DIR,
+  qualitiesRows, fenceMask, EPIC_DIR, within, realPath, listCell, sha256, rowProtected, ARCH_ID, NFR_ID,
 } from './backlog-check.mjs';
 import { globToRegExp } from './arch-assess.mjs';
 import { codeRoots } from './prime-ba.mjs';
@@ -49,10 +48,6 @@ function git(root, args) {
 }
 const lines = (s) => s.split('\n').filter(Boolean);
 const sha7 = (s) => s.slice(0, 7);
-const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
-const realPath = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
-const within = (dir, p) => { const rel = path.relative(dir, p); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
-const refEntries = (cell) => (cell ?? '').split(',').map((s) => cleanId(s)).filter((s) => s && s !== '—' && s !== '-');
 
 // ---------------------------------------------------------------------------------------------
 // Preflight: owner, team clone, source boundary
@@ -90,7 +85,7 @@ function preflight(root, op, { write }) {
   guard(path.resolve(root, prd), prd);
   for (const rel of ['docs/discovery.md', 'docs/architecture.md', 'docs/map/system.yaml']) guard(path.join(root, rel), rel);
   const parsed = parseBacklog(md);
-  for (const t of parsed.tasks) for (const p of refEntries(t.ref)) guard(path.resolve(root, p), `${t.id} Ref ${p}`);
+  for (const t of parsed.tasks) for (const p of listCell(t.ref)) guard(path.resolve(root, p), `${t.id} Ref ${p}`);
   return { guard };
 }
 
@@ -229,8 +224,9 @@ function wrapUp(body) {
   const rest = text.slice(at).split('\n').slice(1);
   const end = rest.findIndex((l) => /^## /.test(l));
   const section = (end === -1 ? rest : rest.slice(0, end)).join('\n');
-  const impact = /^Backlog impact:\s*(.*)$/m.exec(section)?.[1].trim() ?? null;
-  const fu = /^Follow-ups:\s*(.*)$/m.exec(section)?.[1].trim() ?? '';
+  // A wrap-up is often a bullet list (`- Backlog impact: none`); `[ \t]*` keeps an empty value on its line.
+  const impact = /^\s*(?:[-*]\s+)?Backlog impact:[ \t]*(.*)$/m.exec(section)?.[1].trim() ?? null;
+  const fu = /^\s*(?:[-*]\s+)?Follow-ups:[ \t]*(.*)$/m.exec(section)?.[1].trim() ?? '';
   const followUps = /^none\b/i.test(fu) ? [] : fu.split(',').map((s) => s.trim()).filter(Boolean);
   return { impact, followUps };
 }
@@ -278,28 +274,37 @@ function activePlansAt(r) {
     .map((f) => planRecord(`.agents/plans/active/${f}`, git(r.abs, ['show', `${r.head}:.agents/plans/active/${f}`]).out));
 }
 
-function analyseRoot(root, r, wm, { prs, backlog, globs, withSignals }) {
+/** One report signal; `extra` sets its landing, tasks, paths, plans and detail. */
+const signal = (kind, root, extra) => ({ kind, root, landing: null, tasks: [], paths: [], plans: [], detail: '', ...extra });
+/** The tracker key of a Task row's Jira cell: a Jira key, or the issue number of a GitHub `#n` cell. */
+const trackerKey = (t) => JIRA_CELL_KEY.exec(t.jira ?? '')?.[1] ?? /^#(\d+)\b/.exec(cleanId(t.jira))?.[1] ?? null;
+
+/** The root's interval and its counted landings, with no signals yet (`count` stops here). */
+function intervalOf(root, r, wm, globs) {
   const base = { name: r.name, ref: r.ref ?? null, branch: r.branch ?? null, head: r.head ?? null };
   if (r.unreadable) return { ...base, state: 'unreadable', reason: r.unreadable, landings: [], signals: [] };
   const start = intervalStart(root, r, wm);
   if (start.refused) return { ...base, state: 'refused', reason: start.refused, landings: [], signals: [] };
   const claudeClaimed = globs.some((n) => n.raw.some((g) => g.startsWith('.claude/')));
   const landings = landingsOf(r, start.from, r.name === '.' ? recordPathTest(claudeClaimed) : () => false);
-  const out = { ...base, state: 'analysed', from: start.from, since: start.since, landings, signals: [], plans: [] };
-  if (!withSignals) return out;
+  return { ...base, state: 'analysed', from: start.from, since: start.since, landings, signals: [], plans: [] };
+}
 
-  const signals = out.signals;
-  const sig = (kind, l, extra) => signals.push({ kind, root: r.name, landing: l?.sha ?? null, tasks: [], paths: [], plans: [], detail: '', ...extra });
+/** The signals and landed plans of an analysed interval `a`; sets each landing's `tasks`. */
+function signalsOf(root, r, a, { prs, backlog, globs }) {
+  const signals = [];
+  const plans = [];
+  const sig = (kind, l, extra) => signals.push(signal(kind, r.name, { landing: l?.sha ?? null, ...extra }));
   const known = new Set(backlog.parsed.tasks.map((t) => t.id));
-  const jiraOf = new Map(backlog.parsed.tasks.flatMap((t) => { const k = JIRA_CELL_KEY.exec(t.jira ?? '')?.[1]; return k ? [[k, t.id]] : []; }));
-  const startIso = git(r.abs, ['log', '-1', '--format=%cI', start.from]).out;
+  const jiraOf = new Map(backlog.parsed.tasks.flatMap((t) => { const k = trackerKey(t); return k ? [[k, t.id]] : []; }));
+  const startIso = git(r.abs, ['log', '-1', '--format=%cI', a.from]).out;
   const reader = r.name === '.' ? prReader(root, prs, r.branch, startIso) : { lookup: () => ({}) };
   const planUse = new Map();
-  for (const l of landings) {
+  for (const l of a.landings) {
     const tasks = new Set();
     for (const p of l.plans) {
       const rec = planRecord(p, git(r.abs, ['show', `${l.sha}:${p}`]).out);
-      out.plans.push({ ...rec, landing: l.sha });
+      plans.push({ ...rec, landing: l.sha });
       for (const id of rec.ids) {
         if (!known.has(id)) { sig('untracked', l, { plans: [p], detail: `unknown Task ${id}` }); continue; }
         tasks.add(id);
@@ -328,42 +333,52 @@ function analyseRoot(root, r, wm, { prs, backlog, globs, withSignals }) {
     if (l.implementation.length && !tasks.size) sig('untracked', l, { paths: l.implementation, detail: `${l.implementation.length} implementation path(s) map to no Task` });
     l.tasks = [...tasks];
   }
-  for (const [id, plans] of planUse) if (plans.length > 1) sig('task-many-plans', null, { tasks: [id], plans: [...plans].sort(), detail: `${id} delivered by ${plans.length} plans — split in practice` });
-  return out;
+  for (const [id, used] of planUse) if (used.length > 1) sig('task-many-plans', null, { tasks: [id], plans: [...used].sort(), detail: `${id} delivered by ${used.length} plans — split in practice` });
+  return { signals, plans };
 }
 
-/** The proposed Status / Ref cells of the records root's landed plans, plus their sync signals. */
-function proposeCells(root, rr, backlog) {
+/** The proposed Status / Ref cells of the records root's landed `plans` at `head`, and their sync signals. */
+function proposeCells(root, { head, plans }, backlog) {
   const skipped = new Map();
-  const done = rr.plans.map((p) => {
+  const done = plans.map((p) => {
     if (p.spec && !specAdmitted(root, p.spec)) { skipped.set(p.path, p.spec); return { ...p, spec: null }; }
     return p;
   });
-  const facts = deliveryFacts(backlog.parsed.tasks, { done, active: activePlansAt(rr) });
+  const facts = deliveryFacts(backlog.parsed.tasks, { done, active: activePlansAt({ abs: root, head }) });
   const cells = [];
+  const signals = [];
   for (const f of facts) {
     const t = f.task;
-    const existing = refEntries(t.ref).map((e) => (e.startsWith('.agents/plans/active/') && f.donePlans.includes(e.replace('/active/', '/done/')) ? e.replace('/active/', '/done/') : e));
+    const was = listCell(t.ref);
+    const existing = was.map((e) => (e.startsWith('.agents/plans/active/') && f.donePlans.includes(e.replace('/active/', '/done/')) ? e.replace('/active/', '/done/') : e));
     const ref = [...new Set([...existing, ...f.donePlans, ...f.specs])];
-    const refChanged = ref.join(', ') !== refEntries(t.ref).join(', ');
+    const refChanged = ref.join(', ') !== was.join(', ');
     const skip = f.donePlans.filter((p) => skipped.has(p)).map((p) => skipped.get(p));
     if (!f.statusDiffers && !refChanged) continue;
     const key = JIRA_CELL_KEY.exec(t.jira ?? '')?.[1] ?? null;
     cells.push({ id: f.id, jira: key, plans: f.donePlans, status: { from: t.status, to: f.expectedStatus }, ref: { from: t.ref ?? '—', to: ref.join(', ') }, skipped: skip });
-    rr.signals.unshift({ kind: 'landed-unsynced', root: '.', landing: null, tasks: [f.id], paths: [], plans: f.donePlans, detail: `${f.id}: ${t.status || '—'} → ${f.expectedStatus}${key ? ` (${key} — the tracker owns this row)` : ''}` });
+    signals.push(signal('landed-unsynced', '.', { tasks: [f.id], plans: f.donePlans, detail: `${f.id}: ${t.status || '—'} → ${f.expectedStatus}${key ? ` (${key} — the tracker owns this row)` : ''}` }));
   }
-  return cells;
+  return { cells, signals };
 }
 
 function buildReport(root, { prs }) {
   const backlog = readBacklog(root);
   const wm = readWatermark(root);
   const globs = nodeGlobs(root);
-  const roots = resolveRoots(root).map((r) => analyseRoot(root, r, wm, { prs, backlog, globs, withSignals: true }));
+  const roots = resolveRoots(root).map((r) => {
+    const a = intervalOf(root, r, wm, globs);
+    return a.state === 'analysed' ? { ...a, ...signalsOf(root, r, a, { prs, backlog, globs }) } : a;
+  });
   const rr = roots[0];
-  const cells = rr.state === 'analysed' ? proposeCells(root, { ...rr, abs: root }, backlog) : [];
-  const a = archAssess(root, {});
-  if (a.reviewed && a.intents.length) rr.signals.push({ kind: 'architecture', root: '.', landing: null, tasks: [], paths: [], plans: [], detail: `${a.intents.length} architecture intent(s) — arch` });
+  let cells = [];
+  if (rr.state === 'analysed') {
+    const proposed = proposeCells(root, rr, backlog);
+    cells = proposed.cells;
+    rr.signals.unshift(...proposed.signals);
+  }
+  const a = archAssess(root);
+  if (a.reviewed && a.intents.length) rr.signals.push(signal('architecture', '.', { detail: `${a.intents.length} architecture intent(s) — arch` }));
   const analysed = roots.every((r) => r.state === 'analysed');
   const all = roots.flatMap((r) => r.signals);
   return {
@@ -389,22 +404,26 @@ function printReport(rep) {
 // sync
 // ---------------------------------------------------------------------------------------------
 
-/** `md` with the Status / Ref cells of `cells` written into their Task rows; nothing else moves. */
-function withCells(md, cells) {
-  const table = findTaskTable(parseTables(md));
-  const si = table.header.indexOf('Status');
-  const ri = table.header.indexOf('Ref');
+/**
+ * `md` with the `values` ({ <column>: text }) written into row `id` — of the Task table, or for an
+ * `X-n` id of the `## Outside the dev backlog` table; nothing else moves. No such row → `md`.
+ */
+function setRowCells(md, id, values) {
+  const tables = parseTables(md);
+  const table = /^X-\d+$/.test(id)
+    ? tables.find((t) => t.header.includes('Owner') && t.rows.some((x) => cleanId(x.ID) === id))
+    : findTaskTable(tables);
+  const row = table?.rows.find((x) => cleanId(x.ID) === id);
+  if (!row) return md;
   const out = md.split('\n');
-  for (const c of cells) {
-    const row = table.rows.find((x) => cleanId(x.ID) === c.id);
-    if (!row) continue;
-    const cellsOf = splitCells(out[row._line - 1]);
-    cellsOf[si] = c.status.to;
-    cellsOf[ri] = c.ref.to || '—';
-    out[row._line - 1] = `| ${cellsOf.join(' | ')} |`;
-  }
+  const cells = splitCells(out[row._line - 1]);
+  for (const [col, v] of Object.entries(values)) cells[table.header.indexOf(col)] = v;
+  out[row._line - 1] = `| ${cells.join(' | ')} |`;
   return out.join('\n');
 }
+
+/** `md` with the Status / Ref cells of `cells` written into their Task rows. */
+const withCells = (md, cells) => cells.reduce((text, c) => setRowCells(text, c.id, { Status: c.status.to, Ref: c.ref.to || '—' }), md);
 
 /** A candidate directory for the checker: `backlog.md`, `backlog/` and the Source PRD as `PRD.md`. */
 export function buildCandidate(root, dir) {
@@ -463,7 +482,6 @@ function sync(root, args) {
 // arch — the architecture reconcile
 // ---------------------------------------------------------------------------------------------
 
-const ARCH_ID = /^(NFR|AD)-\d+$/;
 const LEGACY_RETIREMENT = /\(supersedes PRD §6 (NFR-\d+), pending retirement/;
 
 /** The header of an architecture text: the lines before its first unfenced `## ` heading. */
@@ -499,7 +517,11 @@ function terminalOf(ids, id) {
   return { id: at, state: cur?.state ?? 'missing' };
 }
 
-function archAssess(root, { candidate = null }) {
+/**
+ * The reconcile intents of the reviewed architecture against the backlog (or `candidate`), plus
+ * `traces` — every live Task's and outside row's traces with the deterministic re-traces applied.
+ */
+function archAssess(root, { candidate = null } = {}) {
   const archPath = path.join(root, 'docs', 'architecture.md');
   if (!fs.existsSync(archPath)) return { reviewed: false, note: NOT_REVIEWED, intents: [], errors: [] };
   const bytes = fs.readFileSync(archPath);
@@ -519,7 +541,7 @@ function archAssess(root, { candidate = null }) {
   const traces = new Map(live.map((t) => [t.id, [...t.traces]]));
   const covered = new Set();
   for (const t of live) {
-    const protectedRow = t.status !== 'TODO' || !!t.ref;
+    const protectedRow = rowProtected(t);
     const key = JIRA_CELL_KEY.exec(t.jira ?? '')?.[1] ?? null;
     const tracker = !protectedRow && key ? { tracker: key } : {};
     for (const id of t.traces.filter((x) => ARCH_ID.test(x))) {
@@ -551,9 +573,29 @@ function archAssess(root, { candidate = null }) {
       intents.push({ kind: 'question', target: t.id, id: null, why: 'a tech Task left with no trace', ...tracker });
     }
   }
+  // An outside row has no build history: an inactive trace there re-traces or is asked about, as on
+  // an unprotected Task — and its active traces cover a quality as the checker counts them.
+  for (const x of parsed.outside) {
+    traces.set(x.id, [...x.traces]);
+    for (const id of x.traces.filter((y) => ARCH_ID.test(y))) {
+      const def = ids.get(id);
+      if (!def || def.state === 'active' || def.state === 'n/a') continue;
+      if (def.state === 'withdrawn') { intents.push({ kind: 'question', target: x.id, id, why: `traces withdrawn ${id}` }); continue; }
+      const term = terminalOf(ids, id);
+      if (term.error) { errors.push(term.error); continue; }
+      const list = traces.get(x.id);
+      if (term.state === 'active') {
+        intents.push({ kind: 'retrace', target: x.id, from: id, to: term.id });
+        traces.set(x.id, [...new Set(list.map((y) => (y === id ? term.id : y)))]);
+      } else {
+        intents.push({ kind: 'drop-trace', target: x.id, id });
+        traces.set(x.id, list.filter((y) => y !== id));
+      }
+    }
+  }
   for (const list of traces.values()) for (const id of list) covered.add(id);
   for (const [id, def] of ids) {
-    if (/^NFR-\d+$/.test(id) && def.state === 'active' && !covered.has(id)) intents.push({ kind: 'add', nfr: id });
+    if (NFR_ID.test(id) && def.state === 'active' && !covered.has(id)) intents.push({ kind: 'add', nfr: id });
   }
   for (const { id, row } of qualitiesRows(text)) {
     const m = LEGACY_RETIREMENT.exec(Object.values(row).join(' '));
@@ -563,23 +605,15 @@ function archAssess(root, { candidate = null }) {
       intents.push({ kind: 'retire-legacy', prd: m[1], successor: id });
     }
   }
-  return { reviewed: true, digest, intents, errors: [...new Set(errors)] };
+  return { reviewed: true, digest, intents, errors: [...new Set(errors)], traces };
 }
 
-/** `traces` written into the Task row's Traces cell and its Epic block's meta line, in `dir`. */
+/** `traces` written into the row's Traces cell (a Task or an `X-n` row) and a Task's Epic block meta line, in `dir`. */
 function applyTraces(dir, id, traces) {
   const file = path.join(dir, 'backlog.md');
-  const md = fs.readFileSync(file, 'utf8');
-  const table = findTaskTable(parseTables(md));
-  const ti = table.header.indexOf('Traces');
-  const row = table.rows.find((x) => cleanId(x.ID) === id);
-  const ls = md.split('\n');
-  const cells = splitCells(ls[row._line - 1]);
-  cells[ti] = traces.length ? traces.join(', ') : '—';
-  ls[row._line - 1] = `| ${cells.join(' | ')} |`;
-  writeAtomic(file, ls.join('\n'));
+  writeAtomic(file, setRowCells(fs.readFileSync(file, 'utf8'), id, { Traces: traces.length ? traces.join(', ') : '—' }));
   const epicDir = path.join(dir, 'backlog');
-  if (!fs.existsSync(epicDir)) return;
+  if (/^X-\d+$/.test(id) || !fs.existsSync(epicDir)) return;
   for (const name of fs.readdirSync(epicDir).filter((n) => /^E\d+-.*\.md$/.test(n))) {
     const p = path.join(epicDir, name);
     const text = fs.readFileSync(p, 'utf8').split('\n');
@@ -599,20 +633,13 @@ function arch(root, args) {
     const why = candidateRefusal(root, candidate, args.candidate);
     if (why) { console.error(`backlog-drift: ${why}`); return 2; }
   }
-  const a = archAssess(root, { candidate });
+  const { traces, ...a } = archAssess(root, { candidate });
   if (a.changed) { console.error('backlog-drift: error: docs/architecture.md changed during the read'); return 1; }
   if (args.apply && a.reviewed) {
-    const { md, epicFiles } = readBacklogFiles(path.join(candidate, 'backlog.md'), path.join(candidate, 'backlog'));
-    const tasks = new Map(parseBacklog(md, { epicFiles }).tasks.map((t) => [t.id, [...t.traces]]));
-    const touched = new Set();
-    for (const i of a.intents) {
-      if (i.tracker || (i.kind !== 'retrace' && i.kind !== 'drop-trace')) continue;
-      const list = tasks.get(i.target);
-      tasks.set(i.target, i.kind === 'retrace' ? [...new Set(list.map((x) => (x === i.from ? i.to : x)))] : list.filter((x) => x !== i.id));
-      touched.add(i.target);
-    }
-    for (const id of touched) applyTraces(candidate, id, tasks.get(id));
-    a.applied = [...touched];
+    // A Task's intents all carry its tracker key or none, so its re-traced list holds only applied changes.
+    const touched = [...new Set(a.intents.filter((i) => !i.tracker && (i.kind === 'retrace' || i.kind === 'drop-trace')).map((i) => i.target))];
+    for (const id of touched) applyTraces(candidate, id, traces.get(id));
+    a.applied = touched;
   }
   if (args.json) { console.log(JSON.stringify(a)); return 0; }
   if (!a.reviewed) { console.log(a.note); return 0; }
@@ -632,7 +659,7 @@ function count(root) {
   const wm = readWatermark(root);
   const globs = nodeGlobs(root);
   for (const r of resolveRoots(root)) {
-    const a = analyseRoot(root, r, wm, { globs, withSignals: false });
+    const a = intervalOf(root, r, wm, globs);
     if (a.state !== 'analysed') { console.log(`root=${a.name} ${a.state} — ${a.reason}`); continue; }
     console.log(`root=${a.name} merges=${a.landings.length} records=${a.landings.filter((l) => l.records).length} since=${sha7(a.from)} (${a.since})`);
   }

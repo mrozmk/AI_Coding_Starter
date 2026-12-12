@@ -2875,11 +2875,7 @@ function record(dir, { mode = 'detail', scope = 'all', verdict = 'ship', design 
 }
 const gate = (dir, cmd = '/github-sync') => run(dir, '--review-gate', cmd);
 function edit(dir, rel, from, to) {
-  const file = path.join(dir, rel);
-  const before = fs.readFileSync(file, 'utf8');
-  const after = before.replace(from, to);
-  assert.notEqual(after, before, `${rel}: the edit applied`);
-  fs.writeFileSync(file, after);
+  rewrite(dir, rel, (t) => t.replace(from, to));
 }
 /** The backlog, every Epic file and the sidecar (null when absent), as Buffers. */
 function bytes(dir) {
@@ -3594,7 +3590,6 @@ function capture(dir) {
   return out;
 }
 const carry = (dir, from, kinds, tasks, by = '/update-backlog') => run(dir, '--carry-review', '--from', from, '--kinds', kinds, '--tasks', tasks, '--by', by);
-const writeFile = (dir, rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
 const syncRow = (dir, id, status, ref) => rewrite(dir, '.agents/backlog.md', (t) => editRow(t, id, (c) => setCell(REF, ref)(setCell(STATUS, status)(c))));
 const retag = (dir, ac = 'E1-8.AC1') => rewrite(dir, EPIC_REL, (t) => t.replace(`**${ac}** — `, `**${ac}** — [reg P1] `));
 const sidecarBytes = (dir) => fs.readFileSync(sidecarFile(dir));
@@ -3602,7 +3597,7 @@ const sidecarBytes = (dir) => fs.readFileSync(sidecarFile(dir));
 test('carry: a Status and Ref sync keeps the review fresh', () => {
   const dir = carryExample();
   const cap = capture(dir);
-  writeFile(dir, '.agents/plans/done/p.md', '# Plan\n\n**Tasks:** E1-3\n');
+  touch(dir, '.agents/plans/done/p.md', '# Plan\n\n**Tasks:** E1-3\n');
   syncRow(dir, 'E1-3', 'DONE', '.agents/plans/done/p.md');
   const r = carry(dir, cap, 'status,ref', 'E1-3');
   assert.equal(r.code, 0, r.out);
@@ -3623,7 +3618,7 @@ test('carry: a retag keeps the review fresh', () => {
 test('carry: a link keeps the review fresh', () => {
   const dir = carryExample();
   const cap = capture(dir);
-  writeFile(dir, MOCKUP_REL, '<p>orders</p>');
+  touch(dir, MOCKUP_REL, '<p>orders</p>');
   rewrite(dir, EPIC_REL, (t) => t.replace('**Out of scope:** printing.', `**Out of scope:** printing.\n**Mockups:** ${MOCKUP_REL}`));
   const r = carry(dir, cap, 'link', 'E1-5');
   assert.equal(r.code, 0, r.out);
@@ -3647,7 +3642,7 @@ test('carry: a Ref spec that changes the effective criteria is not carried', () 
   const dir = carryExample();
   const cap = capture(dir);
   const spec = '.agents/specs/2026-02-01-pay.md';
-  writeFile(dir, spec, '# Design: pay\n\n**Date:** 2026-02-01\n**Status:** Approved\n\n## Acceptance Criteria\n\n- **E1-3.AC1** — Given a pre-order, when the customer pays by card or wallet, then the payment is taken.\n');
+  touch(dir, spec, '# Design: pay\n\n**Date:** 2026-02-01\n**Status:** Approved\n\n## Acceptance Criteria\n\n- **E1-3.AC1** — Given a pre-order, when the customer pays by card or wallet, then the payment is taken.\n');
   syncRow(dir, 'E1-3', 'TODO', spec);
   const r = carry(dir, cap, 'ref', 'E1-3');
   assert.equal(r.code, 1, r.out);
@@ -3682,14 +3677,14 @@ test('carry: a changed reviewed mockup is not carried by a link', () => {
   const dir = carryExample({
     design: 'ran:1',
     prepare: (d) => {
-      writeFile(d, MOCKUP_REL, '<p>orders</p>');
+      touch(d, MOCKUP_REL, '<p>orders</p>');
       rewrite(d, EPIC_REL, (t) => t.replace('**Out of scope:** printing.', `**Out of scope:** printing.\n**Mockups:** ${MOCKUP_REL}`));
     },
   });
   const cap = capture(dir);
   const before = sidecarBytes(dir);
-  writeFile(dir, MOCKUP_REL, '<p>orders, changed</p>');
-  writeFile(dir, '.agents/specs/design/Ready/list.html', '<p>list</p>');
+  touch(dir, MOCKUP_REL, '<p>orders, changed</p>');
+  touch(dir, '.agents/specs/design/Ready/list.html', '<p>list</p>');
   rewrite(dir, EPIC_REL, (t) => t.replace(`**Mockups:** ${MOCKUP_REL}`, `**Mockups:** ${MOCKUP_REL}, .agents/specs/design/Ready/list.html`));
   const r = carry(dir, cap, 'link', 'E1-5');
   assert.equal(r.code, 1, r.out);
@@ -3711,7 +3706,7 @@ test('carry: a retag and a Ref sync on one Task are carried together', () => {
   const both = (extra) => {
     const dir = carryExample();
     const cap = capture(dir);
-    writeFile(dir, '.agents/plans/done/p8.md', '# Plan\n\n**Tasks:** E1-8\n');
+    touch(dir, '.agents/plans/done/p8.md', '# Plan\n\n**Tasks:** E1-8\n');
     retag(dir);
     syncRow(dir, 'E1-8', 'TODO', '.agents/plans/done/p8.md');
     extra?.(dir);

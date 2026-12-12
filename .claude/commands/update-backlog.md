@@ -68,7 +68,7 @@ Questions and the preview in the project's communication language; every artifac
    run installed its write and did not finish its after-actions: resume the ones not in `done`, in
    order carry → `record` → review (a carry that finds the baseline already maintained reports
    it; a `record` of the same rev rewrites the same entry; an unstarted review is offered, not
-   started), then remove the journal. The scripts never read the journal — its actions are their
+   started), then remove the journal and `.agents/.update-carry.json`. The scripts never read the journal — its actions are their
    own calls.
 2. **Revisions.** Read the PRD header `**Current:**` and the backlog header `**Scope rev:**`. Register
    ahead, or `node .claude/lib/backlog-drift.mjs arch --json` has intents → **reconcile mode**
@@ -123,8 +123,9 @@ fills that `D-n`'s `**Tasks:**` / `**Jira refresh:**` lines instead of writing a
 `docs/architecture.md` is a source only when its header (the lines before its first `## `
 heading) reads `**Status:** reviewed`; a draft, a missing status line or `docs/architecture.draft.md`
 is never read — `arch` prints `architecture not reviewed — not a source` and the reconcile adds
-nothing. `node .claude/lib/backlog-drift.mjs arch --json` prints the digest (`architecture:
-sha256:<12 hex>`) and the intents; each maps to a Phase 3 kind:
+nothing. `node .claude/lib/backlog-drift.mjs arch --json` prints the digest (its `digest` field,
+`sha256:<12 hex>`; text mode prints it as the `architecture:` line) and the intents; each maps to a
+Phase 3 kind:
 
 | `arch` intent | Phase 3 |
 |---|---|
@@ -224,8 +225,8 @@ Read the sources, `docs/PRD.md`, `.agents/backlog.md` and every Epic file in `.a
 `node .claude/lib/backlog-check.mjs --next-ids` and keep the JSON (next free ids; per Task the
 current AC, its source and `nextAc`).
 When `.claude/regression.json` exists, also record the sha256 of every catalog file of `catalog.path` (regression.md §16.5).
-When the architecture is a source (reconcile mode, Drift mode), record its digest from `arch`'s
-`architecture: sha256:` line. When the run's intents may all be light (`retag`, `link`, a Status /
+When the architecture is a source (reconcile mode, Drift mode), record its digest from the
+`digest` field of `arch --json`. When the run's intents may all be light (`retag`, `link`, a Status /
 `Ref` sync), run `node .claude/lib/backlog-check.mjs --carry-capture --out .agents/.pending-update/carry.json`
 as Phase 6 creates the dir — the capture the review carry compares against.
 When a source asks to create or rewrite an `R-n`, also read the flow, activity and rule definitions of
@@ -419,18 +420,21 @@ then rename it over the target.
    name the target or print the errors, keep the dir (Phase 0 resumes from it).
    When `.claude/regression.json` exists, also run `node .claude/lib/regression/catalog.mjs --backlog` (read-only; regression.md §16.5).
 6. Read `.agents/.pending-update/mockups.json` for step 7. Write the completion journal
-   `.agents/.update-after.json` atomically — the manifest's `after` list, the carry capture and each
-   action's inputs, `done: []` — then remove `.agents/.pending-update/` — only after step 5 passed
-   (`--carry-review` and `record` refuse while it exists). Run the actions in the order carry →
-   `record` → review, appending each finished one to `done`:
+   `.agents/.update-after.json` atomically — the manifest's `after` list, each action's inputs,
+   `done: []` — and, when a carry capture was taken, copy `.agents/.pending-update/carry.json` to
+   `.agents/.update-carry.json` (it lives and goes with the journal); then remove
+   `.agents/.pending-update/` — only after step 5 passed (`--carry-review` and `record` refuse while
+   it exists). Run the actions in the order carry → `record` → review, appending each finished one
+   to `done`:
    - **carry** — a run whose installed changes are only light (`retag`, `link`, a `Status` / `Ref`
-     sync) runs `node .claude/lib/backlog-check.mjs --carry-review --from <the saved capture> --kinds <…> --tasks <…> --by /update-backlog`
+     sync) runs `node .claude/lib/backlog-check.mjs --carry-review --from .agents/.update-carry.json --kinds <…> --tasks <…> --by /update-backlog`
      and reports its `Review:` line; it starts no review. A run that left `backlog.md` and the Epic
      files byte-identical (a confirmation-only or editorial `D-n`) keeps an existing fresh review
      too;
    - **record** — `node .claude/lib/backlog-drift.mjs record --code-root <name> --rev <head> --d <D-n>`
      for each root whose signals are all settled;
-   - **review** — appended to `done` **before** it starts, and the journal is removed right then, so
+   - **review** — appended to `done` **before** it starts, and the journal (with
+     `.agents/.update-carry.json`) is removed right then, so
      the self-started `/check-backlog` (whose step 6 apply re-enters this command's Phase 0) never
      meets an open journal.
 7. Only after the writes returned, report: counts per intent kind, the `D-n`, each held source's `held — …` line, pending Jira refreshes,

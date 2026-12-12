@@ -203,7 +203,7 @@ export const splitCells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/
 const isSeparator = (line) => /^\s*\|?\s*:?-{3,}/.test(line) && !/[^\s|:-]/.test(line);
 export const cleanId = (cell) => (cell ?? '').replace(/[`*]/g, '').trim();
 export const isNone = (cell) => { const c = cleanId(cell); return c === '' || c === '—' || c === '-'; };
-const listCell = (cell) => (isNone(cell) ? [] : cleanId(cell).split(',').map((s) => s.trim()).filter(Boolean));
+export const listCell = (cell) => (isNone(cell) ? [] : cleanId(cell).split(',').map((s) => s.trim()).filter(Boolean));
 
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/;
@@ -922,9 +922,8 @@ export function recordReview(root, backlogPath, md, epicFiles, opts) {
 
 export const CARRY_KINDS = ['status', 'ref', 'retag', 'link'];
 export const CARRY_WRITERS = ['/update-backlog', 'backlog-drift'];
-const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
+export const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
 const CRITERION_LINE = /^(\s*[-*]\s+\*\*E\d+-\d+\.AC[^*]*\*\*\s*[—–-]?\s*)(.*)$/;
-const refEntries = (task) => (task?.ref ?? '').split(',').map((s) => cleanId(s)).filter(Boolean);
 
 /** The pre-write state a carry compares against: baseline hash, mockup dir, the backlog set's texts, units, state and every Task's criteria. */
 export function carryCapture(root) {
@@ -1025,8 +1024,8 @@ export function carryReview(root, capture, { kinds, tasks, by }) {
     const b = (now.details.get(id)?.mockups ?? []).map(tieKey);
     if (kindSet.has('link')) { b.filter((p) => !a.includes(p)).forEach((p) => mayAppear.add(p)); a.filter((p) => !b.includes(p)).forEach((p) => mayGo.add(p)); }
     if (kindSet.has('ref')) {
-      const old = refEntries(was.tasks.find((t) => t.id === id));
-      refEntries(now.tasks.find((t) => t.id === id)).filter((p) => !old.includes(p)).forEach((p) => mayAppear.add(p));
+      const old = listCell(was.tasks.find((t) => t.id === id)?.ref);
+      listCell(now.tasks.find((t) => t.id === id)?.ref).filter((p) => !old.includes(p)).forEach((p) => mayAppear.add(p));
     }
   }
   for (const p of [...new Set([...Object.keys(capture.inputs), ...Object.keys(cur.inputs)])].sort()) {
@@ -1130,6 +1129,8 @@ function rowState(table, row, id, problems) {
 }
 
 export const NFR_ID = /^NFR-\d+$/;
+export const AD_ID = /^AD-\d+$/;
+export const ARCH_ID = /^(NFR|AD)-\d+$/;
 
 /**
  * Ids defined by `md` into `ids` (first definition wins). A fenced line never defines (an example
@@ -1434,8 +1435,8 @@ export function loadSystem(root) {
   }
 }
 
-export const PLAN_TASKS_LINE = /^\*\*Tasks:\*\*(.*)$/m;
-export const PLAN_SPEC_LINE = /^\*\*Source spec:\*\*[ \t]*`([^`]+)`/m;
+const PLAN_TASKS_LINE = /^\*\*Tasks:\*\*(.*)$/m;
+const PLAN_SPEC_LINE = /^\*\*Source spec:\*\*[ \t]*`([^`]+)`/m;
 const LEADING_TASK_ID = /^E\d+-\d+\b/;
 
 /** One plan text as `{ path, ids, spec }` — its `**Tasks:**` ids and backticked `**Source spec:**`. */
@@ -1747,8 +1748,7 @@ export function checkBacklog({ backlog, inventory, system, regression = { adopte
       if (!def) { errors.push(`Task ${t.id}: unknown trace ${id}`); continue; }
       if (t.withdrawn) continue;
       // History rule (#531): a Task protected by its row keeps an inactive architecture trace; coverage moves to the successor.
-      const rowProtected = t.status !== 'TODO' || !!t.ref;
-      if (/^(NFR|AD)-\d+$/.test(id) && rowProtected && (def.state === 'withdrawn' || def.state === 'superseded')) {
+      if (ARCH_ID.test(id) && rowProtected(t) && (def.state === 'withdrawn' || def.state === 'superseded')) {
         warnings.push(`Task ${t.id} (${t.status || '—'}) traces ${id} (${def.state}) — history; coverage comes from ${def.successor ?? 'none'}`);
         continue;
       }
@@ -1799,7 +1799,7 @@ export function checkBacklog({ backlog, inventory, system, regression = { adopte
   }
   errors.push(...(inv.problems ?? []));
   for (const [id, def] of inv.ids) {
-    if (!(REGISTER_ID.test(id) || /^AD-\d+$/.test(id)) || def.state !== 'superseded') continue;
+    if (!(REGISTER_ID.test(id) || AD_ID.test(id)) || def.state !== 'superseded') continue;
     if (def.successor === id) errors.push(`${id}: superseded by itself`);
     else if (!inv.ids.has(def.successor)) errors.push(`${id}: superseded by ${def.successor}, which is not defined`);
     else if (id.split('-')[0] !== def.successor.split('-')[0]) errors.push(`${id}: superseded by ${def.successor}, a different kind`);
@@ -2022,7 +2022,7 @@ export function staleTaskWarnings(tasks, plans) {
     const ref = f.task.ref ?? '';
     const paths = f.donePlans;
     const problems = [];
-    if (f.task.status !== 'DONE' && !JIRA_KEY.test(f.jira ?? '')) problems.push(`Status ${f.task.status || '(empty)'}, not DONE`);
+    if (f.task.status !== 'DONE' && !JIRA_KEY.test(f.task.jira ?? '')) problems.push(`Status ${f.task.status || '(empty)'}, not DONE`);
     if (!paths.some((p) => ref.includes(p))) problems.push(`Ref lacks a done plan (${paths.join(', ')})`);
     if (f.specs.length && !f.specs.some((s) => ref.includes(s))) problems.push(`Ref lacks its spec (${f.specs.join(', ')})`);
     if (problems.length) warnings.push(`Task ${f.id}: delivered by ${paths[0]} but ${problems.join('; ')}`);
@@ -2032,10 +2032,9 @@ export function staleTaskWarnings(tasks, plans) {
 
 /**
  * The delivery facts of every live Task at least one done plan lists — no skip rules (the drift
- * sync and `staleTaskWarnings` filter them their own way): `{ id, task, jira, activePlans,
- * donePlans, specs, refMissing, expectedStatus, statusDiffers }`. `refMissing` = every done plan and
- * spec path absent from `Ref`; `expectedStatus` follows /execute's whole-Task rule (`WIP` while an
- * active plan still lists the Task, else `DONE`).
+ * sync and `staleTaskWarnings` filter them their own way): `{ id, task, activePlans, donePlans,
+ * specs, expectedStatus, statusDiffers }`; `expectedStatus` follows /execute's whole-Task rule
+ * (`WIP` while an active plan still lists the Task, else `DONE`).
  */
 export function deliveryFacts(tasks, plans) {
   const facts = [];
@@ -2045,10 +2044,8 @@ export function deliveryFacts(tasks, plans) {
     if (!donePlans.length) continue;
     const activePlans = plans.active.filter((p) => p.ids.includes(t.id)).map((p) => p.path);
     const specs = [...new Set(plans.done.filter((p) => p.ids.includes(t.id)).map((p) => p.spec).filter(Boolean))];
-    const refEntries = new Set((t.ref ?? '').split(',').map((s) => cleanId(s)).filter(Boolean));
-    const refMissing = [...donePlans, ...specs].filter((p) => !refEntries.has(p));
     const expectedStatus = activePlans.length ? 'WIP' : 'DONE';
-    facts.push({ id: t.id, task: t, jira: t.jira, activePlans, donePlans, specs, refMissing, expectedStatus, statusDiffers: t.status !== expectedStatus });
+    facts.push({ id: t.id, task: t, activePlans, donePlans, specs, expectedStatus, statusDiffers: t.status !== expectedStatus });
   }
   return facts;
 }
@@ -2458,6 +2455,8 @@ export function changedMockups(repoParsed, candParsed, repoSet, candSet) {
 
 /** Why a Task is protected from in-place edits (`/update-backlog`); empty = unprotected. Jira status is not read here. */
 const protection = (t) => [t.status !== 'TODO' && `status ${t.status}`, t.ref && 'ref', t.jira && 'jira key'].filter(Boolean);
+/** Protected by its row alone (started, or holding a `Ref`) — the history rule's protection; a Jira key is not read. */
+export const rowProtected = (t) => t.status !== 'TODO' || !!t.ref;
 
 /**
  * The PRD's requirement edges (prd-contract.md §5): `R-n` → `{ active, targets: [{ id, traces }] }`
@@ -2617,7 +2616,7 @@ const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] 
        backlog-check.mjs [--root <dir>] --record-review --mode structure|detail --scope all|E<n>|"since D-<k>" --verdict ship|revise|rethink --design skipped|ran:<n> [--tasks <ids>] [--dir <path>] --snapshot <file> --by <command>
        backlog-check.mjs [--root <dir>] --carry-capture --out <file>
        backlog-check.mjs [--root <dir>] --carry-review --from <file> --kinds status,ref,retag,link --tasks <ids> --by /update-backlog|backlog-drift
-  --root        project root (default: cwd); reads .agents/backlog.md, .agents/backlog/E*.md, docs/PRD.md, docs/discovery.md, docs/architecture.md (its ## Shared places register), docs/map/system.yaml, .claude/regression.json (existence) and .claude/project-profile.json (app_surface)
+  --root         project root (default: cwd); reads .agents/backlog.md, .agents/backlog/E*.md, docs/PRD.md, docs/discovery.md, docs/architecture.md (its ## Shared places register), docs/map/system.yaml, .claude/regression.json (existence) and .claude/project-profile.json (app_surface)
   --prd          PRD path override (default: the backlog header's **Source PRD:**, else docs/PRD.md)
   --write        regenerate the storymap marker region in .agents/backlog.md and the \`>\` meta line under every Task heading of the Epic files (only when there are no errors)
   --json         print { errors, warnings, notes, outsideCovered } instead of text
