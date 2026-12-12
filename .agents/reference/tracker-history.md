@@ -64,7 +64,8 @@ Failure codes (closed set, the only reason text that reaches the record): `scope
   count calls for a review, never for retiring the index.
 - `access` — the client agreement (Consent). `show` prints `state=`, `count=`, `bound=`,
   `counted_at=`, `method=`, `threshold=`, `scope=`, `access=agreed <date>|missing` and `review=` when
-  set; an unreadable record exits 2 and names the repair (rerun `/setup:start`).
+  set; an unreadable record exits 2 and names the repair (restore it from git or remove it, then
+  rerun `/setup:start` — `record` reads it too).
 
 ## Count at setup
 

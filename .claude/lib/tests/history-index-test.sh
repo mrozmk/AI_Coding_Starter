@@ -184,6 +184,7 @@ th "$R" consent --permitted-by x --on 2026-12-12 --reader y --site "jira=$BASE" 
 cp "$(REC)" "$WORK/r4.agreed"
 th "$R" record --failed mcp-not-connected --project PROJ --project NEWP
 refuse 'the agreed Jira projects differ' sync --source jira
+refuse 'the agreed Jira projects differ' sync --source confluence
 cp "$WORK/r4.agreed" "$(REC)"
 writeenv "$R" cloud alice "http://localhost:$PORT"
 refuse 'site not agreed for JIRA_URL' sync --source jira
@@ -423,9 +424,11 @@ ok; pass "$L"
 L='Confluence pages list by cursor, mark gone and resume'
 export HISTORY_INDEX_HOME="$WORK/h13"
 mkdata cloud PROJ:5
+R="$WORK/r13"; fixrepo "$R" PROJ
+# A space with no current page completes empty (no store file was ever appended to).
+hi sync --source confluence; rc_is 0 "$L"; out_has 'confluence DOC: complete pages=0 gone=0' "$L"
 tweak '.confluence.spaces.DOC.pages = [range(1; 261) | {id: "p\(.)", status: "current", title: "TITLEWORD \(.)", parentId: null,
   createdAt: "2024-01-01T00:00:00Z", version: {number: 1, createdAt: "2024-0\((. % 9) + 1)-02T00:00:00Z"}}]'
-R="$WORK/r13"; fixrepo "$R" PROJ
 L0=$(nreq)
 hi sync --source confluence; rc_is 0 "$L"; out_has 'confluence DOC: complete pages=260 gone=0' "$L"
 logged "$L0" 'map(select(.path | endswith("/pages"))) | length == 2 and (.[1].cursor != null)' "$L"

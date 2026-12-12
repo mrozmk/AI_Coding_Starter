@@ -246,6 +246,9 @@ L='consent refuses without recorded Jira projects'
 R12="$WORK/r12"; fixrepo "$R12"
 run "$R12" consent --permitted-by x --on 2026-12-12 --reader y --site jira=https://a.example.org
 rc_is 2 "$L"; has 'tracker-history: no Jira projects recorded — confirm them with /setup:start --rerun' "$L"
+# The missing record is named before any flag is judged (the plan's runtime walk F2 edge).
+run "$R12" consent --permitted-by x --on 2026-12-12 --reader y --site example.com
+rc_is 2 "$L"; has 'tracker-history: no Jira projects recorded' "$L"
 [ ! -e "$R12/.agents/tracker-history.json" ] || fail "$L: a refusal wrote a record"
 cp "$WORK/r11.saved" "$R12/.agents/tracker-history.json"
 run "$R12" consent --permitted-by x --on 2026-13-40 --reader y --site jira=https://a.example.org
@@ -268,7 +271,9 @@ for k in 'state=optional' 'count=30' 'bound=exact' 'counted_at=' 'method=mcp jir
 case "$OUT" in *review=*) fail "$L: review printed while unset" ;; esac
 run "$R1" show; rc_is 0 "$L"; has "review=count fell to 499 on $TODAY" "$L"
 printf '{' > "$R13/.agents/tracker-history.json"
-run "$R13" show; rc_is 2 "$L"; has 'rerun /setup:start' "$L"
+run "$R13" show; rc_is 2 "$L"; has 'rerun /setup:start' "$L"; has 'remove it' "$L"
+# setup's step 10 records through the same read, so the message names the repair that works first.
+run "$R13" record --failed mcp-error; rc_is 2 "$L"; has 'restore it from git or remove it' "$L"
 printf '{"schema": 2}\n' > "$R13/.agents/tracker-history.json"
 run "$R13" show; rc_is 2 "$L"; has 'rerun /setup:start' "$L"
 pass "$L"

@@ -20,12 +20,12 @@ import {
   openSync, closeSync, writeSync, fstatSync, rmSync, rmdirSync, unlinkSync, constants,
 } from 'node:fs';
 import { join, dirname, resolve, sep } from 'node:path';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import {
-  THRESHOLD, repoRoot, readRecord, checkAccess, applyCount, normalizeSite, siteFingerprint, isoNow,
+  THRESHOLD, repoRoot, readRecord, checkAccess, applyCount, normalizeSite, siteFingerprint, isoNow, today, sha16,
 } from './tracker-history.mjs';
 
 // LEAK_HIGH_RE of .claude/hooks/lib/leak-patterns.sh, verbatim but for [:space:] → \s (the
@@ -64,8 +64,6 @@ const DAY = 86400000;
 
 const die = (msg) => { process.stderr.write(`history-index: ${msg}\n`); process.exit(2); };
 const flag = (args, name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-const sha16 = (s) => createHash('sha256').update(s).digest('hex').slice(0, 16);
-const today = () => new Date().toISOString().slice(0, 10);
 // Run and sweep starts keep milliseconds: two runs in one second must still order (not swept).
 const stamp = () => new Date().toISOString();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -81,7 +79,7 @@ function keyCmp(a, b) {
   return Number(a.slice(i + 1)) - Number(b.slice(j + 1));
 }
 
-export function parseEnv(text) {
+function parseEnv(text) {
   const env = {};
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
@@ -115,24 +113,28 @@ function nearestExisting(p) {
   return cur;
 }
 
+// A store file is no symlink and a regular file with one link (a hard link could reach a checkout).
+function refuseUnsafe(st) {
+  if (st.isSymbolicLink()) die('symlink in the store path — remove it');
+  if (!st.isFile() || st.nlink !== 1) die('unsafe file in the store path — remove it');
+}
+
 // Every existing path under <home>/<host>: no symlink, no git work tree, only single-link regular files.
 function checkTree(p) {
   let st;
   try { st = lstatSync(p); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
-  if (st.isSymbolicLink()) die('symlink in the store path — remove it');
   if (st.isDirectory()) {
     if (insideGit(p)) die('store path is inside a git work tree');
     let names = [];
     try { names = readdirSync(p); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     for (const n of names) checkTree(join(p, n));
-  } else if (!st.isFile() || st.nlink > 1) die('unsafe file in the store path — remove it');
+  } else refuseUnsafe(st);
 }
 
 function safeTarget(path) {
   let st;
   try { st = lstatSync(path); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
-  if (st.isSymbolicLink()) die('symlink in the store path — remove it');
-  if (!st.isFile() || st.nlink > 1) die('unsafe file in the store path — remove it');
+  refuseUnsafe(st);
 }
 
 function writePrivate(path, text) {
@@ -149,8 +151,7 @@ function appendLines(path, rows) {
   if (!rows.length) return;
   const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
   try {
-    const st = fstatSync(fd);
-    if (!st.isFile() || st.nlink !== 1) die('unsafe file in the store path — remove it');
+    refuseUnsafe(fstatSync(fd));
     writeSync(fd, rows.map((r) => JSON.stringify(r) + '\n').join(''));
   } finally { closeSync(fd); }
 }
@@ -161,18 +162,25 @@ function readJsonFile(path) {
   try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return die(`unreadable store file ${path} — remove it and run sync again`); }
 }
 
-function loadRows(path) {
+// Every parsed row with a string id, in file order; none when the file does not exist yet.
+function* jsonlRows(path) {
   safeTarget(path);
-  const rows = new Map();
-  if (!existsSync(path)) return rows;
+  if (!existsSync(path)) return;
   for (const line of readFileSync(path, 'utf8').split('\n')) {
     if (!line) continue;
     let r;
     try { r = JSON.parse(line); } catch { continue; }
-    if (r && typeof r.id === 'string') rows.set(r.id, r);
+    if (r && typeof r.id === 'string') yield r;
   }
+}
+
+function loadRows(path) {
+  const rows = new Map();
+  for (const r of jsonlRows(path)) rows.set(r.id, r);
   return rows;
 }
+
+const counts = (sc, rows) => { sc.rows = [...rows.values()].filter((r) => !r.gone).length; sc.gone = rows.size - sc.rows; };
 
 // ---- network ----------------------------------------------------------------------------------
 class Fail extends Error { constructor(code) { super(code); this.code = code; } }
@@ -269,7 +277,10 @@ function precheckStore(home, host) {
   checkTree(join(home, host));
 }
 
-function openPartition(home, host, fp) {
+// side: {base, host} of one service; the account partition is keyed by its full site and identity.
+function openPartition(home, side, who, deployment) {
+  const { host } = side;
+  const fp = sha16(`${side.base}\n${who}`);
   const dir = join(home, host, fp);
   for (const d of [dir, join(dir, 'jira'), join(dir, 'confluence')]) {
     mkdirSync(d, { recursive: true, mode: 0o700 });
@@ -284,6 +295,7 @@ function openPartition(home, host, fp) {
   const mpath = join(dir, 'manifest.json');
   const m = readJsonFile(mpath) ?? { schema: 1, scopes: {}, gaps: [], redactions: [] };
   m.scopes ??= {}; m.gaps ??= []; m.redactions ??= [];
+  Object.assign(m, { schema: 1, host, deployment, account: fp, fields: { jira: JIRA_ROW, confluence: CONF_ROW } });
   return { dir, m, save() { m.written_at = isoNow(); writeJson(mpath, m); } };
 }
 
@@ -356,7 +368,7 @@ function issuesOf(data, project, dep) {
 const emptyAgrees = (data, dep) => (dep === 'cloud' ? data.isLast === true : data.total === 0);
 
 function makeJira(ctx) {
-  const { base, auth, dep, part, root, projects, runStart, sweep } = ctx;
+  const { base, auth, dep, part, runStart } = ctx;
   const m = part.m;
   const fields = dep === 'dc' && ctx.epicField ? [...JIRA_FIELDS, ctx.epicField] : JIRA_FIELDS;
   const search = (jql, flds) => (dep === 'cloud'
@@ -366,7 +378,17 @@ function makeJira(ctx) {
   const enumFile = (p) => join(part.dir, 'jira', `${p}.enum.json`);
   const openGeneration = () => { m.enum_generation ??= runStart; return m.enum_generation; };
   const writeRows = (p, rows) => writePrivate(file(p), [...rows.values()].sort((a, b) => keyCmp(a.key, b.key)).map((r) => JSON.stringify(r) + '\n').join(''));
-  const counts = (sc, rows) => { sc.rows = [...rows.values()].filter((r) => !r.gone).length; sc.gone = rows.size - sc.rows; };
+
+  // One keyset page past `after`: its validated issues ([] = the end), or Fail('unreadable-page') for a
+  // malformed page, an empty page its metadata contradicts, or a key not past `after` (a server that
+  // ignored the key clause would loop or skip).
+  async function nextPage(p, lower, after, flds) {
+    const data = await search(jqlFor(p, lower, after), flds);
+    const issues = issuesOf(data, p, dep);
+    if (!issues || (!issues.length && !emptyAgrees(data, dep))) throw new Fail('unreadable-page');
+    if (after && issues.some((i) => keyCmp(i.key, after) <= 0)) throw new Fail('unreadable-page');
+    return issues;
+  }
 
   async function walk(p, red) {
     const name = `jira/${p}`;
@@ -384,17 +406,14 @@ function makeJira(ctx) {
       en = resumed && old && old.generation === gen ? old : { generation: gen, complete: false, ids: [], lost: resumed };
       ids = new Set(en.ids);
     }
+    const saveEnum = () => { if (en) { en.ids = [...ids].sort(); writeJson(enumFile(p), en); } };
     const added = new Set(); const updated = new Set();
     let pageNo = 0; let code = null;
     for (;;) {
       pageNo += 1;
-      let data;
-      try { data = await search(jqlFor(p, lower, after), fields); } catch (e) { code = e.code; break; }
-      const issues = issuesOf(data, p, dep);
-      if (!issues) { code = 'unreadable-page'; break; }
-      if (!issues.length) { if (!emptyAgrees(data, dep)) code = 'unreadable-page'; break; }
-      // A server that ignored the key clause would loop or skip: its first key must lie past K.
-      if (after && issues.some((i) => keyCmp(i.key, after) <= 0)) { code = 'unreadable-page'; break; }
+      let issues;
+      try { issues = await nextPage(p, lower, after, fields); } catch (e) { code = e.code; break; }
+      if (!issues.length) break;
       const out = issues.map((i) => jiraRow(i, p, dep, ctx.epicField, red));
       appendLines(file(p), out);
       for (const r of out) {
@@ -404,20 +423,21 @@ function makeJira(ctx) {
       }
       after = out.map((r) => r.key).sort(keyCmp).pop();
       sc.progress = { lower, after_key: after, run_started: chain };
-      if (en) { en.ids = [...ids].sort(); writeJson(enumFile(p), en); }
+      saveEnum();
       part.save();
     }
     const outcome = code ? 'incomplete' : 'complete';
     sc.last_run = { started: runStart, ended: isoNow(), outcome, code, pages: pageNo, rows_new: added.size, rows_updated: updated.size };
     if (code) {
       setGap(m, name, 'run incomplete', `${code} page ${pageNo}`);
-      if (en) { en.ids = [...ids].sort(); writeJson(enumFile(p), en); }
+      saveEnum();
       counts(sc, rows); part.save();
       return { line: `jira ${p}: incomplete code=${code} page=${pageNo}`, complete: false, enumerated: !!en };
     }
     writeRows(p, rows);
     sc.watermark = chain;
-    if (en) { sc.swept_at = chain; en.complete = !en.lost; en.ids = [...ids].sort(); writeJson(enumFile(p), en); }
+    if (en) { sc.swept_at = chain; en.complete = !en.lost; }
+    saveEnum();
     sc.progress = null;
     clearGap(m, name, 'run incomplete');
     counts(sc, rows); part.save();
@@ -450,12 +470,9 @@ function makeJira(ctx) {
     let after = null; let pageNo = 0; let code = null;
     for (;;) {
       pageNo += 1;
-      let data;
-      try { data = await search(jqlFor(p, null, after), ['key']); } catch (e) { code = e.code; break; }
-      const issues = issuesOf(data, p, dep);
-      if (!issues) { code = 'unreadable-page'; break; }
-      if (!issues.length) { if (!emptyAgrees(data, dep)) code = 'unreadable-page'; break; }
-      if (after && issues.some((i) => keyCmp(i.key, after) <= 0)) { code = 'unreadable-page'; break; }
+      let issues;
+      try { issues = await nextPage(p, null, after, ['key']); } catch (e) { code = e.code; break; }
+      if (!issues.length) break;
       for (const i of issues) seen.set(i.id, i.key);
       after = issues.map((i) => i.key).sort(keyCmp).pop();
     }
@@ -485,7 +502,7 @@ function makeJira(ctx) {
     return { line: null, complete: true };
   }
 
-  return { walk, doSweep, enumFile, projects, root, sweep };
+  return { walk, doSweep, enumFile };
 }
 
 // ---- refresh ------------------------------------------------------------------------------------
@@ -549,9 +566,11 @@ function confStats(part, spaces) {
   writeJson(join(part.dir, 'confluence', 'stats.json'), { by_space_month: by });
 }
 
-function finishGaps(m) {
-  for (const [name, sc] of Object.entries(m.scopes)) {
-    if (!name.startsWith('jira/')) continue;
+function finishGaps(m, projects) {
+  for (const p of projects) {
+    const name = `jira/${p}`;
+    const sc = m.scopes[name];
+    if (!sc) continue;
     if (!sc.swept_at) setGap(m, name, 'not swept', 'never');
     else if (sc.last_run?.started && sc.swept_at < sc.last_run.started) setGap(m, name, 'not swept', `since ${sc.swept_at.slice(0, 10)}`);
     else clearGap(m, name, 'not swept');
@@ -609,19 +628,16 @@ async function confluenceSpace(c, part, key, spaceId, red) {
   }
   const started = gen.started;
   sc.last_run = { started: c.runStart, ended: isoNow(), outcome: code ? 'incomplete' : 'complete', code, pages: pageNo, rows_new: 0, rows_updated: 0 };
-  const rows = loadRows(file);
   if (code) {
     setGap(m, name, 'run incomplete', `${code} page ${pageNo}`);
-    sc.rows = [...rows.values()].filter((r) => !r.gone).length; sc.gone = rows.size - sc.rows;
+    counts(sc, loadRows(file));
     part.save();
     return { line: `confluence ${key}: incomplete code=${code} page=${pageNo}`, complete: false };
   }
-  // Compact: the highest version wins; nothing is marked gone from an incomplete generation.
+  // Compact: the highest version wins; nothing is marked gone from an incomplete generation. A space
+  // with no current page never created its file: it compacts to an empty one.
   const best = new Map();
-  for (const line of readFileSync(file, 'utf8').split('\n')) {
-    if (!line) continue;
-    let r; try { r = JSON.parse(line); } catch { continue; }
-    if (!r || typeof r.id !== 'string') continue;
+  for (const r of jsonlRows(file)) {
     const o = best.get(r.id);
     if (!o || (r.version ?? -1) >= (o.version ?? -1)) best.set(r.id, { ...r, gone: r.gone ?? o?.gone });
   }
@@ -632,7 +648,7 @@ async function confluenceSpace(c, part, key, spaceId, red) {
   }
   writePrivate(file, [...best.values()].sort((a, b) => (a.id < b.id ? -1 : 1)).map((r) => JSON.stringify(r) + '\n').join(''));
   try { unlinkSync(lfile); } catch { /* gone */ }
-  sc.rows = [...best.values()].filter((r) => !r.gone).length; sc.gone = best.size - sc.rows;
+  counts(sc, best);
   sc.watermark = started; sc.swept_at = started; sc.progress = null;
   clearGap(m, name, 'run incomplete');
   part.save();
@@ -665,11 +681,10 @@ function preconditions(source) {
   if (!rec.access) die('no client agreement — run tracker-history.mjs consent');
   const bad = checkAccess(rec);
   if (bad) die(`the client agreement is malformed — ${bad} — record a new consent`);
-  if (wantJira) {
-    const a = [...new Set(rec.access.jira_projects)].sort().join(',');
-    const s = [...new Set(projects)].sort().join(',');
-    if (a !== s) die('the agreed Jira projects differ from the recorded scope — record a new consent');
-  }
+  // Every source, Confluence alone included: a changed scope needs a new consent.
+  const a = [...new Set(rec.access.jira_projects)].sort().join(',');
+  const s = [...new Set(projects ?? [])].sort().join(',');
+  if (a !== s) die('the agreed Jira projects differ from the recorded scope — record a new consent');
   const spaces = rec.access.confluence_spaces;
   if (source === 'confluence' && !spaces.length) die('space not agreed — record a consent with --space');
   const wantConf = source !== 'jira' && spaces.length > 0;
@@ -683,7 +698,7 @@ function preconditions(source) {
     const auth = authFor(env, prefix);
     const u = checkUrl(name, env[name]);
     if (!sites.has(siteFingerprint(service, env[name]))) die(`site not agreed for ${name} — record a new consent`);
-    return { base: normalizeSite(env[name]), site: normalizeSite(env[name]), host: u.hostname.toLowerCase(), auth };
+    return { base: normalizeSite(env[name]), host: u.hostname.toLowerCase(), auth };
   };
   const jira = wantJira ? { ...side('JIRA', 'jira'), projects: [...projects].sort() } : null;
   const conf = wantConf ? { ...side('CONFLUENCE', 'confluence'), spaces: [...spaces] } : null;
@@ -702,6 +717,91 @@ async function identity(base, auth, name, path, field) {
   return die(`identity unresolved for ${name}`);
 }
 
+// run: {runStart, sweep, lines, counter} — shared by both sources. Returns {incomplete, part}.
+async function syncJira(pre, run) {
+  const j = pre.jira;
+  let incomplete = false;
+  let info = null;
+  try { info = await req(`${j.base}/rest/api/2/serverInfo`, j.auth); } catch { info = null; }
+  if (typeof info?.deploymentType !== 'string') die('identity unresolved for JIRA_URL');
+  const dep = info.deploymentType === 'Cloud' ? 'cloud' : 'dc';
+  const who = await identity(j.base, j.auth, 'JIRA_URL', '/rest/api/2/myself', dep === 'cloud' ? 'accountId' : 'name');
+  const part = openPartition(pre.home, j, who, dep);
+  let epicField = null;
+  if (dep === 'dc') {
+    try {
+      const list = await req(`${j.base}/rest/api/2/field`, j.auth);
+      const arr = Array.isArray(list) ? list : [];
+      const f = arr.find((x) => x?.schema?.custom === EPIC_LINK) ?? arr.find((x) => x?.name === 'Epic Link');
+      epicField = typeof f?.id === 'string' ? f.id : null;
+    } catch { epicField = null; }
+  }
+  for (const p of j.projects) {
+    if (dep === 'dc' && !epicField) setGap(part.m, `jira/${p}`, 'epic unresolved', 'no Epic Link field');
+    else clearGap(part.m, `jira/${p}`, 'epic unresolved');
+  }
+  const ctx = { base: j.base, auth: j.auth, dep, part, root: pre.root, rec: pre.rec, projects: j.projects, runStart: run.runStart, epicField };
+  const jira = makeJira(ctx);
+  const red = redactor(part, 'jira', run.counter);
+  let enumRan = false;
+  for (const p of j.projects) {
+    const w = await jira.walk(p, red);
+    run.lines.push(w.line);
+    if (w.enumerated) enumRan = true;
+    if (!w.complete) { incomplete = true; continue; }
+    if (run.sweep) {
+      enumRan = true;
+      const s = await jira.doSweep(p, red);
+      if (!s.complete) { incomplete = true; run.lines.push(s.line); }
+    }
+  }
+  finishGaps(part.m, j.projects);
+  jiraStats(part, j.projects);
+  part.save();
+  run.lines.push(refresh(ctx, jira, enumRan));
+  return { incomplete, part };
+}
+
+// jiraPart: the Jira partition of this sync, if any — it holds the `source unsupported` gap.
+async function syncConfluence(pre, run, jiraPart) {
+  const c = { ...pre.conf, runStart: run.runStart };
+  let incomplete = false;
+  let probe = null; let unsupported = false; let probeFail = null;
+  try { probe = await req(`${c.base}/api/v2/spaces?keys=${encodeURIComponent(c.spaces[0])}`, c.auth); } catch (e) {
+    if (e.code === 'http-404') unsupported = true; else probeFail = e.code;
+  }
+  if (unsupported) {
+    for (const k of c.spaces) {
+      run.lines.push(`confluence ${k}: unsupported (not Confluence Cloud)`);
+      if (jiraPart) setGap(jiraPart.m, `confluence/${k}`, 'source unsupported', 'not Confluence Cloud');
+    }
+    if (jiraPart) jiraPart.save();
+    return { incomplete };
+  }
+  if (probeFail) die(`identity unresolved for CONFLUENCE_URL`);
+  const who = await identity(c.base, c.auth, 'CONFLUENCE_URL', '/rest/api/user/current', 'accountId');
+  const part = openPartition(pre.home, c, who, 'cloud');
+  const red = redactor(part, 'confluence', run.counter);
+  for (const k of c.spaces) {
+    clearGap(part.m, `confluence/${k}`, 'source unsupported');
+    let res = k === c.spaces[0] ? probe : null;
+    if (!res) { try { res = await req(`${c.base}/api/v2/spaces?keys=${encodeURIComponent(k)}`, c.auth); } catch (e) { res = { failed: e.code }; } }
+    const hit = Array.isArray(res?.results) ? res.results.find((s) => s?.key === k && (typeof s.id === 'string' || Number.isInteger(s.id))) : null;
+    if (!hit) {
+      const code = res?.failed ?? 'space-not-found';
+      setGap(part.m, `confluence/${k}`, 'run incomplete', `${code} page 0`);
+      run.lines.push(`confluence ${k}: incomplete code=${code} page=0`);
+      incomplete = true; continue;
+    }
+    const r = await confluenceSpace(c, part, k, String(hit.id), red);
+    run.lines.push(r.line);
+    if (!r.complete) incomplete = true;
+  }
+  confStats(part, c.spaces);
+  part.save();
+  return { incomplete };
+}
+
 async function sync(args) {
   const source = flag(args, '--source') ?? 'all';
   if (!['jira', 'confluence', 'all'].includes(source)) die('--source is jira, confluence or all');
@@ -715,99 +815,14 @@ async function sync(args) {
     chmodSync(hostDir, 0o700);
     acquireLock(hostDir);
   }
-  const runStart = stamp();
-  const lines = [];
-  const counter = { n: 0 };
+  const run = { runStart: stamp(), sweep: args.includes('--sweep'), lines: [], counter: { n: 0 } };
   let incomplete = false;
   let jiraPart = null;
-
-  if (pre.jira) {
-    const j = pre.jira;
-    let info = null;
-    try { info = await req(`${j.base}/rest/api/2/serverInfo`, j.auth); } catch { info = null; }
-    if (typeof info?.deploymentType !== 'string') die('identity unresolved for JIRA_URL');
-    const dep = info.deploymentType === 'Cloud' ? 'cloud' : 'dc';
-    const who = await identity(j.base, j.auth, 'JIRA_URL', '/rest/api/2/myself', dep === 'cloud' ? 'accountId' : 'name');
-    const fp = sha16(`${j.site}\n${who}`);
-    const part = openPartition(pre.home, j.host, fp);
-    jiraPart = part;
-    Object.assign(part.m, { schema: 1, host: j.host, deployment: dep, account: fp, fields: { jira: JIRA_ROW, confluence: CONF_ROW } });
-    let epicField = null;
-    if (dep === 'dc') {
-      try {
-        const list = await req(`${j.base}/rest/api/2/field`, j.auth);
-        const arr = Array.isArray(list) ? list : [];
-        const f = arr.find((x) => x?.schema?.custom === EPIC_LINK) ?? arr.find((x) => x?.name === 'Epic Link');
-        epicField = typeof f?.id === 'string' ? f.id : null;
-      } catch { epicField = null; }
-    }
-    for (const p of j.projects) {
-      if (dep === 'dc' && !epicField) setGap(part.m, `jira/${p}`, 'epic unresolved', 'no Epic Link field');
-      else clearGap(part.m, `jira/${p}`, 'epic unresolved');
-    }
-    const ctx = { base: j.base, auth: j.auth, dep, part, root: pre.root, rec: pre.rec, projects: j.projects, runStart, epicField };
-    const jira = makeJira(ctx);
-    const red = redactor(part, 'jira', counter);
-    let enumRan = false;
-    for (const p of j.projects) {
-      const w = await jira.walk(p, red);
-      lines.push(w.line);
-      if (w.enumerated) enumRan = true;
-      if (!w.complete) { incomplete = true; continue; }
-      if (args.includes('--sweep')) {
-        enumRan = true;
-        const s = await jira.doSweep(p, red);
-        if (!s.complete) { incomplete = true; lines.push(s.line); }
-      }
-    }
-    finishGaps(part.m);
-    jiraStats(part, j.projects);
-    part.save();
-    lines.push(refresh(ctx, jira, enumRan));
-  }
-
-  if (pre.skippedConf) lines.push('confluence: skipped — no agreed space');
-  if (pre.conf) {
-    const c = { ...pre.conf, runStart };
-    let probe = null; let unsupported = false; let probeFail = null;
-    try { probe = await req(`${c.base}/api/v2/spaces?keys=${encodeURIComponent(c.spaces[0])}`, c.auth); } catch (e) {
-      if (e.code === 'http-404') unsupported = true; else probeFail = e.code;
-    }
-    if (unsupported) {
-      for (const k of c.spaces) {
-        lines.push(`confluence ${k}: unsupported (not Confluence Cloud)`);
-        if (jiraPart) setGap(jiraPart.m, `confluence/${k}`, 'source unsupported', 'not Confluence Cloud');
-      }
-      if (jiraPart) jiraPart.save();
-    } else if (probeFail) {
-      die(`identity unresolved for CONFLUENCE_URL`);
-    } else {
-      const who = await identity(c.base, c.auth, 'CONFLUENCE_URL', '/rest/api/user/current', 'accountId');
-      const fp = sha16(`${c.site}\n${who}`);
-      const part = openPartition(pre.home, c.host, fp);
-      Object.assign(part.m, { schema: 1, host: c.host, deployment: 'cloud', account: fp, fields: { jira: JIRA_ROW, confluence: CONF_ROW } });
-      const red = redactor(part, 'confluence', counter);
-      for (const k of c.spaces) {
-        clearGap(part.m, `confluence/${k}`, 'source unsupported');
-        let res = k === c.spaces[0] ? probe : null;
-        if (!res) { try { res = await req(`${c.base}/api/v2/spaces?keys=${encodeURIComponent(k)}`, c.auth); } catch (e) { res = { failed: e.code }; } }
-        const hit = Array.isArray(res?.results) ? res.results.find((s) => s?.key === k && (typeof s.id === 'string' || Number.isInteger(s.id))) : null;
-        if (!hit) {
-          const code = res?.failed ?? 'space-not-found';
-          setGap(part.m, `confluence/${k}`, 'run incomplete', `${code} page 0`);
-          lines.push(`confluence ${k}: incomplete code=${code} page=0`);
-          incomplete = true; continue;
-        }
-        const r = await confluenceSpace(c, part, k, String(hit.id), red);
-        lines.push(r.line);
-        if (!r.complete) incomplete = true;
-      }
-      confStats(part, c.spaces);
-      part.save();
-    }
-  }
-  lines.push(`redactions: ${counter.n}`);
-  console.log(lines.join('\n'));
+  if (pre.jira) ({ incomplete, part: jiraPart } = await syncJira(pre, run));
+  if (pre.skippedConf) run.lines.push('confluence: skipped — no agreed space');
+  if (pre.conf && (await syncConfluence(pre, run, jiraPart)).incomplete) incomplete = true;
+  run.lines.push(`redactions: ${run.counter.n}`);
+  console.log(run.lines.join('\n'));
   return incomplete ? 3 : 0;
 }
 

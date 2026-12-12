@@ -33,7 +33,7 @@ const DEFINITE = new Set(['required', 'optional']);
 export const CODES = ['scope-not-confirmed', 'mcp-not-connected', 'node-missing', 'mcp-error', 'unreadable-page',
   'reader-failed', 'repeated-token', 'repeated-page', 'empty-page-with-token', 'offset-mismatch', 'total-changed',
   'short-read'];
-export const validCode = (c) => CODES.includes(c) || /^http-[0-9]{3}$/.test(c);
+const validCode = (c) => CODES.includes(c) || /^http-[0-9]{3}$/.test(c);
 
 const READER_REASONS = {
   'repeated token': 'repeated-token', 'repeated page': 'repeated-page', 'empty page with token': 'empty-page-with-token',
@@ -41,7 +41,7 @@ const READER_REASONS = {
   'unreadable page': 'unreadable-page', 'MCP error': 'mcp-error',
 };
 // Free `fail --reason` text can carry a host, a key or a token: it is mapped, never echoed.
-export function readerCode(reason) {
+function readerCode(reason) {
   if (typeof reason !== 'string') return 'reader-failed';
   if (Object.hasOwn(READER_REASONS, reason)) return READER_REASONS[reason];
   const m = /^HTTP ([0-9]{3})$/.exec(reason);
@@ -53,9 +53,10 @@ const flag = (args, name) => { const i = args.indexOf(name); return i >= 0 ? arg
 const flags = (args, name) => args.flatMap((a, i) => (a === name && i + 1 < args.length ? [args[i + 1]] : []));
 const uniqSorted = (xs) => [...new Set(xs)].sort();
 export const isoNow = () => new Date().toISOString().replace(/\.[0-9]{3}Z$/, 'Z');
-const today = () => new Date().toISOString().slice(0, 10);
+export const today = () => new Date().toISOString().slice(0, 10);
+export const sha16 = (s) => createHash('sha256').update(s).digest('hex').slice(0, 16);
 
-export function realDate(s) {
+function realDate(s) {
   if (typeof s !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(s)) return false;
   const d = new Date(`${s}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
@@ -74,7 +75,7 @@ export function readRecord(root) {
   if (!existsSync(path)) return null;
   let rec;
   try { rec = JSON.parse(readFileSync(path, 'utf8')); } catch { rec = null; }
-  if (!rec || typeof rec !== 'object' || Array.isArray(rec) || rec.schema !== 1) die(`the record ${REL} is unreadable — rerun /setup:start`);
+  if (!rec || typeof rec !== 'object' || Array.isArray(rec) || rec.schema !== 1) die(`the record ${REL} is unreadable — restore it from git or remove it, then rerun /setup:start`);
   return rec;
 }
 
@@ -147,8 +148,7 @@ export function normalizeSite(url) {
 
 // The full site (port and context path kept) and its service, so two installations on one host
 // and swapped Jira/Confluence URLs never match.
-export const siteFingerprint = (service, url) =>
-  createHash('sha256').update(`${service}\n${normalizeSite(url)}`).digest('hex').slice(0, 16);
+export const siteFingerprint = (service, url) => sha16(`${service}\n${normalizeSite(url)}`);
 
 function readerEntry(file, limit) {
   let s;
@@ -206,6 +206,10 @@ function record(args) {
 
 function consent(args) {
   const root = repoRoot();
+  // The record comes first: without confirmed projects no agreement can be bound, whatever the flags.
+  const rec = readRecord(root);
+  const projects = rec?.scope?.jira_projects;
+  if (!Array.isArray(projects) || !projects.length) die('no Jira projects recorded — confirm them with /setup:start --rerun');
   const by = flag(args, '--permitted-by');
   if (typeof by !== 'string' || !by.trim()) die('--permitted-by needs a non-empty text');
   const on = flag(args, '--on');
@@ -226,9 +230,6 @@ function consent(args) {
   const spaces = flags(args, '--space');
   if (spaces.some((k) => !SPACE_RE.test(k))) die('--space must be a Confluence space key');
   if (spaces.length && !services.has('confluence')) die('--space needs --site confluence=<CONFLUENCE_URL>');
-  const rec = readRecord(root);
-  const projects = rec?.scope?.jira_projects;
-  if (!Array.isArray(projects) || !projects.length) die('no Jira projects recorded — confirm them with /setup:start --rerun');
   rec.access = {
     permitted_by: by.trim(), permitted_on: on, readers, jira_projects: [...projects],
     confluence_spaces: uniqSorted(spaces), sites, recorded_at: isoNow(),
@@ -238,14 +239,13 @@ function consent(args) {
 }
 
 function show() {
-  const rec = readRecord(repoRoot());
-  const lines = rec ? [
+  const rec = readRecord(repoRoot()) ?? { state: 'count unknown', bound: 'none', method: 'not evaluated' };
+  const lines = [
     `state=${rec.state}`, `count=${rec.count ?? ''}`, `bound=${rec.bound}`, `counted_at=${rec.counted_at ?? ''}`,
     `method=${rec.method}`, `threshold=${rec.threshold ?? THRESHOLD}`, `scope=${(rec.scope?.jira_projects ?? []).join(',')}`,
     `access=${rec.access ? `agreed ${rec.access.permitted_on}` : 'missing'}`,
-  ] : ['state=count unknown', 'count=', 'bound=none', 'counted_at=', 'method=not evaluated', `threshold=${THRESHOLD}`,
-    'scope=', 'access=missing'];
-  if (rec?.review) lines.push(`review=${rec.review}`);
+  ];
+  if (rec.review) lines.push(`review=${rec.review}`);
   console.log(lines.join('\n'));
 }
 

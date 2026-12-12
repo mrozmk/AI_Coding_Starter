@@ -60,7 +60,7 @@ function search(data, acct, body) {
   list.sort((a, b) => num(a.key) - num(b.key));
   const max = Number.isInteger(body.maxResults) ? body.maxResults : 50;
   const fields = Array.isArray(body.fields) ? body.fields : ['id'];
-  return { all: list, page: list.slice(0, max).map((i) => pick(i, fields)), keyIn: inList !== undefined };
+  return { all: list, page: list.slice(0, max).map((i) => pick(i, fields)) };
 }
 
 const server = http.createServer((req, res) => {
