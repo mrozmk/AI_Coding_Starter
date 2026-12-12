@@ -15,6 +15,10 @@
 // incomplete reason=<r> page=<n> keys=<n> · capped keys=<n>.
 // Exit 0 next / done · 3 incomplete / capped · 2 usage or an unreadable input file.
 import { readFileSync, writeFileSync, renameSync, chmodSync, existsSync } from 'node:fs';
+import { JIRA_PROJECT_KEY_SOURCE, JIRA_ISSUE_KEY_SOURCE } from './backlog-check.mjs';
+
+const PROJECT_KEY = new RegExp(`^${JIRA_PROJECT_KEY_SOURCE}$`);
+const ISSUE_KEY = new RegExp(`^${JIRA_ISSUE_KEY_SOURCE}$`);
 
 const die = (msg) => { process.stderr.write(`jira-search-read: ${msg}\n`); process.exit(2); };
 const readJson = (path, what) => {
@@ -32,7 +36,7 @@ function writePrivate(path, data) {
 
 function jql(args) {
   const project = flag(args, '--project');
-  if (!project || !/^[A-Z][A-Z0-9_]+$/.test(project)) die('--project must be a Jira project key such as PROJ');
+  if (!project || !PROJECT_KEY.test(project)) die('--project must be a Jira project key such as PROJ');
   const field = flag(args, '--epic-field') ?? 'parent';
   if (field !== 'parent' && field !== 'epic-link') die('--epic-field is parent or epic-link');
   const lit = (s) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
@@ -46,7 +50,7 @@ function jql(args) {
   if (comps.length) clauses.push(`component in (${comps.map(lit).join(', ')})`);
   const epic = flag(args, '--epic');
   if (epic !== undefined) {
-    if (!/^[A-Z][A-Z0-9_]+-[0-9]+$/.test(epic)) die('--epic must be an issue key such as PROJ-7');
+    if (!ISSUE_KEY.test(epic)) die('--epic must be an issue key such as PROJ-7');
     clauses.push(field === 'parent' ? `parent = ${epic}` : `"Epic Link" = ${epic}`);
   }
   const scope = `project = "${project}"`;

@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readBacklogFiles, parseBacklog, resolveTask } from '../backlog-check.mjs';
+import { readBacklogFiles, parseBacklog, resolveTask, JIRA_ISSUE_KEY_SOURCE } from '../backlog-check.mjs';
 import { CONFIG_PATH, PRIORITIES, NEED_KEY, loadConfig, catalogSettings } from './config.mjs';
 
 const REQUIRED = ['Priority', 'Viewport', 'Status', 'Effect', 'Goal', 'Steps', 'Expected', 'Source', 'Spec'];
@@ -27,11 +27,11 @@ export const STATUSES = ['READY', 'BLOCKED', 'DROPPED'];
 const STATUS = new RegExp(`^(${STATUSES.join('|')})(?:\\s+\\((.*)\\))?$`);
 // `live: <reason>`: an inventoried path that fails on the live app (regression.md §14).
 const LIVE_REF = /live: \S.*/;
-const BLOCKED_REF = new RegExp(`^(E\\d+-\\d+|[A-Z][A-Z0-9]+-\\d+|#\\d+|${LIVE_REF.source})$`);
+const BLOCKED_REF = new RegExp(`^(E\\d+-\\d+|${JIRA_ISSUE_KEY_SOURCE}|#\\d+|${LIVE_REF.source})$`);
 const CRITERION = /^E\d+-\d+\.AC\d+ \[[0-9a-f]{6}\]$/;
 export const CRITERION_BARE = /^E\d+-\d+\.AC\d+$/;
 const FLOW = /^FL-\d+(\.A\d+)?$/;
-const TRACKER = /^([A-Z][A-Z0-9]+-\d+|#\d+)( \[[0-9a-f]{6}\])?$/;
+const TRACKER = new RegExp(`^(${JIRA_ISSUE_KEY_SOURCE}|#\\d+)( \\[[0-9a-f]{6}\\])?$`);
 const WORDS = new Set(['live', 'code']);
 const SPEC = /^(\S+) › (.+)$/;
 const FIELD_SPLIT = / · (?=\*\*[A-Za-z]+:\*\*)/;
@@ -466,7 +466,7 @@ function parseArgs(argv) {
   for (const f of ['spec', 'plan', 'key']) if (args[f] !== undefined && !delta) throw new UsageError(`--${f} needs --delta`);
   if (args.planning && args.plan === undefined) throw new UsageError('--planning needs --delta and --plan');
   if (args.candidate !== undefined && !args.backlog) throw new UsageError('--candidate needs --backlog');
-  if (args.key !== undefined && !/^([A-Z][A-Z0-9]+-\d+|#\d+)$/.test(args.key)) throw new UsageError(`--key ${args.key} is no tracker key (ABC-12 or #12)`);
+  if (args.key !== undefined && !new RegExp(`^(${JIRA_ISSUE_KEY_SOURCE}|#\\d+)$`).test(args.key)) throw new UsageError(`--key ${args.key} is no tracker key (ABC-12 or #12)`);
   return args;
 }
 

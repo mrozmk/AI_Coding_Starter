@@ -151,7 +151,9 @@ Apply the first matching row; after any *resolve* action re-read Step 3 (at most
 
 **Opt-in:** `workflow.tracker_comments` in `.claude/project-profile.json` is not `true` (absent, `false`, no profile) → skip this step; 5a / 5b run as before. Otherwise the gate **applies** without `--auto`, when the effective tracker (as `team-tracker.sh` resolves it)
 is not `none` and a ticket key resolves from the PR: github → the `<n>` of `<type>/<n>-…` in `SOURCE`; jira → the first
-`[A-Z][A-Z0-9]+-[0-9]+` in `SOURCE`, else in the PR title. No key → `Tracker comments: skipped — no
+Jira key token in `SOURCE` — `[A-Z][A-Z0-9_]+-[0-9]+` with a character outside `[A-Za-z0-9_]` or
+the text's edge on both sides, so `OPS_CORE-42` never yields `CORE-42` and a one-letter `B-2` is no
+key — else in the PR title. No key → `Tracker comments: skipped — no
 ticket key`, and 5a / 5b runs. Otherwise run [.agents/reference/tracker-comments.md](../../.agents/reference/tracker-comments.md)
 §5 (baseline by §5.3, the no-plan row) via
 `node .claude/lib/tracker-snapshot.mjs compare <baseline> <fresh>`:

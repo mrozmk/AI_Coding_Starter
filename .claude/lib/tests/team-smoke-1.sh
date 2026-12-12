@@ -644,6 +644,10 @@ jq -e '.origin_ticket == "AB-793" and .parent_ticket == null' "$TD/team.json" >/
   || fail "(14) team.json of a first ticket: origin_ticket is the ticket, parent_ticket null"
 run "$MAIN" $LIN record AB-801 x1 --follow-up-of AB-790; expect 0 "recorded AB-801 (origin AB-790)" "(14) follow-up 1"
 run "$MAIN" $LIN record AB-802 x2 --follow-up-of AB-801; expect 0 "recorded AB-802 (origin AB-790)" "(14) follow-up 2"
+L='(14) an underscore jira key is recorded, a lower-case one refused (#478)'
+run "$MAIN" $LIN record OPS_CORE-801 x9; expect 0 "recorded OPS_CORE-801" "$L"
+run "$MAIN" $LIN record ops_core-801 x9; expect 2 "is not a jira, github or none key" "$L"
+echo "PASS $L"
 run "$MAIN" $NEW gamma AB-803 feature/AB-803-x origin/develop brainstorm --follow-up-of AB-802
 expect 9 "follow-up 3 of origin AB-790 (AB-801, AB-802 started) — needs the Operator's consent" "(14) team-new refuses the third"
 [ ! -e "$WORK/main-gamma" ] || fail "(14) a refused team-new made a clone"

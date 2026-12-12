@@ -254,8 +254,10 @@ For each confirmed row, in order (Epics before their Tasks):
    **stays** `KEY (unverified)` and the report names exactly which field is missing. The issue is
    never deleted and never recreated; the next run's Step 0 a re-verifies it.
 
-**Consumers of the cell** read the leading `[A-Z]+-\d+` token as the key: `backlog-check.mjs` and
-`/brainstorm` Step 0 treat `KEY (unverified)` as a key — the suffix flags *our* verification state,
+**Consumers of the cell:** `backlog-check.mjs --mapped` counts a cell that is exactly `KEY` or `#n`,
+each optionally ` (unverified)` (`KEY` = `[A-Z][A-Z0-9_]*-\d+`, the `JIRA_ISSUE_KEY_SOURCE` export);
+its stale-task excuse and `/brainstorm` Step 0 read the cell's leading `KEY` token — a `#n` cell
+never excuses. Both treat `KEY (unverified)` as a key — the suffix flags *our* verification state,
 not the issue's existence.
 
 On a 4xx: stop that row, show the raw error, **no automatic retry** (the documented one-shot

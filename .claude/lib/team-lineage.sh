@@ -22,7 +22,8 @@ die() { echo "error: $2" >&2; exit "$1"; }
 [ $# -ge 1 ] || usage
 
 LIMIT=2   # started follow-ups of one origin that need no consent; the next one does
-KEY_RE='^([A-Z]+-[0-9]+|[0-9]+|L[0-9]+)$'   # jira | github | none (team-profile.sh TEAM_KEY_REGEX)
+# Jira key = backlog-check.mjs JIRA_ISSUE_KEY_SOURCE ([A-Z][A-Z0-9_]*-\d+), #478
+KEY_RE='^([A-Z][A-Z0-9_]*-[0-9]+|[0-9]+|L[0-9]+)$'   # jira | github | none (team-profile.sh TEAM_KEY_REGEX)
 LINE_RE='^Follow-up of #?([A-Za-z0-9-]+) · origin #?([A-Za-z0-9-]+)[[:space:]]*$'
 
 norm() {  # norm <key> → the key without a leading `#`, or exit 2

@@ -182,7 +182,8 @@ team_profile_load() {
 
   TEAM_TRACKER="$(jq -r '.teams.tracker // empty' "$f" 2>/dev/null || true)"
   case "$TEAM_TRACKER" in
-    jira)   TEAM_KEY_REGEX='^[A-Z]+-[0-9]+$' ;;
+    # Jira key = backlog-check.mjs JIRA_ISSUE_KEY_SOURCE ([A-Z][A-Z0-9_]*-\d+), #478
+    jira)   TEAM_KEY_REGEX='^[A-Z][A-Z0-9_]*-[0-9]+$' ;;
     github) TEAM_KEY_REGEX='^[0-9]+$' ;;
     none)   TEAM_KEY_REGEX='^L[0-9]+$' ;;
     *) team_profile_die "teams.tracker=${TEAM_TRACKER:-<missing>} must be jira|github|none" ;;
@@ -349,7 +350,8 @@ team_tracker_profile_load() {
   TEAM_TRACKER_TEAMS=""
   TEAM_TRACKER="$( [ ! -f "$f" ] || jq -r '.tracker // empty' "$f" 2>/dev/null || true)"
   case "${TEAM_TRACKER:=none}" in
-    jira)   TEAM_KEY_REGEX='^[A-Z]+-[0-9]+$' ;;
+    # Jira key = backlog-check.mjs JIRA_ISSUE_KEY_SOURCE ([A-Z][A-Z0-9_]*-\d+), #478
+    jira)   TEAM_KEY_REGEX='^[A-Z][A-Z0-9_]*-[0-9]+$' ;;
     github) TEAM_KEY_REGEX='^[0-9]+$' ;;
     none)   TEAM_KEY_REGEX='^L[0-9]+$' ;;
     *) team_profile_die "tracker=$TEAM_TRACKER must be jira|github|none" ;;

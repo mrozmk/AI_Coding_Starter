@@ -362,9 +362,10 @@ prs_key() {
 # its limit, or any failed read, is exit 4 — never an empty or partial list.
 op_prs() {
   : > "$TMP/rows.jsonl"
+  # Jira key = backlog-check.mjs JIRA_ISSUE_KEY_SOURCE ([A-Z][A-Z0-9_]*-\d+), #478
   if [[ "$1" =~ ^[0-9]+$ ]]; then prs_issue "$1"
-  elif [[ "$1" =~ ^[A-Z]+-[0-9]+$ ]]; then prs_key "$1"
-  else die 2 "prs needs a GitHub issue number or a tracker key ([A-Z]+-[0-9]+), not '$1'"
+  elif [[ "$1" =~ ^[A-Z][A-Z0-9_]*-[0-9]+$ ]]; then prs_key "$1"
+  else die 2 "prs needs a GitHub issue number or a tracker key ([A-Z][A-Z0-9_]*-[0-9]+), not '$1'"
   fi
   jq -s 'unique_by(.number) | sort_by(.number)' "$TMP/rows.jsonl"
 }

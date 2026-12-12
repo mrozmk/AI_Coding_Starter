@@ -120,6 +120,18 @@ run snapshot --github "$WORK/show4d.json" --out "$WORK/f4d.json"
 run compare "$WORK/base.json" "$WORK/f4d.json"
 [ "$RC" = 3 ] && [ "$OUT" = "Tracker comments: new 922 923 924 925 926 927" ] \
   || fail "4b2 deferral pointer compare: $RC $OUT"
+L='(4b2) an underscore deferral src is own, a lower-case one is not (#478)'
+gh_show "$WORK/show4u.json" "SECRETWORD two"
+jq --arg s "$QAS" '
+  def c($id; $b): {id: $id, author: "qa", created: "2026-11-07T08:00:00Z",
+                   updated: "2026-11-07T08:00:00Z", body: ("SECRETWORD\n" + $b)};
+  .comments += [c("928"; $s + "\nqa-verify:v1 deferral src=OPS_CORE-42 row=AC-3 fp=0a1b2c"),
+    c("929"; $s + "\nqa-verify:v1 deferral src=ops_core-42 row=AC-3 fp=0a1b2c")]' \
+  "$WORK/show4u.json" > "$WORK/t" && mv "$WORK/t" "$WORK/show4u.json"
+run snapshot --github "$WORK/show4u.json" --out "$WORK/f4u.json"
+[ "$(jq -c '[.comments[3:][].own]' "$WORK/f4u.json")" = '[true,false]' ] \
+  || fail "$L: $(jq -c '[.comments[3:][].own]' "$WORK/f4u.json")"
+echo "PASS $L"
 
 # (4b3) the claim at the start: claim and release markers as the last line are own (GitHub
 #       HTML-comment form, Jira plain form); a mid-body quote is not

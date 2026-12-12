@@ -136,10 +136,11 @@ case "$op" in
     [ -f "$BODY_FILE" ] && [ -r "$BODY_FILE" ] || die 2 "--body-file '$BODY_FILE' is not readable" ;;
   prs)
     [ $# -eq 1 ] || die 2 "usage: prs <KEY>"
+    # Jira key = backlog-check.mjs JIRA_ISSUE_KEY_SOURCE ([A-Z][A-Z0-9_]*-\d+), #478
     if [[ "$1" =~ ^[0-9]+$ ]]; then
-      die 2 "prs on gitlab needs a tracker key ([A-Z]+-[0-9]+) — the GitLab tracker is Jira"
+      die 2 "prs on gitlab needs a tracker key ([A-Z][A-Z0-9_]*-[0-9]+) — the GitLab tracker is Jira"
     fi
-    [[ "$1" =~ ^[A-Z]+-[0-9]+$ ]] || die 2 "prs needs a tracker key ([A-Z]+-[0-9]+), not '$1'" ;;
+    [[ "$1" =~ ^[A-Z][A-Z0-9_]*-[0-9]+$ ]] || die 2 "prs needs a tracker key ([A-Z][A-Z0-9_]*-[0-9]+), not '$1'" ;;
   merged)
     [ $# -eq 0 ] && [ -z "$MODE$HEAD$TITLE$BODY_FILE" ] || die 2 "usage: merged --base <branch> --since <ISO date>"
     [ -n "$BASE" ] || die 2 "merged needs --base <branch>"
