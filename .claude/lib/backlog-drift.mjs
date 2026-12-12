@@ -25,7 +25,8 @@ import { fileURLToPath } from 'node:url';
 import {
   parseBacklog, readBacklogFiles, loadInventory, loadSystem, deliveryFacts, planRecord, JIRA_CELL_KEY,
   writeAtomic, carryCapture, carryReview, sourcePrdOf, splitCells, findTaskTable, parseTables, cleanId,
-  qualitiesRows, fenceMask, EPIC_DIR, within, realPath, listCell, sha256, rowProtected, ARCH_ID, NFR_ID,
+  qualitiesRows, fenceMask, EPIC_DIR, within, realPath, listCell, sha256, sha12, rowProtected, ARCH_ID, NFR_ID,
+  OUTSIDE_ID,
 } from './backlog-check.mjs';
 import { globToRegExp } from './arch-assess.mjs';
 import { codeRoots } from './prime-ba.mjs';
@@ -86,7 +87,6 @@ function preflight(root, op, { write }) {
   for (const rel of ['docs/discovery.md', 'docs/architecture.md', 'docs/map/system.yaml']) guard(path.join(root, rel), rel);
   const parsed = parseBacklog(md);
   for (const t of parsed.tasks) for (const p of listCell(t.ref)) guard(path.resolve(root, p), `${t.id} Ref ${p}`);
-  return { guard };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -193,7 +193,7 @@ function prReader(root, mode, branch, sinceIso) {
     return { lookup: (l) => { const e = list.find((x) => x.merge_commit === l.sha); return e ? { pr: e } : { unread: 'no PR for this merge in the --prs file' }; } };
   }
   const prSh = path.join(HERE, 'team-pr.sh');
-  if (!fs.existsSync(prSh)) return { absent: true, lookup: () => ({}) };
+  if (!fs.existsSync(prSh)) return { lookup: () => ({}) };
   const call = (...args) => spawnSync('bash', [prSh, ...args], { cwd: root, encoding: 'utf8' });
   const merged = call('merged', '--base', branch, '--since', sinceIso);
   let list = null;
@@ -277,7 +277,9 @@ function activePlansAt(r) {
 /** One report signal; `extra` sets its landing, tasks, paths, plans and detail. */
 const signal = (kind, root, extra) => ({ kind, root, landing: null, tasks: [], paths: [], plans: [], detail: '', ...extra });
 /** The tracker key of a Task row's Jira cell: a Jira key, or the issue number of a GitHub `#n` cell. */
-const trackerKey = (t) => JIRA_CELL_KEY.exec(t.jira ?? '')?.[1] ?? /^#(\d+)\b/.exec(cleanId(t.jira))?.[1] ?? null;
+const trackerKey = (t) => jiraKey(t) ?? /^#(\d+)\b/.exec(cleanId(t.jira))?.[1] ?? null;
+/** The Jira key a Task row's Jira cell leads with, or null. */
+const jiraKey = (t) => JIRA_CELL_KEY.exec(t.jira ?? '')?.[1] ?? null;
 
 /** The root's interval and its counted landings, with no signals yet (`count` stops here). */
 function intervalOf(root, r, wm, globs) {
@@ -355,7 +357,7 @@ function proposeCells(root, { head, plans }, backlog) {
     const refChanged = ref.join(', ') !== was.join(', ');
     const skip = f.donePlans.filter((p) => skipped.has(p)).map((p) => skipped.get(p));
     if (!f.statusDiffers && !refChanged) continue;
-    const key = JIRA_CELL_KEY.exec(t.jira ?? '')?.[1] ?? null;
+    const key = jiraKey(t);
     cells.push({ id: f.id, jira: key, plans: f.donePlans, status: { from: t.status, to: f.expectedStatus }, ref: { from: t.ref ?? '—', to: ref.join(', ') }, skipped: skip });
     signals.push(signal('landed-unsynced', '.', { tasks: [f.id], plans: f.donePlans, detail: `${f.id}: ${t.status || '—'} → ${f.expectedStatus}${key ? ` (${key} — the tracker owns this row)` : ''}` }));
   }
@@ -410,7 +412,7 @@ function printReport(rep) {
  */
 function setRowCells(md, id, values) {
   const tables = parseTables(md);
-  const table = /^X-\d+$/.test(id)
+  const table = OUTSIDE_ID.test(id)
     ? tables.find((t) => t.header.includes('Owner') && t.rows.some((x) => cleanId(x.ID) === id))
     : findTaskTable(tables);
   const row = table?.rows.find((x) => cleanId(x.ID) === id);
@@ -444,13 +446,10 @@ function sync(root, args) {
   for (const r of rep.roots ?? []) {
     if (r.state !== 'analysed') continue;
     const cur = now.find((x) => x.name === r.name);
-    if (!cur || cur.head !== r.head) {
-      console.error(`backlog-drift: ${r.name} moved since the report (${sha7(r.head ?? '')} → ${sha7(cur?.head ?? 'gone')}) — run report again`);
-      return 1;
-    }
+    if (!cur || cur.head !== r.head) refuse(1, `${r.name} moved since the report (${sha7(r.head ?? '')} → ${sha7(cur?.head ?? 'gone')}) — run report again`);
   }
   const backlogPath = path.join(root, '.agents', 'backlog.md');
-  if (sha256(fs.readFileSync(backlogPath)) !== rep.backlogSha) { console.error('backlog-drift: .agents/backlog.md changed since the report — run report again'); return 1; }
+  if (sha256(fs.readFileSync(backlogPath)) !== rep.backlogSha) refuse(1, '.agents/backlog.md changed since the report — run report again');
   const cells = rep.cells ?? [];
   for (const c of cells) for (const s of c.skipped ?? []) console.log(`skipped spec outside .agents/specs/: ${s}`);
   for (const c of cells.filter((x) => x.jira)) {
@@ -469,9 +468,9 @@ function sync(root, args) {
     buildCandidate(root, dir);
     fs.writeFileSync(path.join(dir, 'backlog.md'), next);
     const chk = spawnSync(process.execPath, [path.join(HERE, 'backlog-check.mjs'), '--root', root, '--candidate', dir], { encoding: 'utf8' });
-    if (chk.status !== 0) { console.error(`backlog-drift: the synced backlog does not pass the checker — nothing written\n${chk.stdout}${chk.stderr}`); return 1; }
+    if (chk.status !== 0) refuse(1, `the synced backlog does not pass the checker — nothing written\n${chk.stdout}${chk.stderr}`);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-  if (fs.readFileSync(backlogPath, 'utf8') !== md) { console.error('backlog-drift: .agents/backlog.md changed during the sync — nothing written'); return 1; }
+  if (fs.readFileSync(backlogPath, 'utf8') !== md) refuse(1, '.agents/backlog.md changed during the sync — nothing written');
   writeAtomic(backlogPath, next);
   console.log(`synced: ${plain.map((c) => c.id).join(', ')}`);
   console.log(carryReview(root, capture, { kinds: ['status', 'ref'], tasks: plain.map((c) => c.id), by: 'backlog-drift' }).out);
@@ -483,6 +482,7 @@ function sync(root, args) {
 // ---------------------------------------------------------------------------------------------
 
 const LEGACY_RETIREMENT = /\(supersedes PRD §6 (NFR-\d+), pending retirement/;
+const archDigest = (bytes) => `sha256:${sha12(bytes)}`;
 
 /** The header of an architecture text: the lines before its first unfenced `## ` heading. */
 function archHeader(text) {
@@ -527,23 +527,28 @@ function archAssess(root, { candidate = null } = {}) {
   const bytes = fs.readFileSync(archPath);
   const text = bytes.toString('utf8');
   if (!/^\*\*Status:\*\*\s*reviewed\b/m.test(archHeader(text))) return { reviewed: false, note: NOT_REVIEWED, intents: [], errors: [] };
-  const digest = `sha256:${sha256(bytes).slice(0, 12)}`;
+  const digest = archDigest(bytes);
   const backlogPath = candidate ? path.join(candidate, 'backlog.md') : path.join(root, '.agents', 'backlog.md');
   const { md, epicFiles } = readBacklogFiles(backlogPath, candidate ? path.join(candidate, 'backlog') : path.join(root, EPIC_DIR));
   const parsed = parseBacklog(md, { epicFiles });
   const prdPath = candidate && fs.existsSync(path.join(candidate, 'PRD.md')) ? path.join(candidate, 'PRD.md') : (sourcePrdOf(md) ?? 'docs/PRD.md');
   const { ids } = loadInventory(root, prdPath);
-  if (`sha256:${sha256(fs.readFileSync(archPath)).slice(0, 12)}` !== digest) return { reviewed: true, digest, changed: true, intents: [], errors: ['docs/architecture.md changed during the read'] };
+  if (archDigest(fs.readFileSync(archPath)) !== digest) return { reviewed: true, digest, changed: true, intents: [], errors: ['docs/architecture.md changed during the read'] };
 
   const intents = [];
   const errors = [];
   const live = parsed.tasks.filter((t) => !t.withdrawn);
-  const traces = new Map(live.map((t) => [t.id, [...t.traces]]));
-  const covered = new Set();
-  for (const t of live) {
+  const rows = live.map((t) => {
     const protectedRow = rowProtected(t);
-    const key = JIRA_CELL_KEY.exec(t.jira ?? '')?.[1] ?? null;
-    const tracker = !protectedRow && key ? { tracker: key } : {};
+    const key = jiraKey(t);
+    return { t, protectedRow, tracker: !protectedRow && key ? { tracker: key } : {} };
+  });
+  // An outside row has no build history: an inactive trace there re-traces or is asked about, as on
+  // an unprotected Task — and its active traces cover a quality as the checker counts them.
+  for (const t of parsed.outside) rows.push({ t, protectedRow: false, tracker: {} });
+  const traces = new Map(rows.map(({ t }) => [t.id, [...t.traces]]));
+  const covered = new Set();
+  for (const { t, protectedRow, tracker } of rows) {
     for (const id of t.traces.filter((x) => ARCH_ID.test(x))) {
       const def = ids.get(id);
       if (!def || def.state === 'active' || def.state === 'n/a') continue;
@@ -573,26 +578,6 @@ function archAssess(root, { candidate = null } = {}) {
       intents.push({ kind: 'question', target: t.id, id: null, why: 'a tech Task left with no trace', ...tracker });
     }
   }
-  // An outside row has no build history: an inactive trace there re-traces or is asked about, as on
-  // an unprotected Task — and its active traces cover a quality as the checker counts them.
-  for (const x of parsed.outside) {
-    traces.set(x.id, [...x.traces]);
-    for (const id of x.traces.filter((y) => ARCH_ID.test(y))) {
-      const def = ids.get(id);
-      if (!def || def.state === 'active' || def.state === 'n/a') continue;
-      if (def.state === 'withdrawn') { intents.push({ kind: 'question', target: x.id, id, why: `traces withdrawn ${id}` }); continue; }
-      const term = terminalOf(ids, id);
-      if (term.error) { errors.push(term.error); continue; }
-      const list = traces.get(x.id);
-      if (term.state === 'active') {
-        intents.push({ kind: 'retrace', target: x.id, from: id, to: term.id });
-        traces.set(x.id, [...new Set(list.map((y) => (y === id ? term.id : y)))]);
-      } else {
-        intents.push({ kind: 'drop-trace', target: x.id, id });
-        traces.set(x.id, list.filter((y) => y !== id));
-      }
-    }
-  }
   for (const list of traces.values()) for (const id of list) covered.add(id);
   for (const [id, def] of ids) {
     if (NFR_ID.test(id) && def.state === 'active' && !covered.has(id)) intents.push({ kind: 'add', nfr: id });
@@ -613,7 +598,7 @@ function applyTraces(dir, id, traces) {
   const file = path.join(dir, 'backlog.md');
   writeAtomic(file, setRowCells(fs.readFileSync(file, 'utf8'), id, { Traces: traces.length ? traces.join(', ') : '—' }));
   const epicDir = path.join(dir, 'backlog');
-  if (/^X-\d+$/.test(id) || !fs.existsSync(epicDir)) return;
+  if (OUTSIDE_ID.test(id) || !fs.existsSync(epicDir)) return;
   for (const name of fs.readdirSync(epicDir).filter((n) => /^E\d+-.*\.md$/.test(n))) {
     const p = path.join(epicDir, name);
     const text = fs.readFileSync(p, 'utf8').split('\n');
@@ -631,10 +616,10 @@ function arch(root, args) {
   if (args.candidate) {
     candidate = path.resolve(root, args.candidate);
     const why = candidateRefusal(root, candidate, args.candidate);
-    if (why) { console.error(`backlog-drift: ${why}`); return 2; }
+    if (why) refuse(2, why);
   }
   const { traces, ...a } = archAssess(root, { candidate });
-  if (a.changed) { console.error('backlog-drift: error: docs/architecture.md changed during the read'); return 1; }
+  if (a.changed) refuse(1, 'error: docs/architecture.md changed during the read');
   if (args.apply && a.reviewed) {
     // A Task's intents all carry its tracker key or none, so its re-traced list holds only applied changes.
     const touched = [...new Set(a.intents.filter((i) => !i.tracker && (i.kind === 'retrace' || i.kind === 'drop-trace')).map((i) => i.target))];

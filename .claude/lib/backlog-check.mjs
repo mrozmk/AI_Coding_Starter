@@ -157,7 +157,7 @@ export function readRegressionState(root) {
   return { adopted, surface };
 }
 
-const OUTSIDE_ID = /^X-\d+$/;
+export const OUTSIDE_ID = /^X-\d+$/;
 export const OUTSIDE_HEADING = /^##\s+Outside the dev backlog\b/;
 export const PRE_SCOPE_MESSAGE = 'pre-Scope backlog (Wave / Slice columns) — run: node .claude/lib/backlog-migrate.mjs --write';
 const INVENTORY_ID = /^(G|R|NFR|BR|A|Q|AD|FL|D)-\d+(\.A\d+)?$/;
@@ -526,7 +526,8 @@ export function readBacklogFiles(backlogPath, epicDir = path.join(path.dirname(b
   return { md, epicFiles };
 }
 
-const sha12 = (data) => crypto.createHash('sha256').update(data).digest('hex').slice(0, 12);
+export const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
+export const sha12 = (data) => sha256(data).slice(0, 12);
 
 /**
  * sha256 (12 hex) of the backlog set: `backlog.md` without its `**Last check:**` line, then every
@@ -922,7 +923,6 @@ export function recordReview(root, backlogPath, md, epicFiles, opts) {
 
 export const CARRY_KINDS = ['status', 'ref', 'retag', 'link'];
 export const CARRY_WRITERS = ['/update-backlog', 'backlog-drift'];
-export const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
 const CRITERION_LINE = /^(\s*[-*]\s+\*\*E\d+-\d+\.AC[^*]*\*\*\s*[—–-]?\s*)(.*)$/;
 
 /** The pre-write state a carry compares against: baseline hash, mockup dir, the backlog set's texts, units, state and every Task's criteria. */
@@ -2040,10 +2040,11 @@ export function deliveryFacts(tasks, plans) {
   const facts = [];
   for (const t of tasks) {
     if (t.withdrawn) continue;
-    const donePlans = plans.done.filter((p) => p.ids.includes(t.id)).map((p) => p.path);
-    if (!donePlans.length) continue;
+    const delivered = plans.done.filter((p) => p.ids.includes(t.id));
+    if (!delivered.length) continue;
+    const donePlans = delivered.map((p) => p.path);
     const activePlans = plans.active.filter((p) => p.ids.includes(t.id)).map((p) => p.path);
-    const specs = [...new Set(plans.done.filter((p) => p.ids.includes(t.id)).map((p) => p.spec).filter(Boolean))];
+    const specs = [...new Set(delivered.map((p) => p.spec).filter(Boolean))];
     const expectedStatus = activePlans.length ? 'WIP' : 'DONE';
     facts.push({ id: t.id, task: t, activePlans, donePlans, specs, expectedStatus, statusDiffers: t.status !== expectedStatus });
   }
