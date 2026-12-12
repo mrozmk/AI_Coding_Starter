@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { planOwner } from './plan-owner.mjs';
+import { backlogIsPlan } from './plan-owner.mjs';
 
 export const DEFAULT_BUDGET = 163840;
 export const FULL_BUDGET = 327680;
@@ -433,21 +434,21 @@ function localBacklogProblem(root) {
 
 /**
  * The plan owner and what it makes of `.agents/backlog.md`: `plan` true when the file is the plan to
- * load; `missing` the MISSING row a local owner gets for an absent, empty or unreadable file.
+ * load; `problem` the MISSING text a local owner gets for an absent, empty or unreadable file.
  */
 function backlogGate(root) {
   const o = planOwner(root);
-  if (o.owner === 'legacy') return { o, plan: true, missing: null };
-  if (o.owner !== 'local') return { o, plan: false, missing: null };
-  if (o.backlogFile === 'absent') return { o, plan: false, missing: 'MISSING\tbacklog\t.agents/backlog.md absent — /setup:create-backlog' };
+  if (o.owner === 'legacy') return { o, plan: true, problem: null };
+  if (o.owner !== 'local') return { o, plan: false, problem: null };
+  if (o.backlogFile === 'absent') return { o, plan: false, problem: '.agents/backlog.md absent — /setup:create-backlog' };
   const why = localBacklogProblem(root);
-  return { o, plan: !why, missing: why ? `MISSING\tbacklog\t.agents/backlog.md unreadable — ${why}` : null };
+  return { o, plan: !why, problem: why ? `.agents/backlog.md unreadable — ${why}` : null };
 }
 
 export function extractBacklog(root, { summary = false } = {}) {
   const gate = backlogGate(root);
-  if (gate.o.owner !== 'local' && gate.o.owner !== 'legacy') return `plan owner ${gate.o.owner} — .agents/backlog.md is not the plan\n`;
-  if (gate.missing) return `${gate.missing.split('\t')[2]}\n`;
+  if (!backlogIsPlan(gate.o.owner)) return `plan owner ${gate.o.owner} — .agents/backlog.md is not the plan\n`;
+  if (gate.problem) return `${gate.problem}\n`;
   const backlogPath = path.join(root, '.agents', 'backlog.md');
   if (!readText(root, '.agents/backlog.md')) return 'no local backlog — .agents/backlog.md absent\n';
   const out = [];
@@ -926,7 +927,7 @@ export function buildPlan(root, mode = 'default', { rootArg = null, argsIgnored 
   const gate = backlogGate(root);
   const backlog = gate.plan ? readText(root, '.agents/backlog.md') : null;
   if (gate.o.owner === 'legacy' && !backlog) missing.push('MISSING\tbacklog\t.agents/backlog.md absent — /setup:create-backlog');
-  if (gate.missing) missing.push(gate.missing);
+  if (gate.problem) missing.push(`MISSING\tbacklog\t${gate.problem}`);
   const knowledge = readText(root, '.agents/wiki/index.md') ? 'knowledge: wiki present' : 'knowledge: no wiki (/setup:createwikillm)';
   const NEXT = {
     tracker: 'next: /brainstorm-ba <input> (work comes from the tracker by key)',

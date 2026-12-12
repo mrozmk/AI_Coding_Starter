@@ -136,6 +136,13 @@ d="$(fx tracker-wm "$P_TRACKER")"
 refuse_all "$d" tracker ""
 check $? "tracker: every script write entry point refuses and leaves the fixture unchanged"
 
+# An empty --candidate selects the installed backlog, so its write is guarded like one without a candidate.
+d="$(fx tracker-empty-candidate "$P_TRACKER")"
+before="$(snap "$d")"
+run "$d" node .claude/lib/backlog-check.mjs --root "$d" --candidate "" --write
+[ "$RC" -eq 1 ] && refused tracker && [ "$before" = "$(snap "$d")" ]
+check $? "tracker: an empty --candidate write refuses like a write without one"
+
 d="$(fx tracker-read "$P_TRACKER")"
 ok=0
 run "$d" node .claude/lib/backlog-check.mjs --root "$d"; [ "$RC" -eq 0 ] && ! anyrefused || ok=1

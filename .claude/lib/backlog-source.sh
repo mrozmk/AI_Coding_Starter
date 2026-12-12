@@ -77,12 +77,11 @@ fi
 P="$ROOT/.claude/project-profile.json"
 PROFILE='{}'
 JSON_REPAIR=".claude/project-profile.json is not valid JSON (one JSON object expected) — repair: fix the file, or run /setup:start --rerun"
+BACKLOG_FILE=absent
+[ ! -s "$ROOT/.agents/backlog.md" ] || BACKLOG_FILE=present
 if [ -f "$P" ]; then
   if ! jq -se 'length == 1 and (.[0] | type == "object")' "$P" > /dev/null 2>&1; then
-    if [ "$OP" = owner ]; then
-      bf=absent; [ ! -s "$ROOT/.agents/backlog.md" ] || bf=present
-      owner_out invalid "$bf" "$JSON_REPAIR"
-    fi
+    [ "$OP" != owner ] || owner_out invalid "$BACKLOG_FILE" "$JSON_REPAIR"
     die 2 "$JSON_REPAIR"
   fi
   PROFILE="$(cat "$P")"
@@ -99,8 +98,6 @@ else
     KNOWN="$(pj .workflow.backlog_source)"
   fi
 fi
-BACKLOG_FILE=absent
-[ ! -s "$ROOT/.agents/backlog.md" ] || BACKLOG_FILE=present
 VALUE_REPAIR="workflow.backlog_source=$VALUE must be tracker, local or none — repair: run /setup:start --rerun and answer \"Who owns the work plan?\", or set the key by hand"
 NONE_REPAIR="workflow.backlog_source=tracker needs a tracker, but the effective tracker is none — repair: run /setup:start --rerun and choose local or none, or configure a tracker first"
 

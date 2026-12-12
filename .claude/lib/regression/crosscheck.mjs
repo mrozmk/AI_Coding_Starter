@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { catalogFiles, parseCatalog, validateCatalog, sourceTokens, extractFingerprintBlock, fingerprint, isDropped, posix, BACKLOG, CRITERION_BARE } from './catalog.mjs';
 import { CONFIG_PATH, PRIORITIES, catalogSettings, isRepoRelative } from './config.mjs';
 import { readBacklogFiles, parseBacklog, resolveTask, regressionTag, loadInventory, AC_DEFINITION, AC_SECTION_HEADING, criterionText } from '../backlog-check.mjs';
-import { planOwner } from '../plan-owner.mjs';
+import { backlogIsPlan, planOwner } from '../plan-owner.mjs';
 
 const PLAN_DIRS = ['.agents/plans/active', '.agents/plans/done'];
 const RANK = Object.fromEntries(PRIORITIES.map((p, i) => [p, i]));
@@ -540,7 +540,7 @@ export function backlogCheck(root, settings, { candidate } = {}) {
   const candRoot = candidate ? path.resolve(root, candidate) : null;
   // R2/R3/R5 (.agents/reference/plan-owner.md): the repo's file is the plan only under a local or legacy owner.
   const owner = candRoot ? null : planOwner(root).owner;
-  if (owner && owner !== 'local' && owner !== 'legacy') { res.lines.push(`backlog cross-check: n/a — plan owner ${owner}`); return res; }
+  if (owner && !backlogIsPlan(owner)) { res.lines.push(`backlog cross-check: n/a — plan owner ${owner}`); return res; }
   const { md, epicFiles } = candRoot ? readBacklogFiles(path.join(candRoot, 'backlog.md'), path.join(candRoot, 'backlog')) : readBacklogFiles(path.resolve(root, BACKLOG));
   const parsed = md === null ? null : parseBacklog(md, { epicFiles });
   const backlog = !parsed || parsed.legacy || parsed.preScope || parsed.preDetail ? null : parsed;

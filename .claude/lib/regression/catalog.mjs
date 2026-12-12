@@ -16,7 +16,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readBacklogFiles, parseBacklog, resolveTask } from '../backlog-check.mjs';
-import { planOwner } from '../plan-owner.mjs';
+import { backlogIsPlan, planOwner } from '../plan-owner.mjs';
 import { CONFIG_PATH, PRIORITIES, NEED_KEY, loadConfig, catalogSettings } from './config.mjs';
 
 const REQUIRED = ['Priority', 'Viewport', 'Status', 'Effect', 'Goal', 'Steps', 'Expected', 'Source', 'Spec'];
@@ -285,7 +285,7 @@ function backlogOf(root, ctx) {
   if (ctx.backlog === undefined) {
     // R2/R3/R5 (.agents/reference/plan-owner.md): only a local or legacy owner makes the file the plan.
     const o = planOwner(root);
-    if (o.owner !== 'local' && o.owner !== 'legacy') {
+    if (!backlogIsPlan(o.owner)) {
       ctx.backlog = null;
       ctx.backlogReason = `plan owner ${o.owner}`;
       return ctx.backlog;

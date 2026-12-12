@@ -353,7 +353,7 @@ Print one numbered list. Run nothing. State that the listed commands continue in
 
 **Plan owner.** Read `bash .claude/lib/backlog-source.sh show` on the written profile. The steps marked *(local plan)* print only when `backlog_source` is `local` or `unset`; with `tracker` print in their place the tracker route below; with `none` leave them out.
 
-**Plan owner — route** (`bash .claude/lib/backlog-source.sh owner`; rules: `.agents/reference/plan-owner.md`). Under `tracker` the *(local plan)* steps are replaced by the saved route `/prime-ba` → `/brainstorm-ba` → `/jira create` (tracker jira) or `/create-task` (tracker github) → `/start-task <KEY>` → `/maintain:checks-verification` → `/qa-verify <KEY>`. Under `none` the *(local plan)* steps are omitted and the work starts with `/brainstorm <topic>`. Under `local` (and `unset`) the lists stand as written.
+**Plan owner — route** (`bash .claude/lib/backlog-source.sh owner`; rules: `.agents/reference/plan-owner.md`). Under `tracker` the *(local plan)* steps are replaced by the saved route `/prime-ba` → `/brainstorm-ba` → `/jira create` (tracker jira) or `/create-task` (tracker github) → `/start-task <KEY>` → `/maintain:checks-verification` → `/qa-verify <KEY>`. Under `none` the *(local plan)* steps are omitted and the work starts with `/brainstorm <topic>`. Under `tracker` and `none` the solo lines of greenfield step 11 take the tracker key (`tracker`) or the topic (`none`) in place of `<Task>`. Under `local` (and `unset`) the lists stand as written.
 
 **Greenfield:**
 1. `/prime` — this command ran unprimed; `/discover` and `/architect` need the Loader Convention context

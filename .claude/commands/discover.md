@@ -215,7 +215,7 @@ Sources on disk (listing only — read them in step 2):
    or a placeholder all stay byte-identical. The one exception is a requested retirement of a
    legacy §6 `NFR-n` before a backlog exists (contract §7) — that row's `Status` cell and its
    `D-n` only; "before a backlog exists" holds while the plan owner is not `local` (legacy: while
-   no backlog exists). The coverage table and the DoR list are computed annotations and are rewritten in
+   no backlog exists) — read it here with `bash .claude/lib/backlog-source.sh owner`. The coverage table and the DoR list are computed annotations and are rewritten in
    the new shape. A new `D-n`'s `**Impact:**` says `flows touched`.
    **Open questions at intake:** every still-open `Q-n` is re-owned `product owner` and its PRD
    §13 row and any `reopened by` DoR line are synced by id (`coverage.md` §5 item 5); closed `Q-n`
@@ -621,7 +621,7 @@ by hand (Phase 5 → **The run line**).
    one `D-n` per Phase 0 step 3, and never rewrite an existing §6–§10 body (Phase 0 step 3); the
    one exception is a requested retirement of a legacy §6 `NFR-n` before a backlog exists
    (contract §7) — that row's `Status` cell and its `D-n` only; "before a backlog exists" holds
-   while the plan owner is not `local` (legacy: while no backlog exists).
+   while the plan owner is not `local` (legacy: while no backlog exists) — the owner as Phase 0 read it.
 
 **The run line** is written only by the block's `STEP=append`, at one of three points: on the
 Phase 1 Gate G1 stop (`OUTCOME='PRD not written — G1'`), on the step 3 DoR stop (above), or at the

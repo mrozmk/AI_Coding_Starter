@@ -2562,14 +2562,16 @@ export function main(argv = process.argv.slice(2)) {
   if (!args || args.help || (args._.length && !args['next-ids'])) { console.error(USAGE); return 2; }
   // R6 (.agents/reference/plan-owner.md): every write that can reach the installed backlog needs a
   // local (or legacy) owner — refused here, before any other check, and again right before the write.
-  const ownerRoot = path.resolve(args.root ?? process.cwd());
-  const ownerGuardedWrite = args.write === true && (args.candidate === undefined || overlapsInstalledBacklog(ownerRoot, path.resolve(ownerRoot, args.candidate)));
+  const root = path.resolve(args.root ?? process.cwd());
+  // An empty --candidate selects the installed files below (`args.candidate ? … : null`), so it is guarded as none.
+  const ownerGuardedWrite = args.write === true && (!args.candidate || overlapsInstalledBacklog(root, path.resolve(root, args.candidate)));
+  const guardedSnapshot = args['review-snapshot'] && !args.candidate && typeof args.out === 'string' && insideInstalledBacklog(root, path.resolve(args.out));
   const ownerWhat = ownerGuardedWrite ? 'backlog-check --write'
     : args['record-review'] ? 'backlog-check --record-review'
       : args['review-gate'] !== undefined && args.unchecked ? 'backlog-check --review-gate --unchecked'
-        : args['review-snapshot'] && args.candidate === undefined && typeof args.out === 'string' && insideInstalledBacklog(ownerRoot, path.resolve(args.out)) ? 'backlog-check --review-snapshot --out'
+        : guardedSnapshot ? 'backlog-check --review-snapshot --out'
           : null;
-  const ownerRefusal = ownerWhat && refuseUnlessLocal(ownerRoot, ownerWhat);
+  const ownerRefusal = ownerWhat && refuseUnlessLocal(root, ownerWhat);
   if (ownerRefusal) { console.error(ownerRefusal); return 1; }
   const gate = args['review-gate'];
   if (args.unchecked && gate === undefined) { console.error(`backlog-check: --unchecked needs --review-gate\n${USAGE}`); return 2; }
@@ -2589,7 +2591,6 @@ export function main(argv = process.argv.slice(2)) {
     if (Object.keys(args).some((k) => !['_', 'root', 'review-gate', 'unchecked'].includes(k))) { console.error('backlog-check: --review-gate takes only --root and --unchecked'); return 2; }
     if (!REVIEW_CONSUMERS.includes(gate)) { console.error(`backlog-check: --review-gate: unknown command ${JSON.stringify(gate)} (one of ${REVIEW_CONSUMERS.join(', ')})\n${USAGE}`); return 2; }
   }
-  const root = path.resolve(args.root ?? process.cwd());
   if (args.mapped) {
     if (Object.keys(args).some((k) => !['_', 'root', 'mapped'].includes(k))) { console.error('backlog-check: --mapped takes only --root'); return 2; }
     return printMapped(root);
@@ -2618,9 +2619,9 @@ export function main(argv = process.argv.slice(2)) {
   if (!preBacklog && (md === null || md.trim() === '')) { console.error(`backlog-check: ${candidate ? `${backlogPath}` : '.agents/backlog.md'} not found under ${root}\n${USAGE}`); return 2; }
   if (gate !== undefined) return reviewGate(root, backlogPath, md, epicFiles, gate, args.unchecked === true);
   if (args['review-snapshot']) {
-    const refused = !candidate && insideInstalledBacklog(root, path.resolve(args.out)) && refuseUnlessLocal(root, 'backlog-check --review-snapshot --out');
+    const refused = guardedSnapshot && refuseUnlessLocal(root, 'backlog-check --review-snapshot --out');
     if (refused) { console.error(refused); return 1; }
-    fs.writeFileSync(path.resolve(args.out),`${JSON.stringify(reviewSnapshot(root, md, epicFiles, { dir: args.dir }), null, 2)}\n`);
+    fs.writeFileSync(path.resolve(args.out), `${JSON.stringify(reviewSnapshot(root, md, epicFiles, { dir: args.dir }), null, 2)}\n`);
     return 0;
   }
   if (args['record-review']) {

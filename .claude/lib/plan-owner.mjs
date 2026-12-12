@@ -46,10 +46,13 @@ export function planOwner(root) {
   return parseOwner(r.stdout ?? '') ?? fail;
 }
 
+/** True when the owner makes `.agents/backlog.md` the plan (`local`, `legacy` — R1, R3). */
+export const backlogIsPlan = (owner) => owner === 'local' || owner === 'legacy';
+
 /** null when the backlog may be written (`local`, `legacy`), else the one-line refusal for stderr. */
 export function refuseUnlessLocal(root, what) {
   const { owner, repair } = planOwner(root);
-  if (owner === 'local' || owner === 'legacy') return null;
+  if (backlogIsPlan(owner)) return null;
   return `refused: plan owner ${owner} — no backlog write (${what})${repair ? `; repair: ${repair}` : ''}`;
 }
 
