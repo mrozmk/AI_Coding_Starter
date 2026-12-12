@@ -472,6 +472,26 @@ hi sync; rc_is 0 "$L"; out_has 'confluence DOC: unsupported (not Confluence Clou
 gap "$(jpart PROJ)" confluence/DOC 'source unsupported' || fail "$L: no source unsupported gap"
 pass "$L"
 
+L='a Confluence-only sync records a 404 as source unsupported'
+export HISTORY_INDEX_HOME="$WORK/h13u"
+hi sync --source confluence; rc_is 0 "$L"; out_has 'confluence DOC: unsupported (not Confluence Cloud)' "$L"
+hi status; rc_is 0 "$L"; out_has 'gap confluence/DOC source unsupported' "$L"
+pass "$L"
+
+L='a Confluence failure after the Jira side ends the run incomplete, not refused'
+export HISTORY_INDEX_HOME="$WORK/h13f"
+tweak '.confluence = {spaces: {DOC: {id: "9001", pages: []}}} | .faults = {fail_spaces: 503}'
+hi sync; rc_is 3 "$L"; out_has 'jira PROJ: complete' "$L"; out_has 'threshold:' "$L"
+out_has 'confluence DOC: incomplete code=http-503 page=0' "$L"; out_has 'redactions:' "$L"
+gap "$(jpart PROJ)" confluence/DOC 'run incomplete' || fail "$L: no run incomplete gap"
+hi status; out_has 'gap confluence/DOC run incomplete http-503 page 0' "$L"
+tweak '.faults = {conf_identity: null}'
+hi sync; rc_is 3 "$L"; out_has 'jira PROJ: complete' "$L"; out_has 'confluence DOC: incomplete code=identity-unresolved page=0' "$L"
+tweak '.faults = {}'
+hi sync; rc_is 0 "$L"; out_has 'confluence DOC: complete' "$L"
+! gap "$(jpart PROJ)" confluence/DOC 'run incomplete' || fail "$L: the gap was not cleared"
+pass "$L"
+
 # ---- 14. the lock -------------------------------------------------------------------------------
 L='a second sync refuses while a live lock is held'
 export HISTORY_INDEX_HOME="$WORK/h14"

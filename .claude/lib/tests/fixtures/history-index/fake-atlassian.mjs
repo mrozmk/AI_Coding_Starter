@@ -122,12 +122,13 @@ const server = http.createServer((req, res) => {
       return send(200, { startAt: 0, maxResults: body.maxResults, total: r.all.length, issues: r.page });
     }
     if (req.method === 'GET' && p === '/wiki/rest/api/user/current') {
-      if (f.identity === null) return send(200, {});
+      if (f.identity === null || f.conf_identity === null) return send(200, {});
       if (data.confluence === 'unsupported') return send(200, { username: 'u', userKey: 'k' });
       return send(200, { accountId: acct.accountId, type: 'known' });
     }
     if (req.method === 'GET' && p === '/wiki/api/v2/spaces') {
       if (data.confluence === 'unsupported' || !data.confluence) return send(404, { error: 'no v2' });
+      if (f.fail_spaces) return send(f.fail_spaces, { error: 'fail' });
       const keys = (url.searchParams.get('keys') ?? '').split(',');
       const results = Object.entries(data.confluence.spaces ?? {}).filter(([k]) => keys.includes(k)).map(([k, s]) => ({ id: s.id, key: k }));
       return send(200, { results, _links: {} });

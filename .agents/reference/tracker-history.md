@@ -133,7 +133,9 @@ fingerprints agreed, store containment, no live lock.
   &status=current` by cursor; only the cursor value of `_links.next` is used, every request is
   rebuilt from the agreed base. A listing generation resumes from its cursor, restarts once when the
   cursor is rejected, and marks pages gone only when complete. A 404 on the spaces call is the gap
-  `source unsupported`.
+  `source unsupported` — in the Jira partition of the run, or alone in a partition of the
+  Confluence identity (`userKey`/`username`). Any other spaces or identity failure after the Jira
+  side synced ends each space `incomplete` with the gap `run incomplete` in the Jira partition.
 - **Rows** — Jira: `id, key, project, type, status, status_category, created, updated, resolved,
   epic, parent, components[], labels[], links[{type, dir, key}], comments, summary, gone?`. The Epic
   is `parent` with an Epic issue type (Cloud) or the "Epic Link" custom field (Data Center; missing

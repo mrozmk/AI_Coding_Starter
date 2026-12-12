@@ -708,13 +708,17 @@ function preconditions(source) {
 }
 
 // ---- sync ---------------------------------------------------------------------------------------
-async function identity(base, auth, name, path, field) {
+// The first non-empty string of `fields` in the identity answer, else null.
+async function whoAmI(base, auth, path, fields) {
   try {
     const me = await req(`${base}${path}`, auth);
-    const v = me?.[field];
-    if (typeof v === 'string' && v) return v;
+    for (const f of fields) if (typeof me?.[f] === 'string' && me[f]) return me[f];
   } catch { /* falls through */ }
-  return die(`identity unresolved for ${name}`);
+  return null;
+}
+
+async function identity(base, auth, name, path, field) {
+  return (await whoAmI(base, auth, path, [field])) ?? die(`identity unresolved for ${name}`);
 }
 
 // run: {runStart, sweep, lines, counter} — shared by both sources. Returns {incomplete, part}.
@@ -762,7 +766,17 @@ async function syncJira(pre, run) {
   return { incomplete, part };
 }
 
-// jiraPart: the Jira partition of this sync, if any — it holds the `source unsupported` gap.
+// Records one gap per agreed space in `part`, replacing the other Confluence gap of the space.
+function confGaps(part, spaces, kind, detail) {
+  for (const k of spaces) {
+    clearGap(part.m, `confluence/${k}`, kind === 'source unsupported' ? 'run incomplete' : 'source unsupported');
+    setGap(part.m, `confluence/${k}`, kind, detail);
+  }
+  part.save();
+}
+
+// jiraPart: the Jira partition of this sync, if any. Without a Confluence identity it holds the
+// Confluence gaps, so a failure after the Jira side has synced ends the run incomplete, not refused.
 async function syncConfluence(pre, run, jiraPart) {
   const c = { ...pre.conf, runStart: run.runStart };
   let incomplete = false;
@@ -771,17 +785,27 @@ async function syncConfluence(pre, run, jiraPart) {
     if (e.code === 'http-404') unsupported = true; else probeFail = e.code;
   }
   if (unsupported) {
-    for (const k of c.spaces) {
-      run.lines.push(`confluence ${k}: unsupported (not Confluence Cloud)`);
-      if (jiraPart) setGap(jiraPart.m, `confluence/${k}`, 'source unsupported', 'not Confluence Cloud');
-    }
-    if (jiraPart) jiraPart.save();
+    for (const k of c.spaces) run.lines.push(`confluence ${k}: unsupported (not Confluence Cloud)`);
+    // A Data Center site answers its identity with userKey / username, not accountId.
+    const who = jiraPart ? null : await whoAmI(c.base, c.auth, '/rest/api/user/current', ['accountId', 'userKey', 'username']);
+    if (!jiraPart && !who) die('identity unresolved for CONFLUENCE_URL');
+    confGaps(jiraPart ?? openPartition(pre.home, c, who, 'dc'), c.spaces, 'source unsupported', 'not Confluence Cloud');
     return { incomplete };
   }
-  if (probeFail) die(`identity unresolved for CONFLUENCE_URL`);
-  const who = await identity(c.base, c.auth, 'CONFLUENCE_URL', '/rest/api/user/current', 'accountId');
+  const who = probeFail ? null : await whoAmI(c.base, c.auth, '/rest/api/user/current', ['accountId']);
+  if (!who) {
+    if (!jiraPart) die('identity unresolved for CONFLUENCE_URL');
+    const code = probeFail ?? 'identity-unresolved';
+    for (const k of c.spaces) run.lines.push(`confluence ${k}: incomplete code=${code} page=0`);
+    confGaps(jiraPart, c.spaces, 'run incomplete', `${code} page 0`);
+    return { incomplete: true };
+  }
   const part = openPartition(pre.home, c, who, 'cloud');
   const red = redactor(part, 'confluence', run.counter);
+  if (jiraPart) {
+    for (const k of c.spaces) for (const kind of ['source unsupported', 'run incomplete']) clearGap(jiraPart.m, `confluence/${k}`, kind);
+    jiraPart.save();
+  }
   for (const k of c.spaces) {
     clearGap(part.m, `confluence/${k}`, 'source unsupported');
     let res = k === c.spaces[0] ? probe : null;
