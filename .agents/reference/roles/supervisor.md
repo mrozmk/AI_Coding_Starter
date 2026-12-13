@@ -203,7 +203,7 @@ Operator answers (#453). The evaluator (or a refusing lander, integrator or rech
 `decision: open — card: merge-<n> (unsent)` and the record holds that card.
 
 - **Render it:** `bash .claude/lib/team-card.sh merge-policy <team>` — head 🔴, the rule labels in
-  plain words, the PR and which repos it touches, three options (approve this revision, close
+  plain words, the PR (with its own URL when `team-pr.sh prs <ticket>` lists it within the time box) and which repos it touches, three options (approve this revision, close
   without a merge, hold) and the last line `**Wpisz:** <team> merge-<n> approve | close | hold`.
   Fill the `‹…›` cells from its `fill from` block and send it without that block; exit 3 = no open
   or held card.

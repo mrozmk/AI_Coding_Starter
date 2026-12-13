@@ -7,19 +7,22 @@
 #        bash .claude/lib/team-card.sh [--main <dir>] start b<n> | finish b<n>
 #        bash .claude/lib/team-card.sh [--main <dir>] due
 #   decision: a TeamLead's pending decision (the clone's runs/<run>/decisions/d-<n>.md).
-#   merge-policy: the enforced merge stop of the team's anchored run (its open or held card).
+#   merge-policy: the enforced merge stop of the team's anchored run (its open or held card), with
+#   the PR's own URL from `team-pr.sh prs <ticket>` (time-boxed, TEAM_DASH_PR_SECS, default 4 s;
+#   no URL on any failure).
 #   start / finish: a batch of the day plan's `## Batches` (.agents/team/day-plan.md); finish
 #   reads the batch gate through `batch-gate.sh due --format json`.
 #   due: one `card due: <card> — <render command>` line per card due now (a `decision` message in
 #   the Supervisor's inbox, a batch whose start or finish card is due); silent otherwise.
 #   e.g. bash .claude/lib/team-card.sh decision theta d-3
-# Run from the main checkout. Read-only: writes nothing.
+# Run from the main checkout. Read-only: writes nothing but its own scratch directory for that
+# read, removed before the card prints.
 # Exit: 0 card printed · 1 unreadable input (missing clone, decision, batch or a broken line) ·
 #   2 usage · 3 no card due (not pending, delegated, batch not due). `due` always exits 0.
 # Contract: .agents/reference/roles/supervisor.md → Decision cards (Merge-policy card), Batch cards
 set -euo pipefail
 
-usage() { sed -n '5,14p' "$0" | sed 's/^# \{0,1\}//; s/^Usage:/usage:/' >&2; exit 2; }
+usage() { sed -n '5,17p' "$0" | sed 's/^# \{0,1\}//; s/^Usage:/usage:/' >&2; exit 2; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 MAIN=""
 if [ "${1:-}" = --main ]; then [ $# -ge 2 ] || usage; MAIN="$2"; shift 2; fi
@@ -70,8 +73,26 @@ case "$VERB" in
     # The record follows the anchored run (the evaluator's rule), never the clone's own run file.
     RUN="$(jq -r '.run // ""' "$MAIN/.agents/team/anchors/$team.json" 2>/dev/null || true)"
     [[ "$RUN" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "error: team $team has no anchored run" >&2; exit 1; }
-    exec python3 -I "$PY" merge-policy --record "$MAIN/.agents/team/merge-policy/$team-$RUN.json" --team "$team" \
-      --ticket "$(jq -r '.ticket // ""' "$TD/team.json")" --ticket-json "$TD/ticket.json" ;;
+    REC="$MAIN/.agents/team/merge-policy/$team-$RUN.json"
+    TICKET="$(jq -r '.ticket // ""' "$TD/team.json" 2>/dev/null)" || TICKET=""  # a broken team.json keeps today's `#?`
+    URLARGS=()
+    PRN="$(jq -r '.pr // empty | tostring' "$REC" 2>/dev/null || true)"
+    if [[ "$PRN" =~ ^[0-9]+$ ]] && [ -n "$TICKET" ]; then
+      secs="${TEAM_DASH_PR_SECS:-4}"; [[ "$secs" =~ ^[1-9][0-9]*$ ]] || secs=4
+      # Own scratch: the adapter's temp dirs go in here too, so a timeout's SIGKILL (no EXIT trap
+      # in the killed adapter) leaves nothing behind. No scratch → no lookup, today's card.
+      sd="$(mktemp -d 2>/dev/null)" || sd=""
+      if [ -n "$sd" ]; then
+        if (cd "$MAIN" && TMPDIR="$sd" TEAM_PR_PROFILE_ROOT="$PWD" pr_timebox "$secs" bash "$HERE/team-pr.sh" prs "$TICKET") > "$sd/prs.json" 2>/dev/null; then
+          url="$(jq -r --arg n "$PRN" 'first(.[] | select((.number | tostring) == $n) | .url
+            | select(type == "string" and test("^https?://\\S+$"))) // empty' "$sd/prs.json" 2>/dev/null || true)"
+          [ -z "$url" ] || URLARGS=(--pr-url "$url" --pr-url-for "$PRN")
+        fi
+        rm -rf "$sd" || true
+      fi
+    fi
+    exec python3 -I "$PY" merge-policy --record "$REC" --team "$team" \
+      --ticket "$TICKET" --ticket-json "$TD/ticket.json" ${URLARGS[@]+"${URLARGS[@]}"} ;;
   start|finish)
     [ $# -eq 1 ] || usage
     [[ "$1" =~ ^b[0-9]+$ ]] || { echo "error: batch id '$1' must be b<n>" >&2; exit 2; }

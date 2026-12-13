@@ -894,7 +894,8 @@ test('a #n in a code repo\'s merge subject is that repo\'s PR, never a records T
   assert.ok(appSignals(data).some((s) => s.kind === 'untracked'), JSON.stringify(appSignals(data)));
 });
 
-test('a failed merged list still resolves the PR from the subject and reads its body', () => {
+/** The E1-3 landing merged as `Merge pull request #7`, and a fake team-pr.sh with this `merged` arm. */
+function mergedArmReport(mergedArm, bodyLog) {
   const dir = project();
   land(dir, {
     '.agents/plans/done/p1.md': plan('E1-3'),
@@ -904,15 +905,42 @@ test('a failed merged list still resolves the PR from the subject and reads its 
   const reportFake = fakePrLib([
     '#!/usr/bin/env bash',
     'case "$1" in',
-    '  merged) echo "more than 200 merged PRs" >&2; exit 4 ;;',
-    '  body-get) [ "$2" = 7 ] || exit 1; printf \'## Wrap-up\\nBacklog impact: split E1-3 — refunds left out\\nFollow-ups: none\\n\'; exit 0 ;;',
+    `  ${mergedArm}`,
+    `  body-get) ${bodyLog ? `echo "$*" >> '${bodyLog}'; ` : ''}[ "$2" = 7 ] || exit 1; printf '## Wrap-up\\nBacklog impact: split E1-3 — refunds left out\\nFollow-ups: none\\n'; exit 0 ;;`,
     'esac',
     'exit 2',
     '',
   ].join('\n'));
-  const data = reportFake(dir, 'auto');
+  return reportFake(dir, 'auto');
+}
+const SUBJECT_IMPACT = '#7: Backlog impact: split E1-3 — refunds left out';
+
+test('a failed merged list still resolves the PR from the subject and reads its body', () => {
+  const data = mergedArmReport('merged) echo "more than 200 merged PRs" >&2; exit 4 ;;');
   assert.ok(!signals(data).some((s) => s.kind === 'impact unread'), JSON.stringify(signals(data)));
-  assert.ok(signals(data).some((s) => s.kind === 'impact' && s.detail === '#7: Backlog impact: split E1-3 — refunds left out'), JSON.stringify(signals(data)));
+  assert.ok(signals(data).some((s) => s.kind === 'impact' && s.detail === SUBJECT_IMPACT), JSON.stringify(signals(data)));
+});
+
+test('a not-offered merged reads as no PR read and calls no body-get', () => {
+  const log = path.join(fs.realpathSync(tmp('drift-bodylog-')), 'calls');
+  const data = mergedArmReport('merged) echo "error: not offered — teams.pr_provider=none: the PR layer is off" >&2; exit 5 ;;', log);
+  assert.ok(signals(data).some((s) => s.kind === 'impact unread' && s.detail === 'provider has no PR read (teams.pr_provider=none: the PR layer is off)'), JSON.stringify(signals(data)));
+  assert.ok(!fs.existsSync(log), 'body-get was called');
+});
+
+test('a merged exit 5 without the marker keeps the subject fallback', () => {
+  const data = mergedArmReport('merged) echo "jq: error: boom" >&2; exit 5 ;;');
+  assert.ok(signals(data).some((s) => s.kind === 'impact' && s.detail === SUBJECT_IMPACT), JSON.stringify(signals(data)));
+});
+
+test('a merged exit 2 keeps the subject fallback', () => {
+  const data = mergedArmReport('merged) echo "error: origin acme/x is not teams.github.repo acme/y" >&2; exit 2 ;;');
+  assert.ok(signals(data).some((s) => s.kind === 'impact' && s.detail === SUBJECT_IMPACT), JSON.stringify(signals(data)));
+});
+
+test('a marker that is not the last stderr line keeps the subject fallback', () => {
+  const data = mergedArmReport('merged) echo "error: not offered — x" >&2; echo "" >&2; exit 5 ;;');
+  assert.ok(signals(data).some((s) => s.kind === 'impact' && s.detail === SUBJECT_IMPACT), JSON.stringify(signals(data)));
 });
 
 test('a code root reads its PRs from a --prs file and is never clean under an unread auto', () => {

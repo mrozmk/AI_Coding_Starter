@@ -109,6 +109,46 @@ out=$(card merge-policy theta 2>"$T/err"); rc=$?
 mb=$(before_card "$out")
 ok '[ "$rc" = 0 ] && [ "$(head -n 1 <<<"$out")" = "## 🔴 theta · #432 · scalanie czeka na Ciebie (merge-3)" ] && grep -qxF "**PR:** #41 · projekt" <<<"$mb" && grep -qF "**1. zatwierdź tę wersję**" <<<"$mb" && grep -qF "| 2. zamknij bez scalenia |" <<<"$mb" && grep -qF "| 3. wstrzymaj |" <<<"$mb" && [ "$(tail -n 1 <<<"$mb")" = "**Wpisz:** theta merge-3 approve | close | hold" ] && grep -qF "hooki i strażnicy" <<<"$mb" && ! grep -qF "guard-push.sh" <<<"$mb" && grep -qF "guard-push.sh" <<<"$out"' \
   "merge-policy card renders head, options and reply line"
+# The PR's own URL (#492) comes from the dispatcher's `prs <ticket>` row whose number is the
+# record's PR; every other answer leaves today's card byte for byte (compared as files, never `$(…)`).
+card merge-policy theta > "$T/mp-base.out" 2>/dev/null
+ok 'grep -qxF "**PR:** #41 · projekt" "$T/mp-base.out" && ! grep -q "pr url:" "$T/mp-base.out" && ! grep -q "https\{0,1\}://" "$T/mp-base.out"' \
+  "merge-policy card under pr_provider none is today's card byte for byte"
+FL="$T/fakelib"; cp -R "$LIB" "$FL" && rm -rf "$FL/tests" || die "fake lib"
+fakepr() { printf '#!/usr/bin/env bash\n%s\n' "$1" > "$FL/team-pr.sh"; }
+fcard() { bash "$FL/team-card.sh" --main "$M" "$@"; }
+export MP_T="$T" MP_M="$M" MP_TREC="$TREC"
+export MP_ROWS='[{"number":7,"url":"https://git.example/acme/w/pull/7"},{"number":41,"url":"https://git.example/acme/w/pull/41"}]'
+fakepr 'echo "$PWD|${TEAM_PR_PROFILE_ROOT:-}" >> "$MP_T/mp-calls"
+m="$(cd "$MP_M" && pwd -P)"
+[ "$1 ${2:-}" = "prs 432" ] && [ "$(pwd -P)" = "$m" ] && [ "$(cd "${TEAM_PR_PROFILE_ROOT:-/nonexistent}" 2>/dev/null && pwd -P)" = "$m" ] || exit 2
+printf "%s\n" "$MP_ROWS"'
+rm -f "$T/mp-calls"
+(cd "$(dirname "$M")" && bash "$FL/team-card.sh" --main "$(basename "$M")" merge-policy theta) > "$T/mp-url.out" 2>/dev/null; rc=$?
+mu=$(before_card "$(cat "$T/mp-url.out")")
+ok '[ "$rc" = 0 ] && [ "$(wc -l < "$T/mp-calls" | tr -d " ")" = 1 ] && grep -qxF "**PR:** #41 · projekt · https://git.example/acme/w/pull/41" <<<"$mu" && grep -qxF "pr url: https://git.example/acme/w/pull/41" "$T/mp-url.out"' \
+  "merge-policy card: the PR's own URL from the dispatcher's prs row"
+fakepr 'printf "%s\n" "[{\"number\":7,\"url\":\"https://git.example/acme/w/pull/7\"}]"'
+fcard merge-policy theta > "$T/mp-f.out" 2>/dev/null
+ok 'cmp -s "$T/mp-f.out" "$T/mp-base.out"' "merge-policy card: no matching prs row leaves today's card"
+fakepr 'printf "%s\n" "$MP_ROWS"; exit 1'
+fcard merge-policy theta > "$T/mp-f.out" 2>/dev/null
+ok 'cmp -s "$T/mp-f.out" "$T/mp-base.out"' "merge-policy card: a failed prs read leaves today's card"
+fakepr 'touch "$MP_T/mp-entered"; sleep 5; touch "$MP_T/mp-done"; printf "%s\n" "$MP_ROWS"'
+rm -f "$T/mp-entered" "$T/mp-done"
+s0=$SECONDS
+TEAM_DASH_PR_SECS=1 fcard merge-policy theta > "$T/mp-f.out" 2>/dev/null
+el=$((SECONDS - s0))
+ok 'cmp -s "$T/mp-f.out" "$T/mp-base.out" && [ "$el" -lt 4 ] && [ -f "$T/mp-entered" ] && [ ! -f "$T/mp-done" ]' \
+  "merge-policy card: a timed-out prs read leaves today's card"
+cp "$TREC" "$T/mp-rec.keep"
+fakepr 'jq ".pr = \"42\" | .binding.pr = \"42\"" "$MP_TREC" > "$MP_TREC.t" && mv "$MP_TREC.t" "$MP_TREC"
+printf "%s\n" "$MP_ROWS"'
+fcard merge-policy theta > "$T/mp-f.out" 2>/dev/null
+mr=$(before_card "$(cat "$T/mp-f.out")")
+ok 'grep -qxF "**PR:** #42 · projekt" <<<"$mr" && ! grep -q "pr url:" "$T/mp-f.out"' \
+  "merge-policy card: a URL looked up for another PR than the record's is dropped"
+cp "$T/mp-rec.keep" "$TREC"
 # The card names the repos the change touches (roles/supervisor.md → Merge-policy card): the starter
 # when the record has an unpublished starter half, whichever half the rule hit; never for `size@both`
 # on a run without one (the evaluator's pre-landing size label).

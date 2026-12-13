@@ -381,11 +381,13 @@ def render_merge_policy(rec, a, title):
     else:
         what = "projekt"
     ticket = f"#{a.ticket}" if a.ticket else "#?"
+    # The URL counts only for the PR it was looked up for: the record may have changed since.
+    url = a.pr_url if a.pr_url_for and a.pr_url_for == str(rec.get("pr") or "") else ""
     labels = ", ".join(MP_LABELS.get(r, r) for r in rules)
     out = [f"## 🔴 {a.team} · {ticket} · scalanie czeka na Ciebie ({c.get('id')})", "",
            "**Zadanie:** ‹co zadanie dostarcza, jedna prosta linia›", "",
            f"> **Pytanie:** Ta zmiana trafia w regułę polityki scalania: {labels}. Scalić tę wersję?", "",
-           f"**PR:** #{rec.get('pr') or '?'} · {what}", "",
+           f"**PR:** #{rec.get('pr') or '?'} · {what}" + (f" · {url}" if url else ""), "",
            "**Dowód:** ‹czego dotyka trafienie, prostymi słowami — np. dwa pliki hooków›", "",
            "| | Opcja | Skutek |", "|---|---|---|",
            "| ‹✅› | **1. zatwierdź tę wersję** | scalenie rusza; zgoda obejmuje tylko te reguły i tylko tę wersję |",
@@ -394,6 +396,8 @@ def render_merge_policy(rec, a, title):
            "**Polecam ‹n›:** ‹jedna linia dlaczego›", "",
            f"**Wpisz:** {a.team} {c.get('id')} approve | close | hold"]
     fill = [FILL, f"record: {a.record}", f"decision: {rec.get('decision')}", f"pr: {rec.get('pr') or '-'}"]
+    if url:
+        fill.append(f"pr url: {url}")
     hits = [h for h in rec.get("hits") or [] if isinstance(h, dict)]
     for o in obl:
         r, _, hv = o.rpartition("@")
@@ -637,7 +641,7 @@ def main():
     u.add_argument("--inbox", required=True)
     u.add_argument("--plan", required=True)
     mp = sub.add_parser("merge-policy")
-    for k in ("record", "team", "ticket", "ticket-json"):
+    for k in ("record", "team", "ticket", "ticket-json", "pr-url", "pr-url-for"):
         mp.add_argument(f"--{k}", required=k in ("record", "team"), default="")
     a = p.parse_args()
     try:

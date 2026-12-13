@@ -1213,6 +1213,34 @@ cl_reset; pr_fx OPEN feat/7-other
 run "$MAIN" $CLM claim 7 --who alfa --branch feat/7-fix
 expect 3 "PR https://github.com/acme/widgets/pull/60" "claim: an open PR for the key is refused"
 [ "$(posts)" = 0 ] || fail "claim: an open PR for the key is refused — it posted"
+echo "PASS claim: an open PR for the key is refused"
+# A dispatcher answer other than 0 or not offered stops the claim: an origin that is not
+# teams.github.repo (exit 2) and a bare exit 5 (jq's error exit, no marker).
+L="claim refs: an origin that is not teams.github.repo stops with exit 4"
+cl_reset
+setprofile ".teams.tracker = \"github\" | .teams.pr_provider = \"github\" | $CL_GH
+  | .teams.required_tools = [\"git\", \"jq\", \"gh\"] | .teams.github.repo = \"acme/other\""
+run "$MAIN" $CLM refs 7
+expect 4 "open PRs for 7 cannot be listed — recoverable" "$L"
+has "is not teams.github.repo acme/other" "$WORK/out" || fail "$L: the binding refusal is not shown"
+echo "PASS $L"
+claim_profile
+L="claim refs: a bare exit 5 from the dispatcher stops with exit 4"
+FL="$WORK/claim-fakelib-$$"
+cp -R "$MAIN/.claude/lib" "$FL"
+printf '#!/usr/bin/env bash\necho "jq: error (at <stdin>:0): boom" >&2; exit 5\n' > "$FL/team-pr.sh"
+run "$MAIN" bash "$FL/team-claim.sh" refs 7
+expect 4 "open PRs for 7 cannot be listed — recoverable" "$L"
+has "jq: error (at <stdin>:0): boom" "$WORK/out" || fail "$L: the dispatcher's error is not shown"
+echo "PASS $L"
+L="claim: a bare exit 5 from the dispatcher posts nothing"
+cl_reset
+ST0="$(st44)"
+run "$MAIN" bash "$FL/team-claim.sh" claim 7 --who alfa --branch feat/7-fix
+expect 4 "open PRs for 7 cannot be listed — recoverable" "$L"
+[ "$(posts)" = 0 ] || fail "$L: it posted"
+[ "$(st44)" = "$ST0" ] || fail "$L: the status moved"
+echo "PASS $L"
 cl_reset; pr_fx MERGED feat/7-other
 run "$MAIN" $CLM claim 7 --who alfa --branch feat/7-fix
 expect 0 "claimed" "claim: a merged PR for the key does not refuse"

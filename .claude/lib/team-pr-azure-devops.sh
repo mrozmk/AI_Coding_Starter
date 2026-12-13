@@ -12,8 +12,8 @@
 #        bash .claude/lib/team-pr.sh identity <pr> <source branch> <target branch>
 #        bash .claude/lib/team-pr.sh facts | url | preflight
 #                                    → provider facts · https://dev.azure.com/<org> · problems
-# Every other verb (coords, readiness, body-get, body-set, prs, files, merged) is refused with exit 2
-# before any origin read.
+# Every other verb (coords, readiness, body-get, body-set, prs, files, merged) is not offered (exit 5,
+# `error: not offered — …`) before any origin read; an unknown verb is exit 2.
 #
 # create is idempotent like the github path: the active PRs of the head branch are looked up before
 # the create and again after it, and the answer of `az repos pr create` itself is never trusted — a
@@ -32,7 +32,9 @@
 #
 # Exit codes: 0 ok · 1 (or az's status) PR read failed · 2 usage/profile/body/coordinates ·
 #   3 refusal (published, ambiguous, other target, fork, identity) · 4 recoverable (az failed, no PR
-#   after the create). Bash 3.2 compatible (macOS /bin/bash).
+#   after the create) · 5 not offered (the last stderr line starts "error: not offered — ").
+# A reader takes exit 5 only together with that line as not offered; any other non-zero exit, a bare 5 included (jq exits 5 on an error), is a failed read.
+# Bash 3.2 compatible (macOS /bin/bash).
 set -euo pipefail
 
 LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,6 +48,8 @@ die() { echo "error: $2" >&2; exit "$1"; }
 op="${1:-}"; [ $# -eq 0 ] || shift
 case "$op" in
   create|publish|by-branch|state|identity|url|facts|preflight) ;;
+  coords|readiness|body-get|body-set|prs|files|merged)
+    die 5 "not offered — azure-devops does not offer $op (the team-lib.sh helpers cover Azure DevOps)" ;;
   *) die 2 "azure-devops uses the team-lib.sh helpers (team-pr.sh is github-only)" ;;
 esac
 case "$op" in facts|url|preflight) [ $# -eq 0 ] || die 2 "$op takes no arguments" ;; esac

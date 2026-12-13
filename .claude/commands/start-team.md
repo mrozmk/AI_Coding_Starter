@@ -216,7 +216,11 @@ source .claude/lib/team-profile.sh || exit 2; team_profile_load; team_profile_re
      carrying the key), and the claim records — one tab-separated line `<created>\t<id>\t<last
      line>` per comment whose last non-empty line contains `team:claim`, nothing else of the
      comment — into a scratchpad file → `bash .claude/lib/team-claim.sh holder --lines <f> --who
-     <TEAM>`. Refuse with one line naming the status, the PRs, the branches and the holder when
+     <TEAM>`.
+     `refs` exits non-zero → stop the start before any claim comment: print its diagnostic and
+     disregard its stdout (a partial `refs` output is not a check). Only after exit 0 are its
+     `branch` / `pr` lines judged; a `pr-check skipped (<reason> — …)` line is quoted in the
+     start's report. Refuse with one line naming the status, the PRs, the branches and the holder when
      the status category is `In Progress` or `Done` (unless the holder is ours or `TAKEOVER`), a
      foreign holder exists (unless `TAKEOVER`), or `refs` printed a `branch` or `pr` line (unless
      the holder is ours — an own claim's pushed refs do not refuse; with `TAKEOVER` only a branch

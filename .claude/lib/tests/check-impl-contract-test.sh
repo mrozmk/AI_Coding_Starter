@@ -287,6 +287,18 @@ check("Otwarte punkty:" in read(".claude/commands/quick-change.md"),
 ts_ = read(".claude/commands/tasks-status.md")
 check("decision list <team> --pending" in ts_ and "when the per-run TeamLead lands" not in ts_,
       "tasks-status.md: pending decisions are not read")
+# #492: step 5 asks team-pr.sh state with no provider test; the PR readers keep no provider-name test.
+s5 = ts_.split("5. **PR state", 1)[-1].split("6. **Who acts", 1)[0] if "5. **PR state" in ts_ else ""
+check(s5 and "pr_provider = github" not in s5 and all(lit in s5 for lit in (
+      "bash .claude/lib/team-pr.sh state <pr>", "→ its `status`, whatever the PR host",
+      "snapshot `pr_status` is `null`", "a PR an extractor names on a task without a team",
+      "A team PR with a snapshot status shows that status", "or no `teams` block",
+      "\"PR #n — state unverified\"")),
+      "tasks-status.md: step 5 asks team-pr.sh state with no provider test")
+readers = (".claude/lib/team-claim.sh", ".claude/lib/team-snapshot.sh", ".claude/lib/team-snapshot-teams.sh",
+           ".claude/lib/team-pr-state.sh", ".claude/lib/team-card.sh", ".claude/lib/team_card.py")
+left = [f"{r}: {t}" for r in readers for t in ("pr_provider", "TEAM_PR_PROVIDER", "github.com") if t in read(r)]
+check(not left, "PR readers: no provider-name test left" + (f" ({', '.join(left)})" if left else ""))
 gd_ = read(".claude/docs/guide.md")
 check("/push → /qa-verify" not in gd_ and "after-merge check" in gd_,
       "guide.md: flow A still ends with /qa-verify")

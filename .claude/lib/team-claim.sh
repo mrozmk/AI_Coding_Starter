@@ -13,6 +13,9 @@
 #                                                          the claim holds and the status reads
 #                                                          started), then the release comment
 #   refs    <KEY>                                          `branch <name>` / `pr <url> <relation>` lines
+#                                                          (`refs` lists open PRs through team-pr.sh
+#                                                          on every provider; a not-offered answer
+#                                                          prints `pr-check skipped (<reason> — …)`)
 #   body claim --who <w> --branch <b> --previous <p> [--superseded <id|status>] [--id <id>]
 #              [--format github|jira]                      a claim comment body on stdout
 #   body release --id <id> --reason <r> [--format github|jira]
@@ -147,17 +150,6 @@ op_refs() {
   [ "$rc" = 0 ] || { show_err "$TMP/heads.err"; die 4 "remote branches cannot be listed — recoverable"; }
   awk -v k="$KEY" '{ b = $2; sub(/^refs\/heads\//, "", b); if (b ~ ("^[^/]+/" k "-")) print "branch " b }' \
     "$TMP/heads"
-  local gh_layer=0 url
-  if [ -n "${TEAM_TRACKER_TEAMS:-}" ]; then
-    [ "${TEAM_PR_PROVIDER:-}" != github ] || gh_layer=1
-  else
-    url="$(git remote get-url origin 2>/dev/null || true)"
-    case "$url" in https://github.com/*|https://*@github.com/*|git@github.com:*|ssh://git@github.com/*) gh_layer=1 ;; esac
-  fi
-  if [ "$gh_layer" = 0 ]; then
-    echo "pr-check skipped (no GitHub PR layer — the branch check stands alone)"
-    return 0
-  fi
   # team-pr.sh ships with the team harness only; a project without it keeps the branch check.
   if [ ! -f "$HERE/team-pr.sh" ]; then
     echo "pr-check skipped (team-pr.sh not installed — the branch check stands alone)"
@@ -165,6 +157,16 @@ op_refs() {
   fi
   rc=0
   bash "$HERE/team-pr.sh" prs "$KEY" > "$TMP/prs.json" 2> "$TMP/prs.err" || rc=$?
+  # Exit 5 counts as not offered only with the marker as the last stderr line (a bare 5 is jq's).
+  if [ "$rc" = 5 ]; then
+    local last
+    last="$(tail -n 1 "$TMP/prs.err")"
+    case "$last" in
+      "error: not offered — "*)
+        echo "pr-check skipped (${last#error: not offered — } — the branch check stands alone)"
+        return 0 ;;
+    esac
+  fi
   [ "$rc" = 0 ] || { show_err "$TMP/prs.err"; die 4 "open PRs for $KEY cannot be listed — recoverable"; }
   jq -r '.[] | select(.state == "OPEN" and (.relation == "closes" or .relation == "branch"))
     | "pr \(.url) \(.relation)"' "$TMP/prs.json" || die 4 "the PR list for $KEY is not parseable"
