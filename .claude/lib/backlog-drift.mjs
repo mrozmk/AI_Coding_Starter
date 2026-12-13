@@ -185,7 +185,8 @@ function landingsOf(r, from, isRecord) {
 // PRs (impact / follow-ups) and QA records
 // ---------------------------------------------------------------------------------------------
 
-function prReader(root, mode, branch, sinceIso) {
+/** The PR reader of root `r`: `--prs <file>` entries match by sha in every root; `auto` reads only the records repo. */
+function prReader(root, mode, r, sinceIso) {
   if (mode === 'off') return { lookup: () => ({ unread: 'PRs not read (--prs off)' }) };
   if (mode !== 'auto') {
     let list;
@@ -195,21 +196,24 @@ function prReader(root, mode, branch, sinceIso) {
   }
   const prSh = path.join(HERE, 'team-pr.sh');
   if (!fs.existsSync(prSh)) return { lookup: () => ({}) };
+  // team-pr.sh reads the records repo's host only: a code repo's PRs stay unread, never clean.
+  if (r.name !== '.') return { lookup: () => ({ unread: `pr unresolved — PRs of ${r.name} not read (team-pr.sh reads the records repo only)`, unresolved: true }) };
   const call = (...args) => spawnSync('bash', [prSh, ...args], { cwd: root, encoding: 'utf8' });
-  const merged = call('merged', '--base', branch, '--since', sinceIso);
+  const merged = call('merged', '--base', r.branch, '--since', sinceIso);
   let list = null;
   let why = null;
   if (merged.status === 0) { try { list = JSON.parse(merged.stdout); } catch (e) { why = `team-pr.sh merged: ${e.message}`; } }
   else why = merged.status === 2 ? `provider has no PR read (${lines(merged.stderr ?? '')[0] ?? 'refused'})` : `team-pr.sh merged exit ${merged.status}`;
   return {
     lookup: (l) => {
-      if (!list) return { unread: why };
-      let pr = list.find((x) => x.merge_commit === l.sha);
+      // A provider that refuses `merged` refuses `body-get` too; any other failed `merged` keeps the subject fallback.
+      if (merged.status === 2) return { unread: why };
+      let pr = list?.find((x) => x.merge_commit === l.sha);
       if (!pr) {
         const m = /\(#(\d+)\)$|^Merge pull request #(\d+)/m.exec(l.subject);
         if (m) pr = { number: Number(m[1] ?? m[2]) };
       }
-      if (!pr) return { unread: 'pr unresolved — no PR merged as this commit' };
+      if (!pr) return { unread: list ? 'pr unresolved — no PR merged as this commit' : `pr unresolved — ${why}` };
       const body = call('body-get', String(pr.number));
       if (body.status !== 0) return { unread: `pr unresolved — body-get #${pr.number} exit ${body.status}` };
       return { pr: { ...pr, body: body.stdout } };
@@ -309,7 +313,7 @@ function signalsOf(root, r, a, { prs, backlog, globs }) {
   const known = new Set(backlog.parsed.tasks.map((t) => t.id));
   const jiraOf = new Map(backlog.parsed.tasks.flatMap((t) => { const k = trackerKey(t); return k ? [[k, t.id]] : []; }));
   const startIso = git(r.abs, ['log', '-1', '--format=%cI', a.from]).out;
-  const reader = r.name === '.' ? prReader(root, prs, r.branch, startIso) : { lookup: () => ({}) };
+  const reader = prReader(root, prs, r, startIso);
   const planUse = new Map();
   for (const l of a.landings) {
     const tasks = new Set();
@@ -324,7 +328,12 @@ function signalsOf(root, r, a, { prs, backlog, globs }) {
       const why = qaOpen(r, l, p);
       if (why) sig('qa-open', l, { plans: [p], tasks: rec.ids, detail: why });
     }
-    for (const m of l.messages.matchAll(MESSAGE_KEY)) { const id = jiraOf.get(m[1] ?? m[2]); if (id) tasks.add(id); }
+    // A `#n` names an issue or PR of the records repo only: in a code repo it is that repo's own PR.
+    for (const m of l.messages.matchAll(MESSAGE_KEY)) {
+      if (m[2] !== undefined && r.name !== '.') continue;
+      const id = jiraOf.get(m[1] ?? m[2]);
+      if (id) tasks.add(id);
+    }
     const got = reader.lookup(l);
     if (got.pr) {
       for (const k of [].concat(got.pr.closes ?? [])) { const id = jiraOf.get(String(k)); if (id) tasks.add(id); }
@@ -333,6 +342,7 @@ function signalsOf(root, r, a, { prs, backlog, globs }) {
       else if (w && !w.impact.none) sig('impact', l, { detail: `#${got.pr.number}: Backlog impact: ${w.impact.text}` });
       for (const k of w?.followUps ?? []) sig('follow-up', l, { detail: `#${got.pr.number}: follow-up ${k}` });
     } else if (got.unread && l.plans.length) sig('impact unread', l, { plans: l.plans, detail: got.unread });
+    else if (got.unresolved) sig('pr unresolved', l, { detail: got.unread });
     for (const n of globs) {
       if (!l.implementation.some((p) => n.globs.some((re) => re.test(p)))) continue;
       for (const t of backlog.parsed.tasks) if (t.node === n.id) tasks.add(t.id);

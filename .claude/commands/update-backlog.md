@@ -190,9 +190,9 @@ Operator starts it.
    `retrace`. Phases 3–8 run with these intents as sources; `Sources:` names
    `commits <root>:<a7>..<b7>` and the cited records.
 5. The post-install actions — carry, review, `record` of each root whose signals are all settled
-   (`needs /architect first`, a held source and an `impact unread` the run could not settle keep a
-   root's watermark where it is) — go into the Phase 6 `manifest.json` as `after: [...]` with their
-   inputs; Phase 8 step 6 runs them.
+   (`needs /architect first`, a held source and an `impact unread` or `pr unresolved` the run could
+   not settle keep a root's watermark where it is) — go into the Phase 6 `manifest.json` as
+   `after: [...]` with their inputs; Phase 8 step 6 runs them.
 
 **Dispatch order after Phase 0 recovery:** (1) drift (`--drift`), (2) the architecture reconcile
 (`arch` has intents), (3) the source queue (Phase 1) — all of them feed one candidate, one preview

@@ -105,7 +105,7 @@ let branchNo = 0;
  * adds that plan's QA record on the branch after the first commit; `after` adds a later branch
  * commit. Returns the merge commit.
  */
-function land(dir, files, { qa, after, msg = 'land a change' } = {}) {
+function land(dir, files, { qa, after, msg = 'land a change', mergeMsg } = {}) {
   const b = `work-${branchNo += 1}`;
   g(dir, 'checkout', '-q', '-b', b, 'main');
   for (const [rel, text] of Object.entries(files)) write(dir, rel, text);
@@ -122,7 +122,7 @@ function land(dir, files, { qa, after, msg = 'land a change' } = {}) {
     g(dir, 'commit', '-q', '-m', 'a change after the record');
   }
   g(dir, 'checkout', '-q', 'main');
-  g(dir, 'merge', '-q', '--no-ff', b, '-m', `Merge ${b}`);
+  g(dir, 'merge', '-q', '--no-ff', b, '-m', mergeMsg ?? `Merge ${b}`);
   return g(dir, 'rev-parse', 'HEAD');
 }
 /** A direct commit of `files` on main. */
@@ -816,4 +816,78 @@ test('a watermark that is not an ancestor is refused', () => {
   const r = run('record', dir, '--code-root', '.', '--rev', stray);
   assert.equal(r.code, 3, r.out + r.err);
   assert.ok(r.err.includes('record --code-root . --rev'), r.err);
+});
+
+/** A copy of the lib whose team-pr.sh is `script` (no gh call); `{ lib, report(dir, prs) }`. */
+function fakePrLib(script) {
+  const lib = path.join(fs.realpathSync(tmp('drift-fakepr-')), 'lib');
+  fs.cpSync(LIB, lib, { recursive: true, filter: (src) => path.basename(src) !== 'tests' });
+  fs.writeFileSync(path.join(lib, 'team-pr.sh'), script);
+  return (dir, prs) => {
+    const file = path.join(tmp('drift-report-'), 'r.json');
+    ok((() => {
+      const r = spawnSync(process.execPath, [path.join(lib, 'backlog-drift.mjs'), 'report', '--root', dir, '--json', '--out', file, '--prs', prs], { encoding: 'utf8', cwd: dir });
+      return { code: r.status, out: r.stdout, err: r.stderr };
+    })());
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  };
+}
+
+/** A code repo `app` (main, watermark c1) with one merge titled `Merge pull request #12 …`, and a records project whose E1-3 is `#12`. */
+function codeRootProject() {
+  const app = fs.realpathSync(tmp('drift-app-'));
+  g(app, 'init', '-q', '-b', 'main');
+  const c1 = commit(app, { 'src/a.js': '// 1\n' });
+  const merge = land(app, { 'src/x.js': '// x\n' }, { mergeMsg: 'Merge pull request #12 from org/feature' });
+  const dir = project({
+    profile: { ba: { code_repos: [{ name: 'app', path: app }] } },
+    edit: (d) => rewrite(d, '.agents/backlog.md', (t) => editRow(t, 'E1-3', setCell(JIRA, '#12'))),
+  });
+  ok(run('record', dir, '--code-root', 'app', '--rev', c1));
+  return { dir, app, merge };
+}
+const appSignals = (data) => (data.roots.find((r) => r.name === 'app')?.signals ?? []);
+
+test('a #n in a code repo\'s merge subject is that repo\'s PR, never a records Task', () => {
+  const { dir } = codeRootProject();
+  const { data } = report(dir, 'off');
+  const app = data.roots.find((r) => r.name === 'app');
+  assert.deepEqual(app.landings.map((l) => l.tasks), [[]], JSON.stringify(app.landings));
+  assert.ok(appSignals(data).some((s) => s.kind === 'untracked'), JSON.stringify(appSignals(data)));
+});
+
+test('a failed merged list still resolves the PR from the subject and reads its body', () => {
+  const dir = project();
+  land(dir, {
+    '.agents/plans/done/p1.md': plan('E1-3'),
+    '.agents/specs/s1.md': E13_SPEC,
+    'src/pay.js': '// p1\n',
+  }, { qa: { plan: 'p1.md' }, mergeMsg: 'Merge pull request #7 from org/pay' });
+  const reportFake = fakePrLib([
+    '#!/usr/bin/env bash',
+    'case "$1" in',
+    '  merged) echo "more than 200 merged PRs" >&2; exit 4 ;;',
+    '  body-get) [ "$2" = 7 ] || exit 1; printf \'## Wrap-up\\nBacklog impact: split E1-3 — refunds left out\\nFollow-ups: none\\n\'; exit 0 ;;',
+    'esac',
+    'exit 2',
+    '',
+  ].join('\n'));
+  const data = reportFake(dir, 'auto');
+  assert.ok(!signals(data).some((s) => s.kind === 'impact unread'), JSON.stringify(signals(data)));
+  assert.ok(signals(data).some((s) => s.kind === 'impact' && s.detail === '#7: Backlog impact: split E1-3 — refunds left out'), JSON.stringify(signals(data)));
+});
+
+test('a code root reads its PRs from a --prs file and is never clean under an unread auto', () => {
+  const { dir, merge } = codeRootProject();
+  const file = path.join(tmp('drift-prs-'), 'prs.json');
+  fs.writeFileSync(file, JSON.stringify([{ merge_commit: merge, number: 12, body: '## Wrap-up\nBacklog impact: split E1-3 — refunds left out\nFollow-ups: none' }]));
+  const fromFile = report(dir, file).data;
+  assert.ok(appSignals(fromFile).some((s) => s.kind === 'impact' && s.detail === '#12: Backlog impact: split E1-3 — refunds left out'), JSON.stringify(appSignals(fromFile)));
+
+  const auto = fakePrLib('#!/usr/bin/env bash\n[ "$1" = merged ] && { echo "[]"; exit 0; }\nexit 1\n')(dir, 'auto');
+  const unresolved = appSignals(auto).filter((s) => s.kind === 'pr unresolved');
+  assert.equal(unresolved.length, 1, JSON.stringify(appSignals(auto)));
+  assert.equal(unresolved[0].landing, merge);
+  assert.match(unresolved[0].detail, /^pr unresolved — PRs of app not read/);
+  assert.equal(auto.clean, false);
 });
