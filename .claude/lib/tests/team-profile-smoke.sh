@@ -34,12 +34,22 @@ peek '.' 'printf "%s\n" "$TEAM_TRACKER|$TEAM_KEY_REGEX|$TEAM_PR_PROVIDER|$TEAM_T
   "${TEAM_BRANCH_TYPES[*]}|${TEAM_REQUIRED_TOOLS[*]}|${TEAM_SEED_FILES[*]}" \
   "$TEAM_ENV_REQUIRED|$TEAM_BUILD_CHECK|$TEAM_TEST_GATE|$TEAM_GATES|[$TEAM_CLONE_PARENT]" \
   "$(team_clone_dir alfa)|$(team_base_ref)"'
-expect 0 'jira|^[A-Z]+-[0-9]+$|azure-devops|develop' "TT profile scalars"
+expect 0 'jira|^[A-Z][A-Z0-9_]*-[0-9]+$|azure-devops|develop' "TT profile scalars"
 has 'feature bugfix hotfix chore refactor|git jq tmux claude codex az dotnet|.env .claude/settings.local.json .agents/memory/user-profile.md' \
   "$WORK/out" || fail "TT profile lists"
 has 'true|dotnet build AcmeShop2.API.sln|.claude/lib/test-gate.sh|auto|[]' "$WORK/out" \
   || fail "TT profile gates (and no clone_parent)"
 has "$WORK/main-alfa|origin/develop" "$WORK/out" || fail "TT clone dir is a repo sibling"
+L='jira key regex takes OPS_CORE-42, refuses ops_core-42 (#478)'
+peek '.' '[[ OPS_CORE-42 =~ $TEAM_KEY_REGEX ]] && echo ok1; [[ ops_core-42 =~ $TEAM_KEY_REGEX ]] || echo ok2'
+has 'ok1' "$WORK/out" && has 'ok2' "$WORK/out" || fail "$L"
+echo "PASS $L"
+L='top-level jira tracker key regex takes OPS_CORE-42, refuses ops_core-42 (#478)'
+printf '%s\n' '{"schema":1,"tracker":"jira"}' > "$P"
+run "$MAIN" bash -c '. .claude/lib/team-profile.sh; team_tracker_profile_load; [[ OPS_CORE-42 =~ $TEAM_KEY_REGEX ]] && echo ok1; [[ ops_core-42 =~ $TEAM_KEY_REGEX ]] || echo ok2'
+has 'ok1' "$WORK/out" && has 'ok2' "$WORK/out" || fail "$L"
+setprofile '.'
+echo "PASS $L"
 
 # ---- (2) a DTS-like profile: github keys, clone_parent with `~` and a space ---------------------
 peek "$DTS" 'printf "%s\n" "$TEAM_TRACKER|$TEAM_KEY_REGEX|$TEAM_PR_PROVIDER|$TEAM_TRUNK|$TEAM_GATES" \

@@ -80,6 +80,12 @@ class ConfigTest(unittest.TestCase):
         for bad in ("7", "L7", "owner/repo#", "a b:L1", "tt-1", "owner/repo#x"):
             self.assertFalse(config.TICKET_RE.match(bad), bad)
 
+    def test_ticket_key_underscore_project(self):
+        for ok in ("OPS_CORE-42", "A-1"):
+            self.assertTrue(config.TICKET_RE.match(ok), ok)
+        for bad in ("ops_core-42", "OPS_CORE-٤٢"):
+            self.assertFalse(config.TICKET_RE.match(bad), bad)
+
 
 if __name__ == "__main__":
     unittest.main()

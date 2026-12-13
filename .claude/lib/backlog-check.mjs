@@ -38,7 +38,11 @@ const LINK_KINDS = new Set(['calls', 'events', 'acl', 'ohs', 'customer-supplier'
 const FORBIDDEN_SYSTEM_KEYS = new Set(['status', 'progress', 'done', 'completed']);
 
 const TASK_ID = /^E\d+-\d+$/;
-const JIRA_KEY = /^[A-Z]+-\d+/;
+// The Jira key shape — one rule for the harness (#476, #478); shell, Python and prose sites state it literally.
+// Unanchored; the project key may hold `_` after its first letter. ba-tasks.mjs builds its Target pattern from it.
+export const JIRA_PROJECT_KEY_SOURCE = '[A-Z][A-Z0-9_]*';
+export const JIRA_ISSUE_KEY_SOURCE = `${JIRA_PROJECT_KEY_SOURCE}-\\d+`;
+const JIRA_KEY = new RegExp(`^${JIRA_ISSUE_KEY_SOURCE}`);
 const EPIC_ID = /^E\d+$/;
 const AC_ID = /^E\d+-\d+\.AC\d+$/;
 export const SCOPES = ['CORE', 'MUST'];
@@ -2727,9 +2731,6 @@ function reviewGate(root, backlogPath, md, epicFiles, command, unchecked) {
   return 0;
 }
 
-// A Jira issue key, unanchored; the project key may hold `_` after its first letter (#476).
-// ba-tasks.mjs builds its Target pattern from it.
-export const JIRA_ISSUE_KEY_SOURCE = '[A-Z][A-Z0-9_]*-\\d+';
 /** A Jira key leading a Task's `Jira` cell (`APP2-17`, `PAY_CORE-3 (unverified)`) — never a GitHub `#n`. */
 export const JIRA_CELL_KEY = new RegExp(`^(${JIRA_ISSUE_KEY_SOURCE})(?: \\(unverified\\))?`);
 

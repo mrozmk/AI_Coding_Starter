@@ -1917,6 +1917,37 @@ test('staleTaskWarnings: a GitHub issue number in the Jira cell keeps the Status
   assert.match(w[0], /Status TODO, not DONE/);
 });
 
+test('staleTaskWarnings: an underscore or one-letter Jira key excuses like ABC-7, a lower-case one does not (#478)', () => {
+  const dir = project();
+  writePlan(dir, DONE_PLAN, { tasks: 'E1-1' });
+  const plans = loadPlanTasks(dir);
+  for (const jira of ['OPS_CORE-42', 'OPS_CORE-42 (unverified)', 'A-1']) {
+    assert.deepEqual(staleTaskWarnings([task({ jira, ref: `${SPEC}, ${DONE_PLAN}` })], plans), [], jira);
+    const w = staleTaskWarnings([task({ jira })], plans);
+    assert.equal(w.length, 1, jira);
+    assert.doesNotMatch(w[0], /Status/, jira);
+    assert.match(w[0], /Ref lacks a done plan/, jira);
+  }
+  const w = staleTaskWarnings([task({ jira: 'ops_core-42', ref: `${SPEC}, ${DONE_PLAN}` })], plans);
+  assert.equal(w.length, 1);
+  assert.match(w[0], /Status TODO, not DONE/);
+});
+
+test('CLI: a Task mapped to OPS_CORE-42 is excused from the delivered-by Status warning (#478)', () => {
+  const e11 = TASK_ROWS.find((r) => r.startsWith('| E1-1 |'));
+  const mapped = (key) => e11.replace('| TODO | — | — |', `| TODO | ${key} | — |`);
+  const dir = project({ backlog: backlogMd({ rows: withRow('E1-1', mapped('OPS_CORE-42')) }) });
+  writePlan(dir, DONE_PLAN, { tasks: 'E1-1' });
+  const r = run(dir);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /warning: Task E1-1: delivered by/);
+  assert.doesNotMatch(r.out, /Status TODO/);
+  const lower = project({ backlog: backlogMd({ rows: withRow('E1-1', mapped('ops_core-42')) }) });
+  writePlan(lower, DONE_PLAN, { tasks: 'E1-1' });
+  const l = run(lower);
+  assert.match(l.out, /but Status TODO/);
+});
+
 test('loadPlanTasks: quick-mode spec → null, non-Task id dropped; withdrawn Task skipped', () => {
   const dir = project();
   writePlan(dir, DONE_PLAN, { tasks: 'E1-1', spec: 'none (quick mode)' });

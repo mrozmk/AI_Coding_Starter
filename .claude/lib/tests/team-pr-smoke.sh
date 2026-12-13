@@ -2042,6 +2042,16 @@ ro prs ABC-175
 expect 4 "PR listing hit its limit" "prs: a full listing at its limit is exit 4"
 ro prs 'abc-1;rm'
 expect 2 "" "prs: a key of neither shape is a usage error"
+L='prs: an underscore Jira key passes the key gate (#478)'
+jira_fx
+ro prs OPS_CORE-42
+expect 0 "" "$L"
+grep -Eq '^gh pr list .*--search OPS_CORE-42 ' "$RO_LOG" || fail "$L: the search lacks the whole key"
+echo "PASS $L"
+L='prs: a lower-case underscore key is a usage error (#478)'
+ro prs 'ops_core-42'
+expect 2 "" "$L"
+echo "PASS $L"
 
 # files: every page; GitHub stops at 3000.
 jq -n '[[{filename: "src/a.ts"}, {filename: "src/b.ts"}], [{filename: "docs/c.md"}]]' \
@@ -2694,6 +2704,18 @@ glrun prs 12
 [ "$RC" = 2 ] && has "the GitLab tracker is Jira" "$WORK/out" || fail "$L: an issue number exit $RC"
 GL_LIST_FAIL=1 glrun prs ABC-17
 [ "$RC" = 4 ] && [ ! -s "$WORK/stdout" ] || fail "$L: a failed list exit $RC"
+L='gitlab: prs takes an underscore Jira key (#478)'
+glmr 947 feature/other-6 "$TRUNK" false; glset 947 '.title = "OPS_CORE-42 x"'
+glmark
+glrun prs OPS_CORE-42
+[ "$RC" = 0 ] || fail "$L: exit $RC"
+glsince | grep -q 'merge_requests -f search=OPS_CORE-42 ' || fail "$L: the search lacks the whole key"
+jq -e '[.[].number] == [947]' "$WORK/stdout" >/dev/null || fail "$L: rows $(cat "$WORK/stdout")"
+echo "PASS $L"
+L='gitlab: prs refuses a lower-case underscore key (#478)'
+glrun prs ops_core-42
+[ "$RC" = 2 ] && has "prs needs a tracker key" "$WORK/out" || fail "$L: exit $RC"
+echo "PASS $L"
 
 L="gitlab: files lists every path and flags a capped list"
 glfresh files
@@ -3063,6 +3085,17 @@ bbsince | grep -qF 'q=title ~ "ABC-17" OR description ~ "ABC-17" OR source.branc
   || fail "$L: the query"
 run "$MAIN" $PR prs 12
 expect 2 "the Bitbucket tracker is Jira" "$L: a number"
+L='bitbucket: prs takes an underscore Jira key (#478)'
+bbpr 965 feature/X-5 "$TRUNK" false; bbset 965 '.title = "OPS_CORE-42 x"'
+bbmark
+bbrun prs OPS_CORE-42
+[ "$RC" = 0 ] && [ "$(jq -c '[.[].number]' "$WORK/stdout")" = '[965]' ] || fail "$L: exit $RC $(cat "$WORK/stdout")"
+bbsince | grep -qF 'q=title ~ "OPS_CORE-42" OR' || fail "$L: the query lacks the whole key"
+echo "PASS $L"
+L='bitbucket: prs refuses a lower-case underscore key (#478)'
+run "$MAIN" $PR prs ops_core-42
+expect 2 "prs needs a tracker key" "$L"
+echo "PASS $L"
 
 L="bitbucket: merged lists merges updated since a date"
 bbfresh merged

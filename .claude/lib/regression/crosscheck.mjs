@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { catalogFiles, parseCatalog, validateCatalog, sourceTokens, extractFingerprintBlock, fingerprint, isDropped, posix, BACKLOG, CRITERION_BARE } from './catalog.mjs';
 import { CONFIG_PATH, PRIORITIES, catalogSettings, isRepoRelative } from './config.mjs';
-import { readBacklogFiles, parseBacklog, resolveTask, regressionTag, loadInventory, AC_DEFINITION, AC_SECTION_HEADING, criterionText } from '../backlog-check.mjs';
+import { readBacklogFiles, parseBacklog, resolveTask, regressionTag, loadInventory, AC_DEFINITION, AC_SECTION_HEADING, criterionText, JIRA_ISSUE_KEY_SOURCE } from '../backlog-check.mjs';
 import { backlogIsPlan, planOwner } from '../plan-owner.mjs';
 
 const PLAN_DIRS = ['.agents/plans/active', '.agents/plans/done'];
@@ -239,6 +239,10 @@ function parseScenarios(md) {
   return out;
 }
 
+// A record line puts whitespace or the line start before an id; `(?<!\S)` keeps `ops_CART-001` or `OPS.CART-001` from yielding `CART-001` (#478).
+const APPROVED = new RegExp(`(?<!\\S)(${JIRA_ISSUE_KEY_SOURCE})(?:\\s*\\([^)]*\\))?\\s*—\\s*Expected ([0-9a-f]{12}) approved by\\b`, 'g');
+const DECLINED = new RegExp(`(?<!\\S)(${JIRA_ISSUE_KEY_SOURCE})\\s*—\\s*Expected change declined\\b`, 'g');
+
 /** id → approved `Expected` digest, from a spec's `## Regression scenarios` section; a later decline removes the id. */
 function approvals(md) {
   const map = new Map();
@@ -246,8 +250,8 @@ function approvals(md) {
   for (const line of (md ?? '').split('\n')) {
     if (/^##\s/.test(line)) { inSection = /^##\s+Regression scenarios\b/i.test(line); continue; }
     if (!inSection) continue;
-    for (const m of line.matchAll(/([A-Z][A-Z0-9]*-\d+)(?:\s*\([^)]*\))?\s*—\s*Expected ([0-9a-f]{12}) approved by\b/g)) map.set(m[1], m[2]);
-    for (const m of line.matchAll(/([A-Z][A-Z0-9]*-\d+)\s*—\s*Expected change declined\b/g)) map.delete(m[1]);
+    for (const m of line.matchAll(APPROVED)) map.set(m[1], m[2]);
+    for (const m of line.matchAll(DECLINED)) map.delete(m[1]);
   }
   return map;
 }

@@ -17,7 +17,8 @@ set -uo pipefail
 
 UUID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 NAME_RE='^[A-Za-z0-9._:-]{1,64}$'
-TICKET_RE='^([A-Z][A-Z0-9]+-[0-9]+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+|[A-Za-z0-9_.-]+:L[0-9]+)$'
+# Jira key = backlog-check.mjs JIRA_ISSUE_KEY_SOURCE ([A-Z][A-Z0-9_]*-\d+), #478
+TICKET_RE='^([A-Z][A-Z0-9_]*-[0-9]+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+|[A-Za-z0-9_.-]+:L[0-9]+)$'
 RUN_RE='^[a-z0-9]+-[0-9]{8}-[0-9]{6}$'
 ATTEMPT_RE='^[0-9]{1,3}$'
 TOOL_USE_RE='^[A-Za-z0-9_]{1,128}$'

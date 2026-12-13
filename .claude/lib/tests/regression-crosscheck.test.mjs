@@ -343,6 +343,19 @@ test('crosscheck: --delta --spec cites an unnumbered criterion with the ticket k
   exit(cli(root, '--delta', 'HEAD', '--spec', SPEC, '--key', '#7'), 0);
 });
 
+test('crosscheck: --key takes an underscore Jira key, refuses a lower-case one (#478)', () => {
+  const text = '[reg P1] Given a guest, when the cart opens, then it is empty.';
+  const root = mkRepo({ [SPEC]: spec([`- ${text}`]) });
+  let r = cli(root, '--delta', 'HEAD', '--spec', SPEC, '--key', 'OPS_CORE-42');
+  exit(r, 1);
+  has(r, `uncovered ${keyTok('OPS_CORE-42', text)} (P1)`);
+  write(root, `${CAT}/cart.md`, cat(block('CART-001', { priority: 'P1', source: keyTok('OPS_CORE-42', text) })));
+  exit(cli(root, '--delta', 'HEAD', '--spec', SPEC, '--key', 'OPS_CORE-42'), 0);
+  r = cli(root, '--delta', 'HEAD', '--spec', SPEC, '--key', 'ops_core-42');
+  exit(r, 2);
+  has(r, 'is no tracker key');
+});
+
 test('crosscheck: --delta --plan reports undeclared, removed and Expected changes', () => {
   const crits = [crit(`- **E1-1.AC2** — ${U1}`, 'manual — the cart')];
   const root = mkRepo({
@@ -377,6 +390,41 @@ test('crosscheck: --delta --plan reports undeclared, removed and Expected change
   r = variant(`CART-001 (Expected ${d})`, 'CART-001 — Expected change declined');
   exit(r, 1);
   has(r, 'Expected of CART-001 changed without the recorded human yes');
+});
+
+test('crosscheck: a prefixed scenario id neither approves nor revokes; an underscore id approves under its id_pattern (#478)', () => {
+  const crits = [crit(`- **E1-1.AC2** — ${U1}`, 'manual — the cart')];
+  const d = digest('New text.');
+  const section = (...lines) => `\n## Regression scenarios\n\n- base: abc1234 (main)\n${lines.map((l) => `- ${l}\n`).join('')}`;
+  const setup = (id, config) => {
+    const files = { [SPEC]: spec([`- **E1-1.AC2** — ${U1}`]), [`${CAT}/cart.md`]: cat(block(id, { expected: 'Old text.' })) };
+    if (config) files['.claude/regression.json'] = config;
+    const root = mkRepo(files);
+    write(root, `${CAT}/cart.md`, cat(block(id, { expected: 'New text.' })));
+    return (...lines) => {
+      write(root, PLAN, plan({ criteria: crits, scenarios: `changed ${id} (Expected ${d})` }));
+      write(root, SPEC, spec([`- **E1-1.AC2** — ${U1}`], section(...lines)));
+      return cli(root, '--delta', 'HEAD', '--plan', PLAN);
+    };
+  };
+  const approve = (id) => `changed: ${id} (Expected) — Expected ${d} approved by Operator`;
+  const variant = setup('CART-001');
+  for (const prefixed of ['ops_CART-001', 'OTHER-CART-001', 'OPS.CART-001']) {
+    const r = variant(approve(prefixed));
+    exit(r, 1);
+    has(r, 'Expected of CART-001 changed without the recorded human yes');
+    exit(variant(approve('CART-001'), `${prefixed} — Expected change declined`), 0);
+  }
+  let r = variant(approve('CART-001'), 'CART-001 — Expected change declined');
+  exit(r, 1);
+  has(r, 'Expected of CART-001 changed without the recorded human yes');
+
+  const under = setup('OPS_CART-001', { version: 1, catalog: { id_pattern: '^[A-Z][A-Z0-9_]*-[0-9]{3}$' } });
+  exit(under(approve('OPS_CART-001')), 0);
+  r = under(approve('OPS_CART-001'), 'OPS_CART-001 — Expected change declined');
+  exit(r, 1);
+  has(r, 'Expected of OPS_CART-001 changed without the recorded human yes');
+  exit(under(approve('ops_cart-001')), 1);
 });
 
 test('crosscheck: --delta --plan binds each Proof: scenario to its criterion', () => {
