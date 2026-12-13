@@ -346,4 +346,40 @@ fhas "$ST/.claude/starter-sync-playbook.md" '`.agents/reference/tracker-history.
 fhas "$ST/.claude/lib/tests/team-suite.sh" 'pr-gitlab-test tracker-history-test history-index-test' "$L"
 pass "$L"
 
+# ---- 18. one project-key shape ------------------------------------------------------------------
+L='a one-letter project key is the shared Jira shape'
+R18="$WORK/r18"; fixrepo "$R18"; S="$WORK/s18.json"
+PFX=X mkpage "$WORK/c18" 1 30; jrq page --state "$S" --page "$WORK/c18"
+run "$R18" record --limit 50 --project "X=$S"; rc_is 0 "$L"
+rjq "$R18" '.scope.jira_projects == ["X"] and .per_project.X.status == "exact" and .count == 30' "$L"
+run "$R18" consent --permitted-by x --on 2026-12-12 --reader y --site jira=https://a.example.org; rc_is 0 "$L"
+rjq "$R18" '.access.jira_projects == ["X"]' "$L"
+# The module and the record go by environment: a module path in argv[1] would run its CLI on import.
+access() {
+  N=$((N + 1))
+  TH="$TH" REC="$1" node -e 'const { readFileSync } = require("node:fs");
+import(process.env.TH).then((m) => console.log(m.checkAccess(JSON.parse(readFileSync(process.env.REC, "utf8"))) ?? "ok"));'
+}
+[ "$(access "$R18/.agents/tracker-history.json")" = ok ] || fail "$L: checkAccess refused the one-letter key"
+jq '.access.jira_projects = ["x"]' "$R18/.agents/tracker-history.json" > "$WORK/r18-lower.json"
+[ "$(access "$WORK/r18-lower.json")" = 'jira_projects are malformed' ] || fail "$L: checkAccess took a lower-case key"
+cp "$R18/.agents/tracker-history.json" "$WORK/r18.saved"
+run "$R18" record --limit 50 --project "x=$S"; rc_is 2 "$L"; has 'tracker-history: --project takes <KEY>=<reader state file>' "$L"
+run "$R18" record --failed mcp-error --project x; rc_is 2 "$L"; has 'tracker-history: --project must be a Jira project key' "$L"
+cmp -s "$WORK/r18.saved" "$R18/.agents/tracker-history.json" || fail "$L: a refusal changed the record"
+# A fresh repo, so no recorded scope stands in for the argument.
+R18b="$WORK/r18b"; fixrepo "$R18b"
+run "$R18b" record --failed mcp-error --project X; rc_is 0 "$L"
+rjq "$R18b" '.scope.jira_projects == ["X"] and .per_project.X == {status: "not run", keys: 0, code: "mcp-error"}' "$L"
+set +e; OUT=$(jr jql --project X --all 2>&1); RC=$?; set -e; N=$((N + 1))
+rc_is 0 "$L"; has 'project = "X"' "$L"
+set +e; OUT=$(jr jql --project x --all 2>&1); RC=$?; set -e; N=$((N + 1))
+rc_is 2 "$L"; has 'jira-search-read: --project must be a Jira project key' "$L"
+fhas "$TH" 'JIRA_PROJECT_KEY_SOURCE' "$L"
+fnot "$TH" 'KEY_RE' "$L"
+fnot "$TH" '[A-Z][A-Z0-9_]' "$L"
+fhas "$START" '(keys checked against `^[A-Z][A-Z0-9_]*$`, the `JIRA_PROJECT_KEY_SOURCE` export of `.claude/lib/backlog-check.mjs`; an invalid key is asked again)' "$L"
+fnot "$START" 'checked against `^[A-Z][A-Z0-9_]+$`' "$L"
+pass "$L"
+
 echo "tracker-history-test: OK ($N checks)"

@@ -21,12 +21,13 @@ import { join, dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { JIRA_PROJECT_KEY_SOURCE } from './backlog-check.mjs';
 
 export const THRESHOLD = 500;
 const SELF = fileURLToPath(import.meta.url);
 const READER = join(dirname(SELF), 'jira-search-read.mjs');
 const REL = '.agents/tracker-history.json';
-const KEY_RE = /^[A-Z][A-Z0-9_]+$/;
+const PROJECT_KEY = new RegExp(`^${JIRA_PROJECT_KEY_SOURCE}$`);
 const SPACE_RE = /^~?[A-Za-z0-9_]+$/;
 const DEFINITE = new Set(['required', 'optional']);
 
@@ -97,7 +98,7 @@ export function checkAccess(rec) {
   if (typeof a.permitted_by !== 'string' || !a.permitted_by.trim()) return 'permitted_by is empty';
   if (!realDate(a.permitted_on)) return 'permitted_on is not a date';
   if (!texts(a.readers)) return 'readers are missing';
-  if (!Array.isArray(a.jira_projects) || !a.jira_projects.every((k) => typeof k === 'string' && KEY_RE.test(k))) return 'jira_projects are malformed';
+  if (!Array.isArray(a.jira_projects) || !a.jira_projects.every((k) => typeof k === 'string' && PROJECT_KEY.test(k))) return 'jira_projects are malformed';
   if (!Array.isArray(a.confluence_spaces) || !a.confluence_spaces.every((k) => typeof k === 'string' && SPACE_RE.test(k))) return 'confluence_spaces are malformed';
   if (!Array.isArray(a.sites) || !a.sites.length || !a.sites.every((s) => typeof s === 'string' && /^[0-9a-f]{16}$/.test(s))) return 'sites are malformed';
   return null;
@@ -180,7 +181,7 @@ function record(args) {
   let rec;
   if (args.includes('--failed')) {
     if (failed === undefined || !validCode(failed)) die(`--failed takes a closed code (${CODES.join(', ')}, http-<3 digits>)`);
-    if (projects.some((k) => !KEY_RE.test(k))) die('--project must be a Jira project key such as PROJ');
+    if (projects.some((k) => !PROJECT_KEY.test(k))) die('--project must be a Jira project key such as PROJ');
     const keys = projects.length ? uniqSorted(projects) : (readRecord(root)?.scope?.jira_projects ?? []);
     const per = Object.fromEntries(keys.map((k) => [k, { status: 'not run', keys: 0, code: failed }]));
     rec = applyCount(root, per, `not run — ${failed}`, undefined, { jira_projects: keys });
@@ -193,7 +194,7 @@ function record(args) {
       const i = p.indexOf('=');
       const key = i > 0 ? p.slice(0, i) : '';
       const file = i > 0 ? p.slice(i + 1) : '';
-      if (!KEY_RE.test(key) || !file) die('--project takes <KEY>=<reader state file>, KEY such as PROJ');
+      if (!PROJECT_KEY.test(key) || !file) die('--project takes <KEY>=<reader state file>, KEY such as PROJ');
       if (Object.hasOwn(per, key)) die('--project names a key twice');
       per[key] = readerEntry(file, Number(lim));
     }
