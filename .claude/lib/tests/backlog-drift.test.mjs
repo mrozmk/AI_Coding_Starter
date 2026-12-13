@@ -527,6 +527,11 @@ test('a PR closing a Task\'s GitHub issue maps the landing; a bulleted wrap-up i
   const split = report(dir, prs('## Wrap-up\n\n- Backlog impact: split E1-3 — refunds left out\n- Follow-ups: #43')).data;
   assert.ok(signals(split).some((s) => s.kind === 'impact' && s.detail.endsWith('Backlog impact: split E1-3 — refunds left out')), JSON.stringify(signals(split)));
   assert.ok(signals(split).some((s) => s.kind === 'follow-up' && s.detail.endsWith('follow-up #43')), JSON.stringify(signals(split)));
+
+  const missing = report(dir, prs('## Wrap-up\n\n- Follow-ups: none')).data;
+  assert.ok(signals(missing).some((s) => s.kind === 'impact' && s.detail === '#7: ## Wrap-up without a Backlog impact: line'), JSON.stringify(signals(missing)));
+  const empty = report(dir, prs('## Wrap-up\n\n- Backlog impact:\n- Follow-ups: none')).data;
+  assert.ok(signals(empty).some((s) => s.kind === 'impact' && s.detail === '#7: Backlog impact: '), JSON.stringify(signals(empty)));
 });
 
 test('a code root keeps its own interval and watermark', () => {

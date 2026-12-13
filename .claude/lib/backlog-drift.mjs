@@ -216,7 +216,10 @@ function prReader(root, mode, branch, sinceIso) {
   };
 }
 
-/** `## Wrap-up` of a PR body: `{ impact, followUps }`, or null for a body without one (a solo PR). */
+/**
+ * `## Wrap-up` of a PR body: `{ impact, followUps }`, or null for a body without one (a solo PR).
+ * `impact` is null (no `Backlog impact:` line), `{ none: true }`, or `{ none: false, text }`.
+ */
 function wrapUp(body) {
   const text = String(body ?? '');
   const at = text.search(/^## Wrap-up\s*$/m);
@@ -225,7 +228,8 @@ function wrapUp(body) {
   const end = rest.findIndex((l) => /^## /.test(l));
   const section = (end === -1 ? rest : rest.slice(0, end)).join('\n');
   // A wrap-up is often a bullet list (`- Backlog impact: none`); `[ \t]*` keeps an empty value on its line.
-  const impact = /^\s*(?:[-*]\s+)?Backlog impact:[ \t]*(.*)$/m.exec(section)?.[1].trim() ?? null;
+  const said = /^\s*(?:[-*]\s+)?Backlog impact:[ \t]*(.*)$/m.exec(section)?.[1].trim() ?? null;
+  const impact = said === null ? null : /^none\b/i.test(said) ? { none: true } : { none: false, text: said };
   const fu = /^\s*(?:[-*]\s+)?Follow-ups:[ \t]*(.*)$/m.exec(section)?.[1].trim() ?? '';
   const followUps = /^none\b/i.test(fu) ? [] : fu.split(',').map((s) => s.trim()).filter(Boolean);
   return { impact, followUps };
@@ -325,7 +329,7 @@ function signalsOf(root, r, a, { prs, backlog, globs }) {
       for (const k of [].concat(got.pr.closes ?? [])) { const id = jiraOf.get(String(k)); if (id) tasks.add(id); }
       const w = wrapUp(got.pr.body);
       if (w && w.impact === null) sig('impact', l, { detail: `#${got.pr.number}: ## Wrap-up without a Backlog impact: line` });
-      else if (w && !/^none\b/i.test(w.impact)) sig('impact', l, { detail: `#${got.pr.number}: Backlog impact: ${w.impact}` });
+      else if (w && !w.impact.none) sig('impact', l, { detail: `#${got.pr.number}: Backlog impact: ${w.impact.text}` });
       for (const k of w?.followUps ?? []) sig('follow-up', l, { detail: `#${got.pr.number}: follow-up ${k}` });
     } else if (got.unread && l.plans.length) sig('impact unread', l, { plans: l.plans, detail: got.unread });
     for (const n of globs) {

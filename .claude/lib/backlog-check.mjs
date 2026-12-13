@@ -996,6 +996,7 @@ export function carryReview(root, capture, { kinds, tasks, by }) {
   const taskSet = new Set(tasks);
   const pending = pendingUpdate(root);
   if (pending) return no(pending);
+  // 1. Baseline: a fresh detail review, the same bytes and units as at the capture.
   const sidecar = path.join(root, REVIEW_BASELINE);
   const read = readBaseline(root);
   if (read.why) return no(`unreadable review baseline (${read.why})`);
