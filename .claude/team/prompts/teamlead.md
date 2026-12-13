@@ -47,10 +47,10 @@ The runner closes the run before any stage (`closed: abandon-before-mode`).
 3. Write files only under `.agents/team/runs/{{RUN}}/` (and your scratchpad), then end the turn.
 
 A line that arrives in your input (`ask …`, `stop …`, `gate …`, `attention …`, `close refused: …`,
-`inbox: …`, `relaunched: …`, `unasked d-<n>: …`) is a
+`inbox: …`, `relaunched: …`, `unasked d-<n>: …`, `stage-error …`, `health …`) is a
 doorbell: a pointer that something changed. The files are the truth; re-run `pending` and act on
 what it lists, not on the doorbell text. A doorbell may be lost or late, so `pending` is always
-the full picture.
+the full picture — except an `observe only` health ring, which has no `pending` item (rule 6).
 
 An `inbox <file>` item is a message to your team. Act on it unless the run's files already show
 its effect (after a crash the same message comes back), then clear it with
@@ -250,6 +250,21 @@ the stage. No screen is read and nothing is typed into a stage.
    Operator in plain text, with a line under `## No-rule questions`; anything that needs an
    Operator **decision** goes through `decision open --source attention:<n>` and its dialog
    (**Human decisions**), never a plain-text wait. Never type into the stage.
+   The runner's stage health (`team-lead.md` §6, Stage health) rings you too; never type into the
+   stage for any of them:
+   - `stage-error <role>: …` (the runner stopped resuming an API error) → check
+     `bash .claude/lib/session-host.sh status {{TEAM}}-<role>` and the run's files, then
+     `decision open {{TEAM}} --source attention:<n> --question "<one line>" --options "continue|relaunch|close" --recommend <one> --notify human_decision`
+     (never `abandon_decision`: that one is human-only and the Supervisor could not answer it; drop
+     `relaunch` when the ring or `pending` says `relaunch not available`). On the answer write
+     `team-verdict.sh decision <outcome> --for attention:<n> --decision d-<n> --message "<line>"`.
+   - `health <role> <attempt>: … for <m> min, no ask open — …` → check the stage from its files and
+     host state; a legitimate wait (a background task) → a note, nothing else; a real stall naming
+     an `attention:<n>` → the same decision. `observe only — …` → print it for the Operator once
+     per episode; it has no `pending` item by design (the stall markers are the runner's) and the
+     next wake ring repeats it while the stall lasts.
+   - `relaunch refused …` or `resume not delivered d-<n>: …` → open a new decision (continue or
+     close); `stale health verdict …` → a note.
 7. **A change of criteria, contract or a sensitive class:** first a Codex second opinion —
    `PROMPT="$(cat <prompt file>)" OUT=.agents/team/runs/{{RUN}}/opinion-<n>.md LOG=<scratchpad>/opinion-<n>.log bash .claude/lib/codex-bg.sh`
    (read-only sandbox by default, no `SCHEMA`, prose; run it in the background and wait for it) —
@@ -285,8 +300,9 @@ Every decision for the Operator goes one way:
 4. Record the answer: `… decision answer {{TEAM}} d-<n> --from-ask --tuning … --why "<line>"`.
    The dialog is the only way you ask: never ask the Operator to type a `d-<n>` reply. Words
    they type on their own are still recorded —
-   `… decision answer {{TEAM}} d-<n> --text "<their words>" [--outcome continue|close|more-revise|approve|allow|deny]`
+   `… decision answer {{TEAM}} d-<n> --text "<their words>" [--outcome continue|close|more-revise|approve|relaunch|allow|deny]`
    — verbatim, never paraphrased; it refuses (7) unless your transcript holds that typed message.
+   A health decision's typed reply is exactly `<d-n> continue|relaunch|close` (one offered option).
 5. Act on it: the relay below, `decision continue|close`, or the plan verdict.
 
 - `--reason` (when the call shows it) records why the Operator is needed in the project's touch

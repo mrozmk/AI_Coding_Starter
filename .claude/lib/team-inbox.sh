@@ -15,7 +15,8 @@
 #   the truth). Supervisor: a team sender only accepted|closed|collision|session_dead|delegated (a
 #   decision the Operator's mandate hands to the Supervisor — team-mandate.sh), decision (a lead's
 #   decision that waits for the Operator: the Supervisor shows it as a card) and clearance (#323: a
-#   request team-clearance.sh files for the Supervisor), a role or adhoc-* sender also
+#   request team-clearance.sh files for the Supervisor), stage_error|stage_idle (the runner's stage
+#   health, team-run-health.sh: an escalated API error, a long stall), a role or adhoc-* sender also
 #   message|advice|clearance, env-pool only environment (no --ticket/--run), an unknown sender
 #   refused. Role/team address: any event.
 #   Supervisor decision: the doorbell names the card's render command (team-card.sh).
@@ -59,8 +60,8 @@ write() {
   [ -n "$from" ] && [[ "$from" =~ ^[A-Za-z0-9-]+$ ]] || { echo "error: --from is required" >&2; exit 2; }
   if [ "$addr" = Supervisor ]; then
     if [ -f "$MAIN/.agents/team/anchors/$from.json" ]; then
-      case "$event" in accepted|closed|collision|session_dead|delegated|decision|clearance) ;;
-        *) echo "error: Supervisor takes accepted|closed|collision|session_dead|delegated|decision|clearance from a team, not $event" >&2; exit 2 ;;
+      case "$event" in accepted|closed|collision|session_dead|delegated|decision|clearance|stage_error|stage_idle) ;;
+        *) echo "error: Supervisor takes accepted|closed|collision|session_dead|delegated|decision|clearance|stage_error|stage_idle from a team, not $event" >&2; exit 2 ;;
       esac
     elif [ "$from" = env-pool ]; then
       case "$event" in environment) ;;

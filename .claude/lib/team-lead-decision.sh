@@ -11,7 +11,7 @@
 #     (an operator-tier ask, or a workflow human gate in a question: bound to the ask; --question
 #     is also the neutral dialog text of a single-question ask whose own text argues for an option)
 #   decision answer <team> d-<n> --text "<Operator answer>" | --from-ask
-#     [--outcome continue|close|more-revise|approve|allow|deny]
+#     [--outcome continue|close|more-revise|approve|relaunch|allow|deny]
 #     [--tuning rule|TeamLead|none --why "<line>"]   (both required when the lead records the answer)
 #   decision relay <team> d-<n> --text "<team> d-<n> <reply>"   (the Supervisor, main checkout)
 #   decision answer <team> d-<n> --delegated --run <run> --ask a-<n> --attempt <n> --session <sid>
@@ -284,7 +284,8 @@ d_dialog() {
       j="$(jq -cn --arg d "$d" --arg q "$dq" --arg o "$opts" --arg r "$rec" "$D_RECFIRST"'
         def desc: {continue: "keep the run going", close: "close the run without a merge",
           approve: "approve the plan", revise: "send the plan back for a revision",
-          "more-revise": "grant one more plan revision past the limit"}[.] // "answer \(.)";
+          "more-revise": "grant one more plan revision past the limit",
+          relaunch: "relaunch the stage attempt (no work left behind)"}[.] // "answer \(.)";
         {questions: [{question: "\($d) \($q)", header: $d, multiSelect: false,
           options: ([$o | split("|")[] | sub("^\\s+"; "") | sub("\\s+$"; "") | select(. != "")
             | {label: ., description: desc}] | recfirst($r))}]}')" ;;
@@ -362,7 +363,7 @@ d_issued_digest() {
 }
 
 # The control outcomes — the Operator's alone, never a delegated answer to a decision bound to no ask.
-D_CONTROL_RE='continue|close|more-revise|approve'
+D_CONTROL_RE='continue|close|more-revise|approve|relaunch'
 
 # d_unbound_routable <decision file|-> <source> <touch reason> [<options a|b>] → 0 when a decision
 # bound to no ask may go to the Supervisor (#437): a lead launched with the `Delegated beyond the
@@ -539,6 +540,12 @@ d_route() {
 
 # d_options <decision file> → its ## Options as a|b.
 d_options() { sed -n '/^## Options$/,/^## /s/^- //p' "$1" | paste -sd '|' -; }
+# d_health <decision file> → 0 when its source is a stage-error or stage-stall attention line (#590).
+d_health() {
+  local s; s="$(dfm "$1" source)"
+  case "$s" in attention:[1-9]*) ;; *) return 1 ;; esac
+  sed -n "${s#attention:}p" "$TD/runs/$RUN/attention" 2>/dev/null | cut -d' ' -f2 | grep -qxE 'stage-error|stage-stall'
+}
 
 # d_reply_follows <decision file> <a-n|""> <text> <parsed reply json|""> → 0 when a delegated reply
 # follows the decision's ## Recommendation (#517, the everything grant), labels compared without
@@ -829,8 +836,8 @@ decision_answer() {
   else
     one_line "$text" || d_bad 2 "decision answer needs a one-line --text (or --from-ask)"
   fi
-  case "$outcome" in ""|continue|close|more-revise|approve|allow|deny) ;;
-    *) d_bad 2 "--outcome continue|close|more-revise|approve|allow|deny" ;; esac
+  case "$outcome" in ""|continue|close|more-revise|approve|relaunch|allow|deny) ;;
+    *) d_bad 2 "--outcome continue|close|more-revise|approve|relaunch|allow|deny" ;; esac
   case "$tuning" in ""|rule|TeamLead|none) ;; *) d_bad 2 "--tuning rule|TeamLead|none" ;; esac
   # The tuning question (could a rule or the TeamLead have covered this?) is the lead's to answer.
   if team_lead_caller; then
@@ -892,6 +899,14 @@ decision_answer() {
     [ -z "$outcome" ] || [ "$outcome" = "$po" ] || d_bad 7 "the reply reads $po, not --outcome $outcome"
     outcome="$po"; aval="${text#"$id deny"}"; aval="${aval#:}"; aval="${aval#"${aval%%[![:space:]]*}"}"
     [ "$po" = deny ] || aval=""
+  elif [ -z "$fromask" ] && d_health "$f"; then
+    # #590: a typed answer to a health decision is `<d-n> <verb>`, the verb one of its offered
+    # control options; the evidence match is exact (d_evidence below), never a quoted phrase.
+    ans="${text#"$id "}"; [ "$ans" != "$text" ] || d_bad 7 "reply must read $id $(d_options "$f")"
+    grep -qxF -- "$ans" < <(d_options "$f" | tr '|' '\n') && grep -qxE "($D_CONTROL_RE)" <<<"$ans" \
+      || d_bad 7 "reply must read $id $(d_options "$f") — the decision stays pending"
+    [ -z "$outcome" ] || [ "$outcome" = "$ans" ] || d_bad 7 "--outcome $outcome does not fit the Operator's answer: $ans"
+    outcome="$ans"; aval="$ans"
   elif [ -n "$fromask" ]; then
     ans="${text#"$id "}"
     labels="$(sed -n '/^## Dialog$/{n;p;q;}' "$f" | jq -r '.questions[0].options[].label' 2>/dev/null)"
@@ -903,7 +918,7 @@ decision_answer() {
     aval="$ans"
     # An outcome comes only from an offered label in the outcome enum: never from free text.
     local onmenu=""; ! grep -qxF -- "$ans" <<<"$labels" || onmenu=1
-    case "$ans" in continue|close|more-revise|approve) [ -z "$onmenu" ] || outcome="${outcome:-$ans}" ;; esac
+    case "$ans" in continue|close|more-revise|approve|relaunch) [ -z "$onmenu" ] || outcome="${outcome:-$ans}" ;; esac
     [ -z "$outcome" ] || { [ -n "$onmenu" ] && [ "$outcome" = "$ans" ]; } \
       || d_bad 7 "--outcome $outcome does not fit the Operator's answer: $ans"
   fi
@@ -928,7 +943,7 @@ decision_answer() {
     how="terminal"
   else
     local erc=0
-    if [ -n "$ask" ] || [ "$(dfm "$f" kind)" = batch ]; then ev="$(d_evidence "$f" "$text" exact)" || erc=$?
+    if [ -n "$ask" ] || [ "$(dfm "$f" kind)" = batch ] || d_health "$f"; then ev="$(d_evidence "$f" "$text" exact)" || erc=$?
     else ev="$(d_evidence "$f" "$text")" || erc=$?; fi
     [ "$erc" != 3 ] || d_bad 7 "the TeamLead session is not one the runner recorded — answer from a terminal"
     [ -n "$ev" ] || d_bad 7 "no Operator message in the TeamLead window after $(dfm "$f" created_at) contains this answer — answer from a terminal, or relay the Operator's own words"
@@ -1019,7 +1034,7 @@ decision_relay() {
     outcome="$(d_batch_reply "$id" "$reply")" || d_bad 7 "reply must read $team $id allow|deny"
   else
     w="${rest%%[[:space:]]*}"; w="${w%:}"
-    case "$w" in continue|close|more-revise|approve) outcome="$w" ;; esac
+    case "$w" in continue|close|more-revise|approve|relaunch) outcome="$w" ;; esac
   fi
   d_lock
   if [ "$(dfm "$f" status)" = withdrawn ]; then

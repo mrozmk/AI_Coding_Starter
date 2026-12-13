@@ -190,6 +190,7 @@ lead_attention() {
   local role="$1" line kind msg at
   line="$(sed -n "${2}p" "$TD/runs/$RUN/attention" 2>/dev/null || true)"
   kind="$(cut -d' ' -f2 <<<"$line")"; msg="$(cut -d' ' -f3- <<<"$line")"
+  case "$kind" in stage-error|stage-stall) return 0 ;; esac  # the runner's own (team-run-health.sh)
   at="$(team_epoch "$(cut -d' ' -f1 <<<"$line")")"
   case "$kind" in
     idle_prompt|stop-failed)

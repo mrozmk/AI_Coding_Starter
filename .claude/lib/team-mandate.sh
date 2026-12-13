@@ -604,9 +604,9 @@ mandate_selected_option() {
 }
 
 # mandate_control_outcome <option> → the option when it is a control outcome (continue, close,
-# more-revise, approve), else nothing.
+# more-revise, approve, relaunch), else nothing.
 mandate_control_outcome() {
-  case "$1" in continue|close|more-revise|approve) echo "$1" ;; esac
+  case "$1" in continue|close|more-revise|approve|relaunch) echo "$1" ;; esac
 }
 
 # mandate_control_verified <main> <clone> <team> <run> <d-n> <decision file> <outcome> <target> →

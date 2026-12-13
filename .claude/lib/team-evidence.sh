@@ -41,7 +41,7 @@
 # Its own file: team-lib.sh has no room, and the callers run from the clone and the main checkout.
 
 # Every line a script or a peer session puts into a supervised window starts with one of these.
-TEAM_EVIDENCE_MACHINE_RE='^(stop |gate |prompt |ask |attention |unasked |inbox:|relaunched: |human-only |rejected |continue granted |round |close refused: |relayed: |handed back: |\[peer\] |\[team-run\]|\[team-watch |<hc from=)'
+TEAM_EVIDENCE_MACHINE_RE='^(stop |gate |prompt |ask |attention |unasked |inbox:|relaunched: |human-only |rejected |continue granted |round |close refused: |relayed: |handed back: |stage-error |health |relaunch refused |stale health verdict |resume not delivered |\[peer\]|\[team-run\]|\[team-watch |<hc from=)'
 
 team_evidence_machine_line() { [[ "$1" =~ $TEAM_EVIDENCE_MACHINE_RE ]]; }
 
@@ -311,7 +311,7 @@ team_evidence_plugins() {
 # on this route (only a dialog answer derives it from the label).
 team_evidence_terminal() {
   local o=""
-  grep -q '^bind_ask: ' "$2" 2>/dev/null || o=' --outcome <the answer, when it is continue|close|more-revise|approve>'
+  grep -q '^bind_ask: ' "$2" 2>/dev/null || o=' --outcome <the answer, when it is continue|close|more-revise|approve|relaunch>'
   printf 'bash .claude/lib/team-lead.sh decision answer %s %s --text "%s <answer>"%s\n' "$1" "$3" "$3" "$o"
 }
 

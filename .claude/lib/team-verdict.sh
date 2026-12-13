@@ -23,10 +23,12 @@
 #   teams.teamlead.rework_budget.<mode> plus consumed Operator continue grants (quick: the first
 #   rework needs --quick-call continue); abandon-recommended needs --decision d-<n>, pending (or
 #   answered by the Supervisor as a delegate, unconsumed), opened with --notify abandon_decision.
-#   decision → escalate|continue|close|resolved: --for is any file under runs/<run>/ (a record, a
-#   verdict, asks/a-<n>.json) or attention:<line>; escalate needs --ref <the decision file>;
-#   continue/close need --decision d-<n> answered with that answer_outcome; resolved closes a
-#   decision without changing the run. A used decision becomes status: consumed (once).
+#   decision → escalate|continue|close|relaunch|resolved: --for is any file under runs/<run>/ (a
+#   record, a verdict, asks/a-<n>.json) or attention:<line>; escalate needs --ref <the decision
+#   file>; continue/close/relaunch need --decision d-<n> answered with that answer_outcome (a health
+#   decision — a stage-error or stage-stall line — binds only its own line; relaunch only such a
+#   line); resolved closes a decision without changing the run. A used decision becomes status:
+#   consumed (once).
 #   wrapup → decide: --for is the proposals file the wrapup's newest record (blocked, proposals)
 #   names; --ref the lead's decision file, checked by team_wrapup.py (every item accept|decline once,
 #   accept `needed because`, one optional correction line, the run's cap, a group B opinion). Once
@@ -171,7 +173,7 @@ fi
 
 # A human decision's gate: no stage record to be the newest of; the decision file carries the state.
 if [ "$GATE" = decision ]; then
-  case "$VERDICT" in escalate|continue|close|resolved) ;;
+  case "$VERDICT" in escalate|continue|close|resolved|relaunch) ;;
     *) bad "verdict $VERDICT is not allowed at the decision gate" ;; esac
   case "$FOR_RAW" in
     attention:*) [[ "$FOR_RAW" =~ ^attention:[1-9][0-9]*$ ]] || bad "--for attention:<line number>"
@@ -200,6 +202,21 @@ if [ "$GATE" = decision ]; then
       *) bad "$DECISION is $(fm "$df" status), not answered (a control verdict uses it once)" ;;
     esac
     [ "$VERDICT" = resolved ] || delegated_ok "$df" "$VERDICT" "$FOR"
+    # #590: a health decision (stage-error / stage-stall line) binds only its own line, and only
+    # such a line takes relaunch; a control verdict on attention:<n> needs line n to exist now.
+    if [ "$VERDICT" != resolved ]; then
+      hsrc="$(fm "$df" source)"; hline() { sed -n "${1#attention:}p" "$RD/attention" 2>/dev/null | cut -d' ' -f2; }
+      case "$FOR" in attention:*) [ -n "$(sed -n "${FOR#attention:}p" "$RD/attention" 2>/dev/null)" ] \
+        || bad "--for $FOR names no attention line" ;; esac
+      hs=""; case "$hsrc" in attention:[1-9]*) case "$(hline "$hsrc")" in stage-error|stage-stall) hs=1 ;; esac ;; esac
+      hf=""; case "$FOR" in attention:*) case "$(hline "$FOR")" in stage-error|stage-stall) hf=1 ;; esac ;; esac
+      [ "$VERDICT" != relaunch ] || [ -n "$hf" ] || bad "relaunch binds only a stage-error or stage-stall line"
+      if [ -n "$hs$hf" ]; then
+        [ -n "$hs" ] && [ "$hsrc" = "$FOR" ] || bad "a health decision binds only its own attention line"
+        sed -n '/^## Options$/,/^## /s/^- //p' "$df" | grep -qxF -- "$VERDICT" \
+          || bad "$VERDICT is not among $DECISION's options"
+      fi
+    fi
     # A close against a run-level file (the order brief) is the close before the mode choice: once
     # a mode is chosen no gate reads it. .mode is re-read under the lock (MODE predates it).
     stage_for='^(r[0-9]+/)?((planner|coder|qa|wrapup|cli)-[0-9]+-[0-9]+|asks/a-[0-9]+|teamlead-run-[0-9]+)\.json$'
