@@ -93,8 +93,8 @@ bb_call() {
   local m="$1" u="$2" b="${3:-}" rc=0
   local -a x=()
   [ -z "$b" ] || x=(-H 'Content-Type: application/json' --data-binary "@$b")
-  : > "$TMP/resp"; : > "$TMP/h"
-  BB_HTTP="$(team_bb_curl -X "$m" -o "$TMP/resp" -D "$TMP/h" -w '%{http_code}' ${x[@]+"${x[@]}"} "$u" \
+  : > "$TMP/resp"
+  BB_HTTP="$(team_bb_curl -X "$m" -o "$TMP/resp" -w '%{http_code}' ${x[@]+"${x[@]}"} "$u" \
     2>"$TMP/err")" || rc=$?
   if [ "$rc" != 0 ] || ! [[ "$BB_HTTP" =~ ^[1-5][0-9][0-9]$ ]]; then BB_HTTP=000; fi
   return 0
@@ -307,14 +307,18 @@ live_sha() {
   printf '%s\n' "$out" | awk -v r="refs/heads/$1" '$2 == r { print $1; exit }'
 }
 
+# extends <short> <full> — <short> is a 7-40 hex hash and a prefix of <full> (the head-pin rule).
+extends() { [[ "$1" =~ ^[0-9a-f]{7,40}$ ]] && [ "${2#"$1"}" != "$2" ]; }
+
 # expand <hash> → the full commit id the commit endpoint gives for a 7-40 hex <hash>; else nothing.
+# On a hit the commit document stays in $TMP/resp.
 expand() {
   local h="$1" f
   [[ "$h" =~ ^[0-9a-f]{7,40}$ ]] || return 0
   bb_call GET "$BB_BASE/commit/$h"
   [ "$BB_HTTP" = 200 ] || return 0
   f="$(jq -r '.hash // "" | strings' "$TMP/resp" 2>/dev/null)"
-  [[ "$f" =~ ^[0-9a-f]{40}$ ]] && [ "${f#"$h"}" != "$f" ] || return 0
+  [[ "$f" =~ ^[0-9a-f]{40}$ ]] && extends "$h" "$f" || return 0
   printf '%s' "$f"
 }
 
@@ -365,7 +369,7 @@ read_state() {
   echo '[]' > "$TMP/statuses.json"
   if [ "$st" = OPEN ] && [ "$(jq -r '.source.repository.uuid // ""' "$TMP/pr.json")" = "$UUID" ]; then
     live="$(live_sha "$src")" || exit $?
-    if [[ "$h" =~ ^[0-9a-f]{7,40}$ ]] && [ -n "$live" ] && [ "${live#"$h"}" != "$live" ] \
+    if extends "$h" "$live" \
        && [ "$(jq -r '(.draft == true) or (.queued == true)' "$TMP/pr.json")" = false ]; then
       if read_statuses "$live"; then stok=1; else stok=0; echo '[]' > "$TMP/statuses.json"; fi
     fi
@@ -404,6 +408,9 @@ check_owner() {
       jq -r --arg b "$src" 'select(.branch == $b) | .team' {} + 2>/dev/null | head -n 1)"
     [ -z "$t" ] || die 3 "PR of team $t — team PRs merge through team-merge-check.sh → team-integrate.sh (Bitbucket team merges stay closed until #496)"
   fi
+  case "$st" in
+    DECLINED|SUPERSEDED) die 3 "PR #$id is $st — declined or superseded, not merged" ;;
+  esac
   if [ "$st" = MERGED ]; then
     full="$(expand "$h")"
     OWN_SHA="${full:--}"
@@ -418,7 +425,7 @@ check_owner() {
       fi
       die 3 "$src is not this checkout's branch at the PR head ($h) — a team PR from another machine, or unpulled work; pull it or merge it where it was made"
     fi
-    [[ "$h" =~ ^[0-9a-f]{7,40}$ ]] && [ "${live#"$h"}" != "$live" ] \
+    extends "$h" "$live" \
       || die 3 "the PR head ($h) is not origin's branch head — Bitbucket has not seen the push yet, or the branch moved — re-run"
     OWN_SHA="$live"
   fi
@@ -483,7 +490,7 @@ same_coords() {
   [ "$OWN_SHA" = "$A_SHA" ] && [ "$OWN_SRC" = "$A_SRC" ] && [ "$OWN_TGT" = "$A_TGT" ] \
     && [ "$(sv .source_branch)" = "$A_SRC" ] && [ "$(sv .target_branch)" = "$A_TGT" ] \
     && [ "$(sv .source_uuid)" = "$UUID" ] && [ "$(sv .target_uuid)" = "$UUID" ] \
-    && [ -n "$(sv .hash)" ] && [ "${A_SHA#"$(sv .hash)"}" != "$A_SHA" ] \
+    && extends "$(sv .hash)" "$A_SHA" \
     || die 3 "the PR moved after the ownership check — re-run"
 }
 
@@ -524,7 +531,7 @@ wait_merged() {
 }
 
 op_merge() {
-  local id="${1:-}" strat live msg hint h t mh full ok landed=""
+  local id="${1:-}" strat live msg hint h t mh full
   norm_id "$id"; shift
   write_args "$@"
   case "$A_METHOD" in
@@ -580,29 +587,21 @@ op_merge() {
   # The after-read: the merged PR still names the checked head and target, and so does what landed.
   h="$(jq -r '.source.commit.hash // "" | tostring' "$TMP/pr.json")"
   t="$(jq -r '.destination.branch.name' "$TMP/pr.json")"
-  [[ "$h" =~ ^[0-9a-f]{7,40}$ ]] && [ "${A_SHA#"$h"}" != "$A_SHA" ] \
+  extends "$h" "$A_SHA" \
     || die 3 "merged, but not the checked head ($h) — inspect PR #$id on the host; no tracker step, no cleanup"
   [ "$t" = "$A_TGT" ] \
     || die 3 "merged into $t, not $A_TGT — inspect PR #$id on the host; no tracker step, no cleanup"
   mh="$(jq -r '.merge_commit.hash // "" | tostring' "$TMP/pr.json")"
-  full=""
-  if [[ "$mh" =~ ^[0-9a-f]{7,40}$ ]]; then
-    bb_call GET "$BB_BASE/commit/$mh"
-    if [ "$BB_HTTP" = 200 ]; then
-      full="$(jq -r '.hash // "" | strings' "$TMP/resp" 2>/dev/null)"
-      [[ "$full" =~ ^[0-9a-f]{40}$ ]] && [ "${full#"$mh"}" != "$full" ] || full=""
-      cp "$TMP/resp" "$TMP/landed.json"
-    fi
-  fi
+  full="$(expand "$mh")"
   case "$A_METHOD" in
     merge)
-      ok="$( [ -n "$full" ] && jq -r --arg s "$A_SHA" 'any(.parents[]?; .hash == $s)' "$TMP/landed.json" 2>/dev/null)"
-      [ "$ok" = true ] || die 3 "merged, but not the checked head (landed ${mh:-?} has no parent $A_SHA) — inspect PR #$id on the host; no tracker step, no cleanup" ;;
+      # $TMP/resp still holds the commit document expand read.
+      [ -n "$full" ] && jq -e --arg s "$A_SHA" 'any(.parents[]?; .hash == $s)' "$TMP/resp" >/dev/null 2>&1 \
+        || die 3 "merged, but not the checked head (landed ${mh:-?} has no parent $A_SHA) — inspect PR #$id on the host; no tracker step, no cleanup" ;;
     rebase)
       [ "$full" = "$A_SHA" ] || die 3 "merged, but not the checked head (landed ${mh:-?}) — inspect PR #$id on the host; no tracker step, no cleanup" ;;
   esac
-  landed="$full"
-  jq -nc --arg l "$landed" --arg t "$A_TGT" '{landed_sha: $l, target_branch: $t}'
+  jq -nc --arg l "$full" --arg t "$A_TGT" '{landed_sha: $l, target_branch: $t}'
 }
 
 # ---- cleanup ---------------------------------------------------------------------------------------
@@ -623,7 +622,7 @@ op_cleanup_check() {
 
   # Only the merged PR's own recorded head authorizes a delete — never a live tip passed in for it.
   if [ "$(jq -r '.source.repository.uuid // ""' "$TMP/pr.json")" != "$UUID" ] \
-     || ! [[ "$head" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$h" =~ ^[0-9a-f]{7,40}$ ]] || [ "${head#"$h"}" = "$head" ]; then
+     || ! [[ "$head" =~ ^[0-9a-f]{40}$ ]] || ! extends "$h" "$head"; then
     echo "keep-both — source commit of the merged PR not resolvable"; return 0
   fi
 
@@ -662,9 +661,7 @@ op_cleanup_check() {
     [ -z "$foreign" ] || { echo "keep-both — source of open PR $foreign"; return 0; }
   fi
 
-  out="$(git -C "$ROOT" ls-remote origin "refs/heads/$src" 2>/dev/null)" \
-    || { echo "keep-remote — origin unreadable"; return 0; }
-  live="$(printf '%s\n' "$out" | awk -v r="refs/heads/$src" '$2 == r { print $1; exit }')"
+  live="$(live_sha "$src" 2>/dev/null)" || { echo "keep-remote — origin unreadable"; return 0; }
   [ -n "$live" ] || { echo "nothing-remote"; return 0; }
   [ "$live" = "$head" ] || { echo "keep-remote — moved after the merge"; return 0; }
   echo "delete-remote $src"

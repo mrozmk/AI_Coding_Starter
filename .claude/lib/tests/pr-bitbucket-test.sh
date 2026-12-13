@@ -188,7 +188,6 @@ if [ -n "${BB_CODE:-}" ] && { [ -z "${BB_FAIL_AT:-}" ] || [ "$BB_FAIL_AT" = "$n"
   printf '%s\n' "${BB_BODY:-{\}}" > "$R"; respond "$BB_CODE" "$R"
 fi
 A=https://api.bitbucket.org/2.0/repositories
-UID_='{11111111-2222-3333-4444-555555555555}'
 SL="$A/acme/widgets"; UB="$A/acme/%7B11111111-2222-3333-4444-555555555555%7D"
 PB="$A/upstream/%7B99999999-8888-7777-6666-555555555555%7D"
 path="${url%%\?*}"
@@ -715,6 +714,17 @@ jset pr-7.json '.draft = false'
 bb merge 7 "${MARGS[@]}" --method squash; [ "$RC" -eq 3 ] || ok=1
 no_write || ok=1
 check "$ok" "merge: a local tip other than the PR head is refused"
+
+# ---- 18b. declined or superseded PR, its branch gone: stops as closed, not as another machine's ----
+ok=0
+fresh
+G -C "$R" update-ref -d refs/heads/feat/7-x
+for s in DECLINED SUPERSEDED; do
+  jset pr-7.json ".state = \"$s\""
+  bb check 7; [ "$RC" -eq 3 ] && err_has 'declined or superseded, not merged' && ! err_has 'another machine' || ok=1
+done
+no_write || ok=1
+check "$ok" "check: a declined or superseded PR stops as closed, not as another machine's branch"
 
 # ---- 19. origin names another repository ----
 ok=0

@@ -760,7 +760,7 @@ bash .claude/lib/bitbucket-pr.sh check <ID> --repo-uuid '<REPO_UUID>'
 It refuses a fork's PR (also a deleted fork), a team role session, a checkout whose
 `.agents/team/team.json` names the source branch and an anchor in `.agents/team/anchors/` that does
 (team PRs merge through team-merge-check.sh → team-integrate.sh; Bitbucket team merges stay closed
-until #496), and — unless the PR is already merged — a local `refs/heads/<source>` (the exact ref)
+until #496), a declined or superseded PR, and — unless the PR is already merged — a local `refs/heads/<source>` (the exact ref)
 other than origin's branch head, or a PR hash that head does not extend (ahead → "run /push";
 absent or diverged → the cross-machine line of Step G3 (c)). Exit 3 → STOP with its line. On
 `ok <source> <target> <sha>`: `HEAD` = source, `BASE` = target, `HEAD_SHA` = sha (a merged PR: its
