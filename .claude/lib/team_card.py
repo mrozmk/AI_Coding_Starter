@@ -382,8 +382,7 @@ def render_merge_policy(rec, a, title):
         what = "projekt"
     ticket = f"#{a.ticket}" if a.ticket else "#?"
     # The URL counts only for the PR it was looked up for: the record may have changed since.
-    url_for = getattr(a, "pr_url_for", "")
-    url = getattr(a, "pr_url", "") if url_for and url_for == str(rec.get("pr") or "") else ""
+    url = a.pr_url if a.pr_url_for and a.pr_url_for == str(rec.get("pr") or "") else ""
     labels = ", ".join(MP_LABELS.get(r, r) for r in rules)
     out = [f"## 🔴 {a.team} · {ticket} · scalanie czeka na Ciebie ({c.get('id')})", "",
            "**Zadanie:** ‹co zadanie dostarcza, jedna prosta linia›", "",

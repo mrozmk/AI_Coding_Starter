@@ -283,6 +283,13 @@ nexpect() {
   [ ! -s "$WORK/stdout" ] || fail "$2: stdout is not empty"
   [ "$(tail -n 1 "$WORK/stderr")" = "$1" ] || fail "$2: the last stderr line is not '$1'"
 }
+# refs_skips <key> <skip line> <label> — the claim's `refs` exits 0 with the skip line on stdout only.
+refs_skips() {
+  nrun "$MAIN" bash .claude/lib/team-claim.sh refs "$1"
+  expect 0 "$2" "$3"
+  grep -qxF "$2" "$WORK/stdout" || fail "$3: the skip line is not on stdout"
+  ! grep -qF "$2" "$WORK/stderr" || fail "$3: the skip line is on stderr"
+}
 # A recording git first on PATH: the git stub does not log `remote get-url`.
 GSHIM="$WORK/gitshim"; mkdir -p "$GSHIM"
 printf '#!/usr/bin/env bash\ncase " $* " in *" remote get-url origin "*) echo "$*" >> "%s" ;; esac\nexec "%s" "$@"\n' \
@@ -300,7 +307,6 @@ for op in coords "readiness 8" "body-get 8" "body-set 8 $WORK/nb.md" "prs 7" "fi
   M="error: not offered — azure-devops does not offer ${op%% *} (the team-lib.sh helpers cover Azure DevOps)"
   nrun "$MAIN" env PATH="$GSHIM:$PATH" $PR $op
   nexpect "$M" "team-pr.sh: ADO does not offer ${op%% *}"
-  has "$M" "$WORK/out" || fail "team-pr.sh: ADO does not offer ${op%% *}: no marker"
 done
 [ "$(azcalls)" = "$AZ0" ] || fail "an unoffered ADO verb called az"
 [ ! -s "$WORK/git-origin.log" ] || fail "an unoffered ADO verb read the origin"
@@ -318,11 +324,7 @@ setprofile '.teams.pr_provider = "azure-devops" | .teams.tracker = "jira"'
 AZ0="$(azcalls)"
 L="claim refs: Azure DevOps skips the PR check without an az call"
 SKIP="pr-check skipped (azure-devops does not offer prs (the team-lib.sh helpers cover Azure DevOps) — the branch check stands alone)"
-run "$MAIN" bash .claude/lib/team-claim.sh refs ABC-17
-expect 0 "$SKIP" "$L"
-nrun "$MAIN" bash .claude/lib/team-claim.sh refs ABC-17
-grep -qxF "$SKIP" "$WORK/stdout" || fail "$L: the skip line is not on stdout"
-! grep -qF "$SKIP" "$WORK/stderr" || fail "$L: the skip line is on stderr"
+refs_skips ABC-17 "$SKIP" "$L"
 [ "$(azcalls)" = "$AZ0" ] || fail "$L: az was called"
 echo "PASS $L"
 setprofile '.teams.pr_provider = "azure-devops"'
@@ -2241,19 +2243,12 @@ nrun "$MAIN" $PR body-get 70
 nexpect "error: not offered — body-get: origin is not a github.com repo — no GitHub PR layer" "$L"; echo "PASS $L"
 # The claim's open-PR check takes the not-offered answer as a skip, on stdout.
 CL_SKIP="pr-check skipped (prs: origin is not a github.com repo — no GitHub PR layer — the branch check stands alone)"
-for L in "claim refs: a solo non-github origin skips the PR check" \
-         "claim refs: a solo github.repo with a non-github origin skips the PR check"; do
-  case "$L" in
-    *github.repo*) echo '{"schema": 1, "tracker": "jira", "github": {"repo": "acme/widgets"}}' > "$P" ;;
-    *) echo '{"schema": 1, "tracker": "jira"}' > "$P" ;;
-  esac
-  run "$MAIN" bash .claude/lib/team-claim.sh refs ABC-17
-  expect 0 "$CL_SKIP" "$L"
-  nrun "$MAIN" bash .claude/lib/team-claim.sh refs ABC-17
-  grep -qxF "$CL_SKIP" "$WORK/stdout" || fail "$L: the skip line is not on stdout"
-  ! grep -qF "$CL_SKIP" "$WORK/stderr" || fail "$L: the skip line is on stderr"
-  echo "PASS $L"
-done
+L="claim refs: a solo non-github origin skips the PR check"
+echo '{"schema": 1, "tracker": "jira"}' > "$P"
+refs_skips ABC-17 "$CL_SKIP" "$L"; echo "PASS $L"
+L="claim refs: a solo github.repo with a non-github origin skips the PR check"
+echo '{"schema": 1, "tracker": "jira", "github": {"repo": "acme/widgets"}}' > "$P"
+refs_skips ABC-17 "$CL_SKIP" "$L"; echo "PASS $L"
 # An origin that cannot be read is a failed read, never "no GitHub layer".
 L="prs: an unreadable solo origin is a failed read, never not offered"
 echo '{"schema": 1, "tracker": "jira"}' > "$P"
@@ -2835,7 +2830,7 @@ glmr 961 feature/ABC-31-b "$TRUNK" false
 glmr 962 feature/ABC-31-c "$TRUNK" false "" merged
 glmr 963 feature/ABC-31-d "$TRUNK" false "" closed
 glmr 964 feature/other-e "$TRUNK" false; glset 964 '.title = "see ABC-31"'
-set +e; (cd "$MAIN" && bash .claude/lib/team-claim.sh refs ABC-31) > "$WORK/stdout" 2> "$WORK/out"; RC=$?; set -e
+nrun "$MAIN" bash .claude/lib/team-claim.sh refs ABC-31
 [ "$RC" = 0 ] || fail "$L: exit $RC"
 printf '%s\n' "pr https://gitlab.example.com:8443/group/sub/widgets/-/merge_requests/960 closes" \
   "pr https://gitlab.example.com:8443/group/sub/widgets/-/merge_requests/961 branch" > "$WORK/claim-want"
@@ -2846,7 +2841,7 @@ L="gitlab: claim refs stops on a refused listing (tracker github)"
 setprofile "$GL_PROFILE | .teams.tracker = \"github\" | .teams.github = {repo: \"acme/widgets\", project_owner: \"owner\", project_number: 2, project_id: \"PVT_x\", status_field_id: \"PVTSSF_x\", status_options: {started: \"opt-started\", delivered: \"opt-delivered\"}}"
 glrun prs 31
 [ "$RC" = 2 ] && has "the GitLab tracker is Jira" "$WORK/out" || fail "$L: prs 31 exit $RC"
-set +e; (cd "$MAIN" && bash .claude/lib/team-claim.sh refs 31) > "$WORK/stdout" 2> "$WORK/out"; RC=$?; set -e
+nrun "$MAIN" bash .claude/lib/team-claim.sh refs 31
 [ "$RC" = 4 ] && has "open PRs for 31 cannot be listed — recoverable" "$WORK/out" || fail "$L: refs 31 exit $RC"
 echo "PASS $L"
 setprofile "$GL_PROFILE"
@@ -3475,21 +3470,15 @@ L="dispatch: none answers not offered"
 NONE_M="error: not offered — teams.pr_provider=none: the PR layer is off — team-pr.sh needs pr_provider=github"
 setprofile "$GH_PROFILE | .teams.pr_provider = \"none\""
 nrun "$MAIN" $PR state 8
-expect 5 "$NONE_M" "$L"
 nexpect "$NONE_M" "$L"
 nrun "$MAIN" $PR facts
-expect 5 "$NONE_M" "$L: every verb"
 nexpect "$NONE_M" "$L: every verb"
 echo "PASS $L"
 
 L="claim refs: pr_provider none skips the PR check"
 NONE_SKIP="pr-check skipped (teams.pr_provider=none: the PR layer is off — team-pr.sh needs pr_provider=github — the branch check stands alone)"
 setprofile "$GH_PROFILE | .teams.pr_provider = \"none\" | .teams.tracker = \"jira\""
-run "$MAIN" bash .claude/lib/team-claim.sh refs ABC-17
-expect 0 "$NONE_SKIP" "$L"
-nrun "$MAIN" bash .claude/lib/team-claim.sh refs ABC-17
-grep -qxF "$NONE_SKIP" "$WORK/stdout" || fail "$L: the skip line is not on stdout"
-! grep -qF "$NONE_SKIP" "$WORK/stderr" || fail "$L: the skip line is on stderr"
+refs_skips ABC-17 "$NONE_SKIP" "$L"
 echo "PASS $L"
 L="claim refs: a skipped PR check keeps the branch line on stdout"
 nrun "$MAIN" bash .claude/lib/team-claim.sh refs AB-791

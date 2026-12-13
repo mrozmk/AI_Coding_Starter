@@ -894,27 +894,6 @@ test('a #n in a code repo\'s merge subject is that repo\'s PR, never a records T
   assert.ok(appSignals(data).some((s) => s.kind === 'untracked'), JSON.stringify(appSignals(data)));
 });
 
-test('a failed merged list still resolves the PR from the subject and reads its body', () => {
-  const dir = project();
-  land(dir, {
-    '.agents/plans/done/p1.md': plan('E1-3'),
-    '.agents/specs/s1.md': E13_SPEC,
-    'src/pay.js': '// p1\n',
-  }, { qa: { plan: 'p1.md' }, mergeMsg: 'Merge pull request #7 from org/pay' });
-  const reportFake = fakePrLib([
-    '#!/usr/bin/env bash',
-    'case "$1" in',
-    '  merged) echo "more than 200 merged PRs" >&2; exit 4 ;;',
-    '  body-get) [ "$2" = 7 ] || exit 1; printf \'## Wrap-up\\nBacklog impact: split E1-3 — refunds left out\\nFollow-ups: none\\n\'; exit 0 ;;',
-    'esac',
-    'exit 2',
-    '',
-  ].join('\n'));
-  const data = reportFake(dir, 'auto');
-  assert.ok(!signals(data).some((s) => s.kind === 'impact unread'), JSON.stringify(signals(data)));
-  assert.ok(signals(data).some((s) => s.kind === 'impact' && s.detail === '#7: Backlog impact: split E1-3 — refunds left out'), JSON.stringify(signals(data)));
-});
-
 /** The E1-3 landing merged as `Merge pull request #7`, and a fake team-pr.sh with this `merged` arm. */
 function mergedArmReport(mergedArm, bodyLog) {
   const dir = project();
@@ -935,6 +914,12 @@ function mergedArmReport(mergedArm, bodyLog) {
   return reportFake(dir, 'auto');
 }
 const SUBJECT_IMPACT = '#7: Backlog impact: split E1-3 — refunds left out';
+
+test('a failed merged list still resolves the PR from the subject and reads its body', () => {
+  const data = mergedArmReport('merged) echo "more than 200 merged PRs" >&2; exit 4 ;;');
+  assert.ok(!signals(data).some((s) => s.kind === 'impact unread'), JSON.stringify(signals(data)));
+  assert.ok(signals(data).some((s) => s.kind === 'impact' && s.detail === SUBJECT_IMPACT), JSON.stringify(signals(data)));
+});
 
 test('a not-offered merged reads as no PR read and calls no body-get', () => {
   const log = path.join(fs.realpathSync(tmp('drift-bodylog-')), 'calls');
