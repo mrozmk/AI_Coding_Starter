@@ -159,6 +159,9 @@ Pick the lightest mode whose **When** holds; unsure between two → the heavier.
 | `closing`, `runs/<run>/close-refused` | runner (`lead_close`, §4) | the close fence (the sender and the hook refuse every answer while it exists); a refused close after the stage was ended (nothing is relaunched) |
 | `runs/<run>/digest.md` | the lead (its digest sub-agent's answer, verbatim) | `scope: <paths>`, `made_at: <UTC>`, then the cited constraints — §5 |
 | `verdict-acked` | runner | the verdict files already acted on, one per line |
+| `runs/<run>/stage-health.log` | runner (`team-run-health.sh`, §6 → Stage health) | `<utc> @<epoch> <line>` — every resume intent, typed resume (`resume <role> <attempt> <n>: <msg>`, `… granted: d-<n>`), failed or skipped send, escalation, stall ring, relaunch step and stale verdict; read back to count resumes, so a restarted runner never types twice |
+| `runs/<run>/health-<role>-<attempt>.json` | runner | the stage's health episode `{episode, kind (stage-error\|stage-stall), line, round, role, attempt, session_id, relaunch: {available, why}, status (open\|resolved\|acted)}`; `pending` lists an `open` one of the current stage |
+| `runs/<run>/health-verdicts`, `runs/<run>/relaunch-request` | runner | the health verdicts carried out (or ended for good), one per line, so none acts twice across a round transition; the durable relaunch request `{verdict, decision, round, role, attempt, session_id, episode, phase: requested\|ending}`, removed at its terminal outcome |
 | `runs/<run>/closed.json` | runner (`close_run`) | `reason, ref, closed_at, pr_id` (+ `branch, sha` for a lead close); reason `remode`, `abandon`, `abandon-before-mode` or `lead-close:<r>`; written tmp + `mv` — a closed run; the runner and `/start-team` refuse to resume it |
 | `runs/<run>/<record>.answered` | `team-answer.sh` (or the runner's re-derivation), after the answer to that record's ask | ends the wait: the stage time limit (coder 4 h, qa 3 h) is paused while `acked` names a stop without this marker, or an ask of the attempt is open, and counts again from the poll that sees neither |
 
@@ -177,13 +180,15 @@ switches a later run to the lead branch.
 - `gate` — an unaccepted planner `done` (plan gate) that no verdict other than `escalate` names
   yet;
 - `attention` — attention lines after the active stage's newest record, except `idle_prompt` (a
-  stage at an empty prompt is a notice, not a decision owed: §6) and a `permission_prompt` an ask
-  covers;
+  stage at an empty prompt is a notice, not a decision owed: §6), the runner's own `stage-error` and
+  `stage-stall` lines (listed as `health` below) and a `permission_prompt` an ask covers;
+- `health` — the current stage's open health episode (§6 → Stage health):
+  `health .agents/team/runs/<run>/attention:<n> — <role> <kind> e<episode> — relaunch available|not available — <why>`;
 - `inbox` — files in `<main>/.agents/team/inbox/<team>/new/`.
 
 ## 3. Events to the Supervisor
 
-Four run events reach the Supervisor from a team, each an atomic file, then a doorbell through
+Six run events reach the Supervisor from a team, each an atomic file, then a doorbell through
 `session-host.sh send` (§1):
 
 | Event | Sender | When |
@@ -192,6 +197,8 @@ Four run events reach the Supervisor from a team, each an atomic file, then a do
 | `closed` | runner | a run is closed without merge (`close_run`, §4); the body names the reason and what is left (`PR <id> to abandon before team-next` or `clone free`) |
 | `collision` | lead | another team's in-flight work collides with this run (`team-verdict.sh event collision`) |
 | `session_dead` | runner | the lead died, or a stage died with partial work (`ref` = its `.session`) |
+| `stage_error` | runner | a stage's API error the runner stopped resuming was escalated (§6 → Stage health); `ref` = the run's `attention` file, message `attention:<n> <role> <attempt>: <error>` |
+| `stage_idle` | runner | a stage stalled (not working, nothing else owning its wait) past `TEAM_STAGE_IDLE_EVENT_SECS`; once per stall episode |
 
 A fifth event, `decision`, is sent by the lead's `decision open` for every decision that waits for
 the Operator (`ref` = the decision file): the Supervisor shows it to them as a decision card and
@@ -214,8 +221,8 @@ clone writes with `--main <teamlead.json main_root>`, never its own git root. A 
 (`inbox/<team>/`) takes any event, e.g. the Supervisor's `collision-answer`. A run's stops
 reach only its own lead.
 
-**Sender rules.** To the Supervisor: a team sender (an anchor exists for `--from`) only the four
-events above; a declared role or an `adhoc-*` session also `message` and `advice`; `env-pool` only
+**Sender rules.** To the Supervisor: a team sender (an anchor exists for `--from`) only the six
+events above and `delegated`, `decision`, `clearance`; a declared role or an `adhoc-*` session also `message` and `advice`; `env-pool` only
 `environment`; any other
 `--from` is refused (exit 2). A role or team address takes any event.
 
@@ -565,6 +572,37 @@ background task is named; a `permission_prompt` line rings `attention <role>: pe
 no ask — … (the channel did not see it; the Operator answers it in the window)` only when no ask
 covers it after one poll; other kinds ring `attention <role>: <kind> — <message>`.
 
+**Stage health** (`team-run-health.sh`, every poll of the stage). A Herdr stage whose program
+status is `error` with a transient API error (connection lost, overloaded, a 5xx, a timeout) is
+resumed by the runner itself: after `TEAM_RESUME_BACKOFF` (default `60 300` s, one value per
+resume) it types the one line `[team-run] continue — resume the work where it stopped.`, at most
+twice per attempt. The send protocol: take the stage's send lock (owner `runner pid=<pid> resume`),
+re-check under it (the session, no new record, no open ask or lead wait, still `error`), log
+`resume-intent`, type through the driver with `--lock-held` and `--if-state error` (the driver's
+own final read refuses anything else), log the outcome, unlock — a restarted runner counts a
+dangling intent as spent. A usage limit, any other error, a third error in the attempt, or a
+resume not delivered within `TEAM_RESUME_SEND_GRACE_SECS` (300 s; a held lock or a host refusal)
+is escalated once per episode: a `stage-error <role> <attempt> r<round> <session> e<episode> <n>
+<msg>` attention line (found by that identity, never by line count), the episode's
+`health-<role>-<attempt>.json`, a ring `stage-error <role>: <msg> (<n> resumes) — attention:<n>;
+relaunch available|not available — <why>`, and the Supervisor event `stage_error`. Nothing is typed
+automatically in that episode again. While the stage is in `error` the stage time limit is paused.
+A record, an open ask, a gate or stop the lead owns (except a delivered plan `revise`, which gives
+the planner its turn back) owns the stage: health then does nothing and ends its episode.
+
+A stage not `working` with nothing else owning its wait wakes the lead every `TEAM_LEAD_WAKE_SECS`
+(600 s): `health <role> <attempt>: <state> for <m> min, no ask open — <tail>`. On Herdr `idle` or
+`done` the first ring adds a `stage-stall …` attention line and its state file, so a decision can
+bind it; past `TEAM_STAGE_IDLE_EVENT_SECS` (1800 s) the Supervisor gets `stage_idle` once per
+episode. On tmux (no `error` state) and for `blocked` (a permission prompt, the Operator's) the
+wake is observe only. The lead decides an episode with `decision open --source attention:<n>
+--options "continue|relaunch|close"` (§7); the runner carries out the verdict — `continue` types one
+granted resume, `relaunch` ends the session and launches attempt 2 only when the attempt left no
+trace (attempt 1, clone at its input revision and clean, the branch not pushed, the starter
+worktree unmoved and clean), `close` closes the run — or rings `stale health verdict …` when the
+episode moved on (another session, round or episode, resolved, acted, or a verdict older than its
+line). `relaunch refused …` and `resume not delivered d-<n> …` ask for a new decision.
+
 **Guards.** `guard-team-verdict.sh` refuses, from any session but the lead's, an ask-keyed
 `team-answer.sh` call and any command naming `runs/<run>/asks/` or `decisions/` (relative, `./` or
 absolute) — except `bash <abs>/.claude/lib/team-ask.sh wait a-<n>` for the stage. Same uid, same
@@ -683,7 +721,7 @@ decision in plain text and the Operator types the reply.
   stage window). While the decision is pending the stage clock stops (`lead_waiting`). A withdrawn
   ask (replaced session or attempt, a stop) withdraws its pending decision.
 - **Answer:** `team-lead.sh decision answer <team> d-<n> --text "<Operator's words>"
-  [--outcome continue|close|more-revise|approve|allow|deny]` → `status: answered`, `answered_at`,
+  [--outcome continue|close|more-revise|approve|relaunch|allow|deny]` → `status: answered`, `answered_at`,
   `answered_via`, `## Answer`, and `<utc> decision d-<n>` appended to `runs/<run>/operator-touches`
   and one entry to the project's touch log ([operator-touches.md](operator-touches.md)).
   For an ask decision the Operator's reply has a fixed form, so two pending decisions never share
@@ -725,7 +763,7 @@ decision in plain text and the Operator types the reply.
   answer becomes the canonical reply: one question → `d-<n> <answer>` (parsed by `ask_parse_reply`
   as a typed one); several → `answer_map` keyed by the stage question texts straight from the
   structured answers (a `;` or `:` inside an answer survives). An **unbound** decision stores the
-  label or free text as `answer_value`; a label in the outcome enum (`continue|close|more-revise|
+  label or free text as `answer_value`; a label in the outcome enum (`continue|close|more-revise|relaunch|
   approve`) also sets `answer_outcome` (a differing `--outcome` → 7). A **control decision**
   (`gate: plan` or `notify: abandon_decision`) takes only one of its labels: a free "Other" text
   refuses with 7 and the decision stays pending; `revise` on the plan menu sets no outcome (the
@@ -861,7 +899,7 @@ decision in plain text and the Operator types the reply.
   clone and its active run (else 4). One message answers one decision (a uuid another relay pinned
   refuses with 7). For an ask decision the outcome, value and map come from the same parser as
   **Answer**; for an unbound one the first word after `<d-n>` sets `answer_outcome` when it is
-  `continue|close|more-revise|approve` (`alfa d-3 close: skip this test, drop AC4`), any other reply
+  `continue|close|more-revise|approve|relaunch` (`alfa d-3 close: skip this test, drop AC4`), any other reply
   has no outcome; the whole message is the `## Answer`. The record is the answer's
   (`answered_via: supervisor-window <uuid>`, `relayed_by: Supervisor`, `relayed_session: <Supervisor
   session id>`, the operator touch, a touch-log entry carrying both, `notify.sh resolve`), published
@@ -1115,8 +1153,12 @@ decision in plain text and the Operator types the reply.
   parses `<team> <reply>` with the same parser — a forged decision, a ledger of another run or ask,
   or a deny presented as allow is refused.
 - **Decision gate** (`team-verdict.sh decision <verdict> --for <run file|attention:<n>>`):
-  `escalate` (needs `--ref`), `continue` / `close` (need `--decision d-<n>` answered with that
-  `answer_outcome`; the decision becomes `status: consumed`, once), `resolved` (closes a pending or
+  `escalate` (needs `--ref`), `continue` / `close` / `relaunch` (need `--decision d-<n>` answered
+  with that `answer_outcome`; the decision becomes `status: consumed`, once; a control verdict on
+  `attention:<n>` needs line `n` to exist; a **health decision** — its source a `stage-error` or
+  `stage-stall` line — binds only its own line and one of its offered options, and `relaunch` binds
+  only such a line: `relaunch binds only a stage-error or stage-stall line`; its typed reply is
+  exactly `<d-n> continue|relaunch|close`, matched exactly in the transcript), `resolved` (closes a pending or
   answered decision without changing the run). The revise allowance of §4 counts consumed
   `more-revise` grants; the rework budget of §9 counts consumed `continue` grants of abandon
   decisions.

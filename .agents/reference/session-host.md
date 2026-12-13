@@ -110,10 +110,13 @@ smoke part `host-wsl`, case H19):
   else the git toplevel, which is refused inside a team clone;
 - `--team-dir <dir>`: for a team address without a record;
 - `--lock-held <owner>`: see §6;
-- `--owner <text>`: the owner text written into the lock.
+- `--owner <text>`: the owner text written into the lock;
+- `--if-state <a|b|…>` (`type`, `stop`): act only when the driver's own final state read, under the
+  target lock, is one of the listed states; otherwise nothing is typed or killed (exit `4`), and a
+  conditional stop never kills past another holder's lock. The runner's stage health uses it.
 
-Exit codes: `0` ok · `2` usage · `3` gone · `6` no host · `9` blocked · `10` skipped (lock held,
-input not safe) · `1` other.
+Exit codes: `0` ok · `2` usage · `3` gone · `4` state not as required (`--if-state`) · `6` no host
+· `9` blocked · `10` skipped (lock held, input not safe) · `1` other.
 
 | Verb | Contract | tmux | Herdr |
 |---|---|---|---|
@@ -186,6 +189,10 @@ Sourced callers use these; they are not CLI verbs.
 - **Stale writes are dropped:** a write from a session id other than the record's `session_id` is a
   leftover of a replaced session.
 - **Under Herdr nothing is written:** the program reports its own status there.
+- **No `error` on tmux:** the hook never reports an API error, so the `error` state is Herdr's own.
+  On tmux, stage auto-resume after an API error is not available, nor are the runner's escalation
+  and health decisions ([team-lead.md §6](team-lead.md#6-answering-through-the-ask-channel), Stage
+  health); the stall wake still works there, observe only.
 
 ## 9. Environment
 
