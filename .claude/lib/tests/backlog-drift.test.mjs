@@ -676,6 +676,20 @@ test('an outside row covers a quality and is re-traced like an unprotected Task'
   assert.deepEqual(archJson(dir, '--candidate', cand).intents, []);
   const c = spawnSync(process.execPath, [CHECK, '--root', dir, '--candidate', cand], { encoding: 'utf8' });
   assert.equal(c.status, 0, c.stdout + c.stderr);
+
+  // The row is found under the section heading, never by columns: an earlier table with an
+  // `Owner` column and an `X-1` row is not the outside table and stays as it was.
+  const decoyRow = '| X-1 | Ops | NFR-3 drill noted here |';
+  const decoy = project({ edit: (d) => {
+    withNfr10(d, { nfr3: 'superseded by NFR-10' });
+    rewrite(d, '.agents/backlog.md', (t) => `${t.trimEnd()}\n\n## Handover notes\n\n| ID | Owner | Note |\n|----|-------|------|\n${decoyRow}\n`);
+    withOutside(d, 'NFR-3');
+  } });
+  const dc = path.join(tmp('drift-cand-'), 'c');
+  buildCandidate(decoy, dc);
+  ok(run('arch', decoy, '--candidate', dc, '--apply'));
+  assert.ok(read(dc, 'backlog.md').includes(X1_ROW('NFR-10')), read(dc, 'backlog.md'));
+  assert.ok(read(dc, 'backlog.md').includes(`\n${decoyRow}\n`), read(dc, 'backlog.md'));
 });
 
 test('a Jira-keyed unstarted Task is left to the command\'s live check', () => {

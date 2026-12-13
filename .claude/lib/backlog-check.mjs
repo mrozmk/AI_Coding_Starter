@@ -273,19 +273,28 @@ export const headerLine = (cols) => `| ${cols.join(' | ')} |`;
 // ---------------------------------------------------------------------------------------------
 
 /**
+ * The first table between the `## Outside the dev backlog` heading and the next `## ` heading;
+ * `undefined` when the section holds none, `null` when there is no such heading.
+ */
+export function findOutsideTable(md, tables) {
+  const lines = md.split(/\r?\n/);
+  const start = lines.findIndex((l) => OUTSIDE_HEADING.test(l));
+  if (start === -1) return null;
+  let stop = lines.findIndex((l, i) => i > start && /^##\s/.test(l));
+  if (stop === -1) stop = lines.length;
+  // `line` is 1-based: the heading sits on line start + 1, the next heading on stop + 1.
+  return tables.find((t) => t.line > start + 1 && t.line < stop + 1);
+}
+
+/**
  * Rows of `## Outside the dev backlog` (`Needed by` = the Tasks that need the item, `Starts after` =
  * the Tasks the item waits for), found by the section heading — never by columns. No heading →
  * `[]` (the section is optional); a heading whose first table lacks a column, or with no table
  * before the next `## ` heading, is a structural problem so a renamed column never reads as "no rows".
  */
 function parseOutside(md, tables, requireTable) {
-  const lines = md.split(/\r?\n/);
-  const start = lines.findIndex((l) => OUTSIDE_HEADING.test(l));
-  if (start === -1) return [];
-  let stop = lines.findIndex((l, i) => i > start && /^##\s/.test(l));
-  if (stop === -1) stop = lines.length;
-  // `line` is 1-based: the heading sits on line start + 1, the next heading on stop + 1.
-  const table = tables.find((t) => t.line > start + 1 && t.line < stop + 1);
+  const table = findOutsideTable(md, tables);
+  if (table === null) return [];
   const found = requireTable('Outside the dev backlog table', table, OUTSIDE_COLUMNS);
   return (found?.rows ?? []).map((r) => ({
     id: cleanId(r.ID), owner: cleanId(r.Owner), item: cleanId(r.Item),
@@ -1142,6 +1151,8 @@ function rowState(table, row, id, problems) {
 export const NFR_ID = /^NFR-\d+$/;
 export const AD_ID = /^AD-\d+$/;
 export const ARCH_ID = /^(NFR|AD)-\d+$/;
+/** A superseded architecture row whose successor is another kind (#531); a PRD line may name any kind (prd-template.md). */
+export const supersedesOtherKind = (id, def) => def.source === 'architecture' && id.split('-')[0] !== def.successor.split('-')[0];
 
 /**
  * Ids defined by `md` into `ids` (first definition wins). A fenced line never defines (an example
@@ -1813,8 +1824,7 @@ export function checkBacklog({ backlog, inventory, system, regression = { adopte
     if (!(REGISTER_ID.test(id) || AD_ID.test(id)) || def.state !== 'superseded') continue;
     if (def.successor === id) errors.push(`${id}: superseded by itself`);
     else if (!inv.ids.has(def.successor)) errors.push(`${id}: superseded by ${def.successor}, which is not defined`);
-    // Architecture ids only (#531): a PRD line may be superseded by another kind (prd-template.md).
-    else if (def.source === 'architecture' && id.split('-')[0] !== def.successor.split('-')[0]) errors.push(`${id}: superseded by ${def.successor}, a different kind`);
+    else if (supersedesOtherKind(id, def)) errors.push(`${id}: superseded by ${def.successor}, a different kind`);
   }
   if (b.scopeRev && inv.scopeRev && b.scopeRev !== inv.scopeRev) {
     warnings.push(`backlog generated at scope ${b.scopeRev}, register is ${inv.scopeRev} — reconcile the backlog (/update-backlog)`);

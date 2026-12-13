@@ -27,6 +27,7 @@ import {
   writeAtomic, carryCapture, carryReview, sourcePrdOf, splitCells, findTaskTable, parseTables, cleanId,
   qualitiesRows, fenceMask, EPIC_DIR, within, realPath, listCell, sha256, sha12, rowProtected, ARCH_ID, NFR_ID,
   OUTSIDE_ID, JIRA_ISSUE_KEY_SOURCE, renderEpicFile, sourcesRoot, inSources, pendingUpdate,
+  findOutsideTable, supersedesOtherKind,
 } from './backlog-check.mjs';
 import { globToRegExp } from './arch-assess.mjs';
 import { codeRoots } from './prime-ba.mjs';
@@ -425,9 +426,7 @@ function printReport(rep) {
  */
 function setRowCells(md, id, values) {
   const tables = parseTables(md);
-  const table = OUTSIDE_ID.test(id)
-    ? tables.find((t) => t.header.includes('Owner') && t.rows.some((x) => cleanId(x.ID) === id))
-    : findTaskTable(tables);
+  const table = OUTSIDE_ID.test(id) ? findOutsideTable(md, tables) : findTaskTable(tables);
   const row = table?.rows.find((x) => cleanId(x.ID) === id);
   if (!row) return md;
   const out = md.split('\n');
@@ -523,8 +522,7 @@ function terminalOf(ids, id) {
     const next = cur.successor;
     if (seen.includes(next)) return { error: `${id}: superseded chain cycle (${[...seen, next].join(' → ')})` };
     if (!ids.has(next)) return { error: `${id}: superseded by ${next}, which is not defined` };
-    // The kind rule binds architecture ids only, as in the checker; a PRD line may name any kind.
-    if (cur.source === 'architecture' && next.split('-')[0] !== at.split('-')[0]) return { error: `${at}: superseded by ${next}, a different kind` };
+    if (supersedesOtherKind(at, cur)) return { error: `${at}: superseded by ${next}, a different kind` };
     seen.push(next);
     at = next;
     cur = ids.get(next);
