@@ -1,12 +1,12 @@
 ---
-description: Merge (complete) a pull request on Azure DevOps or GitHub — invoking it IS the go-ahead. Azure DevOps — publishes a draft, self-approves, completes with the Branch-model strategy (or sets auto-complete and waits while policies run), then cleans up remote and local branches, then (tracker jira) moves the ticket to its merged status; GitHub — publishes a draft, checks the required checks, merges with the Branch-model strategy, cleans up branches, never with --admin; GitLab — publishes a draft, reads the pipeline and approval state, merges with the head pinned and the Branch-model method, never with auto-merge or host source deletion. Stops only on a real blocker; never bypasses policies.
+description: Merge (complete) a pull request on Azure DevOps or GitHub — invoking it IS the go-ahead. Azure DevOps — publishes a draft, self-approves, completes with the Branch-model strategy (or sets auto-complete and waits while policies run), then cleans up remote and local branches, then (tracker jira) moves the ticket to its merged status; GitHub — publishes a draft, checks the required checks, merges with the Branch-model strategy, cleans up branches, never with --admin; GitLab — publishes a draft, reads the pipeline and approval state, merges with the head pinned and the Branch-model method, never with auto-merge or host source deletion; Bitbucket Cloud — publishes a draft, reads the builds and reviews, merges with the Branch-model strategy and close_source_branch off, the head pinned by a read right before and after the merge. Stops only on a real blocker; never bypasses policies.
 argument-hint: "[PR-ID] [--auto <team>]"
-allowed-tools: Bash(git status:*), Bash(git branch:*), Bash(git log:*), Bash(git ls-remote:*), Bash(git push origin --delete:*), Bash(git rev-parse:*), Bash(git remote:*), Bash(git switch:*), Bash(git fetch:*), Bash(cat:*), Bash(az account show:*), Bash(az repos show:*), Bash(az repos pr show:*), Bash(az repos pr list:*), Bash(az repos pr policy list:*), Bash(az repos pr update:*), Bash(az repos pr set-vote:*), Bash(bash .claude/lib/team-automerge-check.sh:*), Bash(bash .claude/lib/team-lead.sh:*), Bash(bash .claude/lib/team-tracker.sh show:*), Bash(node .claude/lib/tracker-snapshot.mjs:*), Bash(bash .claude/lib/team-tracker-merged.sh:*), Monitor, Skill, mcp__atlassian__jira_get_issue, mcp__atlassian__jira_get_transitions, mcp__atlassian__jira_transition_issue, Bash(bash .claude/lib/costs/runtime-mark.sh:*), Bash(gh api user:*), Bash(gh pr view:*), Bash(gh pr list:*), Bash(gh pr checks:*), Bash(git pull --ff-only:*), Bash(git merge-base:*), Bash(bash .claude/lib/branch-model.sh:*), Bash(gh repo view:*), Bash(bash .claude/lib/batch-gate.sh due:*), Bash(bash .claude/lib/gitlab-mr.sh coords:*), Bash(bash .claude/lib/gitlab-mr.sh identity:*), Bash(bash .claude/lib/gitlab-mr.sh find:*), Bash(bash .claude/lib/gitlab-mr.sh state:*), Bash(bash .claude/lib/gitlab-mr.sh check:*), Bash(bash .claude/lib/gitlab-mr.sh cleanup-check:*), Bash(git push --no-follow-tags origin --delete:*), Bash(python3 -I .claude/lib/git_origin.py resolve:*)
+allowed-tools: Bash(git status:*), Bash(git branch:*), Bash(git log:*), Bash(git ls-remote:*), Bash(git push origin --delete:*), Bash(git rev-parse:*), Bash(git remote:*), Bash(git switch:*), Bash(git fetch:*), Bash(cat:*), Bash(az account show:*), Bash(az repos show:*), Bash(az repos pr show:*), Bash(az repos pr list:*), Bash(az repos pr policy list:*), Bash(az repos pr update:*), Bash(az repos pr set-vote:*), Bash(bash .claude/lib/team-automerge-check.sh:*), Bash(bash .claude/lib/team-lead.sh:*), Bash(bash .claude/lib/team-tracker.sh show:*), Bash(node .claude/lib/tracker-snapshot.mjs:*), Bash(bash .claude/lib/team-tracker-merged.sh:*), Monitor, Skill, mcp__atlassian__jira_get_issue, mcp__atlassian__jira_get_transitions, mcp__atlassian__jira_transition_issue, Bash(bash .claude/lib/costs/runtime-mark.sh:*), Bash(gh api user:*), Bash(gh pr view:*), Bash(gh pr list:*), Bash(gh pr checks:*), Bash(git pull --ff-only:*), Bash(git merge-base:*), Bash(bash .claude/lib/branch-model.sh:*), Bash(gh repo view:*), Bash(bash .claude/lib/batch-gate.sh due:*), Bash(bash .claude/lib/gitlab-mr.sh coords:*), Bash(bash .claude/lib/gitlab-mr.sh identity:*), Bash(bash .claude/lib/gitlab-mr.sh find:*), Bash(bash .claude/lib/gitlab-mr.sh state:*), Bash(bash .claude/lib/gitlab-mr.sh check:*), Bash(bash .claude/lib/gitlab-mr.sh cleanup-check:*), Bash(bash .claude/lib/bitbucket-pr.sh coords:*), Bash(bash .claude/lib/bitbucket-pr.sh identity:*), Bash(bash .claude/lib/bitbucket-pr.sh find:*), Bash(bash .claude/lib/bitbucket-pr.sh state:*), Bash(bash .claude/lib/bitbucket-pr.sh check:*), Bash(bash .claude/lib/bitbucket-pr.sh cleanup-check:*), Bash(git push --no-follow-tags origin --delete:*), Bash(python3 -I .claude/lib/git_origin.py resolve:*)
 ---
 
-# /pr-merge — Merge a Pull Request (Azure DevOps, GitHub or GitLab)
+# /pr-merge — Merge a Pull Request (Azure DevOps, GitHub, GitLab or Bitbucket)
 
-> **Provider:** see `## Provider` below — Azure DevOps, GitHub or GitLab (GitHub team PRs still
+> **Provider:** see `## Provider` below — Azure DevOps, GitHub, GitLab or Bitbucket Cloud (GitHub team PRs still
 > merge through `team-integrate.sh`). In Azure Repos "merge" is called **Complete**.
 > **Running `/pr-merge` is the user's decision to merge** — the command asks nothing. It resolves
 > every state it can on its own (draft → publish, missing approval → self-approve, policies running
@@ -29,7 +29,10 @@ Azure DevOps origin → `azure-devops`) — the `/pr-create` Step 3 rule: `git_h
 - `github` → `## GitHub path`.
 - `gitlab` → `## GitLab path` — from `teams.pr_provider`, or, when there is no `teams` block, the
   resolved kind `gitlab` of `python3 -I .claude/lib/git_origin.py resolve`.
-- Anything else → STOP: "merging is supported for azure-devops, github and gitlab only".
+- `bitbucket` → `## Bitbucket path` — from `teams.pr_provider`, or, when there is no `teams` block,
+  the resolved kind `bitbucket` (Bitbucket Cloud; `bitbucket-dc` is not this path; an
+  `ssh.bitbucket.org` origin resolves to it only with `git_host: bitbucket` in the profile).
+- Anything else → STOP: "merging is supported for azure-devops, github, gitlab and bitbucket only".
 
 ---
 
@@ -47,7 +50,7 @@ Azure DevOps origin → `azure-devops`) — the `/pr-create` Step 3 rule: `git_h
   or an `az` error → report verbatim and stop.
 - **Branch deletion only after the merge.** Remote `git push origin --delete <source>` and local
   `git branch -D <source>` (ask-tier) run only once the host reports the PR merged (Azure DevOps
-  `completed`, GitHub `MERGED`, GitLab `merged`).
+  `completed`, GitHub `MERGED`, GitLab `merged`, Bitbucket `MERGED`).
   Never force anything else locally.
 - **Long-lived branches are never deleted.** `KEEP` = the `trunk`, `integration`, `maintenance`
   and `protected` lists of `bash .claude/lib/branch-model.sh fields`. Its exit 3 (no Branch model
@@ -56,7 +59,8 @@ Azure DevOps origin → `azure-devops`) — the `/pr-create` Step 3 rule: `git_h
   Any other non-zero exit → `KEEP` is unreadable: every source/head branch counts as in `KEEP`
   (nothing is deleted; report "Branch model unreadable — `<branch>` kept" with the script's error).
   A source/head branch in `KEEP` (e.g. a `develop → main` PR) is merged but never deleted by this
-  command, remote or local (GitLab `merged` too: `gitlab-mr.sh cleanup-check` reads the same list).
+  command, remote or local (GitLab `merged` too: `gitlab-mr.sh cleanup-check` reads the same list;
+  Bitbucket too: `bitbucket-pr.sh cleanup-check` reads the same list).
 - **Tracker comments gate the completion** (Step 4a, opt-in `workflow.tracker_comments`): new, edited
   or uncertain ticket input since the baseline → STOP, no merge. The decision is the user's, recorded
   outside this command; then re-run.
@@ -85,6 +89,11 @@ Azure DevOps origin → `azure-devops`) — the `/pr-create` Step 3 rule: `git_h
   never `should_remove_source_branch` true, never `auto_merge` true (the merge call sends
   `auto_merge=false`); a pending, failing or unreadable required pipeline is reported, not worked
   around; a team MR is refused (the settings gate lives in `team-integrate.sh`).
+- **Bitbucket:** never a direct `curl`, never `close_source_branch` true, never a decline — every
+  host call goes through `.claude/lib/bitbucket-pr.sh` and the merge call sends
+  `close_source_branch: false`; a pending, failing or unreadable build is reported, not worked around; a team PR is
+  refused (Bitbucket team merges stay closed until #496; anchors are machine-local, so the
+  cross-machine limit of Step G3 (c) applies).
 
 ---
 
@@ -676,6 +685,210 @@ squash commit plus a merge commit) · `MERGE_SHA`, or "merge commit unavailable"
 (deleted by this command / kept — the cleanup-check line; a long-lived head with its exact-ref read)
 · local state as Step L7 ran it · URL. Add `Tracker comments: …` when Step 4a ran and `Tracker: …`
 from Step L6. Then — only with a non-empty `MERGE_SHA` —
+`bash .claude/lib/batch-gate.sh due --merged here=<MERGE_SHA>@<BASE>` from the checkout
+`/pr-merge` runs in, its lines added verbatim; no output, or no such script → nothing. On a STOP:
+what blocks and the fix.
+
+## Bitbucket path
+
+Every Bitbucket Cloud request goes through `.claude/lib/bitbucket-pr.sh` (run from the repo root;
+exit `0` ok · `2` coordinates, binding or credential · `3` a refusal naming its fix · `4` a
+recoverable host error) — REST 2.0 through `curl`, the credential `BITBUCKET_PR_EMAIL` +
+`BITBUCKET_PR_TOKEN` only on curl's stdin, the repository bound from origin and addressed by its
+uuid. The read ops are pre-approved; `ready` and `merge` prompt. Values in single quotes, each `'`
+written as `'\''`. `REPO_UUID` is the `uuid` the Step B1 `coords` printed; every later call passes
+it as `--repo-uuid`, and a call whose fresh binding reads another uuid refuses (origin changed —
+re-run). The pull request number is its `id`, written `#<id>`. No step asks a question; every STOP
+names its fix.
+
+### Step B1 — Guards and auth
+
+- `.agents/team/session.json` exists → STOP: "a team role never merges — the Supervisor merges
+  team PRs (team-mode.md §9)".
+- Coordinates and identity:
+
+```bash
+# bitbucket-pr:coords
+bash .claude/lib/bitbucket-pr.sh coords
+bash .claude/lib/bitbucket-pr.sh identity
+```
+
+  `REPO_UUID` = the coords JSON's `uuid`. A failure → STOP with the helper's line (the missing
+  `BITBUCKET_PR_EMAIL` / `BITBUCKET_PR_TOKEN` with their scopes, a repository access token refused,
+  a 403 naming the scope, an origin URL that is not the Bitbucket Cloud repository). Nothing about
+  a PR is sent before `coords` has bound origin to the API repository.
+
+### Step B2 — Find the PR
+
+Same argument grammar as Step 2. `--auto` → STOP: "--auto is the Azure DevOps team path only".
+
+- `<id>` → `ID`.
+- Empty → `BRANCH` = `git rev-parse --abbrev-ref HEAD`, then
+
+```bash
+# bitbucket-pr:find
+bash .claude/lib/bitbucket-pr.sh find --repo-uuid '<REPO_UUID>' --source '<BRANCH>' --state OPEN
+```
+
+  (this repository's own PRs only — the fork-safe filter). Exactly one → its `id` (Step B3's
+  `check` must then print `BRANCH` as its source, else STOP: "PR `#<id>` is not from `<BRANCH>` —
+  run `/pr-merge <id>`"). Several → STOP,
+  list them: "run `/pr-merge <id>`" (never guess). None → the rerun lookup:
+
+```bash
+# bitbucket-pr:find-merged
+bash .claude/lib/bitbucket-pr.sh find --repo-uuid '<REPO_UUID>' --source '<BRANCH>' --state MERGED
+```
+
+  - Exactly one → its `id`, provisionally: Step B3's `check` must print `BRANCH` as its source and
+    a full head equal to `git rev-parse --verify --quiet refs/heads/<BRANCH>` (Step B4 then routes
+    it as `merged`). A different source, a different or absent local tip, or `-` → STOP: "No open
+    PR for `<BRANCH>`; merged PR `#<id>` is not this branch's tip — run `/pr-merge <id>` to finish
+    its cleanup, or /pr-create".
+  - Several → STOP, list them: "run `/pr-merge <id>`".
+  - None → STOP: "No open PR for `<BRANCH>` — run /pr-create first."
+
+### Step B3 — Whose PR is it, and the method
+
+Before any write:
+
+```bash
+# bitbucket-pr:check
+bash .claude/lib/bitbucket-pr.sh check <ID> --repo-uuid '<REPO_UUID>'
+```
+
+It refuses a fork's PR (also a deleted fork), a team role session, a checkout whose
+`.agents/team/team.json` names the source branch and an anchor in `.agents/team/anchors/` that does
+(team PRs merge through team-merge-check.sh → team-integrate.sh; Bitbucket team merges stay closed
+until #496), and — unless the PR is already merged — a local `refs/heads/<source>` (the exact ref)
+other than origin's branch head, or a PR hash that head does not extend (ahead → "run /push";
+absent or diverged → the cross-machine line of Step G3 (c)). Exit 3 → STOP with its line. On
+`ok <source> <target> <sha>`: `HEAD` = source, `BASE` = target, `HEAD_SHA` = sha (a merged PR: its
+recorded head expanded to the full id; `-` when the host cannot resolve it → `HEAD_SHA` empty) —
+fixed here; every later read that differs → STOP "the PR moved after the ownership check — re-run"
+(the helper's `ready` and `merge` compare them again themselves).
+
+`MERGE` from Step 3's rule (`CLAUDE.md` → Branch model **Merge**; absent → squash for working types,
+merge commit for `release` / `hotfix`) → `METHOD`: merge commit → `merge` (Bitbucket
+`merge_commit`), squash → `squash` (`squash`), rebase → `rebase` (`fast_forward`: the branch's
+commits, fast-forwarded). A strategy the repository does not allow is refused by the host at the
+merge call — its message verbatim, never a retry with another strategy.
+
+### Step B4 — Decide (no questions)
+
+```bash
+# bitbucket-pr:state
+bash .claude/lib/bitbucket-pr.sh state <ID> --repo-uuid '<REPO_UUID>'
+```
+
+Apply the row of its `decision` (the PR, origin's live head and the commit statuses of that head);
+after a *resolve* action read `state` again (at most 3 loops), with the Step B3 comparison:
+
+| `decision` | Action |
+|---|---|
+| `merged` | `MERGE_SHA` = `landed_sha` (empty when the landed commit cannot be read), then → **Step B6**, then **Step B7** (a rerun finishes the tracker step and the cleanup) |
+| `closed` | **STOP** — declined or superseded, not merged |
+| `draft` | *resolve:* publish it (below) |
+| `wait — build …` | start a `Monitor` (background until-loop, one `state` read every 60 s, **max 30 min**, ending when the decision no longer starts with `wait`) and end the turn; the notification resumes here. Timeout → report what still runs and "re-run `/pr-merge <id>`". Never merge while it waits — the helper refuses too |
+| `refuse — …` | **STOP** with the line (it carries the fix: a failed, stopped or unreadable build, requested changes, a head origin has not got, the merge queue) |
+| `mergeable` | → **Step B5** |
+
+Publish a draft:
+
+```bash
+# bitbucket-pr:ready
+bash .claude/lib/bitbucket-pr.sh ready <ID> --repo-uuid '<REPO_UUID>' --sha '<HEAD_SHA>' --source '<HEAD>' --target '<BASE>'
+```
+
+It re-checks ownership and the coordinates, sends `{"draft": false}` alone and re-reads: still a
+draft, or title, description or reviewers changed → exit 3; exit ≠ 0 → STOP with its line.
+
+### Step B5 — Merge
+
+Step 4a (tracker comments, opt-in) exactly as written there, reading its `SOURCE` as `HEAD` and its
+"5a or 5b" as the merge below. Then:
+
+```bash
+# bitbucket-pr:merge
+bash .claude/lib/bitbucket-pr.sh merge <ID> --repo-uuid '<REPO_UUID>' --sha '<HEAD_SHA>' --source '<HEAD>' --target '<BASE>' --method <METHOD>
+```
+
+Bitbucket's merge call takes no head sha, so the helper pins the head by reads: right before the
+call — after the wait and Step 4a, and after every status page — the PR must still be `OPEN`, not a
+draft, not queued, `HEAD` → `BASE` in this repository, its hash a prefix of `HEAD_SHA`, no
+requested changes, and origin's branch at `HEAD_SHA` (a PR flagged to close its source branch is
+cleared first, then read again). The call sends the mapped `merge_strategy` and
+`close_source_branch: false`; a queued or slow merge (202 / 555) is read until `MERGED`. Right after
+it the merged PR must still name `HEAD_SHA` and `BASE`, and the landed commit has `HEAD_SHA` among
+its parents (merge commit) or is `HEAD_SHA` (fast-forward). It prints
+`{"landed_sha","target_branch"}` → `MERGE_SHA` = `landed_sha`. Any exit ≠ 0 → its line verbatim,
+STOP; never retry with another strategy. `merged, but not the checked head` or `merged into <t>,
+not <BASE>` → STOP: no tracker step, no cleanup (the branch moved or the PR was retargeted in the
+seconds between the read and the call — the window Step G5 states, caught after the fact). `the
+merge did not complete here` → STOP, nothing cleaned up; re-run `/pr-merge <id>` once the PR reads
+`MERGED` (a destination with a merge queue merges later, after its builds).
+
+### Step B6 — Tracker
+
+The procedure of [tracker-merged.md](../../.agents/reference/tracker-merged.md) in its PR form, with
+`MERGE_SHA` from Step B5 (or the Step B4 `merged` row) — empty passed empty, and the report says
+"merge commit unavailable":
+
+```bash
+# bitbucket-pr:tracker
+bash .claude/lib/team-tracker-merged.sh plan --pr <ID> --commit '<MERGE_SHA>' --title '<TITLE>' --source '<HEAD>'
+```
+
+`<TITLE>` is the PR title (`state`'s `title`). Its `Tracker:` line goes into the report; a tracker
+failure never skips Step B7.
+
+### Step B7 — Cleanup (only after `MERGED`)
+
+1. **Remote branch.**
+
+```bash
+# bitbucket-pr:cleanup-check
+bash .claude/lib/bitbucket-pr.sh cleanup-check <ID> --repo-uuid '<REPO_UUID>' --head-sha '<HEAD_SHA>'
+```
+
+   (`HEAD_SHA` empty → passed as `-`.) One line decides:
+   - `delete-remote <HEAD>` (merged, the PR's own recorded head is `HEAD_SHA`, not long-lived, no
+     open PR of this repository — or of its parent, for a fork — uses the branch, origin's branch
+     still at `HEAD_SHA`) →
+
+```bash
+# bitbucket-pr:delete-remote
+git push --no-follow-tags origin --delete 'refs/heads/<HEAD>'
+```
+
+     (the full ref, so a tag of the same name is never the target; `--no-follow-tags`, so
+     `push.followTags` adds nothing).
+   - `keep-both — long-lived` → nothing is deleted, remote or local; report with G7's exact-ref
+     read `git ls-remote --exit-code origin refs/heads/<HEAD>`: found → "`<HEAD>` is a long-lived
+     branch — kept"; exit 2 → "`<HEAD>` is a long-lived branch — gone from origin; restore it on
+     the host"; any other exit → "`<HEAD>` is a long-lived branch — existence on origin unknown".
+   - `keep-both — …` (an open PR still uses it, the lookup failed, the merged PR's source commit is
+     not resolvable, the Branch model unreadable) → remote and local branch kept, report why.
+   - `keep-remote — …` (moved after the merge, origin unreadable) and `nothing-remote` → reported;
+     the local item still runs.
+   - Exit ≠ 0, or any other output → nothing is deleted, remote or local; report the helper's line.
+
+   The check and the delete are two calls: a push in between is not caught (no compare-and-swap
+   without `--force-with-lease`, which the deny list blocks; Step G7 item 1) — stated, accepted.
+2. **Local** — Step G7 item 2 with `<BASE>` and `<HEAD>`: clean tree only; `git switch <BASE>` (a
+   failure → report it, skip the rest of this item); `git pull --ff-only origin <BASE>`; then
+   `git branch -D <HEAD>` only when local `<HEAD>` is at `HEAD_SHA` and the cleanup-check exited 0 with `delete-remote`, `keep-remote` or `nothing-remote` (never `keep-both`)
+   (a different tip → "local `<HEAD>` has commits after the merged head — kept"); `git fetch origin --prune`.
+3. **Base state** — only when item 2 reached its pull and `MERGE_SHA` is not empty: as Step G7
+   item 3.
+
+### Step B8 — Report
+
+✅ PR `#<id>` merged · strategy and the history it produced (merge commit, one squash commit, or
+the branch fast-forwarded) · `MERGE_SHA`, or "merge commit unavailable" · remote branch (deleted by
+this command / kept — the cleanup-check line; a long-lived head with its exact-ref read) · local
+state as Step B7 ran it · URL. Add `Tracker comments: …` when Step 4a ran and `Tracker: …` from
+Step B6. Then — only with a non-empty `MERGE_SHA` —
 `bash .claude/lib/batch-gate.sh due --merged here=<MERGE_SHA>@<BASE>` from the checkout
 `/pr-merge` runs in, its lines added verbatim; no output, or no such script → nothing. On a STOP:
 what blocks and the fix.

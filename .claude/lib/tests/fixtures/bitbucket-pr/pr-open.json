@@ -1,0 +1,24 @@
+{
+  "type": "pullrequest",
+  "id": 7,
+  "state": "OPEN",
+  "draft": false,
+  "queued": false,
+  "title": "ABC-12: Add x",
+  "description": "Adds x.",
+  "close_source_branch": false,
+  "source": {
+    "branch": {"name": "feat/7-x"},
+    "commit": {"hash": "<FIXTURE_SHA_12>"},
+    "repository": {"uuid": "{11111111-2222-3333-4444-555555555555}", "full_name": "acme/widgets"}
+  },
+  "destination": {
+    "branch": {"name": "main"},
+    "commit": {"hash": "<BASE_SHA_12>"},
+    "repository": {"uuid": "{11111111-2222-3333-4444-555555555555}", "full_name": "acme/widgets"}
+  },
+  "participants": [],
+  "reviewers": [],
+  "merge_commit": null,
+  "links": {"html": {"href": "https://bitbucket.org/acme/widgets/pull-requests/7"}}
+}

@@ -1,7 +1,7 @@
 ---
-description: Prepare a pull request — push the branch, derive title + dest from the Branch model and the tracker, fill the repo's PR template honestly, print the create-PR URL. Opens the PR (GitHub, Azure DevOps or a GitLab merge request) only with the workflow.pr_open opt-in and an explicit Create answer; never merges.
+description: Prepare a pull request — push the branch, derive title + dest from the Branch model and the tracker, fill the repo's PR template honestly, print the create-PR URL. Opens the PR (GitHub, Azure DevOps, a GitLab merge request or a Bitbucket Cloud pull request) only with the workflow.pr_open opt-in and an explicit Create answer; never merges.
 argument-hint: "[ISSUE-KEY | github: 42 or #42 (optional — derived from the branch name if omitted)]"
-allowed-tools: Bash(git status:*), Bash(git branch:*), Bash(git rev-parse:*), Bash(git remote:*), Bash(git log:*), Bash(git diff:*), Bash(git fetch:*), Bash(git ls-remote:*), Bash(git show:*), Bash(ls:*), Bash(cat:*), Bash(bash .claude/lib/team-tracker.sh show:*), Bash(bash .claude/lib/branch-model.sh:*), Bash(gh api user:*), Bash(gh pr list:*), Bash(az repos show:*), Bash(az repos pr list:*), Bash(python3 -I .claude/lib/git_origin.py:*), Bash(bash .claude/lib/gitlab-mr.sh coords:*), Bash(bash .claude/lib/gitlab-mr.sh identity:*), Bash(bash .claude/lib/gitlab-mr.sh find:*), mcp__atlassian__jira_get_issue, Skill, AskUserQuestion
+allowed-tools: Bash(git status:*), Bash(git branch:*), Bash(git rev-parse:*), Bash(git remote:*), Bash(git log:*), Bash(git diff:*), Bash(git fetch:*), Bash(git ls-remote:*), Bash(git show:*), Bash(ls:*), Bash(cat:*), Bash(bash .claude/lib/team-tracker.sh show:*), Bash(bash .claude/lib/branch-model.sh:*), Bash(gh api user:*), Bash(gh pr list:*), Bash(az repos show:*), Bash(az repos pr list:*), Bash(python3 -I .claude/lib/git_origin.py:*), Bash(bash .claude/lib/gitlab-mr.sh coords:*), Bash(bash .claude/lib/gitlab-mr.sh identity:*), Bash(bash .claude/lib/gitlab-mr.sh find:*), Bash(bash .claude/lib/bitbucket-pr.sh coords:*), Bash(bash .claude/lib/bitbucket-pr.sh identity:*), Bash(bash .claude/lib/bitbucket-pr.sh find:*), mcp__atlassian__jira_get_issue, Skill, AskUserQuestion
 ---
 
 # /pr-create — Prepare a Pull Request (host-agnostic)
@@ -22,8 +22,9 @@ Issue key argument: **$ARGUMENTS** (optional)
 
 - **Never create the PR unless Step 7a's opt-in is on and the user answered Create; never merge,
   never commit.** Dirty tree → tell the user to run `/commit` first. Outside Step 7a never call a
-  host API (`gh`, `glab`, `az`, `curl`, `.claude/lib/gitlab-mr.sh`). On GitLab every host call goes
-  through `.claude/lib/gitlab-mr.sh`; never a `glab mr` verb. Never pass `--auto-complete` or `--bypass-policy`, never
+  host API (`gh`, `glab`, `az`, `curl`, `.claude/lib/gitlab-mr.sh`, `.claude/lib/bitbucket-pr.sh`). On GitLab every host call goes
+  through `.claude/lib/gitlab-mr.sh`; never a `glab mr` verb. On Bitbucket every host call goes through
+  `.claude/lib/bitbucket-pr.sh`; never a direct `curl`. Never pass `--auto-complete` or `--bypass-policy`, never
   retry a failed create with other flags; one PR per branch and destination. Reading the issue through
   `team-tracker.sh show` is fine. No tracker status is moved here: delivery is the merge.
 - **Protected-branch refuse.** Current branch listed under **Protected** in `CLAUDE.md → ### Branch
@@ -33,8 +34,8 @@ Issue key argument: **$ARGUMENTS** (optional)
   "teams.pr_provider is none — the PR layer is off for this project; set it to github or
   azure-devops to open PRs."
 - **The only outward actions are the push**, delegated to `/push` (own branch, never `--force*`),
-  **and, opt-in only, the PR the user approved in Step 7a.** The create call (`gitlab-mr.sh create`
-  too) is deliberately not in `allowed-tools`: the permission prompt is a second gate after the
+  **and, opt-in only, the PR the user approved in Step 7a.** The create call (`gitlab-mr.sh create` and
+  `bitbucket-pr.sh create` too) is deliberately not in `allowed-tools`: the permission prompt is a second gate after the
   question.
 - **Faithful checklist.** Fill the template from the actual diff. Check `[x]` only what is genuinely
   true; otherwise mark **N/A** with a one-line reason. Never tick "tests pass" without having run
@@ -181,8 +182,9 @@ runs follow the provider-specific `.claude/team/pr/` blocks, and this command ne
 Otherwise:
 
 1. **Provider** — `teams.pr_provider` when a `teams` block exists, else the Step 3 host: github.com
-   → `github`, Azure DevOps → `azure-devops`, `kind gitlab` → `gitlab`. Anything else → one line
-   "opening is supported for github, azure-devops and gitlab only — open it from the URL above",
+   → `github`, Azure DevOps → `azure-devops`, `kind gitlab` → `gitlab`, `bitbucket.org` (resolved
+   `kind bitbucket`) → `bitbucket`. Anything else → one line
+   "opening is supported for github, azure-devops, gitlab and bitbucket only — open it from the URL above",
    stop. A `teams` block can name `gitlab` only once #486 lands; until then a GitLab project with
    the team harness stops at the PR-layer guardrail.
 2. **Identity** — github: `gh api user --jq .login` (the account `gh` will create with).
@@ -200,11 +202,22 @@ Otherwise:
    The author is the printed username (confirmed: the token owner `glab` sends the requests as).
    A failure → STOP with the helper's line — it carries the fix (`/setup:start --rerun` to record
    the web address, or the `glab auth login --hostname … --api-host … --api-protocol https` line).
+   bitbucket: the coordinates and the identity, two calls from the repo root —
+   ```bash
+   # bitbucket-pr:identity
+   bash .claude/lib/bitbucket-pr.sh coords
+   bash .claude/lib/bitbucket-pr.sh identity
+   ```
+   Keep `REPO_UUID` = the `uuid` of the coords JSON; every later call passes it. The author is the
+   printed name (confirmed: the owner of `BITBUCKET_PR_TOKEN`, whom the requests are sent as). A
+   failure → STOP with the helper's line — it carries the fix (the missing `BITBUCKET_PR_EMAIL` /
+   `BITBUCKET_PR_TOKEN` and their scopes, a repository access token refused, an origin that is not
+   the Bitbucket Cloud repository).
 3. **Preview, then ask.** Publication is immediate and notifies reviewers, so the user sees the
    **full** description before Create — print one block: repo, `BRANCH → DEST`, title, `MERGE`,
    template used, author (step 2), then the complete description exactly as it will be sent
    (azure-devops caps it at 4000 characters: trim prose before this preview, never checklist items;
-   gitlab has no such cap — nothing is trimmed). Then
+   gitlab and bitbucket have no such cap — nothing is trimmed). Then
    `AskUserQuestion`: **Create PR** · **Create as draft** · **Edit** (apply the change, show the full
    block again, ask again) · **Cancel** (the branch stays pushed; nothing else happens). Anything but
    Create → no create call.
@@ -228,6 +241,14 @@ Otherwise:
      It keeps this project's own MRs (source and target project = the API project, the fork-safe
      filter); exit 3 → STOP with its line (an open MR of the branch to another target, or several);
      `[]` → step 6.
+   - bitbucket (values single-quoted as for gitlab):
+     ```bash
+     # bitbucket-pr:find
+     bash .claude/lib/bitbucket-pr.sh find --repo-uuid '<REPO_UUID>' --source '<BRANCH>' --dest '<DEST>' --state OPEN
+     ```
+     It keeps this repository's own PRs (source and destination repository = the bound uuid);
+     exit 3 → STOP with its line (an open PR of the branch to another target, several, or origin now
+     naming another repository); `[]` → step 6.
 
    Exactly one → report it (URL, draft state) and stop: no second PR. More than one → STOP, list
    them, create nothing.
@@ -245,11 +266,19 @@ Otherwise:
      refuses a description holding GitLab quick actions (a line starting `/target_branch`, `/draft`,
      … — GitLab runs them on create): exit 3 → show the line, back to Edit. It re-runs the lookup
      after the POST itself — its printed MR is the result; exit 4 → the error verbatim, stop.
+   - bitbucket (values single-quoted as in step 5):
+     ```bash
+     # bitbucket-pr:create
+     bash .claude/lib/bitbucket-pr.sh create --repo-uuid '<REPO_UUID>' --source '<BRANCH>' --dest '<DEST>' --title '<TITLE>' --body-file '<path from 4>'
+     ```
+     plus ` --draft` for Create as draft. The PR is created with `close_source_branch: false`. The
+     helper looks up the branch's open PR before and after the POST itself — its printed
+     `{id, url, draft}` is the result; exit ≠ 0 → the error verbatim, stop.
 
    github / azure-devops: whatever the create printed, run step 5 again — a create that succeeded and lost its answer must
    not lead to a second PR. Exactly one → the result. None → the create's error verbatim; stop (no
    retry with other flags).
-7. **Report:** ✅ PR `#<n>` (GitLab: MR `!<iid>`; draft or published) + URL, title, `DEST`, author line; next: review, then
+7. **Report:** ✅ PR `#<n>` (GitLab: MR `!<iid>`; Bitbucket: PR `#<id>`; draft or published) + URL, title, `DEST`, author line; next: review, then
    `/pr-merge <id>` (when `.claude/commands/pr-merge.md` exists — the team harness ships it), else
    the host's merge; repeat every warning.
 

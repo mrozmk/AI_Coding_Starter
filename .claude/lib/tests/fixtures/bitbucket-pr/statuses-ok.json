@@ -1,0 +1,8 @@
+{
+  "values": [
+    {"type": "build", "key": "ci", "name": "ci", "state": "SUCCESSFUL"}
+  ],
+  "pagelen": 50,
+  "page": 1,
+  "size": 1
+}

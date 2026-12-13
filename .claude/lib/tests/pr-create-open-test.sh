@@ -18,6 +18,7 @@ TOOLS=$(printf '%s\n' "$FRONT" | sed -n 's/^allowed-tools: //p')
 [ -n "$TOOLS" ] || fail "no allowed-tools line"
 case "$TOOLS" in *"pr create"*|*"pr merge"*|*"pr update"*|*"pr ready"*) fail "allowed-tools pre-approves a PR write: $TOOLS" ;; esac
 case "$TOOLS" in *"gitlab-mr.sh create"*|*"gitlab-mr.sh merge"*|*"gitlab-mr.sh ready"*) fail "allowed-tools pre-approves a GitLab write: $TOOLS" ;; esac
+case "$TOOLS" in *"bitbucket-pr.sh create"*|*"bitbucket-pr.sh merge"*|*"bitbucket-pr.sh ready"*) fail "allowed-tools pre-approves a Bitbucket write: $TOOLS" ;; esac
 N=$((N + 2))
 
 # (2) Off path: inside the body, the Step 7a opt-in skip rule comes before every executable host

@@ -53,6 +53,7 @@ done
 case "$TOOLS" in *"pr merge"*|*"pr ready"*|*"--admin"*) fail "allowed-tools pre-approves a write: $TOOLS" ;; esac
 case "$TOOLS" in *"gh api graphql"*|*"gh api:"*) fail "allowed-tools pre-approves gh api graphql" ;; esac
 case "$TOOLS" in *"gitlab-mr.sh create"*|*"gitlab-mr.sh merge"*|*"gitlab-mr.sh ready"*) fail "allowed-tools pre-approves a GitLab write: $TOOLS" ;; esac
+case "$TOOLS" in *"bitbucket-pr.sh create"*|*"bitbucket-pr.sh merge"*|*"bitbucket-pr.sh ready"*) fail "allowed-tools pre-approves a Bitbucket write: $TOOLS" ;; esac
 N=$((N + 3))
 
 # (2) ## Provider comes first, names the profile keys, STOPs only on a `none` read from
@@ -69,8 +70,8 @@ for p in 'teams.pr_provider' 'git_host' 'teams.pr_provider is none' 'git_host: n
 done
 printf '%s\n' "$PSEC" | grep -qF -- '- `none` → STOP' && fail "## Provider still STOPs on any none"
 printf '%s\n' "$PSEC" | grep -qF -- '`gitlab`' || fail "## Provider does not route gitlab"
-printf '%s\n' "$PSEC" | grep -qF -- 'merging is supported for azure-devops, github and gitlab only' \
-  || fail "## Provider lacks the three-provider STOP line"
+printf '%s\n' "$PSEC" | grep -qF -- 'merging is supported for azure-devops, github, gitlab and bitbucket only' \
+  || fail "## Provider lacks the four-provider STOP line"
 N=$((N + 5))
 
 # (3) Refusals before any write: role session, team anchor and own-branch check precede the
