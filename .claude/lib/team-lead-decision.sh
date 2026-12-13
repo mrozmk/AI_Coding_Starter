@@ -910,7 +910,7 @@ decision_answer() {
   elif [ -n "$fromask" ]; then
     ans="${text#"$id "}"
     labels="$(sed -n '/^## Dialog$/{n;p;q;}' "$f" | jq -r '.questions[0].options[].label' 2>/dev/null)"
-    if [ "$(dfm "$f" gate)" = plan ] || [ "$(dfm "$f" notify)" = abandon_decision ]; then
+    if [ "$(dfm "$f" gate)" = plan ] || [ "$(dfm "$f" notify)" = abandon_decision ] || d_health "$f"; then
       # A control decision acts on its label alone: a free text could read as any outcome.
       grep -qxF -- "$ans" <<<"$labels" \
         || d_bad 7 "a free-text answer to a control decision is not recorded — the decision stays pending; ask again with the options"
@@ -1035,6 +1035,9 @@ decision_relay() {
   else
     w="${rest%%[[:space:]]*}"; w="${w%:}"
     ! [[ "$w" =~ ^($D_CONTROL_RE)$ ]] || outcome="$w"
+    # #590: a health decision takes only one of its offered verbs; anything else stays pending.
+    ! d_health "$f" || grep -qxF -- "$outcome" < <(d_options "$f" | tr '|' '\n') \
+      || d_bad 7 "reply must read $team $id $(d_options "$f") — the decision stays pending"
   fi
   d_lock
   if [ "$(dfm "$f" status)" = withdrawn ]; then

@@ -2616,10 +2616,16 @@ TL decision open beta --source attention:1 --question "coder stage error" --opti
 say_op hl2b "$D2 relaunch"
 TL decision answer beta "$D2" --text "$D2 relaunch" --outcome relaunch --tuning none --why w
 sub '[ "$TLRC" = 7 ] && [ "$(dst "$D2")" = pending ]' "--outcome relaunch where relaunch is not offered → 7 ($(cat "$T/tl.out"))"
+DJ="$(dlg "$D2")"; ask_op hl2c "$DJ" "$(a1 "$DJ" "maybe later")"
+TL decision answer beta "$D2" --from-ask --tuning none --why w
+sub '[ "$TLRC" = 7 ] && [ "$(dst "$D2")" = pending ] && grep -q "free-text answer to a control decision" "$T/tl.out"' "a dialog free text on a health decision → 7, pending ($(cat "$T/tl.out"))"
 srun hl3; hatt
 TL decision open beta --source attention:1 --question "coder stage error" --options "continue|relaunch|close" --recommend relaunch --notify human_decision; D3="$(did)"
 say_sup hl3 "beta $D3 relaunch"; SR beta "$D3" --text "beta $D3 relaunch"
 sub '[ "$SRRC" = 0 ] && [ "$(dfm_t "$D3" answer_outcome)" = relaunch ]' "a Supervisor relay \"beta $D3 relaunch\" records it ($(cat "$T/sr.out"))"
+TL decision open beta --source attention:1 --question "coder stage error" --options "continue|close" --recommend continue --notify human_decision; D4="$(did)"
+say_sup hl3b "beta $D4 relaunch"; SR beta "$D4" --text "beta $D4 relaunch"
+sub '[ "$SRRC" = 7 ] && [ "$(dst "$D4")" = pending ]' "a Supervisor relay of relaunch where it is not offered → 7, pending ($(cat "$T/sr.out"))"
 ok '[ -z "$SUBF" ]' "relaunch is a control outcome$SUBF"
 
 # the verdict binds a health decision to its own line, and relaunch only to a health line
