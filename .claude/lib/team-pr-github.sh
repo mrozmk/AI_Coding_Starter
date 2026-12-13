@@ -48,12 +48,12 @@ root="${TEAM_PR_PROFILE_ROOT:-$(git rev-parse --show-toplevel)}"
 
 die() { echo "error: $2" >&2; exit "$1"; }
 
-# `prs` and `merged` alone, read-only, run on a solo profile (no teams block): the repo is the
-# top-level github.repo (whatever the tracker — op_coords then still refuses an origin that differs
-# from it), else origin's own owner/repo. Every other op, and these two with a teams block, needs the
-# teams block.
+# `prs`, `merged` and `body-get` alone, read-only, run on a solo profile (no teams block): the repo
+# is the top-level github.repo (whatever the tracker — op_coords then still refuses an origin that
+# differs from it), else origin's own owner/repo. Every other op, and these three with a teams
+# block, needs the teams block. `body-get` lets a solo drift report read a PR's `## Wrap-up`.
 pf="$root/.claude/project-profile.json"
-case "${1:-}" in prs|merged) solo_op="$1" ;; *) solo_op= ;; esac
+case "${1:-}" in prs|merged|body-get) solo_op="$1" ;; *) solo_op= ;; esac
 if [ -n "$solo_op" ] && ! { [ -f "$pf" ] && jq -e '.teams | type == "object"' "$pf" >/dev/null 2>&1; }; then
   team_tracker_profile_load "$root"
   if [ -z "$TEAM_GH_REPO" ]; then

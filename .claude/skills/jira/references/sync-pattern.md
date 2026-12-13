@@ -259,8 +259,9 @@ For each confirmed row, in order (Epics before their Tasks):
 **Consumers of the cell:** `backlog-check.mjs --mapped` counts a cell that is exactly `KEY` or `#n`,
 each optionally ` (unverified)` (`KEY` = `[A-Z][A-Z0-9_]*-\d+`, the `JIRA_ISSUE_KEY_SOURCE` export);
 its stale-task excuse and `/brainstorm` Step 0 read the cell's leading `KEY` token — a `#n` cell
-never excuses. Both treat `KEY (unverified)` as a key — the suffix flags *our* verification state,
-not the issue's existence.
+never excuses. `backlog-drift.mjs` reads the leading `KEY` through the `JIRA_CELL_KEY` export (and
+a `#n` cell's number) to map a landing to its Task. All of them treat `KEY (unverified)` as a key —
+the suffix flags *our* verification state, not the issue's existence.
 
 On a 4xx: stop that row, show the raw error, **no automatic retry** (the documented one-shot
 fallbacks are the exception: `{"parent": …}` → nested `{"parent": {"key": …}}` → `{"epic_link": …}`).

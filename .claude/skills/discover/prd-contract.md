@@ -177,12 +177,16 @@ pair in place (the `# architect:publish` block in `.claude/commands/architect.md
 
 **Backlog handoff.** A quality added, superseded or withdrawn in a reviewed architecture after a
 backlog exists needs a Task (the checker reports an untraced active `NFR-n` at once —
-`checkBacklog` in `backlog-check.mjs`, once the register holds an `R-n`), but today
-`/update-backlog` neither reads `docs/architecture.md` as a source nor triggers on it (it keys on the PRD's version). Rule: publishing a quality never bumps
-the PRD baseline; `/architect` reports the changed `NFR-n` ids; the backlog owner reconciles them
-through `/update-backlog`. Whether that reconciliation's `D-n` is a `scope` one (bumping `Current`
-per today's `/update-backlog` rules, `update-backlog.md` → Phase 6, **Register:** bullet) or a new kind is the decision of a follow-up of #515 (Operator decision 2026-12-08) —
-this contract does not settle it. Producer #511, consumer: that follow-up (§9).
+`checkBacklog` in `backlog-check.mjs`, once the register holds an `R-n`). Rule: publishing a
+quality never bumps the PRD baseline; `/architect` reports the changed `NFR-n` ids; the backlog
+owner reconciles them through `/update-backlog` Phase 0 → reconcile mode (architecture reconcile)
+(#531): it reads a reviewed architecture only (`**Status:** reviewed` in the header; a draft is
+not a source), records the architecture's digest and re-checks it before the install, and writes
+one `D-n` of kind `scope` (bumping `Current`, `update-backlog.md` → Phase 6, **Register:**
+bullet). A Task protected by its row keeps an inactive `NFR-n` / `AD-n` trace as history; a
+`delta-linked` Task carries the successor. The legacy retirement is written there too: the PRD §6
+row becomes `superseded by NFR-m per D-k` through an approved `scope` `D-n`. Producer #511,
+consumer #531 (§9).
 
 ## 8. Discovery handoff
 
@@ -213,7 +217,9 @@ nothing). Business promises and legal duties stay `BR-n` with their source and n
 | §7 the map cites, never defines | `backlog-check.mjs` `loadInventory` — a map row defines nothing, a map id defined in neither home is an error; an active `NFR-n` missing from the map: `architecture-rubric.md` A4 | #510 |
 | §7 BA priming reads qualities from both homes | `prime-ba.mjs` `extractRegister` | #510 |
 | §7 the `## Qualities` section and its writer, the re-run hazard, the reported `NFR-n` ids | `architecture-rubric.md` A10 · `architect.md` Phase 1b / 4 / 7 / 10 | #511 (qualities step, template sections) |
-| §7 legacy-row retirement hand-off | `architect.md` Phase 1b and Phase 10 (producer) | #511 (producer), a follow-up of #515 (consumer, Operator decision 2026-12-08) |
+| §7 legacy-row retirement hand-off | `architect.md` Phase 1b and Phase 10 (producer) · `update-backlog.md` Phase 0 (consumer) | #511 (producer), #531 (consumer) |
+| §7 backlog handoff reconciled | `backlog-drift.mjs` `arch` · `update-backlog.md` Phase 0 | #531 |
+| §7 history: a row-protected Task keeps an inactive `NFR-n` / `AD-n` trace | `backlog-check.mjs` `checkBacklog` | #531 |
 | §7 draft architecture defines nothing | `backlog-check.mjs` `ARCHITECTURE_DRAFT`, `loadInventory` | — |
 | §4 new PRD template sections | `prd-template.md` · `prd-contract-test.sh` cases 24–25 | #512 |
 | §8 handoff section written by `/discover`, read by `/architect` | `discovery-template.md` · `discover.md` Phases 0 / 2 / Import (writer) · `architect.md` Phase 0, `architecture-rubric.md` A8 / A10 (reader) | #512 (writer), #511 (reader) |

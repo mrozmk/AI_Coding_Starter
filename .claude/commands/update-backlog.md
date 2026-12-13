@@ -1,7 +1,7 @@
 ---
 description: Apply post-baseline scope changes (meeting notes, specs, discovery, decisions said in chat) to the PRD register AND .agents/backlog.md in one reviewed, validated write — protects work in progress, shows impact before acceptance, records one D-n
-argument-hint: "[<note | spec | docs/discovery.md> …] — empty = every pending source"
-allowed-tools: Bash(node .claude/lib/regression/catalog.mjs:*), Bash(node .claude/lib/backlog-migrate.mjs:*), Bash(bash .claude/lib/backlog-source.sh owner)
+argument-hint: "[<note | spec | docs/discovery.md> …] — empty = every pending source | --drift"
+allowed-tools: Bash(node .claude/lib/regression/catalog.mjs:*), Bash(node .claude/lib/backlog-migrate.mjs:*), Bash(bash .claude/lib/backlog-source.sh owner), Bash(node .claude/lib/backlog-drift.mjs:*)
 ---
 
 # Update Backlog: Scope Change → Register + Backlog
@@ -15,6 +15,9 @@ the preview, (c) the candidate set passed `node .claude/lib/backlog-check.mjs --
 candidate, never on the installed backlog), and (d) every target's original hash (or absence) is unchanged
 since it was read. Cancel at any gate deletes `.agents/.pending-update/` and writes nothing else.
 When `.claude/regression.json` exists, condition (c) also needs `node .claude/lib/regression/catalog.mjs --backlog --candidate .agents/.pending-update` to pass (regression.md §16.5).
+Two writes of Drift mode are exempt, and only these: the watermark `record` of a clean or settled
+interval, and the `sync --write` of a sync-only interval — the script validates that sync against
+the candidate checker and re-reads `backlog.md` before its atomic write.
 </HARD-GATE>
 
 **What this is.** The **only** structural writer of the Task table and the Epic map of
@@ -55,8 +58,23 @@ Questions and the preview in the project's communication language; every artifac
      rendered, so rolling forward always reaches one consistent state);
    - any `unexpected` → stop, name each such target with manual instructions and keep the dir.
    - When `.claude/regression.json` exists, catalog targets are classified the same way; before rolling forward a manifest holding them, rerun `node .claude/lib/regression/catalog.mjs --backlog --candidate .agents/.pending-update` (containment; an error → stop and keep the dir — regression.md §16.5).
+   - **Architecture digest.** A manifest that lists `docs/architecture.md` as a read-only input is
+     re-checked against it only when the transaction is **untouched** (no installed target differs
+     from its original): a different digest → stop and keep the dir, "the architecture changed
+     during the run — discard and re-run `/update-backlog`". A partly or fully installed
+     transaction is rolled forward by the rule above — never discarded; its step 5 then compares
+     installed = candidate bytes only (the checker's coverage against the new architecture would
+     block the recovery it must allow), the transaction closes, and the run continues straight
+     into the architecture reconcile of the new version before any review or `record`.
+   **Completion journal.** After `.pending-update`, `.agents/.update-after.json` exists → an earlier
+   run installed its write and did not finish its after-actions: resume the ones not in `done`, in
+   order carry → `record` → review (a carry that finds the baseline already maintained reports
+   it; a `record` of the same rev rewrites the same entry; an unstarted review is offered, not
+   started), then remove the journal and `.agents/.update-carry.json`. The scripts never read the journal — its actions are their
+   own calls.
 2. **Revisions.** Read the PRD header `**Current:**` and the backlog header `**Scope rev:**`. Register
-   ahead → **reconcile mode** (below) runs first.
+   ahead, or `node .claude/lib/backlog-drift.mjs arch --json` has intents → **reconcile mode**
+   (below) runs first.
 3. **Pending Jira refreshes.** List every `**Jira refresh:** <key> pending` entry in the PRD
    `## Change log` (informational — closed by `/jira send` / `/jira update`, never here).
 4. **COULD retirement.** The checker prints `COULD is retired` (a live Task still has `Scope`
@@ -102,6 +120,87 @@ Tasks tracing it re-trace to the successor, protected ones get a `delta-linked` 
 stay); an added `R-n` → an `add` Task (or an `outside-add` row when another team delivers it). This run then
 fills that `D-n`'s `**Tasks:**` / `**Jira refresh:**` lines instead of writing a new `D-n` for it.
 
+### Architecture reconcile
+
+`docs/architecture.md` is a source only when its header (the lines before its first `## `
+heading) reads `**Status:** reviewed`; a draft, a missing status line or `docs/architecture.draft.md`
+is never read — `arch` prints `architecture not reviewed — not a source` and the reconcile adds
+nothing. `node .claude/lib/backlog-drift.mjs arch --json` prints the digest (its `digest` field,
+`sha256:<12 hex>`; text mode prints it as the `architecture:` line) and the intents; each maps to a
+Phase 3 kind:
+
+| `arch` intent | Phase 3 |
+|---|---|
+| intent `retrace` / `drop-trace` | `edit` of an unprotected Task (its `Traces` cell and its block's meta line) or of an `X-n` row — the successor chain resolved to its terminal row |
+| intent `delta-linked` | `delta-linked` — a protected Task keeps its trace as history, a new Task `Relates:` it and traces the terminal |
+| intent `add` | an active quality nothing traces → the placement question: a Task, or an outside row |
+| intent `question` | a withdrawn quality on an unprotected Task, or a tech Task left with no trace → Phase 4 question |
+| intent `retire-legacy` | a register intent, always asked: the PRD §6 row becomes `superseded by NFR-m per D-k` |
+| a tracker-started Task — found by this command, not by `arch` (below) | a blocker in the preview, nothing written |
+
+Protected Tasks stay byte-identical (the checker's history rule keeps their inactive `NFR-n` /
+`AD-n` trace as a warning). An intent carrying `tracker: <key>` is resolved by the Protection rule
+(Phase 3) on the live status first: not started → applied as for an unprotected Task; started (or
+the tracker unreachable) → the history rule cannot keep its trace (it reads only the row), so the
+run stops before the write with `<id>: protected by <key>, not by its row — the trace cannot be
+kept as history`: the row's owner brings its `Status` / `Ref` in line with the tracker, then
+`/update-backlog` runs again. After the Operator approves a `retire-legacy`, write the PRD row
+into the candidate and run `node .claude/lib/backlog-drift.mjs arch --candidate .agents/.pending-update --apply`
+(it writes the deterministic `retrace` / `drop-trace` intents and skips those carrying `tracker`),
+then `arch --candidate .agents/.pending-update` again — it must print no `retrace` / `drop-trace` without `tracker`;
+one carrying `tracker` appears only now, once the PRD row is written, and is resolved by the
+live status as above (not started → made in the candidate as `--apply` makes it, then `arch` runs
+again; started → the stop line above); the other intents go through Phases 3–4. A second `arch`
+over the installed result prints none.
+
+## Drift mode — `--drift`
+
+What landed since the last check, reconciled with the backlog. Run only in the main checkout,
+never in a role session or a team clone, and never by itself — the Supervisor proposes it, the
+Operator starts it.
+
+1. `node .claude/lib/backlog-drift.mjs report --json --prs auto --out <scratch>/drift.json`
+   (`--drift --prs <file>` passes an offline PR file through instead of `auto`). A refusal (a plan
+   owner other than `local` or `legacy` — the `refused: plan owner <owner>` line of Phase 0's gate —
+   or a team clone) → print it and stop.
+2. **Clean interval** (`clean: true`) → `node .claude/lib/backlog-drift.mjs record --code-root <name> --rev <head>`
+   per root, report `clean interval — watermark <sha7>`, stop. **Sync-only interval**
+   (`syncOnly: true`) → `node .claude/lib/backlog-drift.mjs sync --from <scratch>/drift.json --write`,
+   then `record` per root, report its `Review:` line, stop — no `D-n`, no review started. These two
+   are the only writes before a preview (the HARD-GATE exemption).
+3. Otherwise the **targeted reading**: records first (the landed plans, specs, QA records,
+   `decisions.md`, the PR `## Wrap-up` lines the report cites), code only as the signalled paths'
+   `git show`, never `.agents/sources/**` — also not a source path a plan or spec names. Classify
+   each signal:
+
+   | Finding | Intent |
+   |---|---|
+   | satisfied — landed as planned | the sync cells only |
+   | split in practice (two plans, or `Backlog impact: split …`) | the protected form of `split`: the landed row stays, a `delta-linked` Task carries the remainder and takes the dependents that wait for it |
+   | merge in practice | `merge` of the unprotected rows, else a question |
+   | new dependency / obsolete Task / contract shape | `edit` of the unprotected rows, `withdraw-task` question, or a note on the protected ones |
+   | partly delivered | Phase 4 question: a `delta-linked` Task, or `WIP` stays |
+   | decision bent, unmapped paths | restore the decision, or `needs /architect first` (held for that root) |
+   | follow-up, untracked landing | `add` / `outside-add` question |
+
+4. `node .claude/lib/backlog-drift.mjs sync --from <scratch>/drift.json` (dry run) —
+   its cell edits join the candidate in Phase 6, and Protection (Phase 3) is judged on the post-sync rows. Phase 2
+   takes the report's `backlogSha` as `backlog.md`'s original hash (different → stop, re-run
+   `--drift`). Once the sync cells are in the candidate (and tracker-keyed Tasks resolved by the live
+   Protection rule), recompute the architecture intents with
+   `node .claude/lib/backlog-drift.mjs arch --json --candidate .agents/.pending-update`; they replace
+   the earlier ones — a Task this interval delivered is protected now, so it gets `delta-linked`, not
+   `retrace`. Phases 3–8 run with these intents as sources; `Sources:` names
+   `commits <root>:<a7>..<b7>` and the cited records.
+5. The post-install actions — carry, review, `record` of each root whose signals are all settled
+   (`needs /architect first`, a held source and an `impact unread` or `pr unresolved` the run could
+   not settle keep a root's watermark where it is) — go into the Phase 6 `manifest.json` as
+   `after: [...]` with their inputs; Phase 8 step 6 runs them.
+
+**Dispatch order after Phase 0 recovery:** (1) drift (`--drift`), (2) the architecture reconcile
+(`arch` has intents), (3) the source queue (Phase 1) — all of them feed one candidate, one preview
+and one `D-n`.
+
 ## Phase 1 — Sources
 
 - **Arguments** → those paths. Allowed: `.agents/meeting-notes/*.md` (corrections included),
@@ -125,7 +224,7 @@ fills that `D-n`'s `**Tasks:**` / `**Jira refresh:**` lines instead of writing a
   out` warning → `.claude/skills/backlog/quality-tasks.md` is a source too (Phase 3 → Quality
   Tasks), with or without arguments.
 - Nothing pending, no chat decision, no missing quality Tasks and no COULD retirement (Phase 0
-  step 4) → "nothing to process", stop. A COULD retirement alone goes on to Phase 2 with its
+  step 4) → "nothing to process", stop — unless `--drift` runs or `arch` has intents. A COULD retirement alone goes on to Phase 2 with its
   answers as the run's only change.
 
 ## Phase 2 — Load
@@ -135,6 +234,10 @@ Read the sources, `docs/PRD.md`, `.agents/backlog.md` and every Epic file in `.a
 `node .claude/lib/backlog-check.mjs --next-ids` and keep the JSON (next free ids; per Task the
 current AC, its source and `nextAc`).
 When `.claude/regression.json` exists, also record the sha256 of every catalog file of `catalog.path` (regression.md §16.5).
+When the architecture is a source (reconcile mode, Drift mode), record its digest from the
+`digest` field of `arch --json`. When the run's intents may all be light (`retag`, `link`, a Status /
+`Ref` sync), run `node .claude/lib/backlog-check.mjs --carry-capture --out .agents/.pending-update/carry.json`
+as Phase 6 creates the dir — the capture the review carry compares against.
 When a source asks to create or rewrite an `R-n`, also read the flow, activity and rule definitions of
 `docs/discovery.md` as reference for its `Traces:` (an explicit-note run otherwise never loads
 them).
@@ -165,6 +268,12 @@ Scan each source for backlog-actionable statements and build
 | `withdraw-requirement` | `R-n` `(withdrawn per D-k)` only if no live Task traces it after this run — otherwise ask: withdraw those Tasks too, or keep the requirement | per the answer |
 | `outside-add` / `outside-edit` / `outside-remove` | none (an `edit` meaning change of a traced `R-n` follows the rows above) | an `X-n` row in `## Outside the dev backlog` (next free `X-n`; never renumbered): `Owner`, `Item`, `Needed by` (Task ids or `—`), `Starts after` (the Task ids the item waits for, or `—`; never a wait cycle with `Needed by`), `Traces` (active `R-` / `NFR-` / `AD-` ids or `—`), `Notes`. Removing a row that is the only trace of an active `R-n` / `NFR-n` needs a Task or another row to take the trace, else the checker fails the candidate |
 | `move-outside` | none | a non-developer Task leaves the plan by the removal rule above (`withdraw-task` for a protected or an unprotected Task alike); its dependents swap the dependency on it for the Task's own prerequisites, so the order between the remaining Tasks is kept (a swap touching a protected dependent → question), and the withdrawn row's `Chain` cell becomes `—`, so a chain it sat in stays one path; a new `X-n` row lists them under `Needed by`, the Task's own prerequisites under `Starts after`, and takes over the Task's `R-` / `NFR-` / `AD-` traces; the Epic's `Pts` follows the rows that remain |
+
+**A split of a protected Task** — the protected form of `split`: the landed row and its block stay
+as they are, and a `delta-linked` Task (`Relates:` the original) carries the remainder; the landed
+Task's dependents that wait for the remainder take the `delta-linked` Task as their dependency
+instead (a protected dependent → a Phase 4 question), while a dependency on the delivered part
+stays; `split` as in the table above is for an unprotected Task only.
 
 **Epic files.** A criterion edit (a withdrawn id, a new id) lands in the Task's block of its Epic
 file. A new Task gets its `## <id> — <title>` block with a `**Summary:**` line in its Epic's file
@@ -265,6 +374,12 @@ of every Epic file** — changed or not; an Epic file the run removes is absent,
   `node .claude/lib/prime-ba.mjs hash`, or `BA direct decision`), `Decision` (the user's words), `Approval: proposed`, `Affects`, `Impact`,
   `Tasks`, `Jira refresh` (keys of touched keyed Tasks and their keyed `Relates` / dependents). **Only
   `scope` bumps `**Current:**`**; the backlog's `**Scope rev:**` = `Current`.
+  The architecture reconcile and Drift mode write a `scope` `D-n`: a pending discovery `D-n` is
+  filled as reconcile mode says, the architecture / drift work gets one new `scope` `D-n`, and
+  `Current` bumps once. Its `Sources:` carries `docs/architecture.md sha256:<12 hex>` (the Phase 2
+  digest) and, for a drift run, `commits <root>:<a7>..<b7>`. A legacy retirement writes the PRD §6
+  row `superseded by NFR-m per D-k`, and that `D-n` records `**Approval:** approved by <who> on
+  <date>` with the Operator's words in `Decision`.
 - **Backlog:** row changes and `## Outside the dev backlog` row changes in `backlog.md`; Task
   blocks and criteria in the Epic files (above); AC ids from `nextAc` (never renumber).
 - `node .claude/lib/backlog-check.mjs --candidate .agents/.pending-update --write` — validates the
@@ -280,7 +395,11 @@ of every Epic file** — changed or not; an Epic file the run removes is absent,
 - Then `manifest.json`: per target — `docs/PRD.md`, `.agents/backlog.md` and every
   `.agents/backlog/E<n>-<slug>.md` present in the repo or in the candidate — the original sha256
   from Phase 2 or `absent`, and the sha256 of the rendered candidate file or `absent`. The candidate
-  hashes are the final hashes: nothing is generated after the install.
+  hashes are the final hashes: nothing is generated after the install. When the architecture is a
+  source, `docs/architecture.md` is listed as a **read-only input** (original = candidate = the
+  Phase 2 digest). `after: [...]` lists the post-install actions with their inputs — the review
+  carry (the saved capture, its kinds and Task ids), each root's `record` (`--code-root`, `--rev`),
+  the review to start (Phase 8 step 7).
 
 ## Phase 7 — Preview and review gate
 
@@ -299,6 +418,9 @@ then rename it over the target.
    exist — changed → abort, delete the pending dir, write nothing ("the file changed during the run
    — re-run `/update-backlog`").
    When `.claude/regression.json` exists, the catalog targets are re-checked the same way (regression.md §16.5).
+   A read-only `docs/architecture.md` input is re-checked against its digest before anything is
+   installed — changed → stop and keep the dir: "the architecture changed during the run — discard
+   and re-run `/update-backlog`".
 2. Install the PRD.
 3. Install the Epic files — the new and the changed ones, then remove the ones the candidate
    dropped.
@@ -308,23 +430,46 @@ then rename it over the target.
    `node .claude/lib/backlog-check.mjs` (read-only) once. A mismatch or a checker error → stop,
    name the target or print the errors, keep the dir (Phase 0 resumes from it).
    When `.claude/regression.json` exists, also run `node .claude/lib/regression/catalog.mjs --backlog` (read-only; regression.md §16.5).
-6. Read `.agents/.pending-update/mockups.json` for step 7, then remove `.agents/.pending-update/` — only after step 5 passed.
+6. Read `.agents/.pending-update/mockups.json` for step 7. Write the completion journal
+   `.agents/.update-after.json` atomically — the manifest's `after` list, each action's inputs,
+   `done: []` — and, when a carry capture was taken, copy `.agents/.pending-update/carry.json` to
+   `.agents/.update-carry.json` (it lives and goes with the journal); then remove
+   `.agents/.pending-update/` — only after step 5 passed (`--carry-review` and `record` refuse while
+   it exists). Run the actions in the order carry → `record` → review, appending each finished one
+   to `done`:
+   - **carry** — a run whose installed changes are only light (`retag`, `link`, a `Status` / `Ref`
+     sync) runs `node .claude/lib/backlog-check.mjs --carry-review --from .agents/.update-carry.json --kinds <…> --tasks <…> --by /update-backlog`
+     and reports its `Review:` line; it starts no review. A run that left `backlog.md` and the Epic
+     files byte-identical (a confirmation-only or editorial `D-n`) keeps an existing fresh review
+     too;
+   - **record** — `node .claude/lib/backlog-drift.mjs record --code-root <name> --rev <head> --d <D-n>`
+     for each root whose signals are all settled;
+   - **review** — appended to `done` **before** it starts, and the journal (with
+     `.agents/.update-carry.json`) is removed right then, so
+     the self-started `/check-backlog` (whose step 6 apply re-enters this command's Phase 0) never
+     meets an open journal.
 7. Only after the writes returned, report: counts per intent kind, the `D-n`, each held source's `held — …` line, pending Jira refreshes,
    drafted-but-unsent Tasks that changed ("draft stale — `/jira draft E<n>` refreshes it"), and
    `Mockups to update or confirm: <path> (<Task ids>), …` from `mockups.json` (the line left out
-   when the list is empty) — a list, no critic, no question; the full review is the `Next step:`
-   line.
+   when the list is empty) — a list, no critic, no question; the full review is the one started
+   below.
    **Offer (never run):** `/jira draft` when new rows exist, and **`/maintain:refresh-brief` —
-   always**. Then end the report with one line: `Next step: /check-backlog --since D-k`, where
-   `D-k` is the earliest `D-n` this run wrote or amended, when the run changed Tasks only. If it
-   added, edited or removed any row of `## Outside the dev backlog`, or no `D-n` it touched names a
-   Task, it ends with `Next step: /check-backlog` instead: `--since` selects only outside rows linked to its Tasks, so a changed outside row could miss both reviewers.
+   always**. After a structural write (`add`, `edit`, `split`, `merge`, `withdraw-task`,
+   `delta-linked`, `move-outside`, any `X-n` change, a re-trace) the command **runs the review
+   itself instead of printing `Next step:`** — `/check-backlog --since D-k`, where `D-k` is
+   the earliest `D-n` this run wrote or amended, when the run changed Tasks only; a whole
+   `/check-backlog` when it added, edited or removed any row of `## Outside the dev backlog`
+   (`--since` selects only outside rows linked to its Tasks, so a changed outside row could miss
+   both reviewers), when no `D-n` it touched names a Task, or when the review's global unit moved
+   (architecture, system map). A scoped review that reports `Baseline: kept — …` → say the review
+   gate stays stale and name `/check-backlog`; no second review is started. Light writes, a clean
+   and a sync-only interval start none.
    `/setup:delivery-plan`, `/jira sync` and `/github-sync` refuse a backlog changed since its
    review baseline until a review covers the change (`/check-backlog --since D-k` maintains the
    baseline when the change is inside its scope and, over a non-empty design set,
    no Task held by the baseline changed or went away — otherwise run a whole `/check-backlog`).
-   A run that left `backlog.md` and the Epic files byte-identical (a confirmation-only or editorial
-   `D-n`) keeps an existing fresh review. Leave the line out when this run is `/check-backlog`'s own apply (its step 6 or step 8) — the calling review records the line itself (its step 10).
+   Leave the line out when this run is `/check-backlog`'s own apply (its step 6 or step 8) — nothing
+   is started and no line printed; the calling review records its own line (its step 10).
 
 ---
 

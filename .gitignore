@@ -23,6 +23,9 @@ Thumbs.db
 
 # /update-backlog staged candidate pair + manifest — removed after a successful install
 .agents/.pending-update/
+# its completion journal and review carry capture (whole backlog texts) — removed when the run completes
+.agents/.update-after.json
+.agents/.update-carry.json
 *.pem
 *.key
 *secret*

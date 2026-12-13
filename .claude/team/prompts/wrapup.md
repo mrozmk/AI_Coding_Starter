@@ -16,7 +16,9 @@ tickets **only when they are worth it**. "Nothing to save, no new tasks" is a go
    and the PR description
    ({{PR_BODY_GET}}). Do not run `/prime`.
 2. `git fetch --quiet origin {{LINE}}`, then `git rev-parse origin/{{LINE}}` → `T`.
-3. Write `{{RUN_DIR}}/wrapup-{{ATTEMPT}}.md`: first line `target_rev: <T>`, then the
+3. Write `{{RUN_DIR}}/wrapup-{{ATTEMPT}}.md`: first line `target_rev: <T>`, then `Backlog impact: none`,
+   or one sentence naming the deviation (a split, a new dependency, a contract shape, a criterion
+   delivered partly, a decision bent) — the key fixed English, other files read it; then the
    sections below. **The headings are fixed English** (other files read them); the text under
    them is plain prose in the developer's language — `language` in `.claude/project-profile.json`
    (`pl` | `en`; `en` when absent). Sections: `## Planning` (what was decided, what was
@@ -42,6 +44,11 @@ tickets **only when they are worth it**. "Nothing to save, no new tasks" is a go
    stay local: they are context only — never a ticket on their own (the bar below), never pasted
    into the summary, the PR or a ticket — a log example may come from another run or a solo session.
    The PR description's `## Wrap-up` (step 5, every tracker) carries that same `Operator touches:` line as one of its lines.
+   The PR description's `## Wrap-up` carries that same `Backlog impact:` line as one of its lines
+   (the drift check reads it there). After the follow-up step, the wrapup adds
+   `Follow-ups: <key>, <key>` (or `Follow-ups: none`) to the same section through the provider's
+   body read and write ({{PR_BODY_GET}}, then {{PR_BODY_SET}}) — every tracker, `none` included; these two lines
+   are never trimmed for the size limit.
 {{TRACKER_WRAPUP}}
 9. Write the record (`--pr` is required — the runner compares it with the coder's PR):
    `bash .claude/lib/team-record.sh --verdict done --pr {{PR}} --artifacts {{RUN_DIR}}/wrapup-{{ATTEMPT}}.md`

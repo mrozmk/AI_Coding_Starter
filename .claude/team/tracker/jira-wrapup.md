@@ -22,7 +22,7 @@
    - Jira unavailable → add `- [wrapup {{ATTEMPT}}] Jira comment not posted: <error>` under
      `## Learnings` and continue.
 5. PR description: replace the `## Learnings` section with `## Wrap-up` (at most 6 lines, English,
-   ending "Full summary: Jira {{TICKET}}"; when there are supervised decisions, one of the lines is
+   not counting the fixed `Operator touches:`, `Backlog impact:` and `Follow-ups:` lines; ending "Full summary: Jira {{TICKET}}"; when there are supervised decisions, one of the lines is
    `Supervised decisions: <n> (tier 1: a, tier 2: b, revoked: c) — list in Jira {{TICKET}}`
    — n = a + b + c; a / b count tier 1 / tier 2 answers neither revoked nor superseded at
    tier 3, c the revoked ones).

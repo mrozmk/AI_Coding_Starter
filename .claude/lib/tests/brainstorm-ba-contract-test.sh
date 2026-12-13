@@ -86,7 +86,7 @@ has "$CMD" 'withdrawn: false' && has "$CMD" '--next-ids' && has "$CMD" '--impact
 check $? "criteria and protection from the checker"
 has "$CMD" '--no-replace-objects' && has "$CMD" '[unverified — uncommitted]'
 check $? "hardened committed-object reads; uncommitted claims unverified"
-has "$CMD" '`/update-backlog <spec>` → its `Next step:` review → `/jira draft`' && has "$CMD" '`/update-backlog <spec>` → its `Next step:` review → `/github-sync`' \
+has "$CMD" '`/update-backlog <spec>` → its self-started review → `/jira draft`' && has "$CMD" '`/update-backlog <spec>` → its self-started review → `/github-sync`' \
   && row "$CMD" '| no | jira |' | grep -qF '`/jira create --ba-spec <spec>`' \
   && has "$CMD" '`/create-task <draft>`' && has "$CMD" 'the spec stays the local record'
 check $? "six routing rows"

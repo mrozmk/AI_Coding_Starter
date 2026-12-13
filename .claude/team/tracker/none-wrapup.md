@@ -1,7 +1,7 @@
 4. Tracker — none. Nothing is written to a tracker in this role: the summary stays in
    `{{RUN_DIR}}/wrapup-{{ATTEMPT}}.md` and there is no comment and no status to set.
 5. PR description: replace the `## Learnings` section with `## Wrap-up` (at most 6 lines, English,
-   ending "Full summary: {{RUN_DIR}}/wrapup-{{ATTEMPT}}.md"; when there are
+   not counting the fixed `Operator touches:`, `Backlog impact:` and `Follow-ups:` lines; ending "Full summary: {{RUN_DIR}}/wrapup-{{ATTEMPT}}.md"; when there are
    supervised decisions, one of the lines is
    `Supervised decisions: <n> (tier 1: a, tier 2: b, revoked: c) — list in the full summary`
    — n = a + b + c; a / b count tier 1 / tier 2 answers neither revoked nor superseded at
