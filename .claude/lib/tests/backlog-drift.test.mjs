@@ -329,6 +329,16 @@ test('--prs auto without the team harness says no Wrap-up is read', () => {
   assert.ok(!r.stdout.includes('impact unread'), r.stdout);
 });
 
+test('--prs off without the team harness raises no impact unread', () => {
+  // A core-only install has no producer of the Wrap-up line, whatever --prs says.
+  const lib = path.join(fs.realpathSync(tmp('drift-core-')), 'lib');
+  fs.cpSync(LIB, lib, { recursive: true, filter: (src) => path.basename(src) !== 'team-pr.sh' && path.basename(src) !== 'tests' });
+  const { dir } = deliveredE13();
+  const r = spawnSync(process.execPath, [path.join(lib, 'backlog-drift.mjs'), 'report', '--root', dir], { encoding: 'utf8', cwd: dir });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(!r.stdout.includes('impact unread'), r.stdout);
+});
+
 test('a done plan with a non-ASCII name is read as landed', () => {
   const dir = project();
   landPlan(dir, 'płatność.md', 'E1-3', { qa: false });
@@ -509,6 +519,34 @@ test('qa-open and impact keep an interval from being clean', () => {
   const u = report(unknown, prsFile(unknown)).data;
   assert.ok(signals(u).some((s) => s.kind === 'untracked' && s.detail.includes('unknown Task E9-9')), JSON.stringify(signals(u)));
   assert.equal(u.clean, false);
+});
+
+test('a merge of the line into the branch after the QA record keeps the record valid', () => {
+  // The branch records its QA ledger, then merges main (the merge-check resolution), then lands.
+  const qaOpenAfterLineMerge = (after) => {
+    const dir = project();
+    g(dir, 'checkout', '-q', '-b', 'work-line', 'main');
+    write(dir, '.agents/plans/done/p1.md', plan('E1-3'));
+    write(dir, '.agents/specs/s1.md', E13_SPEC);
+    write(dir, 'src/pay.js', '//\n');
+    g(dir, 'add', '-A');
+    g(dir, 'commit', '-q', '-m', 'deliver E1-3');
+    write(dir, '.agents/qa/p1.md', qaRecord(dir, 'p1.md'));
+    g(dir, 'add', '-A');
+    g(dir, 'commit', '-q', '-m', 'record the QA ledger');
+    g(dir, 'checkout', '-q', 'main');
+    commit(dir, { 'src/other.js': '// another landing on the line\n' });
+    g(dir, 'checkout', '-q', 'work-line');
+    g(dir, 'merge', '-q', '--no-ff', 'main', '-m', 'merge main into the branch');
+    if (after) commit(dir, after, 'a change after the line merge');
+    g(dir, 'checkout', '-q', 'main');
+    g(dir, 'merge', '-q', '--no-ff', 'work-line', '-m', 'Merge work-line');
+    return signals(report(dir, prsFile(dir)).data).filter((s) => s.kind === 'qa-open');
+  };
+  assert.deepEqual(qaOpenAfterLineMerge(), []);
+  const late = qaOpenAfterLineMerge({ 'src/late.js': '// after the line merge\n' });
+  assert.equal(late.length, 1, JSON.stringify(late));
+  assert.match(late[0].detail, /invalid — state/);
 });
 
 test('a PR closing a Task\'s GitHub issue maps the landing; a bulleted wrap-up is read', () => {

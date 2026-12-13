@@ -159,6 +159,19 @@ function nodeGlobs(root) {
   });
 }
 
+/**
+ * The revision merge `c` delivered for its QA record: the branch tip, stepped back over merges of the
+ * line into the branch (a merge-check resolution changes the tree, not the delivered work).
+ */
+function deliveredOf(r, c) {
+  let rev = git(r.abs, ['rev-parse', `${c}^2`]).out;
+  for (;;) {
+    const [first, second] = git(r.abs, ['rev-list', '--parents', '-n', '1', rev]).out.split(' ').slice(1);
+    if (!second || !git(r.abs, ['merge-base', '--is-ancestor', second, `${c}^1`]).ok) return rev;
+    rev = first;
+  }
+}
+
 /** The counted first-parent landings of `from..head`, each with its paths and added done plans. */
 function landingsOf(r, from, isRecord) {
   const out = [];
@@ -170,7 +183,7 @@ function landingsOf(r, from, isRecord) {
     const plans = status.filter(([s, p]) => s === 'A' && /^\.agents\/plans\/done\/[^/]+\.md$/.test(p)).map(([, p]) => p);
     const records = paths.some((p) => p.startsWith('.agents/plans/done/') || p.startsWith('.agents/specs/') || p === '.agents/memory/decisions.md');
     out.push({
-      sha: c, merge: parents.length > 1, delivered: parents.length > 1 ? `${c}^2` : c,
+      sha: c, merge: parents.length > 1, delivered: parents.length > 1 ? deliveredOf(r, c) : c,
       subject: git(r.abs, ['log', '-1', '--format=%s', c]).out, paths, plans, records,
       // The landing's own message and, for a merge, every branch commit's: their tracker keys map it.
       messages: git(r.abs, ['log', '--format=%B', `${c}^1..${c}`]).out,
@@ -187,15 +200,17 @@ function landingsOf(r, from, isRecord) {
 
 /** The PR reader of root `r`: `--prs <file>` entries match by sha in every root; `auto` reads only the records repo. */
 function prReader(root, mode, r, sinceIso) {
-  if (mode === 'off') return { lookup: () => ({ unread: 'PRs not read (--prs off)' }) };
+  const prSh = path.join(HERE, 'team-pr.sh');
+  // Without the team harness no producer writes the Wrap-up line, so a PR left unread is no signal.
+  const harness = fs.existsSync(prSh);
+  if (mode === 'off') return { lookup: () => (harness ? { unread: 'PRs not read (--prs off)' } : {}) };
   if (mode !== 'auto') {
     let list;
     try { list = JSON.parse(fs.readFileSync(path.resolve(mode), 'utf8')); } catch (e) { return refuse(3, `--prs ${mode} unreadable — ${e.message}`); }
     if (!Array.isArray(list)) refuse(3, `--prs ${mode}: expected a JSON list`);
     return { lookup: (l) => { const e = list.find((x) => x.merge_commit === l.sha); return e ? { pr: e } : { unread: 'no PR for this merge in the --prs file' }; } };
   }
-  const prSh = path.join(HERE, 'team-pr.sh');
-  if (!fs.existsSync(prSh)) return { lookup: () => ({}) };
+  if (!harness) return { lookup: () => ({}) };
   // team-pr.sh reads the records repo's host only: a code repo's PRs stay unread, never clean.
   if (r.name !== '.') return { lookup: () => ({ unread: `pr unresolved — PRs of ${r.name} not read (team-pr.sh reads the records repo only)`, unresolved: true }) };
   const call = (...args) => spawnSync('bash', [prSh, ...args], { cwd: root, encoding: 'utf8' });
@@ -554,7 +569,7 @@ function archAssess(root, { candidate = null } = {}) {
   const backlogPath = candidate ? path.join(candidate, 'backlog.md') : path.join(root, '.agents', 'backlog.md');
   const { md, epicFiles } = readBacklogFiles(backlogPath, candidate ? path.join(candidate, 'backlog') : path.join(root, EPIC_DIR));
   const parsed = parseBacklog(md, { epicFiles });
-  const prdPath = candidate && fs.existsSync(path.join(candidate, 'PRD.md')) ? path.join(candidate, 'PRD.md') : (sourcePrdOf(md) ?? 'docs/PRD.md');
+  const prdPath = candidate ? path.join(candidate, 'PRD.md') : (sourcePrdOf(md) ?? 'docs/PRD.md');
   const { ids } = loadInventory(root, prdPath);
   if (archDigest(fs.readFileSync(archPath)) !== digest) return { reviewed: true, digest, changed: true, intents: [], errors: ['docs/architecture.md changed during the read'] };
 
