@@ -131,6 +131,7 @@ grep -q 'resume planner 1 1: API Error: Connection lost mid-response$' "$HL" 2>/
 [ "$(cat "$WORK/hc.status")" = working ] || fail "(1) the state did not go back to working"
 ! rang "for the Operator" || fail "(1) the lead was told to print it for the Operator"
 [ -z "$(ls "$OB/events" 2>/dev/null)" ] || fail "(1) a notify.sh event was written"
+! grep -q 'No such file' "$WORK/out" || fail "(1) the back-off polls printed a missing-file error: $(grep 'No such file' "$WORK/out" | head -n 1)"
 echo "team-smoke-health: (1) transient error resumed OK"
 
 # ---- (2) two resumes, then the third error escalated -------------------------------------------------

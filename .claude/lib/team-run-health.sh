@@ -95,7 +95,7 @@ health_read() {
   HS_MSG="$(jq -r '.msg // "" | tostring' <<<"$j" 2>/dev/null)" || HS_MSG=""
 }
 
-health_state_get() { jq -r --arg k "$3" '.[$k] // empty | tostring' "$(hsf "$1" "$2")" 2>/dev/null; }
+health_state_get() { rec "$(hsf "$1" "$2")" "$3" 2>/dev/null; }
 health_state_set() {  # health_state_set <role> <attempt> <jq update> — tmp + mv
   local f; f="$(hsf "$1" "$2")"
   [ -f "$f" ] && jq "$3" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
@@ -167,7 +167,7 @@ health_error() {
   [ "$(cat "$(hmk "$role" "$att" escalated)" 2>/dev/null)" != "$ep" ] || return 0
   cls="$(health_error_class "$HS_MSG")"; n="$(health_resumes "$role" "$att")"
   if [ "$cls" = transient ] && [ "$n" -lt 2 ]; then
-    if read -r t why < "$(hmk "$role" "$att" sendfail)" 2>/dev/null \
+    if { read -r t why < "$(hmk "$role" "$att" sendfail)"; } 2>/dev/null \
         && [ $((HEALTH_NOW - t)) -ge "${TEAM_RESUME_SEND_GRACE_SECS:-300}" ]; then
       health_escalate "$role" "$att" "$HS_MSG" "$n" "$why"; return
     fi
@@ -411,7 +411,7 @@ health_verdict() {
     0) health_acted "$role" "$att" "$f"; return 0 ;;
     3) team_session_doorbell "$TD" lead "stale health verdict $(basename "$f"): the stage moved on before the resume"; return 0 ;;
   esac
-  read -r t w < "$(hmk "$role" "$att" sendfail)-$d" 2>/dev/null || return 1
+  { read -r t w < "$(hmk "$role" "$att" sendfail)-$d"; } 2>/dev/null || return 1
   [ $((HEALTH_NOW - t)) -ge "${TEAM_RESUME_SEND_GRACE_SECS:-300}" ] || return 1
   team_session_doorbell "$TD" lead "resume not delivered $d: $w — open a new decision"
   echo "$(basename "$f")" >> "$TD/runs/$RUN/health-verdicts" || return 1

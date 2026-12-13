@@ -200,12 +200,11 @@ pending() {
         echo "$ts attention .agents/team/runs/$RUN/attention — ${stage:-?}: ${l#* }"
       done < "$TD/runs/$RUN/attention"
       # The runner's open stage-health episode of the current stage (team-run-health.sh, #590).
-      for f in "$TD/runs/$rr"/health-*-*.json; do
-        [ -f "$f" ] && [ "$(jq -r '.status // ""' "$f")" = open ] || continue
-        [ "$(jq -r '"\(.role) \(.attempt)"' "$f")" = "$stage $(jq -r '.attempt // empty' "$TD/session.json" 2>/dev/null)" ] || continue
+      f="$TD/runs/$rr/health-$stage-$(jq -r '.attempt // empty' "$TD/session.json" 2>/dev/null || true).json"
+      if [ -f "$f" ] && [ "$(jq -r '.status // ""' "$f")" = open ]; then
         a="$(jq -r .line "$f")"; l="$(sed -n "${a}p" "$TD/runs/$RUN/attention" 2>/dev/null)"
         echo "$(printf '%s' "${l%% *}" | tr -dc 0-9) health .agents/team/runs/$RUN/attention:$a — $(jq -r '"\(.role) \(.kind) e\(.episode) — relaunch \(if .relaunch.available then "available" else "not available — \(.relaunch.why)" end)"' "$f")"
-      done
+      fi
     fi
     if [ -n "$MAIN" ]; then
       for f in "$MAIN/.agents/team/inbox/$1/new"/*; do

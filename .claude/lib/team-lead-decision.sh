@@ -918,7 +918,7 @@ decision_answer() {
     aval="$ans"
     # An outcome comes only from an offered label in the outcome enum: never from free text.
     local onmenu=""; ! grep -qxF -- "$ans" <<<"$labels" || onmenu=1
-    case "$ans" in continue|close|more-revise|approve|relaunch) [ -z "$onmenu" ] || outcome="${outcome:-$ans}" ;; esac
+    ! grep -qxE "($D_CONTROL_RE)" <<<"$ans" || [ -z "$onmenu" ] || outcome="${outcome:-$ans}"
     [ -z "$outcome" ] || { [ -n "$onmenu" ] && [ "$outcome" = "$ans" ]; } \
       || d_bad 7 "--outcome $outcome does not fit the Operator's answer: $ans"
   fi
@@ -1034,7 +1034,7 @@ decision_relay() {
     outcome="$(d_batch_reply "$id" "$reply")" || d_bad 7 "reply must read $team $id allow|deny"
   else
     w="${rest%%[[:space:]]*}"; w="${w%:}"
-    case "$w" in continue|close|more-revise|approve|relaunch) outcome="$w" ;; esac
+    ! grep -qxE "($D_CONTROL_RE)" <<<"$w" || outcome="$w"
   fi
   d_lock
   if [ "$(dfm "$f" status)" = withdrawn ]; then

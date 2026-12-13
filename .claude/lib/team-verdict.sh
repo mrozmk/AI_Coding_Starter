@@ -87,6 +87,11 @@ bad() { echo "error: $1" >&2; exit 4; }
 rec() { jq -r --arg f "$2" '.[$f] // empty | if type == "array" then join(",") else . end' "$1"; }
 
 fm() { sed -n '/^---$/,/^---$/p' "$1" | sed -n "s/^$2: *//p" | head -n 1; }
+# health_ref attention:<n> → 0 when line n of the run's attention file is a stage-error or stage-stall line (#590).
+health_ref() {
+  case "$1" in attention:[1-9]*) ;; *) return 1 ;; esac
+  sed -n "${1#attention:}p" "$RD/attention" 2>/dev/null | cut -d' ' -f2 | grep -qxE 'stage-error|stage-stall'
+}
 fm_set() {  # fm_set <file> <key> <value> — replace or add one frontmatter key, atomically
   FM_K="$2" FM_V="$3" awk '/^---$/ { n++; if (n == 2 && !done) print ENVIRON["FM_K"] ": " ENVIRON["FM_V"]; print; next }
     n == 1 && index($0, ENVIRON["FM_K"] ": ") == 1 { print ENVIRON["FM_K"] ": " ENVIRON["FM_V"]; done = 1; next } { print }' "$1" > "$1.tmp"
@@ -205,11 +210,11 @@ if [ "$GATE" = decision ]; then
     # #590: a health decision (stage-error / stage-stall line) binds only its own line, and only
     # such a line takes relaunch; a control verdict on attention:<n> needs line n to exist now.
     if [ "$VERDICT" != resolved ]; then
-      hsrc="$(fm "$df" source)"; hline() { sed -n "${1#attention:}p" "$RD/attention" 2>/dev/null | cut -d' ' -f2; }
+      hsrc="$(fm "$df" source)"
       case "$FOR" in attention:*) [ -n "$(sed -n "${FOR#attention:}p" "$RD/attention" 2>/dev/null)" ] \
         || bad "--for $FOR names no attention line" ;; esac
-      hs=""; case "$hsrc" in attention:[1-9]*) case "$(hline "$hsrc")" in stage-error|stage-stall) hs=1 ;; esac ;; esac
-      hf=""; case "$FOR" in attention:*) case "$(hline "$FOR")" in stage-error|stage-stall) hf=1 ;; esac ;; esac
+      hs=""; ! health_ref "$hsrc" || hs=1
+      hf=""; ! health_ref "$FOR" || hf=1
       [ "$VERDICT" != relaunch ] || [ -n "$hf" ] || bad "relaunch binds only a stage-error or stage-stall line"
       if [ -n "$hs$hf" ]; then
         [ -n "$hs" ] && [ "$hsrc" = "$FOR" ] || bad "a health decision binds only its own attention line"

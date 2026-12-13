@@ -316,13 +316,13 @@ lead_say() {
 # order; $TD/verdict-acked lists the verdicts already acted on. → 0 when a verdict accepted the
 # record or opened a rework round; 1 keep waiting (escalate, revise, a message to retry, no verdict).
 lead_gate() {
-  local a f v rel for mine="" rc
+  local a f v rel for mine=""
   a="$(cat "$TD/acked" 2>/dev/null || true)"
   case "$a" in "$(rp)$1-$2-"*) mine=1 ;; esac
   for f in $(ls "$TD/runs/$RUN" | grep -E '^teamlead-(plan|acceptance|decision|run)-[0-9]+\.json$' \
       | sort -t- -k3,3n || true); do
     ! grep -qxF "$f" "$TD/verdict-acked" 2>/dev/null || continue
-    rc=0; health_gate_verdict "$TD/runs/$RUN/$f" "$1" "$2" || rc=$?; [ "$rc" = 2 ] || continue  # team-run-health.sh
+    ! health_gate_verdict "$TD/runs/$RUN/$f" "$1" "$2" || continue  # team-run-health.sh
     for="$(rec "$TD/runs/$RUN/$f" for)"
     # A run close names the acked record of this attempt or a live ask of the current stage, so a
     # stage that asks before its first record can be closed.

@@ -41,7 +41,7 @@
 # Its own file: team-lib.sh has no room, and the callers run from the clone and the main checkout.
 
 # Every line a script or a peer session puts into a supervised window starts with one of these.
-TEAM_EVIDENCE_MACHINE_RE='^(stop |gate |prompt |ask |attention |unasked |inbox:|relaunched: |human-only |rejected |continue granted |round |close refused: |relayed: |handed back: |stage-error |health |relaunch refused |stale health verdict |resume not delivered |\[peer\]|\[team-run\]|\[team-watch |<hc from=)'
+TEAM_EVIDENCE_MACHINE_RE='^(stop |gate |prompt |ask |attention |unasked |inbox:|relaunched: |human-only |rejected |continue granted |round |close refused: |relayed: |handed back: |stage-error |health |relaunch refused |stale health verdict |resume not delivered |\[peer\] |\[team-run\]|\[team-watch |<hc from=)'
 
 team_evidence_machine_line() { [[ "$1" =~ $TEAM_EVIDENCE_MACHINE_RE ]]; }
 

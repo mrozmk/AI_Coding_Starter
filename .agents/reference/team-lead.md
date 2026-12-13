@@ -200,7 +200,7 @@ Six run events reach the Supervisor from a team, each an atomic file, then a doo
 | `stage_error` | runner | a stage's API error the runner stopped resuming was escalated (§6 → Stage health); `ref` = the run's `attention` file, message `attention:<n> <role> <attempt>: <error>` |
 | `stage_idle` | runner | a stage stalled (not working, nothing else owning its wait) past `TEAM_STAGE_IDLE_EVENT_SECS`; once per stall episode |
 
-A fifth event, `decision`, is sent by the lead's `decision open` for every decision that waits for
+A further event, `decision`, is sent by the lead's `decision open` for every decision that waits for
 the Operator (`ref` = the decision file): the Supervisor shows it to them as a decision card and
 relays their typed answer (roles/supervisor.md → Decision cards). It changes nothing in who
 answers; a message that cannot be filed is skipped.
