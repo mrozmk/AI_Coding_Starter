@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "workflow": {
+    "trunk": "main",
+    "backlog_source": "local"
+  },
+  "delivery": {
+    "velocity": {
+      "pessimistic": 64,
+      "optimal": 96,
+      "sprint_days": 10,
+      "basis": "assumption"
+    },
+    "machines": [
+      { "id": "M1", "role": "tech-lead", "teams": 2, "core": true, "confirmed": "2026-12-01" },
+      { "id": "M2", "role": "developer", "teams": 1, "core": false, "confirmed": false }
+    ]
+  }
+}

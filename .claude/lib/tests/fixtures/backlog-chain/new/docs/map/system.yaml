@@ -1,0 +1,49 @@
+schema: 1
+nodes:
+  - id: platform-core
+    name: Platform Core
+    kind: trunk
+    code: src/platform-core/**
+  - id: ordering
+    name: Ordering
+    kind: branch
+    parent: platform-core
+    subdomain: core
+  - id: shop-web
+    name: Shop web
+    kind: leaf
+    parent: ordering
+    criticality: critical
+    code: src/shop-web/**
+  - id: orders-api
+    name: Orders API
+    kind: leaf
+    parent: ordering
+    criticality: critical
+    code: src/orders-api/**
+  - id: order-store
+    name: Order store
+    kind: leaf
+    parent: ordering
+    code: src/order-store/**
+  - id: payments
+    name: Payments
+    kind: branch
+    parent: platform-core
+    subdomain: generic
+  - id: payments-adapter
+    name: Payments adapter
+    kind: leaf
+    parent: payments
+    criticality: critical
+    code: src/payments-adapter/**
+links:
+  - from: orders-api
+    to: payments-adapter
+    kind: calls
+flows:
+  - id: pre-order
+    name: Pre-order for pickup
+    critical: true
+    fl: FL-1
+    steps: [shop-web, orders-api, payments-adapter]
