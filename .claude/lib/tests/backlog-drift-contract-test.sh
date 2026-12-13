@@ -86,6 +86,10 @@ check $? 'the Wrap-up line cap exempts the fixed lines in every tracker fragment
   && ! has "$UB" 'the protected form plus a `note`'; }
 check $? 'a tracker-started Task with an inactive trace stops the reconcile, it is not kept as history'
 
+{ has "$UB" 'it must print no `retrace` / `drop-trace` without `tracker`' \
+  && has "$UB" 'one carrying `tracker` appears only now, once the PRD row is written'; }
+check $? 'a retirement resolves the tracker-keyed re-traces it uncovers by the live status, it does not stop on them'
+
 { has "$BD" 'refuseUnlessLocal(root, `backlog-drift ${op}`)' && ! has "$BD" "'backlog-source.sh'), 'show'" \
   && has "$BD" 'architecture not reviewed — not a source'; }
 check $? 'the drift script names its refusal and the draft rule'

@@ -147,8 +147,11 @@ kept as history`: the row's owner brings its `Status` / `Ref` in line with the t
 `/update-backlog` runs again. After the Operator approves a `retire-legacy`, write the PRD row
 into the candidate and run `node .claude/lib/backlog-drift.mjs arch --candidate .agents/.pending-update --apply`
 (it writes the deterministic `retrace` / `drop-trace` intents and skips those carrying `tracker`),
-then `arch --candidate .agents/.pending-update` again — it must print no `retrace` / `drop-trace`;
-the other intents go through Phases 3–4. A second `arch` over the installed result prints none.
+then `arch --candidate .agents/.pending-update` again — it must print no `retrace` / `drop-trace` without `tracker`;
+one carrying `tracker` appears only now, once the PRD row is written, and is resolved by the
+live status as above (not started → made in the candidate as `--apply` makes it, then `arch` runs
+again; started → the stop line above); the other intents go through Phases 3–4. A second `arch`
+over the installed result prints none.
 
 ## Drift mode — `--drift`
 
