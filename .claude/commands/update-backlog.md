@@ -173,7 +173,7 @@ Operator starts it.
    | Finding | Intent |
    |---|---|
    | satisfied — landed as planned | the sync cells only |
-   | split in practice (two plans, or `Backlog impact: split …`) | the protected form of `split`: the landed row stays, a `delta-linked` Task carries the remainder |
+   | split in practice (two plans, or `Backlog impact: split …`) | the protected form of `split`: the landed row stays, a `delta-linked` Task carries the remainder and takes the dependents that wait for it |
    | merge in practice | `merge` of the unprotected rows, else a question |
    | new dependency / obsolete Task / contract shape | `edit` of the unprotected rows, `withdraw-task` question, or a note on the protected ones |
    | partly delivered | Phase 4 question: a `delta-linked` Task, or `WIP` stays |
@@ -267,8 +267,10 @@ Scan each source for backlog-actionable statements and build
 | `move-outside` | none | a non-developer Task leaves the plan by the removal rule above (`withdraw-task` for a protected or an unprotected Task alike); its dependents swap the dependency on it for the Task's own prerequisites, so the order between the remaining Tasks is kept (a swap touching a protected dependent → question), and the withdrawn row's `Chain` cell becomes `—`, so a chain it sat in stays one path; a new `X-n` row lists them under `Needed by`, the Task's own prerequisites under `Starts after`, and takes over the Task's `R-` / `NFR-` / `AD-` traces; the Epic's `Pts` follows the rows that remain |
 
 **A split of a protected Task** — the protected form of `split`: the landed row and its block stay
-as they are, and a `delta-linked` Task (`Relates:` the original) carries the remainder; `split` as
-in the table above is for an unprotected Task only.
+as they are, and a `delta-linked` Task (`Relates:` the original) carries the remainder; the landed
+Task's dependents that wait for the remainder take the `delta-linked` Task as their dependency
+instead (a protected dependent → a Phase 4 question), while a dependency on the delivered part
+stays; `split` as in the table above is for an unprotected Task only.
 
 **Epic files.** A criterion edit (a withdrawn id, a new id) lands in the Task's block of its Epic
 file. A new Task gets its `## <id> — <title>` block with a `**Summary:**` line in its Epic's file

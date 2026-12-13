@@ -41,6 +41,8 @@ check $? 'update-backlog'"'"'s targeted reading never reads the sources'
 
 has "$UB" 'protected form of `split`'
 check $? 'update-backlog names the protected form of split'
+has "$UB" 'dependents that wait for the remainder take the `delta-linked` Task as their dependency'
+check $? 'a protected split redirects the dependents that wait for the remainder (spec §7 item 4)'
 
 { has "$UB" '### Architecture reconcile' && has "$UB" 'node .claude/lib/backlog-drift.mjs arch --json' \
   && has "$UB" 'arch --candidate .agents/.pending-update --apply'; }
