@@ -86,7 +86,8 @@ peek '.teams.pr_provider = "none"' 'printf "%s|" "$TEAM_PR_PROVIDER"; [ "$TEAM_P
 expect 0 "none|valid" "pr_provider=none passes the profile load and the setup validation"
 setprofile '.teams.pr_provider = "none"'
 run "$MAIN" bash .claude/lib/team-pr.sh coords
-expect 2 "teams.pr_provider=none: the PR layer is off — team-pr.sh needs pr_provider=github" "team-pr.sh refuses with the setting named"
+expect 5 "error: not offered — teams.pr_provider=none: the PR layer is off — team-pr.sh needs pr_provider=github" "team-pr.sh refuses with the setting named"
+echo "PASS team-pr.sh refuses with the setting named"
 # pr_provider=github is a running provider now, but it still needs the repo it will open PRs on —
 # and the refusal must name pr_provider, not the tracker the reader never configured.
 peek '.teams.pr_provider = "github"' 'team_profile_require_supported; echo reached'

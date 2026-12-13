@@ -39,7 +39,9 @@
 # `gh api`. The smoke suite greps for those.
 #
 # Exit codes: 0 ok · 2 usage/profile/provider · 3 refusal (identity, fork, conflict, ambiguous,
-#   published) · 4 recoverable (network, missing merge ref, GitHub still recomputing).
+#   published) · 4 recoverable (network, missing merge ref, GitHub still recomputing) · 5 not offered
+#   (solo: origin is no github.com repo; the last stderr line starts "error: not offered — ").
+# A reader takes exit 5 only together with that line as not offered; any other non-zero exit, a bare 5 included (jq exits 5 on an error), is a failed read.
 # Bash 3.2 compatible (macOS /bin/bash).
 set -euo pipefail
 
@@ -50,30 +52,32 @@ die() { echo "error: $2" >&2; exit "$1"; }
 
 # `prs`, `merged` and `body-get` alone, read-only, run on a solo profile (no teams block): the repo
 # is the top-level github.repo (whatever the tracker — op_coords then still refuses an origin that
-# differs from it), else origin's own owner/repo. Every other op, and these three with a teams
-# block, needs the teams block. `body-get` lets a solo drift report read a PR's `## Wrap-up`.
+# differs from it), else origin's own owner/repo. The origin test runs whatever the tracker and
+# whatever github.repo says: an origin that is no github.com repo is not offered (exit 5), an
+# unreadable one is exit 4, a malformed github.repo stays exit 2. Every other op, and these three
+# with a teams block, needs the teams block. `body-get` lets a solo drift report read a PR's `## Wrap-up`.
 pf="$root/.claude/project-profile.json"
 case "${1:-}" in prs|merged|body-get) solo_op="$1" ;; *) solo_op= ;; esac
 if [ -n "$solo_op" ] && ! { [ -f "$pf" ] && jq -e '.teams | type == "object"' "$pf" >/dev/null 2>&1; }; then
   team_tracker_profile_load "$root"
+  solo_repo=""
   if [ -z "$TEAM_GH_REPO" ]; then
     solo_repo="$( [ ! -f "$pf" ] || jq -r '.github.repo // empty' "$pf" 2>/dev/null || true)"
-    if [ -n "$solo_repo" ]; then
-      [[ "$solo_repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
-        || die 2 "github.repo '$solo_repo' must be owner/repo"
-      TEAM_GH_REPO="$solo_repo"
-    else
-      # The same URL shapes as team_gh_origin_require (team-profile.sh).
-      solo_url="$(git remote get-url origin 2>/dev/null || true)"; solo_url="${solo_url%.git}"
-      case "$solo_url" in
-        https://github.com/*)   TEAM_GH_REPO="${solo_url#https://github.com/}" ;;
-        https://*@github.com/*) TEAM_GH_REPO="${solo_url#*@github.com/}" ;;
-        git@github.com:*)       TEAM_GH_REPO="${solo_url#git@github.com:}" ;;
-        ssh://git@github.com/*) TEAM_GH_REPO="${solo_url#ssh://git@github.com/}" ;;
-        *) die 2 "$solo_op: origin is not a github.com repo — no GitHub PR layer" ;;
-      esac
-    fi
+    [ -z "$solo_repo" ] || [[ "$solo_repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
+      || die 2 "github.repo '$solo_repo' must be owner/repo"
   fi
+  # The same URL shapes as team_gh_origin_require (team-profile.sh).
+  solo_url="$(git remote get-url origin 2>/dev/null)" && [ -n "$solo_url" ] \
+    || die 4 "$solo_op: origin cannot be read — recoverable"
+  solo_url="${solo_url%.git}"
+  case "$solo_url" in
+    https://github.com/*)   solo_origin="${solo_url#https://github.com/}" ;;
+    https://*@github.com/*) solo_origin="${solo_url#*@github.com/}" ;;
+    git@github.com:*)       solo_origin="${solo_url#git@github.com:}" ;;
+    ssh://git@github.com/*) solo_origin="${solo_url#ssh://git@github.com/}" ;;
+    *) die 5 "not offered — $solo_op: origin is not a github.com repo — no GitHub PR layer" ;;
+  esac
+  [ -n "$TEAM_GH_REPO" ] || TEAM_GH_REPO="${solo_repo:-$solo_origin}"
   TEAM_PR_PROVIDER=github
 else
   team_profile_load "$root"
