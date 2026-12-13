@@ -1,0 +1,1 @@
+{"key":"PROJ-201","summary":"Add the count","issue_type":{"name":"Task"},"parent":{"key":"PROJ-100"},"description":"Objective\nThe list shows how many open items it holds.\nAcceptance Criteria\nThe count shows the open items.\nTechnical Notes\nThe page size is 10 by default."}

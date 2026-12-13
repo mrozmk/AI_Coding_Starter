@@ -39,6 +39,12 @@ for f in "$CMD" "$REG" .agents/reference/jira-mcp-atlassian.md .agents/reference
   [ -f "$ROOT/$f" ]; check $? "missing file $f"
 done
 
+# ---- AC source: both acceptance headings are one section (#463) --------------------------------
+grep -E '^2\. ' "$ROOT/$CMD" | grep -qF 'are one section; flattened issue text is read as before'
+check $? "AC source item 2 names both acceptance headings as one section"
+grep -E '^4\. ' "$ROOT/$CMD" | grep -qF '`## Acceptance Criteria` are one section — or `Done when`'
+check $? "AC source item 4 names both acceptance headings as one section"
+
 # ---- hard gates: each block whole, byte for byte ------------------------------------------------
 gate() {
   awk -v n="$1" '/^<HARD-GATE>$/ { c++; if (c == n) f = 1 } f { print } f && /^<\/HARD-GATE>$/ { exit }' "$ROOT/$CMD"

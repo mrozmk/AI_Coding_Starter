@@ -308,6 +308,9 @@ Target, the body between the markers becomes the issue description byte for byte
 that is not for the issue. For `github issue` the title and body are handed to `/create-task <draft>`
 as free text (its own draft rules apply); for `local record` the spec is the result. With a
 `new-format` backlog the Task stays an `/update-backlog` intent with its placement (above).
+A Task block may also carry a `- **Key:**` line right before `- **Body:**` —
+the receipt written only by `/jira create --ba-spec` (`pending <UTC> <nonce>`, `<KEY> (unverified)`,
+`<KEY>`); never write or edit it by hand.
 
 It is **not** a design spec, and nothing may mistake it for one: no `Architecture`, `Files`, `External dependencies`, `Appetite` or `External docs required` section; no `**Tasks:**` header line (that line binds a design spec or a plan to backlog rows); it is never written into a Task's `Ref` cell and no `Status` cell is touched — a non-empty `Ref` marks a Task protected, and an approved spec in `Ref` owns its criteria (`backlog-check.mjs` resolver, `/update-backlog` → Protection). `/plan-feature` refuses it.
 
