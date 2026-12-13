@@ -51,6 +51,7 @@ TEAM_ROLES="$(sed -n 's/^TEAM_ROLES="\([a-z ]*\)"$/\1/p' "$CLONE/.claude/lib/tea
 . "$root/.claude/lib/team-ask.sh"
 . "$root/.claude/lib/team-run-asks.sh"
 . "$root/.claude/lib/team-run-dialog.sh"
+. "$root/.claude/lib/team-run-health.sh"
 . "$root/.claude/lib/team-run-stop.sh"
 . "$root/.claude/lib/team-run-mode.sh"
 
@@ -203,7 +204,7 @@ launch() {
   [ -z "$perm" ] || extra="$extra--permission-mode '$perm' "
   ch="$(codex_home)" || die 1 "$ch"
   cc="$(team_claude_home "$root")" || die 1 "$cc"
-  mkdir -p "$TD/runs/$(run_ref)"
+  mkdir -p "$TD/runs/$(run_ref)"; health_close_stage "$role" "$attempt"
   # A known session id makes token-usage bindings explicit; transcripts are lower-case.
   sid="$(new_uuid)" || die 1 "error: new_uuid gave no UUID"
   # A lead-chosen cli resumes the choosing lead's session id (team-run-mode.sh).
@@ -219,11 +220,11 @@ launch() {
     --arg launched_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg mode "$MODE" \
     --arg session_id "$sid" --arg cost_key "$ck" --arg permission_mode "${perm:-default}" \
     --arg claude_config_dir "$cc" \
-    --argjson round "$(cur_round)" \
+    --argjson round "$(cur_round)" --arg starter_head "$(health_starter_head)" \
     '{team: $team, role: $role, run: $run, round: $round, attempt: $attempt, ticket: $ticket, mode: $mode,
       cost_key: $cost_key, claude_config_dir: $claude_config_dir,
       input_rev: $input_rev, launched_at: $launched_at, session_id: $session_id,
-      permission_mode: $permission_mode}' \
+      permission_mode: $permission_mode, starter_head: $starter_head}' \
     > "$TD/session.json"
   team_anchor_launch "$root" "$TEAM" "$CLONE" "$RUN" "$role" "$attempt" "$sid" "$MODE" \
     || echo "warn: anchor not written" >&2
@@ -281,7 +282,7 @@ dead_attempt() {
 # not execution time, so the stage limit pauses (start moves with the clock while waiting=1) until
 # the stop's <record>.answered marker appears (lead_waiting, re-read every poll and on resume).
 wait_loop() {
-  local role="$1" attempt name r start limit seen=0 n rc waiting=0 t last
+  local role="$1" attempt name r start limit seen=-1 n rc waiting=0 t last
   attempt="$(session_json attempt)"; name="$(sess_name "$role")"; start="$(team_now)"; last="$start"
   case "$role" in coder|cli) limit=14400 ;; qa) limit=10800 ;; *) limit=0 ;; esac
   while :; do
@@ -292,11 +293,10 @@ wait_loop() {
     r="$(new_record "$role" "$attempt")"
     if [ -n "$r" ]; then rc=0; handle_record "$r" || rc=$?; [ "$rc" = 2 ] || return 0; waiting=1; continue; fi
     ! team_lead_on || ! lead_gate "$role" "$attempt" || return 0
+    HEALTH_RELAUNCHED=0; health_relaunch "$role" "$attempt"; [ "$HEALTH_RELAUNCHED" != 1 ] || return 0
+    ! health_tick "$role" "$attempt" || waiting=1   # an API error: the runner's or the lead's, not a stall
     n=0; [ ! -f "$TD/runs/$RUN/attention" ] || n="$(wc -l < "$TD/runs/$RUN/attention" | tr -d ' ')"
-    if [ "$n" -gt "$seen" ]; then
-      seen="$n"; echo "needs attention: $(sh_hint "$name")"
-      ! team_lead_on || lead_attention "$role" "$n"
-    fi
+    if [ "$n" -gt "$seen" ]; then health_attention "$role" "$attempt" "$seen" "$n"; seen="$n"; fi
     if ! team_tmux_alive "$name"; then
       r="$(new_record "$role" "$attempt")"
       if [ -n "$r" ]; then rc=0; handle_record "$r" || rc=$?; [ "$rc" = 2 ] || return 0; waiting=1; continue; fi
@@ -305,7 +305,7 @@ wait_loop() {
       attempt="$(session_json attempt)"; start="$(team_now)"; last="$start"; continue
     fi
     ! team_lead_on || lead_poll
-    if [ "$limit" -gt 0 ] && [ $(( $(team_now) - start )) -ge "$limit" ]; then
+    if [ "$waiting" = 0 ] && [ "$limit" -gt 0 ] && [ $(( $(team_now) - start )) -ge "$limit" ]; then
       stall_stop "$role" "$attempt"; die 3 "stalled — attach: $(sh_hint "$name")"
     fi
     sleep "$POLL"
@@ -320,6 +320,7 @@ resume_stage() {
   if ls "$TD/runs/$(run_ref)/$role-$attempt-"*.json.accepted >/dev/null 2>&1; then
     end_session "$role"; rm -f "$TD/session.json"; return 0
   fi
+  HEALTH_RELAUNCHED=0; health_relaunch "$role" "$attempt"; [ "$HEALTH_RELAUNCHED" != 1 ] || return 0
   if ! team_tmux_alive "$(sess_name "$role")"; then
     r="$(new_record "$role" "$attempt")"
     [ -z "$r" ] || { rc=0; handle_record "$r" || rc=$?; }

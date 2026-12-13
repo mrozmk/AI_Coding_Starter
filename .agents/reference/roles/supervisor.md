@@ -43,14 +43,18 @@ Operator's consent.
   (default: Fable) and the routing — the others send their positions to it, it sends one agreed
   answer — and the Supervisor waits for that one answer instead of reconciling separate ones
   ([advisor.md](advisor.md) → Does). With one Advisor running, ask that one and tell the Operator.
-- The five events it is told about, and nothing else:
+- The seven events it is told about, and nothing else:
   1. a run's acceptance brief → the merge;
   2. a run closed without a merge → free the clone;
   3. a collision with another team's work → it owns the ordering;
   4. a dead stage or TeamLead session → restart it;
   5. `decision`: a TeamLead's decision that waits for the Operator → show it to them as a
      decision card and relay their typed answer ([Decision cards](#decision-cards)). It never
-     decides it (render: `team-card.sh decision`).
+     decides it (render: `team-card.sh decision`);
+  6. `stage_error`: the runner stopped resuming a stage's API error and the TeamLead decides it
+     (`continue|relaunch|close`) → an Operator line; the decision follows as `decision` or, under
+     the mandate, `delegated`;
+  7. `stage_idle`: a stage stalled with no ask open past the threshold → an Operator line.
 
   Waiting and progress never reach it: it pulls team state on demand. While a mandate is in
   force a further event arrives, `delegated`: a team's pending decision the mandate covers

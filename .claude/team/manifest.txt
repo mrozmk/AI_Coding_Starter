@@ -270,6 +270,7 @@ own .claude/lib/team-run-dialog.sh
 own .claude/lib/team-run-asks.sh
 own .claude/lib/team-run-stop.sh
 own .claude/lib/team-run-mode.sh
+own .claude/lib/team-run-health.sh
 own .claude/lib/team-inbox.sh
 own .claude/lib/team-card.sh
 own .claude/lib/team_card.py

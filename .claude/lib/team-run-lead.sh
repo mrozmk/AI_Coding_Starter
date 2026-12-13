@@ -322,6 +322,7 @@ lead_gate() {
   for f in $(ls "$TD/runs/$RUN" | grep -E '^teamlead-(plan|acceptance|decision|run)-[0-9]+\.json$' \
       | sort -t- -k3,3n || true); do
     ! grep -qxF "$f" "$TD/verdict-acked" 2>/dev/null || continue
+    ! health_gate_verdict "$TD/runs/$RUN/$f" "$1" "$2" || continue  # team-run-health.sh
     for="$(rec "$TD/runs/$RUN/$f" for)"
     # A run close names the acked record of this attempt or a live ask of the current stage, so a
     # stage that asks before its first record can be closed.

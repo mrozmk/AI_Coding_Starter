@@ -768,10 +768,11 @@ SH_MAIN="" SH_TD="" SH_HELD="" SH_OWNER="" SH_ARGS=()
 # sh_opts <address> <args…> — pulls the common options out; the rest stays in SH_ARGS.
 sh_opts() {
   local a="$1"; shift
-  SH_MAIN="" SH_TD="" SH_HELD="" SH_OWNER="" SH_ARGS=()
+  SH_MAIN="" SH_TD="" SH_HELD="" SH_OWNER="" SH_IFSTATE="" SH_ARGS=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --main) SH_MAIN="${2:-}"; shift 2 || { sh_err "--main needs a value"; return 2; } ;;
+      --if-state) SH_IFSTATE="${2:-}"; shift 2 || { sh_err "--if-state needs a value"; return 2; } ;;
       --team-dir) SH_TD="${2:-}"; shift 2 || { sh_err "--team-dir needs a value"; return 2; } ;;
       --lock-held) SH_HELD="${2:-}"; shift 2 || { sh_err "--lock-held needs a value"; return 2; } ;;
       --owner) SH_OWNER="${2:-}"; shift 2 || { sh_err "--owner needs a value"; return 2; } ;;
@@ -798,6 +799,16 @@ sh_target_lock() {
   return 10
 }
 sh_target_unlock() { [ -z "$SH_TOOK" ] || sh_unlock "$SH_MAIN" "$1" "$SH_TD"; SH_TOOK=""; }
+# sh_if_state <address> <target> <backend> → 0 without --if-state, or when the state read now (Herdr's
+# program status, the tmux hook state) is one of its a|b list; else 4, nothing is to be done.
+sh_if_state() {
+  local st
+  [ -n "$SH_IFSTATE" ] || return 0
+  if [ "$3" = herdr ]; then st="$(sh_herdr_state "$2")"
+  else st="$(sh_state "$SH_MAIN" "$1" | jq -r '.state // ""' 2>/dev/null)"; fi
+  case "|$SH_IFSTATE|" in *"|${st:-none}|"*) return 0 ;; esac
+  sh_err "$1: state ${st:-none} is not $SH_IFSTATE — nothing done"; return 4
+}
 
 sh_alive() {
   local a="$1" b
@@ -889,6 +900,7 @@ sh_type() {
   [ -n "$t" ] || { t="=$n:"; [ "$b" != herdr ] || t="$n"; }
   sh_target_lock "$a" "${SH_OWNER:-type pid=$$}" "${TEAM_SEND_LOCK_WAIT:-30}" \
     || { sh_err "$a: skipped — target lock held by $(sh_holder "$SH_MAIN" "$a" "$SH_TD")"; return 10; }
+  sh_if_state "$a" "$n" "$b" || { sh_target_unlock "$a"; return 4; }
   if [ "$b" = herdr ]; then sh_herdr_type "$t" "$text" "$(sh_record_get "$SH_MAIN" "$a" cli)" "$a"; else sh_tmux_type "$t" "$text" $enter; fi; rc=$?
   sh_target_unlock "$a"
   case $rc in 0) ;; 3|9) return $rc ;; *) return 1 ;; esac
@@ -989,6 +1001,7 @@ sh_herdr_kill() {
   fi
   if [ -n "$wait" ]; then
     if sh_target_lock "$a" "${SH_OWNER:-session-host pid=$$}" "${TEAM_SEND_LOCK_WAIT:-30}"; then
+      sh_if_state "$a" "$h" herdr || { sh_target_unlock "$a"; return 4; }
       st="$(sh_herdr_state "$h")"
       if [ "$st" = idle ] || [ "$st" = done ]; then
         sh_hc_bare send "$h" "/exit" >/dev/null 2>&1 || true   # unwrapped, so it runs
@@ -998,10 +1011,13 @@ sh_herdr_kill() {
       fi
       sh_target_unlock "$a"
     else
+      [ -z "$SH_IFSTATE" ] || return 4   # a conditional stop never kills past someone else's lock
       o="$(sh_holder "$SH_MAIN" "$a" "$SH_TD")"
       sh_log "$SH_MAIN" "$a" "$SH_TD" "stop-during-send $(sh_utc) $o"
       echo "warn: stop while sender lock held by $o — session killed without /exit" >&2
     fi
+  else
+    sh_if_state "$a" "$h" herdr || return 4
   fi
   ! sh_herdr_alive "$h" 2>/dev/null || sh_hc kill "$h" >/dev/null 2>&1 || true
   sh_hc rm "$h" >/dev/null 2>&1 || true
@@ -1027,8 +1043,10 @@ sh_kill() {
   if [ "$h" = herdr ]; then sh_herdr_kill "$a" "$n" "$wait"; return; fi
   sh_tmux_alive "$n" 2>/dev/null || return 0
   if [ -z "$wait" ]; then
+    sh_if_state "$a" "$n" tmux || return 4
     sh_tmux kill-session -t "=$n" || true
   elif sh_target_lock "$a" "${SH_OWNER:-session-host pid=$$}" "${TEAM_SEND_LOCK_WAIT:-30}"; then
+    sh_if_state "$a" "$n" tmux || { sh_target_unlock "$a"; return 4; }
     if sh_pane_idle "$n"; then
       sh_tmux send-keys -t "=$n:" "/exit" Enter || true
       while sh_tmux_alive "$n" 2>/dev/null && [ "$waited" -lt "$wait" ]; do
@@ -1038,6 +1056,7 @@ sh_kill() {
     ! sh_tmux_alive "$n" 2>/dev/null || sh_tmux kill-session -t "=$n" || true
     sh_target_unlock "$a"
   else
+    [ -z "$SH_IFSTATE" ] || return 4
     h="$(sh_holder "$SH_MAIN" "$a" "$SH_TD")"
     sh_log "$SH_MAIN" "$a" "$SH_TD" "stop-during-send $(sh_utc) $h"
     echo "warn: stop while sender lock held by $h — session killed without /exit" >&2

@@ -157,7 +157,7 @@ pending() {
       done
       for f in "$TD/runs/$rr"/*-*-*.json; do
         [ -f "$f" ] || continue
-        case "$(basename "$f")" in teamlead-*) continue ;; esac  # verdicts, not stage records
+        case "$(basename "$f")" in teamlead-*|health-*) continue ;; esac  # verdicts, health state: no records
         role="$(jq -r .role "$f")"; attempt="$(jq -r .attempt "$f")"
         last="$(ls "$TD/runs/$rr" | grep -E "^$role-$attempt-[0-9]+\.json\$" | sort -t- -k3,3n \
           | tail -n 1)"
@@ -190,14 +190,21 @@ pending() {
       [ ! -f "$TD/runs/$RUN/attention" ] || while IFS= read -r l; do
         ts="$(printf '%s' "${l%% *}" | tr -dc 0-9)"
         [ -n "$ts" ] && [[ "$ts" > "$since" ]] || continue
-        # An idle stage is a notice, not a decision owed (the ring still comes, team-lead.md §6).
-        [ "$(cut -d' ' -f2 <<<"$l")" != idle_prompt ] || continue
+        # An idle stage is a notice, not a decision owed (the ring still comes, team-lead.md §6); a
+        # health line is listed as its open episode below, or not at all once it is over.
+        case "$(cut -d' ' -f2 <<<"$l")" in idle_prompt|stage-error|stage-stall) continue ;; esac
         # A permission prompt the ask channel covers is listed as its ask.
         if [ "$(cut -d' ' -f2 <<<"$l")" = permission_prompt ] && ask_covers "${stage:-}" "${l%% *}"; then
           continue
         fi
         echo "$ts attention .agents/team/runs/$RUN/attention — ${stage:-?}: ${l#* }"
       done < "$TD/runs/$RUN/attention"
+      # The runner's open stage-health episode of the current stage (team-run-health.sh, #590).
+      f="$TD/runs/$rr/health-$stage-$(jq -r '.attempt // empty' "$TD/session.json" 2>/dev/null || true).json"
+      if [ -f "$f" ] && [ "$(jq -r '.status // ""' "$f")" = open ]; then
+        a="$(jq -r .line "$f")"; l="$(sed -n "${a}p" "$TD/runs/$RUN/attention" 2>/dev/null)"
+        echo "$(printf '%s' "${l%% *}" | tr -dc 0-9) health .agents/team/runs/$RUN/attention:$a — $(jq -r '"\(.role) \(.kind) e\(.episode) — relaunch \(if .relaunch.available then "available" else "not available — \(.relaunch.why)" end)"' "$f")"
+      fi
     fi
     if [ -n "$MAIN" ]; then
       for f in "$MAIN/.agents/team/inbox/$1/new"/*; do

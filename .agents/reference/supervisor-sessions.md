@@ -61,9 +61,10 @@ unread `kind=turn`.
 Operator's decision to a team (that goes through the role's window); clear a freeze without the
 Operator.
 
-**Wakes the Supervisor only for:** the four team events in its inbox — `accepted` (with the
+**Wakes the Supervisor only for:** the team events in its inbox — `accepted` (with the
 acceptance brief), `closed` (a run closed without a merge, a quick plan's `remode` included),
-`collision`, `session_dead` ([team-lead.md §3](team-lead.md#3-events-to-the-supervisor)).
+`collision`, `session_dead`, `stage_error` and `stage_idle` (the runner's stage health)
+([team-lead.md §3](team-lead.md#3-events-to-the-supervisor)).
 Its own mail (`kind=turn`) is not pushed: the Supervisor is a `monitor` recipient
 ([agent-mail.md](agent-mail.md)) and reads it at bootstrap or by hand, and the kit's Stop hook keeps a
 running turn open until it is handled. Team questions, routine and progress never wake it.

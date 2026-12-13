@@ -1106,6 +1106,7 @@ runner() {  # runner <commands> — in a subshell with the runner's libraries fr
     BRANCH=feat/x
     . "$MAIN/.claude/lib/team-lib.sh"; . "$MAIN/.claude/lib/team-lead-lib.sh"; . "$MAIN/.claude/lib/team-anchor.sh"
     . "$MAIN/.claude/lib/team-run-lead.sh"; . "$MAIN/.claude/lib/team-ask.sh"; . "$MAIN/.claude/lib/team-run-asks.sh"; . "$MAIN/.claude/lib/team-run-dialog.sh"
+    . "$MAIN/.claude/lib/team-run-health.sh"   # lead_gate hands health verdicts to it (#590)
     rec() { jq -r --arg f "$2" '.[$f] // empty | if type == "array" then join(",") else . end' "$1"; }
     sess_name() { echo "beta-$1"; }; die() { echo "$2"; exit "$1"; }
     end_session() { echo "END $1" >> "$STUB_RINGS"; }
@@ -2566,6 +2567,113 @@ tlj 'del(.ask_operator)'
 vg "bash $MAIN/.claude/lib/team-delegate.sh grant"; R1="$VRC"; vg "bash .claude/lib/team-delegate.sh pause"; R2="$VRC"
 vg "bash $MAIN/.claude/lib/team-delegate.sh show"
 ok '[ "$R1" = 2 ] && [ "$R2" = 2 ] && [ "$VRC" = 0 ]' "#437 guard: a team clone cannot run team-delegate.sh grant or pause ($R1 $R2 $VRC)"
+
+# ---- stage health decisions (#590) --------------------------------------------------------------
+# A decision whose source is a stage-error / stage-stall attention line: a typed answer binds its
+# verb, relaunch is a control outcome, and its verdict binds only its own line.
+hatt() {  # hatt — attention line 1 a stage-error of coder 1, line 2 an idle_prompt; the episode's state file
+  printf '%s\n' "2099-01-01T00:00:00Z stage-error coder 1 r1 sid-1 e1 2 API Error: 529 Overloaded" \
+    "2099-01-01T00:00:01Z idle_prompt Claude is waiting for your input" > "$RD/attention"
+  jq -n '{episode: 1, kind: "stage-error", line: 1, round: 1, role: "coder", attempt: 1, session_id: "sid-1",
+    relaunch: {available: true, why: ""}, status: "open"}' > "$RD/health-coder-1.json"
+}
+hdec() {  # hdec <d-n> <source> <outcome> <options a|b> — a decision the Operator answered (no ledger entry)
+  mkdir -p "$RD/decisions"
+  { printf -- '---\nid: %s\nstatus: answered\nsource: %s\nanswer_outcome: %s\nanswer_value: %s\n' "$1" "$2" "$3" "$3"
+    printf 'answered_via: teamlead-window u-%s\ncreated_at: 2099-01-01T00:00:00Z\n---\n## Question\nq\n\n## Options\n' "$1"
+    tr '|' '\n' <<<"$4" | sed 's/^/- /'; } > "$RD/decisions/$1.md"
+}
+
+# The plugin of the provenance cases above stays enabled with a PreToolUse hook: switched off here
+# (a clean launch snapshot), restored after the block.
+cp "$T/cc/settings.json" "$T/cc-settings.keep"; jq '.enabledPlugins = {}' "$T/cc-settings.keep" > "$T/cc/settings.json"
+
+# typed: `<d-n> <verb>`, the verb an offered control option, exact evidence
+newrun hl1; SUBF=""; new_path; hatt
+TL decision open beta --source attention:1 --question "coder stage error" --options "continue|relaunch" --recommend continue --notify human_decision; D1="$(did)"
+TL decision open beta --source attention:1 --question "coder stage error again" --options "continue|relaunch" --recommend continue --notify human_decision; D2="$(did)"
+say_op h1 "$D1 relaunch"
+TL decision answer beta "$D1" --text "$D1 continue" --outcome relaunch --tuning none --why w
+sub '[ "$TLRC" = 7 ] && [ "$(dst "$D1")" = pending ]' "--outcome relaunch on a reply reading continue → 7 ($(cat "$T/tl.out"))"
+TL decision answer beta "$D1" --text "$D1 restart" --tuning none --why w
+sub '[ "$TLRC" = 7 ] && [ "$(dst "$D1")" = pending ]' "a reply naming no offered verb → 7, pending ($(cat "$T/tl.out"))"
+TL decision answer beta "$D1" --text "$D1 relaunch" --tuning none --why w
+sub '[ "$TLRC" = 0 ] && [ "$(dfm_t "$D1" answer_outcome)" = relaunch ]' "$D1 relaunch → answer_outcome relaunch, from the reply ($(cat "$T/tl.out"))"
+say_op h2 "do not run $D2 relaunch"
+TL decision answer beta "$D2" --text "$D2 relaunch" --tuning none --why w
+sub '[ "$TLRC" = 7 ] && [ "$(dst "$D2")" = pending ]' "\"do not run $D2 relaunch\" is no answer ($(cat "$T/tl.out"))"
+ok '[ -z "$SUBF" ]' "typed health answer binds its verb$SUBF"
+
+# relaunch is a control outcome: the dialog, the Supervisor relay, the lead's --outcome
+newrun hl2; SUBF=""; new_path; hatt
+TL decision open beta --source attention:1 --question "coder stage error" --options "continue|relaunch|close" --recommend relaunch --notify human_decision; D1="$(did)"
+sub '[ "$TLRC" = 0 ] && [ "$(dfm_t "$D1" delegate_class)" != human-only ] && [ "$(jq -r ".questions[0].options[] | select(.label == \"relaunch\") | .description" <<<"$(dlg "$D1")")" = "Recommended — relaunch. relaunch the stage attempt (no work left behind)" ]' \
+  "the decision opens with relaunch described, not human-only ($(cat "$T/tl.out"))"
+DJ="$(dlg "$D1")"; ask_op hl2 "$DJ" "$(a1 "$DJ" relaunch)"
+TL decision answer beta "$D1" --from-ask --tuning none --why w
+sub '[ "$TLRC" = 0 ] && [ "$(dfm_t "$D1" answer_outcome)" = relaunch ]' "a dialog answer relaunch records answer_outcome relaunch ($(cat "$T/tl.out"))"
+TL decision open beta --source attention:1 --question "coder stage error" --options "continue|close" --recommend continue --notify human_decision; D2="$(did)"
+say_op hl2b "$D2 relaunch"
+TL decision answer beta "$D2" --text "$D2 relaunch" --outcome relaunch --tuning none --why w
+sub '[ "$TLRC" = 7 ] && [ "$(dst "$D2")" = pending ]' "--outcome relaunch where relaunch is not offered → 7 ($(cat "$T/tl.out"))"
+DJ="$(dlg "$D2")"; ask_op hl2c "$DJ" "$(a1 "$DJ" "maybe later")"
+TL decision answer beta "$D2" --from-ask --tuning none --why w
+sub '[ "$TLRC" = 7 ] && [ "$(dst "$D2")" = pending ] && grep -q "free-text answer to a control decision" "$T/tl.out"' "a dialog free text on a health decision → 7, pending ($(cat "$T/tl.out"))"
+srun hl3; hatt
+TL decision open beta --source attention:1 --question "coder stage error" --options "continue|relaunch|close" --recommend relaunch --notify human_decision; D3="$(did)"
+say_sup hl3 "beta $D3 relaunch"; SR beta "$D3" --text "beta $D3 relaunch"
+sub '[ "$SRRC" = 0 ] && [ "$(dfm_t "$D3" answer_outcome)" = relaunch ]' "a Supervisor relay \"beta $D3 relaunch\" records it ($(cat "$T/sr.out"))"
+TL decision open beta --source attention:1 --question "coder stage error" --options "continue|close" --recommend continue --notify human_decision; D4="$(did)"
+say_sup hl3b "beta $D4 relaunch"; SR beta "$D4" --text "beta $D4 relaunch"
+sub '[ "$SRRC" = 7 ] && [ "$(dst "$D4")" = pending ]' "a Supervisor relay of relaunch where it is not offered → 7, pending ($(cat "$T/sr.out"))"
+ok '[ -z "$SUBF" ]' "relaunch is a control outcome$SUBF"
+
+# the verdict binds a health decision to its own line, and relaunch only to a health line
+newrun hl4; SUBF=""; hatt; qrec qa-1-1.json; mkdir -p "$AD"; echo '{}' > "$AD/a-1.json"
+hdec d-1 attention:1 relaunch "continue|relaunch|close"
+VD decision relaunch --for attention:1 --decision d-1 --message x
+sub '[ "$VR" = 0 ] && [ "$(dst d-1)" = consumed ]' "relaunch on its own stage-error line is accepted ($(cat "$T/v.out"))"
+k=1
+hbad() {  # hbad <verdict> <--for> <decision source> <refusal text> — refused, the decision unchanged
+  k=$((k + 1)); HBW="$4"; hdec "d-$k" "$3" "$1" "continue|relaunch|close"; cp "$RD/decisions/d-$k.md" "$T/hd.pre"
+  VD decision "$1" --for "$2" --decision "d-$k" --message x
+  sub '[ "$VR" = 4 ] && cmp -s "$T/hd.pre" "$RD/decisions/d-$k.md" && grep -q "$HBW" "$T/v.out"' "$1 --for $2 on a decision of $3 → refused ($(cat "$T/v.out"))"
+}
+hbad relaunch attention:2 attention:1 "relaunch binds only a stage-error or stage-stall line"
+hbad relaunch attention:9 attention:1 "names no attention line"
+hbad relaunch attention:2 attention:2 "relaunch binds only a stage-error or stage-stall line"
+hbad relaunch qa-1-1.json attention:1 "relaunch binds only a stage-error or stage-stall line"
+hbad close qa-1-1.json attention:1 "binds only its own attention line"
+hbad continue asks/a-1.json attention:1 "binds only its own attention line"
+hbad continue attention:2 attention:1 "binds only its own attention line"
+hdec d-20 attention:1 continue "continue|close"
+VD decision relaunch --for attention:1 --decision d-20 --message x
+sub '[ "$VR" = 4 ] && [ "$(dst d-20)" = answered ]' "a verdict that differs from the answer is refused ($(cat "$T/v.out"))"
+hdec d-21 qa-1-1.json continue "continue|close"
+VD decision continue --for qa-1-1.json --decision d-21 --message x
+sub '[ "$VR" = 0 ] && [ "$(dst d-21)" = consumed ]' "an unrelated decision keeps its path ($(cat "$T/v.out"))"
+ok '[ -z "$SUBF" ]' "health verdict binding$SUBF"
+
+# relaunch under a Supervisor mandate: the delegated chain, then the lead's verdict
+mrun3 20990101-005901; SUBF=""; hatt; GL "delegate everything for 7d team all"; tlj '.ask_operator = true'
+TL decision open beta --source attention:1 --question "coder stage error" --options "continue|relaunch|close" --recommend relaunch --notify human_decision; D1="$(did)"; P1="$(cat "$T/tl.out")"
+sub 'routed "$D1" "$P1"' "the health decision is routed as class operator ($P1)"
+sub '[ -n "$(ls "$SINBOX" 2>/dev/null | grep -- "-delegated")" ]' "the Supervisor gets a delegated event ($(ls "$SINBOX" 2>/dev/null))"
+OA "$D1" "$D1 relaunch"
+sub '[ "$SDRC" = 0 ] && [ "$(dfm_t "$D1" answer_outcome)" = relaunch ]' "the Supervisor's relaunch answer is a control outcome ($(cat "$T/sd.out"))"
+VD decision relaunch --for attention:1 --decision "$D1" --message "relaunch (Supervisor, delegated)"
+sub '[ "$VR" = 0 ] && [ "$(dst "$D1")" = consumed ]' "the lead's relaunch verdict on it is accepted ($(cat "$T/v.out"))"
+TL decision open beta --source attention:1 --question "coder stage error, again" --options "continue|relaunch|close" --recommend relaunch --notify human_decision; D2="$(did)"
+OANOCALL=1 OA "$D2" "$D2 relaunch"
+sub '[ "$SDRC" != 0 ] && [ "$(dst "$D2")" = pending ]' "an answer with no matching Supervisor call is refused ($(cat "$T/sd.out"))"
+tlj 'del(.ask_operator)'
+mrun3 20200101-005902; hatt; GL "delegate everything for 1h team all" 2020-01-01T12:00:00Z; R0="$DGRC"; tlj '.ask_operator = true'
+TL decision open beta --source attention:1 --question "coder stage error" --options "continue|relaunch|close" --recommend relaunch --notify human_decision; D3="$(did)"; P3="$(cat "$T/tl.out")"
+OA "$D3" "$D3 relaunch"
+sub '[ "$R0" = 7 ] && kept "$D3" "$P3" && [ "$SDRC" != 0 ] && [ "$(dst "$D3")" = pending ]' "under an expired grant the decision stays the Operator's ($(cat "$T/sd.out"))"
+tlj 'del(.ask_operator)'
+ok '[ -z "$SUBF" ]' "relaunch under a Supervisor mandate$SUBF"
+cp "$T/cc-settings.keep" "$T/cc/settings.json"; cp "$T/local.keep" "$CLONE/.claude/settings.local.json"; : > "$LT"
 
 # ---- no human needed (#578) ---------------------------------------------------------------------
 # `delegate no-human-needed for <N>h|<N>d team …` adds classes batch, merge-policy and no-tool,
