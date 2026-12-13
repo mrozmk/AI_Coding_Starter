@@ -440,7 +440,7 @@ stale() {  # stale <label> <why> — the verdict acked as stale: nothing typed, 
 }
 escalated; hverdict 1 continue; setj "$TD/session.json" '.session_id = "sid-other"'
 stale "another session" "the line is of another session (sid-alfa-planner)"
-escalated; hverdict 1 continue; sed -i '' "${HLN}s/ r1 / r2 /" "$RD/attention"
+escalated; hverdict 1 continue; sed "${HLN}s/ r1 / r2 /" "$RD/attention" > "$WORK/a" && mv "$WORK/a" "$RD/attention"
 stale "another round" "the line is of round 2, the run is in round 1"
 escalated; hverdict 1 continue; setj "$RD/health-planner-1.json" '.episode = 7'
 stale "another episode" "the line is not the current episode's"
