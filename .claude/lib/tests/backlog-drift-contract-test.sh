@@ -84,7 +84,8 @@ check $? 'the Wrap-up line cap exempts the fixed lines in every tracker fragment
   && ! has "$UB" 'the protected form plus a `note`'; }
 check $? 'a tracker-started Task with an inactive trace stops the reconcile, it is not kept as history'
 
-{ has "$BD" 'no local backlog to reconcile' && has "$BD" 'architecture not reviewed — not a source'; }
+{ has "$BD" 'refuseUnlessLocal(root, `backlog-drift ${op}`)' && ! has "$BD" "'backlog-source.sh'), 'show'" \
+  && has "$BD" 'architecture not reviewed — not a source'; }
 check $? 'the drift script names its refusal and the draft rule'
 
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done

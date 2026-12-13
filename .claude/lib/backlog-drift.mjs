@@ -31,6 +31,7 @@ import {
 import { globToRegExp } from './arch-assess.mjs';
 import { codeRoots } from './prime-ba.mjs';
 import { isTeamClone } from './regression/run.mjs';
+import { refuseUnlessLocal } from './plan-owner.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WATERMARK = '.agents/backlog/drift.json';
@@ -68,10 +69,9 @@ function sourceGuard(root) {
 
 function preflight(root, op, { write }) {
   if (isTeamClone(root)) refuse(2, 'run from the main checkout, not a team clone or role session');
-  const r = spawnSync('bash', [path.join(HERE, 'backlog-source.sh'), 'show'], { cwd: root, encoding: 'utf8' });
-  if (r.status !== 0) refuse(3, `backlog_source unresolved — ${lines(r.stderr ?? '')[0] ?? `exit ${r.status}`}`);
-  const v = /^backlog_source=(\S+)/m.exec(r.stdout ?? '')?.[1] ?? 'unset';
-  if (v !== 'local') refuse(3, `the backlog is owned by ${v} (backlog_source=${v}) — no local backlog to reconcile; /setup:start --rerun changes the owner`);
+  // The plan-owner rules (.agents/reference/plan-owner.md): local and legacy own a backlog; the line is #460's.
+  const owner = refuseUnlessLocal(root, `backlog-drift ${op}`);
+  if (owner) throw new Refusal(3, owner);
   const backlogPath = path.join(root, '.agents', 'backlog.md');
   if (!fs.existsSync(backlogPath)) refuse(3, 'no .agents/backlog.md');
   const pending = op === 'record' || (op === 'sync' && write) ? pendingUpdate(root) : null;
@@ -746,6 +746,7 @@ export function main(argv = process.argv.slice(2)) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Real paths on both sides: run through a symlinked path (`/var/…` on macOS), argv[1] keeps the link.
+if (process.argv[1] && realPath(process.argv[1]) === realPath(fileURLToPath(import.meta.url))) {
   process.exitCode = main();
 }

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildCandidate } from '../backlog-drift.mjs';
+import { carryCapture, carryReview } from '../backlog-check.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LIB = path.join(HERE, '..');
@@ -165,17 +166,65 @@ const archJson = (dir, ...extra) => JSON.parse(ok(run('arch', dir, '--json', ...
 
 test('refuses a tracker-owned backlog with the reason', () => {
   const none = project({ source: 'none' });
-  for (const op of ['count', 'report']) {
+  for (const op of ['count', 'report', 'arch']) {
     const r = run(op, none);
     assert.equal(r.code, 3, `${op}: ${r.out}${r.err}`);
-    assert.ok(r.err.includes('owned by none'), r.err);
+    assert.match(r.err, /^refused: plan owner none — /m, r.err);
+    assert.equal(r.out, '', `${op}: no drift line`);
   }
-  const legacy = run('count', project({ source: null }));
-  assert.equal(legacy.code, 3, legacy.err);
-  assert.ok(legacy.err.includes('backlog_source=unset'), legacy.err);
-  const tracker = run('count', project({ source: 'tracker' }));
+  const tracker = run('count', project({ source: 'tracker', profile: { tracker: 'jira' } }));
   assert.equal(tracker.code, 3, tracker.err);
-  assert.ok(tracker.err.includes('backlog_source unresolved'), tracker.err);
+  assert.match(tracker.err, /^refused: plan owner tracker — /m, tracker.err);
+  assert.equal(tracker.out, '');
+  const invalid = run('count', project({ source: 'bogus' }));
+  assert.equal(invalid.code, 3, invalid.err);
+  assert.match(invalid.err, /^refused: plan owner invalid — /m, invalid.err);
+});
+
+test('a legacy owner may write, so count and the Phase 0 arch call run', () => {
+  const dir = project({ source: null });
+  ok(run('count', dir));
+  ok(run('arch', dir, '--json'));
+});
+
+test('a nested --root is judged by its own profile', () => {
+  const parent = tmp('backlog-drift-parent-');
+  write(parent, '.claude/project-profile.json', '{"tracker":"jira","workflow":{"backlog_source":"tracker"}}\n');
+  g(parent, 'init', '-q', '-b', 'main');
+  const child = path.join(parent, 'child');
+  fs.cpSync(project(), child, { recursive: true });
+  ok(run('count', child));
+  const legacyParent = project({ source: null });
+  const trackerChild = path.join(legacyParent, 'child');
+  fs.cpSync(project({ source: 'tracker', profile: { tracker: 'jira' } }), trackerChild, { recursive: true });
+  const r = run('count', trackerChild);
+  assert.equal(r.code, 3, r.out + r.err);
+  assert.match(r.err, /^refused: plan owner tracker — /m, r.err);
+});
+
+test('the CLI runs through a symlinked path', () => {
+  const link = path.join(tmp('backlog-drift-link-'), 'lib');
+  fs.symlinkSync(LIB, link);
+  const r = spawnSync(process.execPath, [path.join(link, 'backlog-drift.mjs'), 'count', '--root', project({ source: 'none' })], { encoding: 'utf8' });
+  assert.equal(r.status, 3, r.stdout + r.stderr);
+  assert.match(r.stderr, /^refused: plan owner none — /m, r.stderr);
+});
+
+test('a carry refuses at write time when the owner changed after the capture', () => {
+  const dir = project();
+  const snap = path.join(tmp('drift-snap-'), 'snap.json');
+  const shot = spawnSync(process.execPath, [CHECK, '--root', dir, '--review-snapshot', '--out', snap], { encoding: 'utf8' });
+  assert.equal(shot.status, 0, shot.stdout + shot.stderr);
+  const rec = spawnSync(process.execPath, [CHECK, '--root', dir, '--record-review', '--mode', 'detail', '--scope', 'all', '--verdict', 'ship', '--design', 'skipped', '--snapshot', snap, '--by', '/check-backlog'], { encoding: 'utf8' });
+  assert.equal(rec.status, 0, rec.stdout + rec.stderr);
+  const capture = carryCapture(dir);
+  write(dir, '.agents/backlog.md', editRow(read(dir, '.agents/backlog.md'), 'E1-3', setCell(STATUS, 'DONE')));
+  const baseline = read(dir, '.agents/backlog/review-baseline.json');
+  write(dir, '.claude/project-profile.json', '{"tracker":"jira","workflow":{"backlog_source":"tracker"}}\n');
+  const r = carryReview(dir, capture, { kinds: ['status'], tasks: ['E1-3'], by: '/update-backlog' });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^refused: plan owner tracker — no backlog write \(backlog-check --carry-review\)/, r.out);
+  assert.equal(read(dir, '.agents/backlog/review-baseline.json'), baseline, 'the baseline is unchanged');
 });
 
 test('refuses in a team clone', () => {

@@ -1061,6 +1061,8 @@ export function carryReview(root, capture, { kinds, tasks, by }) {
   };
   // The re-read guard of recordReview: a baseline written since the capture is never overwritten.
   if (pendingUpdate(root) || !fs.existsSync(sidecar) || sha256(fs.readFileSync(sidecar)) !== capture.baselineSha) return no('the review changed since the capture');
+  const refused = refuseUnlessLocal(root, 'backlog-check --carry-review');
+  if (refused) return { code: 1, out: refused, refused: true };
   try { writeAtomic(sidecar, `${JSON.stringify(data, null, 2)}\n`); } catch (err) { return no(`write failed — ${err.message}`); }
   return { code: 0, out: `Review: carried (light: ${kinds.join(',')} ${tasks.join(',')})` };
 }
@@ -2785,7 +2787,9 @@ export function main(argv = process.argv.slice(2)) {
     : args['record-review'] ? 'backlog-check --record-review'
       : args['review-gate'] !== undefined && args.unchecked ? 'backlog-check --review-gate --unchecked'
         : guardedSnapshot ? 'backlog-check --review-snapshot --out'
-          : null;
+          : args['carry-review'] ? 'backlog-check --carry-review'
+            : args['carry-capture'] ? 'backlog-check --carry-capture'
+              : null;
   const ownerRefusal = ownerWhat && refuseUnlessLocal(root, ownerWhat);
   if (ownerRefusal) { console.error(ownerRefusal); return 1; }
   if (args['carry-capture'] || args['carry-review']) return carryMain(args);

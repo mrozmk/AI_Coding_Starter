@@ -157,8 +157,9 @@ never in a role session or a team clone, and never by itself — the Supervisor 
 Operator starts it.
 
 1. `node .claude/lib/backlog-drift.mjs report --json --prs auto --out <scratch>/drift.json`
-   (`--drift --prs <file>` passes an offline PR file through instead of `auto`). A refusal (the
-   backlog is not local, a team clone) → print it and stop.
+   (`--drift --prs <file>` passes an offline PR file through instead of `auto`). A refusal (a plan
+   owner other than `local` or `legacy` — the `refused: plan owner <owner>` line of Phase 0's gate —
+   or a team clone) → print it and stop.
 2. **Clean interval** (`clean: true`) → `node .claude/lib/backlog-drift.mjs record --code-root <name> --rev <head>`
    per root, report `clean interval — watermark <sha7>`, stop. **Sync-only interval**
    (`syncOnly: true`) → `node .claude/lib/backlog-drift.mjs sync --from <scratch>/drift.json --write`,

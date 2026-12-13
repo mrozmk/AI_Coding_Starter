@@ -80,13 +80,14 @@ refused() { printf '%s\n' "$ERR" | grep -q "^refused: plan owner $1"; }
 anyrefused() { printf '%s\n%s\n' "$OUT" "$ERR" | grep -q '^refused:'; }
 
 # The write matrix: every script write entry point, the same argument lists under every owner.
-WM=(check-write record-review review-gate candidate-write snapshot-inside migrate-write plan-write set-profile github-apply)
+WM=(check-write record-review review-gate candidate-write snapshot-inside carry-capture carry-review migrate-write plan-write set-profile github-apply)
 prep() {  # prep <fx> → the scratch inputs the matrix reads (a review snapshot, answers), the candidate's PRD
   local s="$W/s-$(basename "$1")"
   mkdir -p "$s"
   cp "$1/docs/PRD.md" "$1/.agents/PRD.md"
   (cd "$1" && node .claude/lib/backlog-check.mjs --root "$1" --review-snapshot --out "$s/snap.json" >/dev/null 2>&1)
   printf '{"machines":[{"id":"M1","teams":3}],"today":"2026-12-08"}\n' > "$s/answers.json"
+  printf '{"schema":1,"files":{}}\n' > "$s/capture.json"
 }
 wm() {  # wm <fx> <entry> → OUT, ERR, RC
   local d="$1" s="$W/s-$(basename "$1")"
@@ -100,6 +101,9 @@ wm() {  # wm <fx> <entry> → OUT, ERR, RC
     migrate-write) run "$d" node .claude/lib/backlog-migrate.mjs --root "$d" --write ;;
     plan-write) run "$d" node .claude/lib/delivery-plan.mjs --root "$d" --write ;;
     set-profile) run "$d" node .claude/lib/delivery-plan.mjs --root "$d" --set-profile "$s/answers.json" ;;
+    carry-capture) run "$d" node .claude/lib/backlog-check.mjs --root "$d" --carry-capture --out "$s/carry-out.json" ;;
+    carry-review) run "$d" node .claude/lib/backlog-check.mjs --root "$d" --carry-review --from "$s/capture.json" \
+      --kinds status --tasks E1-1 --by /update-backlog ;;
     github-apply) run "$d" node .claude/lib/github-sync.mjs --root "$d" --epic E1 --apply --yes ;;
   esac
 }
@@ -163,7 +167,7 @@ check $? "tracker: catalog reports the criterion unresolvable with reason plan o
 
 # --- local ---------------------------------------------------------------------------------------
 ok=0
-for e in check-write record-review review-gate candidate-write snapshot-inside plan-write set-profile; do
+for e in check-write record-review review-gate candidate-write snapshot-inside carry-capture plan-write set-profile; do
   d="$(fx "local-$e" "$P_LOCAL")"
   prep "$d"
   wm "$d" "$e"
@@ -173,6 +177,7 @@ for e in check-write record-review review-gate candidate-write snapshot-inside p
     snapshot-inside) [ -f "$d/.agents/backlog/snap.json" ] || { echo "  $e: no snapshot"; ok=1; } ;;
     plan-write) [ -f "$d/.agents/backlog/delivery-plan.md" ] || { echo "  $e: no delivery-plan.md"; ok=1; } ;;
     set-profile) grep -q '"M1"' "$d/.claude/project-profile.json" || { echo "  $e: no M1 in the profile"; ok=1; } ;;
+    carry-capture) [ -f "$W/s-$(basename "$d")/carry-out.json" ] || { echo "  $e: no capture"; ok=1; } ;;
   esac
 done
 d="$(fx local-migrate "$P_LOCAL")"
