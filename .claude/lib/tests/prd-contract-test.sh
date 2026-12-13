@@ -469,7 +469,7 @@ run_sec() {
   ERR="$(cat "$WORK/err")"
 }
 # the block's bounds() imports fenceScanner from the project root
-prd_lib() { mkdir -p "$1/.claude/lib" && cp "$ROOT/.claude/lib/backlog-check.mjs" "$ROOT/.claude/lib/yaml-subset.mjs" "$1/.claude/lib/"; }
+prd_lib() { mkdir -p "$1/.claude/lib" && cp "$ROOT/.claude/lib/backlog-check.mjs" "$ROOT/.claude/lib/yaml-subset.mjs" "$ROOT/.claude/lib/plan-owner.mjs" "$ROOT/.claude/lib/backlog-source.sh" "$1/.claude/lib/"; }
 showed() { case "$OUT" in "section $1: $2 sum="*) return 0 ;; esac; return 1; }
 PS="$(skeleton "$ROOT/$PT" 2>/dev/null)"
 rc=0

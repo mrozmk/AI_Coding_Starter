@@ -1,10 +1,12 @@
 ---
 description: Mirror .agents/backlog.md into GitHub issues — Epics as issues, Tasks as their sub-issues, every issue on the profile's Project; one-way, create-only, idempotent, previewed and confirmed per Epic
 argument-hint: "[E<n>] [--preview] [--unchecked]"
-allowed-tools: Bash(node .claude/lib/github-sync.mjs:*), Bash(node .claude/lib/backlog-check.mjs:*), AskUserQuestion
+allowed-tools: Bash(node .claude/lib/github-sync.mjs:*), Bash(node .claude/lib/backlog-check.mjs:*), AskUserQuestion, Bash(bash .claude/lib/backlog-source.sh owner)
 ---
 
 # /github-sync — the backlog as GitHub issues
+
+**Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), first, in every mode: `tracker` → stop: "plan owner is tracker — the tracker owns the plan; take requirement work to /brainstorm-ba"; `none` → stop: "plan owner is none — this project keeps no plan; record a local owner with /setup:start --rerun first"; `invalid` → stop with the `repair=` line; `local` and `legacy` → the sync below. `github-sync.mjs` refuses the same owners itself (exit 1, a `refused:` line) and re-checks before every write of an apply.
 
 The GitHub counterpart of `/jira sync`, for `tracker: github`. The backlog stays the planning source
 of truth; GitHub mirrors it. **One-way and create-only:** an issue that exists is never edited,

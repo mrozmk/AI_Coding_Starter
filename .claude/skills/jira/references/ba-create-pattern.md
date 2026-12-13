@@ -32,6 +32,12 @@ call is this text's job — the steps below bind each field to it.
    → stop before any Jira call: "this project now has a backlog — run `/update-backlog <spec>`,
    then `/jira draft` → `/jira send`; `--ba-spec` is only for a project without one" (a Task created
    here would have no backlog row key, and `send` would create it again).
+   **Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`),
+   before item 2, which applies only under `legacy`: under `tracker`, `none` or `invalid` the flow
+   proceeds whatever `.agents/backlog.md` holds (it is not the plan). Under a local plan owner /jira create --ba-spec always stops before extraction:
+   backlog absent or empty → "run `/setup:create-backlog` first"; unreadable or a legacy WP backlog →
+   the checker's repair; readable → item 2's `/update-backlog` stop. Under `legacy` item 2 stays
+   exactly as written.
 3. Run `node .claude/skills/jira/scripts/ba-tasks.mjs <spec> [--task <id>]`.
    - Exit 1 → print its stderr verbatim and stop (nothing created).
    - Exit 0 with an empty `tasks` → "nothing ready to create", list `held` with their questions, stop.

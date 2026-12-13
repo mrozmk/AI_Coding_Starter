@@ -38,6 +38,7 @@ import {
   readBacklogFiles, resolveTask, reviewFingerprint, reviewGateMessage, reviewSkipMessage, reviewState, reviewStateMessage,
   skipReview, stripInternal,
 } from './backlog-check.mjs';
+import { refuseUnlessLocal } from './plan-owner.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const NAMESPACE = /\*\*Jira namespace:\*\*\s*`?([a-z0-9]+(?:-[a-z0-9]+)*)`?/;
@@ -46,7 +47,17 @@ const CELL = /^#(\d+)( \(unverified\))?$/;
 const SUB_ISSUE_LIMIT = 100;
 
 class Stop extends Error { constructor(code, msg) { super(msg); this.code = code; } }
+// A plan-owner refusal: printed as is, so its line starts `refused:` (.agents/reference/plan-owner.md).
+class OwnerStop extends Stop {}
 const say = (s) => process.stdout.write(`${s}\n`);
+
+/** R6: the owner is re-read before every write; a refusal names the issues this run already created. */
+function ownerCheck(root, created = []) {
+  const r = refuseUnlessLocal(root, 'github-sync');
+  if (!r) return;
+  const done = created.length ? `\nissues created in this run (recover them): ${created.map((c) => `#${c.number} (${c.id})`).join(', ')}` : '';
+  throw new OwnerStop(1, `${r}${done}`);
+}
 
 function parseArgs(argv) {
   const a = { root: process.cwd(), epic: null, preview: false, apply: false, yes: false, unchecked: false };
@@ -237,6 +248,7 @@ function capacity(root, tmp, epic, tasks) {
 // ---- run --------------------------------------------------------------------------------------
 
 function run(a) {
+  ownerCheck(a.root);
   const file = path.join(a.root, '.agents/backlog.md');
   if (!fs.existsSync(file)) throw new Stop(1, 'no .agents/backlog.md — run /setup:create-backlog first');
   const check = spawnSync(process.execPath, [path.join(HERE, 'backlog-check.mjs'), '--root', a.root], { encoding: 'utf8' });
@@ -269,6 +281,7 @@ function run(a) {
   const refusal = incompleteRefusal(tasks.filter((x) => chosenIds.has(x.epic) && isNone(x.cell)));
   if (refusal) throw new Stop(1, refusal);
   if (review.state !== 'fresh' && a.apply) {
+    ownerCheck(a.root);
     const r = skipReview(a.root, file, '/github-sync');
     if (!r.ok) throw new Stop(1, r.message);
     // The inserted line shifts every row line setCell uses: re-read, and refuse a backlog whose
@@ -317,28 +330,33 @@ function preview(ns, groups, numbers) {
 
 function apply(root, tmp, file, ns, g, numbers) {
   const rows = [g.epic, ...g.tasks];
-  for (const row of rows.filter((r) => r.action === 'recover')) setCell(file, row.line, row.col, `#${row.number} (unverified)`);
+  const created = [];
+  for (const row of rows.filter((r) => r.action === 'recover')) { ownerCheck(root, created); setCell(file, row.line, row.col, `#${row.number} (unverified)`); }
   for (const row of rows.filter((r) => r.action === 'create')) {
     const body = path.join(tmp, `${row.id}.md`);
     fs.writeFileSync(body, fullBody(ns, row, numbers));
+    ownerCheck(root, created);
     const out = tracker(root, ['create-issue', '--marker', markerOf(ns, row), '--title', titleOf(row), '--body-file', body]);
     const n = Number(/^(created|exists) (\d+)$/m.exec(out)?.[2]);
     if (!n) throw new Stop(4, `${row.id}: create-issue printed '${out}'`);
     row.number = n; numbers[row.id] = n;
+    created.push({ id: row.id, number: n });
     // create-issue already put it on the board; a warning line leaves it to the project-add below.
     row.onBoard = /^project: (added|exists|skipped \(no project\))$/m.test(out);
+    ownerCheck(root, created);
     setCell(file, row.line, row.col, `#${n} (unverified)`);  // at once: a crash after this is a recover
     say(`${row.id} ${out}`);
   }
-  for (const t of g.tasks) say(`${t.id} sub-issue: ${tracker(root, ['add-sub-issue', String(g.epic.number), String(t.number)])}`);
+  for (const t of g.tasks) { ownerCheck(root, created); say(`${t.id} sub-issue: ${tracker(root, ['add-sub-issue', String(g.epic.number), String(t.number)])}`); }
   for (const row of rows) {
+    if (!row.onBoard) ownerCheck(root, created);
     say(`${row.id} project: ${row.onBoard ? '(added by create)' : tracker(root, ['project-add', String(row.number)])}`);
   }
   const back = readMarkers(root, tmp, ns);
   let bad = 0;
   for (const row of rows) {
     const nums = [...new Set((back[markerOf(ns, row)] ?? []).map((h) => h.number))];
-    if (nums.length === 1 && nums[0] === row.number) setCell(file, row.line, row.col, `#${row.number}`);
+    if (nums.length === 1 && nums[0] === row.number) { ownerCheck(root, created); setCell(file, row.line, row.col, `#${row.number}`); }
     else { bad += 1; say(`${row.id} NOT verified — the marker is on ${nums.map((x) => `#${x}`).join(', ') || 'no issue'}; the cell stays unverified`); }
   }
   const changed = rows.filter((r) => r.changed).map((r) => r.id);
@@ -351,7 +369,7 @@ export function main(argv = process.argv.slice(2)) {
     return run(parseArgs(argv));
   } catch (err) {
     if (!(err instanceof Stop)) throw err;
-    process.stderr.write(`github-sync: ${err.message}\n`);
+    process.stderr.write(err instanceof OwnerStop ? `${err.message}\n` : `github-sync: ${err.message}\n`);
     return err.code;
   }
 }

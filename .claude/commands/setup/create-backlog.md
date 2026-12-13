@@ -1,6 +1,7 @@
 ---
 description: Build the reviewed .agents/backlog.md in one run — the cut (Epics and Tasks with sizes M/H/XH, dependency DAG, Scope CORE / MUST, team work only — account-side work and other teams' work in an outside-the-dev-backlog section, story map, one Epic file per Epic) with a width check and a cut review, then the criteria (Goal, scope lines, acceptance criteria and the Mockups tie per Task), then the one review engine of /check-backlog, recorded — the delivery map the pipeline and /jira sync consume
 argument-hint: "[path-to-prd | optional — defaults to docs/PRD.md]"
+allowed-tools: Bash(bash .claude/lib/backlog-source.sh owner)
 ---
 
 # Create Backlog: Operationalize the PRD into a Delivery Map
@@ -43,6 +44,8 @@ This command produces a backlog — never code, never a spec, never a plan. Do N
 ## Process
 
 ### Phase 0: Locate the inputs and guard the output
+
+**Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), first, before step 1 (a resume included), and again before each write phase (Phase 6, the Phase 7 gate, S2.2 and S2.5) and before each `@backlog-author`, `@backlog-epic-author`, fixer or repair spawn (R6): `tracker` → stop: "plan owner is tracker — the tracker owns the plan; take requirement work to /brainstorm-ba"; `none` → stop: "plan owner is none — this project keeps no plan; record a local owner with /setup:start --rerun first"; `invalid` → stop with the `repair=` line; `local` and `legacy` → the run below. A refusal mid-run writes nothing more and names what was already written. Phase 8's next steps follow the same owner.
 
 > **Loader Convention.** This command assumes `/prime` already loaded `CLAUDE.md`, `index.md`, `project-brief.md`, `architecture.md`. Do **not** re-read those "for context". The PRD, `docs/discovery.md`, `docs/architecture.md` and `docs/map/system.yaml` are this command's **sources of truth for transformation** — read them directly, in full, when present (like `/maintain:refresh-brief` does). If context isn't primed, ask the user to run `/prime` first.
 

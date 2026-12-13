@@ -32,6 +32,8 @@ code are compared byte for byte; `+` vs `and` is always a content change.
 
 ## Steps (per Epic)
 
+**Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), before the first step: `tracker`, `none` or `invalid` → refuse as `SKILL.md` → Flow H states; `local` and `legacy` → the steps below.
+
 1. **Fetch** — `jira_get_issue` for the Epic and each keyed file: `description`, `issuelinks`,
    `labels`, `status`, `components`, `parent`. Not found → "not found in Jira" in the report; the file
    is untouched.

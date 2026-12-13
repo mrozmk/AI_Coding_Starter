@@ -598,6 +598,7 @@ test('missing backlog-check degrades dependent layers and exits 0', () => {
   const lib = path.join(d, '.claude', 'lib');
   fs.mkdirSync(lib, { recursive: true });
   fs.copyFileSync(SCRIPT, path.join(lib, 'prime-ba.mjs'));
+  for (const f of ['plan-owner.mjs', 'backlog-source.sh']) fs.copyFileSync(path.resolve(HERE, '..', f), path.join(lib, f));
   frame(d);
   write(d, 'docs/PRD.md', prdText({ ids: 3, decisions: 2 }));
   fill(d, '.agents/specs/2026-01-01-a.md', 500, '# Design: a\n');
@@ -900,4 +901,126 @@ test('hash prints the run-stripped sha12 for docs/discovery.md and the plain sha
   r = run(['hash'], { cwd: d });
   assert.equal(r.status, 2);
   assert.match(r.stderr, /usage/);
+});
+
+// ---------------------------------------------------------------------------------------------
+// The plan owner (#460): the OWNER row, and the backlog layer only under a local or legacy owner
+// ---------------------------------------------------------------------------------------------
+
+const ownerRepo = (profile) => {
+  const d = tmpRepo({ git: true });
+  frame(d);
+  if (profile !== undefined) write(d, '.claude/project-profile.json', `${JSON.stringify(profile)}\n`);
+  return d;
+};
+const ownerRows = (out) => rows(out, 'OWNER');
+const ownerWarns = (out) => out.split('\n').filter((l) => l.startsWith('WARN\tplan-owner\t'));
+const backlogLayer = (out) => rows(out, 'LAYER').some((r) => r[1] === 'backlog' || r[1] === 'backlog-file');
+const missingBacklog = (out) => out.split('\n').filter((l) => l.startsWith('MISSING\tbacklog'));
+const BACKLOG_FIXTURE = path.resolve(HERE, 'fixtures', 'prd-contract', 'new', '.agents', 'backlog.md');
+
+test('owner tracker prints an OWNER row and no backlog layer or MISSING backlog', () => {
+  const d = ownerRepo({ tracker: 'jira', workflow: { backlog_source: 'tracker' } });
+  write(d, '.agents/backlog.md', fs.readFileSync(BACKLOG_FIXTURE, 'utf8'));
+  const out = plan(d);
+  assert.deepEqual(missingBacklog(out), [], out);
+  assert.ok(!backlogLayer(out), out);
+  assert.ok(!loadPaths(out).includes('.agents/backlog.md'), out);
+  const o = ownerRows(out);
+  assert.equal(o.length, 1, out);
+  assert.equal(o[0][1], 'tracker');
+  assert.ok(o[0][3].includes('/brainstorm-ba'), o[0].join(' | '));
+  assert.deepEqual(ownerWarns(out), []);
+  const ex = run(['extract', 'backlog', '--root', d]);
+  assert.equal(ex.status, 0, ex.stderr);
+  assert.ok(ex.stdout.includes('plan owner tracker — .agents/backlog.md is not the plan'), ex.stdout);
+});
+
+test('owner none prints the OWNER row and no backlog cue', () => {
+  const d = ownerRepo({ workflow: { backlog_source: 'none' } });
+  const out = plan(d);
+  assert.equal(ownerRows(out)[0]?.[1], 'none', out);
+  assert.ok(!out.includes('/setup:create-backlog'), out);
+  assert.deepEqual(missingBacklog(out), []);
+});
+
+test('owner invalid prints the repair line once', () => {
+  const d = ownerRepo({ workflow: { backlog_source: 'jira' } });
+  const out = plan(d);
+  assert.equal(ownerRows(out)[0]?.[1], 'invalid', out);
+  const w = ownerWarns(out);
+  assert.equal(w.length, 1, out);
+  assert.ok(w[0].includes('must be tracker, local or none'), w[0]);
+  assert.deepEqual(missingBacklog(out), []);
+});
+
+test('owner tracker with an unresolved tracker keeps the route and warns once', () => {
+  const d = ownerRepo({ tracker: 'github', workflow: { backlog_source: 'tracker' } });
+  const out = plan(d);
+  const o = ownerRows(out);
+  assert.equal(o[0]?.[1], 'tracker', out);
+  assert.ok(o[0][3].includes('/brainstorm-ba'));
+  assert.equal(ownerWarns(out).length, 1, out);
+});
+
+test('legacy profile keeps MISSING backlog and prints the unset OWNER row', () => {
+  const d = ownerRepo({ tracker: 'none' });
+  const out = plan(d);
+  assert.ok(out.split('\n').includes('MISSING\tbacklog\t.agents/backlog.md absent — /setup:create-backlog'), out);
+  const o = ownerRows(out);
+  assert.equal(o[0]?.[1], 'legacy', out);
+  assert.ok(o[0].join('\t').includes('plan owner: unset — commands follow the backlog file; record it with /setup:start --rerun'));
+});
+
+test('OWNER row carries the knowledge readiness', () => {
+  const d = ownerRepo({ workflow: { backlog_source: 'none' } });
+  assert.equal(ownerRows(plan(d))[0]?.[2], 'knowledge: no wiki (/setup:createwikillm)');
+  write(d, '.agents/wiki/index.md', '# Wiki\n');
+  assert.equal(ownerRows(plan(d))[0]?.[2], 'knowledge: wiki present');
+});
+
+test('owner local with an empty or malformed backlog prints MISSING and no backlog layer', () => {
+  const d = ownerRepo({ workflow: { backlog_source: 'local' } });
+  write(d, '.agents/backlog.md', '');
+  let out = plan(d);
+  assert.deepEqual(missingBacklog(out), ['MISSING\tbacklog\t.agents/backlog.md absent — /setup:create-backlog'], out);
+  assert.ok(!backlogLayer(out), out);
+  write(d, '.agents/backlog.md', '# Backlog\n\n## Task table\n| ID | Epic | Task |\n|---|---|---|\n| E1-1 | E1 | a |\n');
+  out = plan(d);
+  const m = missingBacklog(out);
+  assert.equal(m.length, 1, out);
+  assert.ok(m[0].startsWith('MISSING\tbacklog\t.agents/backlog.md unreadable — '), m[0]);
+  assert.ok(!backlogLayer(out), out);
+  const ex = run(['extract', 'backlog', '--root', d]);
+  assert.ok(ex.stdout.includes('.agents/backlog.md unreadable — '), ex.stdout);
+});
+
+test('owner local with a checker content finding keeps the backlog layer and the checker output', () => {
+  const d = ownerRepo({ workflow: { backlog_source: 'local' } });
+  const md = fs.readFileSync(BACKLOG_FIXTURE, 'utf8').replace('| M | 4 | E1-1 | MUST |', '| M | 4 | E9-9 | MUST |');
+  write(d, '.agents/backlog.md', md);
+  const out = plan(d);
+  assert.deepEqual(missingBacklog(out), [], out);
+  assert.ok(backlogLayer(out), out);
+  const ex = run(['extract', 'backlog', '--root', d]);
+  assert.equal(ex.status, 0, ex.stderr);
+  assert.ok(!ex.stdout.includes('unreadable'), ex.stdout);
+  assert.ok(ex.stdout.startsWith('backlog-check:\n'), ex.stdout);
+  assert.ok(ex.stdout.includes('unknown dependency E9-9'), ex.stdout);
+  assert.ok(ex.stdout.split('\n').includes('exit 1'), ex.stdout);
+});
+
+test('owner local with an Epic file finding keeps the backlog layer and the checker output', () => {
+  const d = ownerRepo({ workflow: { backlog_source: 'local' } });
+  write(d, '.agents/backlog.md', fs.readFileSync(BACKLOG_FIXTURE, 'utf8'));
+  const epic = path.join(path.dirname(BACKLOG_FIXTURE), 'backlog', 'E1-pre-orders.md');
+  write(d, '.agents/backlog/E1-pre-orders.md', `${fs.readFileSync(epic, 'utf8')}\n## Notes for later\n`);
+  const out = plan(d);
+  assert.deepEqual(missingBacklog(out), [], out);
+  assert.ok(backlogLayer(out), out);
+  const ex = run(['extract', 'backlog', '--root', d]);
+  assert.equal(ex.status, 0, ex.stderr);
+  assert.ok(!ex.stdout.includes('unreadable'), ex.stdout);
+  assert.ok(ex.stdout.startsWith('backlog-check:\n'), ex.stdout);
+  assert.ok(ex.stdout.includes('unexpected heading'), ex.stdout);
 });

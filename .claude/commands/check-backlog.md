@@ -1,7 +1,7 @@
 ---
 description: Independent critic + grill for .agents/backlog.md and its Epic files (structure or detail mode, from the Detail header) — @start-critic grades them against the backlog rubric and, when the project has mockups, a design step (K13) compares them with the requirements, one Codex cross-model review attacks the cut and the order, the main thread judges, the user decides, accepted fixes go through /update-backlog's apply phase
 argument-hint: "[--epic E<n>] [--since D-k]"
-allowed-tools: Bash(node .claude/lib/regression/catalog.mjs:*)
+allowed-tools: Bash(node .claude/lib/regression/catalog.mjs:*), Bash(bash .claude/lib/backlog-source.sh owner)
 ---
 
 # Check Backlog: Critic + Grill
@@ -32,6 +32,8 @@ the `**Tasks:**` lines of `D-k` and every later `D-n`, plus one hop of `Relates`
 ---
 
 ## 0. Preconditions
+
+**Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), first, and again before step 6's apply and step 10's record (R6): `tracker` → stop: "plan owner is tracker — the tracker owns the plan; take requirement work to /brainstorm-ba"; `none` → stop: "plan owner is none — this project keeps no plan; record a local owner with /setup:start --rerun first"; `invalid` → stop with the `repair=` line; `local` and `legacy` → the check below. Step 9's next steps follow the same owner.
 
 `/prime` ran; `.agents/backlog.md` exists; the PRD's `**Current:**` equals the backlog's
 `**Scope rev:**` — otherwise "run `/update-backlog` first" and stop (a check against a stale backlog

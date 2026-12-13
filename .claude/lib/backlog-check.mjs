@@ -26,6 +26,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml } from './yaml-subset.mjs';
+import { insideInstalledBacklog, overlapsInstalledBacklog, refuseUnlessLocal } from './plan-owner.mjs';
 
 export const SIZE_POINTS = { M: 4, H: 8, XH: 16 };
 const TASK_TYPES = new Set(['story', 'tech']);
@@ -874,6 +875,8 @@ export function recordReview(root, backlogPath, md, epicFiles, opts) {
 
   // Every write goes through here: one re-read right before it, so a concurrent change is refused, not overwritten.
   const write = (steps, message) => {
+    const refused = refuseUnlessLocal(root, 'backlog-check --record-review');
+    if (refused) return { code: 1, out: refused, refused: true };
     const sideNow = fs.existsSync(sidecar) ? fs.readFileSync(sidecar) : null;
     const moved = fs.readFileSync(backlogPath, 'utf8') !== md || (sideNow === null ? sideBefore !== null : sideBefore === null || !sideNow.equals(sideBefore));
     if (moved || pendingUpdate(root)) return { code: 1, out: 'Baseline: not recorded — the backlog or its baseline changed while recording; rerun the same call' };
@@ -1081,6 +1084,8 @@ export function skipReview(root, backlogPath, command) {
   if (!REVIEW_CONSUMERS.includes(command)) throw new Error(`skipReview: unknown command ${JSON.stringify(command)}`);
   const message = pendingUpdate(root);
   if (message) return { ok: false, message };
+  const refused = refuseUnlessLocal(root, `skip of the review via ${command}`);
+  if (refused) return { ok: false, message: refused, refused: true };
   const who = reviewSkipper(root);
   const date = new Date().toISOString().slice(0, 10);
   writeAtomic(backlogPath, recordUnchecked(fs.readFileSync(backlogPath, 'utf8'), { date, who, command }));
@@ -2703,6 +2708,7 @@ function reviewGate(root, backlogPath, md, epicFiles, command, unchecked) {
   if (review.state === 'fresh') return 0;
   if (!unchecked) { console.log(reviewGateMessage(review.state, command, review.recovery)); return 1; }
   const r = skipReview(root, backlogPath, command);
+  if (r.refused) { console.error(r.message); return 1; }
   if (!r.ok) { console.log(`backlog review: ${review.state} — ${r.message}`); return 1; }
   console.log(reviewSkipMessage(review.state, r, command));
   return 0;
@@ -2769,6 +2775,19 @@ function carryMain(args) {
 export function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   if (!args || args.help || (args._.length && !args['next-ids'])) { console.error(USAGE); return 2; }
+  // R6 (.agents/reference/plan-owner.md): every write that can reach the installed backlog needs a
+  // local (or legacy) owner — refused here, before any other check, and again right before the write.
+  const root = path.resolve(args.root ?? process.cwd());
+  // An empty --candidate selects the installed files below (`args.candidate ? … : null`), so it is guarded as none.
+  const ownerGuardedWrite = args.write === true && (!args.candidate || overlapsInstalledBacklog(root, path.resolve(root, args.candidate)));
+  const guardedSnapshot = args['review-snapshot'] && !args.candidate && typeof args.out === 'string' && insideInstalledBacklog(root, path.resolve(args.out));
+  const ownerWhat = ownerGuardedWrite ? 'backlog-check --write'
+    : args['record-review'] ? 'backlog-check --record-review'
+      : args['review-gate'] !== undefined && args.unchecked ? 'backlog-check --review-gate --unchecked'
+        : guardedSnapshot ? 'backlog-check --review-snapshot --out'
+          : null;
+  const ownerRefusal = ownerWhat && refuseUnlessLocal(root, ownerWhat);
+  if (ownerRefusal) { console.error(ownerRefusal); return 1; }
   if (args['carry-capture'] || args['carry-review']) return carryMain(args);
   const gate = args['review-gate'];
   if (args.unchecked && gate === undefined) { console.error(`backlog-check: --unchecked needs --review-gate\n${USAGE}`); return 2; }
@@ -2788,7 +2807,6 @@ export function main(argv = process.argv.slice(2)) {
     if (Object.keys(args).some((k) => !['_', 'root', 'review-gate', 'unchecked'].includes(k))) { console.error('backlog-check: --review-gate takes only --root and --unchecked'); return 2; }
     if (!REVIEW_CONSUMERS.includes(gate)) { console.error(`backlog-check: --review-gate: unknown command ${JSON.stringify(gate)} (one of ${REVIEW_CONSUMERS.join(', ')})\n${USAGE}`); return 2; }
   }
-  const root = path.resolve(args.root ?? process.cwd());
   if (args.mapped) {
     if (Object.keys(args).some((k) => !['_', 'root', 'mapped'].includes(k))) { console.error('backlog-check: --mapped takes only --root'); return 2; }
     return printMapped(root);
@@ -2817,12 +2835,14 @@ export function main(argv = process.argv.slice(2)) {
   if (!preBacklog && (md === null || md.trim() === '')) { console.error(`backlog-check: ${candidate ? `${backlogPath}` : '.agents/backlog.md'} not found under ${root}\n${USAGE}`); return 2; }
   if (gate !== undefined) return reviewGate(root, backlogPath, md, epicFiles, gate, args.unchecked === true);
   if (args['review-snapshot']) {
+    const refused = guardedSnapshot && refuseUnlessLocal(root, 'backlog-check --review-snapshot --out');
+    if (refused) { console.error(refused); return 1; }
     fs.writeFileSync(path.resolve(args.out), `${JSON.stringify(reviewSnapshot(root, md, epicFiles, { dir: args.dir }), null, 2)}\n`);
     return 0;
   }
   if (args['record-review']) {
     const r = recordReview(root, backlogPath, md, epicFiles, { ...args, tasks, snapshot: path.resolve(args.snapshot) });
-    if (r.code === 2) console.error(r.out); else console.log(r.out);
+    if (r.code === 2 || r.refused) console.error(r.out); else console.log(r.out);
     return r.code;
   }
   if (args.fingerprint) { console.log(reviewFingerprint(md, epicFiles)); return 0; }
@@ -2900,6 +2920,8 @@ export function main(argv = process.argv.slice(2)) {
         const storyMap = renderStoryMap(parsed.tasks, inventory.flows);
         const next = replaceRegion(md, 'storymap', storyMap || '_No flows in docs/discovery.md — no story map._');
         const changed = epicFiles.map((f) => ({ name: f.name, next: renderEpicFile(f.text, parsed), text: f.text })).filter((f) => f.next !== f.text);
+        const refused = ownerGuardedWrite && refuseUnlessLocal(root, 'backlog-check --write');
+        if (refused) { console.error(refused); return 1; }
         // Epic files first, backlog.md last: an interrupted write leaves the index stale, never the details.
         for (const f of changed) writeAtomic(path.join(epicDir, f.name), f.next);
         if (next !== md) writeAtomic(backlogPath, next);

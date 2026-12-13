@@ -18,6 +18,7 @@ import {
   backlogFingerprint, byIdAsc, chainPaths, checkAgainstRoot, collidingPlaces, NO_CORE_WARNING, NO_PLACES, parseBacklog,
   readBacklogFiles, qualityMarker, readIfExists, SCOPES, SIZE_POINTS, writeAtomic,
 } from './backlog-check.mjs';
+import { refuseUnlessLocal } from './plan-owner.mjs';
 
 export const DEFAULTS = {
   velocity: { pessimistic: 64, optimal: 96, sprint_days: 10, basis: 'assumption' },
@@ -956,6 +957,8 @@ function profileOperation(root, args) {
   try { text = fs.readFileSync(file, 'utf8'); } catch (err) { console.error(`delivery-plan: cannot read ${file}: ${err.message}`); return 2; }
   let answers;
   try { answers = JSON.parse(text); } catch { console.error(`delivery-plan: ${file} is not JSON`); return 2; }
+  const refused = refuseUnlessLocal(root, 'delivery-plan --set-profile');
+  if (refused) { console.error(refused); return 1; }
   let res;
   try { res = setProfile(root, answers); } catch (err) { console.error(`delivery-plan: cannot write .claude/project-profile.json: ${err.message}`); return 1; }
   if (res.error) { console.error(`delivery-plan: ${res.error}`); return 2; }
@@ -969,6 +972,10 @@ export function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   if (!args || args.help || args._.length) { console.error(USAGE); return 2; }
   const root = path.resolve(args.root ?? process.cwd());
+  // R6 (.agents/reference/plan-owner.md): refused before any read, re-checked right before the write.
+  const guarded = args.write ? 'delivery-plan --write' : !args['print-profile'] && args['set-profile'] !== undefined ? 'delivery-plan --set-profile' : null;
+  const early = guarded && refuseUnlessLocal(root, guarded);
+  if (early) { console.error(early); return 1; }
   if (args['print-profile'] || args['set-profile'] !== undefined) return profileOperation(root, args);
   const json = args.json === true;
   const fail = (errors, extra = {}) => {
@@ -997,6 +1004,8 @@ export function main(argv = process.argv.slice(2)) {
   try { plan = buildPlan({ backlog: parsed, flows: res.inventory.flows, places: res.inventory.places, config, compareCore: args['compare-core'] === true }); } catch (err) { console.error(`delivery-plan: ${err.message}`); return 1; }
   const text = args.write || !json ? renderPlan(plan) : null;
   if (args.write) {
+    const refused = refuseUnlessLocal(root, 'delivery-plan --write');
+    if (refused) { console.error(refused); return 1; }
     try { writeAtomic(path.join(root, PLAN_FILE), text); } catch (err) { console.error(`delivery-plan: cannot write ${PLAN_FILE}: ${err.message}`); return 1; }
   }
   if (json) console.log(JSON.stringify(planJson(plan)));

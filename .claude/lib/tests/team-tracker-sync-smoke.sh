@@ -18,7 +18,7 @@ mkdir -p "$GH_DIR"
 . "$(dirname "${BASH_SOURCE[0]}")/gh-stub.sh"
 gh_stub_install
 cp "$SRC/.claude/lib/github-sync.mjs" "$SRC/.claude/lib/backlog-check.mjs" "$SRC/.claude/lib/yaml-subset.mjs" \
-  "$SRC/.claude/lib/prime-ba.mjs" "$MAIN/.claude/lib/"
+  "$SRC/.claude/lib/prime-ba.mjs" "$SRC/.claude/lib/plan-owner.mjs" "$SRC/.claude/lib/backlog-source.sh" "$MAIN/.claude/lib/"
 
 TOP_GH='{repo: "owner/repo", project_owner: "owner", project_number: 2, project_id: "PVT_x",
   status_field_id: "PVTSSF_x", status_options: {started: "opt-started", delivered: "opt-delivered"}}'
@@ -728,5 +728,15 @@ expect 0 "created" "create-issue: a title with backticks, dollar and quotes is s
 jq -e --arg t "$T7" '.[-1].title == $t' "$GH_DIR/issues.json" >/dev/null \
   || fail "create-issue: a title with backticks, dollar and quotes is stored verbatim — got $(jq -r '.[-1].title' "$GH_DIR/issues.json")"
 echo "PASS create-issue: a title with backticks, dollar and quotes is stored verbatim"
+
+# The first --apply of (4) again, under a recorded local plan owner: the same writes as without one.
+solo '.workflow = {backlog_source: "local"}'; fx_reset; backlog
+issue 40 $'old body\n<!-- backlog:demo:E0-1 -->'
+: > "$GH_LOG"
+run "$MAIN" $SYNC --epic E0 --apply --yes
+expect 0 "apply E0: 2 created · 1 recovered · 3 verified" "github-sync: a local owner with tracker github writes as today"
+[ "$(creates)" = 2 ] || fail "github-sync: a local owner with tracker github writes as today — expected 2 creates, got $(creates)"
+[ "$(cell E0-1)" = "#40" ] || fail "github-sync: a local owner with tracker github writes as today — the orphan was not recovered"
+echo "PASS github-sync: a local owner with tracker github writes as today"
 
 echo "team-tracker-sync-smoke: OK"

@@ -1,6 +1,7 @@
 ---
 description: Light architecture for the first product slice — classify subdomains core/supporting/generic from discovery evidence, decide each bounded context on fixed dimensions (AD-n), derive the qualities (NFR-n), decide hosting, the infrastructure and delivery checklist and the environments, choose the stack, write docs/architecture.md + docs/map/system.yaml, judged by an independent critic
 argument-hint: "[--stack <area>] (empty = project-level)"
+allowed-tools: Bash(bash .claude/lib/backlog-source.sh owner)
 ---
 
 # /architect — Strategic DDD for the first slice
@@ -909,6 +910,8 @@ jq --arg s <value> '.app_surface = $s' .claude/project-profile.json > "$SCRATCH/
   `app_surface: profile says <x>, the stack says <y> — kept`.
 
 ## Phase 10 — Report
+
+**Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), once before this report: "while no `.agents/backlog.md` exists" in item 4 reads "while the plan owner is not `local` (legacy: while no backlog exists)"; under `tracker`, `none` or `invalid` items 4 and 5a name no `/update-backlog` reconcile (a retirement goes through `/discover` update mode) and item 8 names no `/setup:create-backlog` — its next step is `/brainstorm-ba`; `local` and `legacy` → the items as written.
 
 In chat, in the project's communication language, ≤40 lines — unless a 🔶 rethink signal or an
 unresolved blocker needs its evidence quoted, which is never compressed:

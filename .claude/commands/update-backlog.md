@@ -1,7 +1,7 @@
 ---
 description: Apply post-baseline scope changes (meeting notes, specs, discovery, decisions said in chat) to the PRD register AND .agents/backlog.md in one reviewed, validated write — protects work in progress, shows impact before acceptance, records one D-n
 argument-hint: "[<note | spec | docs/discovery.md> …] — empty = every pending source | --drift"
-allowed-tools: Bash(node .claude/lib/regression/catalog.mjs:*), Bash(node .claude/lib/backlog-migrate.mjs:*), Bash(node .claude/lib/backlog-drift.mjs:*)
+allowed-tools: Bash(node .claude/lib/regression/catalog.mjs:*), Bash(node .claude/lib/backlog-migrate.mjs:*), Bash(bash .claude/lib/backlog-source.sh owner), Bash(node .claude/lib/backlog-drift.mjs:*)
 ---
 
 # Update Backlog: Scope Change → Register + Backlog
@@ -39,6 +39,8 @@ Questions and the preview in the project's communication language; every artifac
 ---
 
 ## Phase 0 — Pre-flight
+
+**Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), first, before step 1, and again right before Phase 8's write (R6): `tracker` → stop: "plan owner is tracker — the tracker owns the plan; take requirement work to /brainstorm-ba"; `none` → stop: "plan owner is none — this project keeps no plan; record a local owner with /setup:start --rerun first"; `invalid` → stop with the `repair=` line; `local` and `legacy` → the update below. A register-only change under a non-local owner goes to `/discover` update mode.
 
 1. **Interrupted write.** `.agents/.pending-update/manifest.json` exists → remove every leftover
    `<target>.tmp` first, then classify each target the manifest lists by its current hash:

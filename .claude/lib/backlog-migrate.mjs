@@ -30,6 +30,7 @@ import {
   readBacklogFiles, realPath, relPosix, renderEpicFile, renderMeta, renderStoryMap, replaceRegion, REGIONS, SCOPES, sourcePrdOf, splitCells,
   within, writeAtomic,
 } from './backlog-check.mjs';
+import { overlapsInstalledBacklog, refuseUnlessLocal } from './plan-owner.mjs';
 
 const PARALLEL_HEADING = /^##\s+Parallel plan\b/;
 const BLOCKERS_HEADING = /^##\s+External blockers\b/;
@@ -498,6 +499,10 @@ export function main(argv = process.argv.slice(2)) {
   if (!args) { console.error(USAGE); return 2; }
   const root = path.resolve(args.root ?? process.cwd());
   const candidate = args.candidate ? path.resolve(root, args.candidate) : null;
+  // R6 (.agents/reference/plan-owner.md): a write that can reach the installed backlog needs a local owner.
+  const ownerGuarded = args.write && (!candidate || overlapsInstalledBacklog(root, candidate));
+  const early = ownerGuarded && refuseUnlessLocal(root, 'backlog-migrate --write');
+  if (early) { console.error(early); return 1; }
   if (candidate) {
     const refusal = candidateRefusal(root, candidate, args.candidate);
     if (refusal) { console.error(`backlog-migrate: ${refusal}`); return 2; }
@@ -545,6 +550,8 @@ export function main(argv = process.argv.slice(2)) {
     }
   }
   if (args.write) {
+    const refused = ownerGuarded && refuseUnlessLocal(root, 'backlog-migrate --write');
+    if (refused) { console.error(refused); return 1; }
     // Epic files first, backlog.md last: an interrupted run leaves the old index, which reruns cleanly.
     const before = new Map(existing.map((f) => [f.name, f.text]));
     for (const f of result.epicFiles) if (before.get(f.name) !== f.text) writeAtomic(path.join(epicDir, f.name), f.text);

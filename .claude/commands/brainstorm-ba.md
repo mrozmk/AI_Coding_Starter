@@ -1,5 +1,6 @@
 ---
 description: Requirements before Tasks — turn one input into a verified, approved requirements spec (coverage against the PRD, decisions, backlog, tracker and code; Task definitions; impact) under a 99 % certainty gate; writes nothing but the spec
+allowed-tools: Bash(bash .claude/lib/backlog-source.sh owner)
 argument-hint: "<pasted text | note or source path | tracker key(s) | Task or Epic id | URL | design link | waiting requirements spec>"
 ---
 
@@ -55,6 +56,8 @@ Refusals, in this order:
 
 **Resume.** The argument is a requirements spec (`**Kind:** requirements`) whose `**Status:**` starts with `Waiting —` → read it, take the reply from the invocation or the chat, and resume at Step 1 for the rows its open question affects, plus every row whose `**Verified against:**` revision moved while it waited (a Task that shipped or became protected meanwhile is judged again); the rest of the spec stands. A reply that opens a new question keeps it `Waiting`, the new paste-ready text replacing the old. A `Draft` one is a run that stopped before Step 8 → read it, re-run Step 1 for the rows whose `**Verified against:**` revision has moved, and continue at Step 4 with the spec as it stands — never a second spec for the same input.
 
+**Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), once, before the backlog format below and before both resume paths: `tracker`, `none` or `invalid` (print the `repair=` line once) → the environment line reads `backlog=not the plan`; the format test is skipped and `.agents/backlog.md` is not read; Step 1 keeps the Requirements and Decisions surfaces, the tracker and the code, and drops only the local Task source and what depends on it (`--next-ids`, the `--impact` Task rows, protection); a register change (supersede a `D-n`, retire an `NFR-n`) routes to `/discover` update mode, not `/update-backlog`; Step 9 takes the no-backlog rows. `local` → the format test below, and an absent, empty, unrecognised or refused backlog stops at Step 1 (R1). `legacy` → as written. The spec's `Verified against` metadata gains `plan owner: <owner>`; on a resume, a recorded owner that differs from the current one (or is missing — an older spec) voids every source-dependent decision (local coverage, protection, `/update-backlog` intents, the Task representation) and Step 1 re-runs on the current owner.
+
 **Backlog format** — read the Task table header of `.agents/backlog.md` once, testing in this order:
 `Wave` / `Slice` and no `Scope` → pre-Scope (such a header may carry `| Size |` and `| Depends on |`
 too) → stop: "run `node .claude/lib/backlog-migrate.mjs --write` first"; else `| Size |` and
@@ -65,7 +68,7 @@ criteria — named under *Not verified*); no file → `absent`.
 
 **Environment line**, printed once:
 
-`backlog=<new-format|legacy|absent> · tracker=<jira|github|none> · code=<name@sha[, behind n]… | none> · design=<source|none>`
+`backlog=<new-format|legacy|absent|not the plan> · tracker=<jira|github|none> · code=<name@sha[, behind n]… | none> · design=<source|none>`
 
 Tracker from `bash .claude/lib/team-tracker.sh which`; code roots from the session's `CODE_ROOT`
 rows (this repo when it holds source, plus `ba.code_repos`), each sha read now with
@@ -81,6 +84,8 @@ direct command (`/update-backlog`, `/jira update`, a tracker comment); a tool or
 `/brainstorm`. Stated, never silently switched.
 
 ### Step 1 — Existing-state verification
+
+**Plan owner** (Step 0's `bash .claude/lib/backlog-source.sh owner`; rules: `.agents/reference/plan-owner.md`): under `local` the backlog's readiness is established before source-dependent verification and Task shaping — on a fresh run and on both resume paths. An absent or empty file stops with `/setup:create-backlog`; an unrecognised header or no checker result stops with its repair (a content finding of the checker is not unreadable — R1); nothing is shaped or approved. After the repair the run re-verifies and shapes local update intents.
 
 Mandatory, before any question or proposal. Whenever a backlog, a tracker or a code root exists,
 establish **what is already there** for the area the input touches, on four surfaces:
@@ -361,6 +366,8 @@ impact list, the conflicts, and the review's applied edits and 🔶 rethink sign
 ### Step 9 — Terminal gate
 
 Print the one row that matches `backlog × tracker`, name the next command, and stop:
+
+**Plan owner** (Step 0's `bash .claude/lib/backlog-source.sh owner`; rules: `.agents/reference/plan-owner.md`) picks the Backlog column: `tracker`, `none` or `invalid` → the **no** rows, whatever the file holds; `local` → the **yes** rows, and a missing, empty or unrecognised backlog names `/setup:create-backlog` (or the repair) first — never the tracker create path; `legacy` → as below.
 
 Without a backlog (or `legacy`), first list every `ready` Task as `<id> — <title> · Size <S>`. Name
 the *New Tasks* command only when at least one Task is `ready`; a spec with only changes to existing

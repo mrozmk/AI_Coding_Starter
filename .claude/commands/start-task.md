@@ -1,7 +1,7 @@
 ---
 description: Bootstrap a tracker task end-to-end — derive branch type from the issue, cut a working branch off the fresh base branch, prime, then brainstorm
 argument-hint: "<ISSUE-KEY> [--line <branch>] [--takeover] (e.g. PROJ-42 · PROJ-42 --line release/1.x; with tracker github: 42 or #42)"
-allowed-tools: Bash(git status:*), Bash(git branch:*), Bash(git switch:*), Bash(git rev-parse:*), Bash(git fetch:*), Bash(git ls-remote:*), Bash(bash .claude/lib/team-tracker.sh read:*), Bash(bash .claude/lib/team-tracker.sh show:*), Bash(bash .claude/lib/branch-model.sh:*), mcp__atlassian__jira_get_issue, Skill, AskUserQuestion, Bash(bash .claude/lib/team-claim.sh:*), mcp__atlassian__jira_get_transitions, mcp__atlassian__jira_add_comment, mcp__atlassian__jira_transition_issue, Bash(jq:*), Bash(mv:*), Bash(node .claude/lib/tracker-snapshot.mjs:*)
+allowed-tools: Bash(git status:*), Bash(git branch:*), Bash(git switch:*), Bash(git rev-parse:*), Bash(git fetch:*), Bash(git ls-remote:*), Bash(bash .claude/lib/team-tracker.sh read:*), Bash(bash .claude/lib/team-tracker.sh show:*), Bash(bash .claude/lib/branch-model.sh:*), Bash(bash .claude/lib/backlog-source.sh owner), mcp__atlassian__jira_get_issue, Skill, AskUserQuestion, Bash(bash .claude/lib/team-claim.sh:*), mcp__atlassian__jira_get_transitions, mcp__atlassian__jira_add_comment, mcp__atlassian__jira_transition_issue, Bash(jq:*), Bash(mv:*), Bash(node .claude/lib/tracker-snapshot.mjs:*)
 ---
 
 # /start-task — from issue key to brainstorm in one go
@@ -113,6 +113,8 @@ Arguments for this run (`<ISSUE-KEY> [--line <branch>] [--takeover]`): **$ARGUME
 
 ### 6b. Claim the ticket
 
+**Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), a preflight run before the claim (after step 6's base update, so an unready local backlog never leaves the ticket claimed and In Progress): `tracker`, `none` and `invalid` (print the `repair=` line once) → nothing to check; step 8 always takes the issue. `local` → Under a local plan owner the backlog must be readable before any fallback: backlog_file=absent (absent or empty) stops with /setup:create-backlog; a file node .claude/lib/backlog-check.mjs cannot read (a legacy or pre-Scope header, criteria still in backlog.md, a table not found or missing a column, no checker result — a content finding is not unreadable, R1) stops with its repair — never the issue or 3a fallback. `legacy` → as before. A resumed branch re-checks it before step 8; a readiness failure after a claim **this run** acquired releases that claim as step 7's branch-failure path does — never a claim that existed before.
+
 Before the branch exists, claim the ticket in the tracker so a team or another machine starting the
 same ticket is refused with the holder's name: the first unreleased claim comment wins, and only
 the winner moves the status. Invoking this command is the consent for these tracker writes. Keep
@@ -187,6 +189,7 @@ the winner moves the status. Invoking this command is the consent for these trac
   launching /brainstorm` (the claim result: `claimed`/`held` + its `status:`, `resumed branch — no
   new claim`, or `tracker none: no shared signal`)
 - Invoke `/prime` (quick mode).
+- **Plan owner** (step 6b's `bash .claude/lib/backlog-source.sh owner` answer; rules: `.agents/reference/plan-owner.md`): under `tracker`, `none` or `invalid` the synced-row branch below is not read — github invokes `/brainstorm <scratch>/ticket/ticket.md`, jira `/brainstorm KEY`.
 - **github, a synced backlog Task:** `.agents/backlog.md` has a Task row whose `Jira` cell is
   `#KEY` or `#KEY (unverified)` (written by `/github-sync`) → invoke `/brainstorm <Task id>`: the
   local Task, with its current AC and the backlog write-back, is the topic — the issue mirrors it.

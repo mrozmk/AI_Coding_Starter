@@ -1,6 +1,7 @@
 ---
 description: Turn one meeting transcript (DOCX, Markdown or text) into one dated, structured, immutable note in .agents/meeting-notes/ — after a mandatory clarification loop and a review gate
 argument-hint: "[<transcript path> | --correct <note path>]"
+allowed-tools: Bash(bash .claude/lib/backlog-source.sh owner)
 ---
 
 # Meeting Notes: Transcript → Structured Note
@@ -167,6 +168,8 @@ Approve → Phase 8. "Change X" / "add Y" → patch the draft and return to Phas
    - `/update-backlog <note>` — when `.claude/commands/update-backlog.md` exists;
    - `/wiki-ingest <note>` — when `.agents/wiki/` exists;
    - `/discover` (update mode) — when the decisions change requirements and no backlog exists yet.
+
+   **Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`) picks the first offer: under `tracker`, `none` or `invalid` offer `/brainstorm-ba <note>` in place of `/update-backlog <note>` (the backlog is not the plan; `/discover` update mode stays for register changes); `local` and `legacy` → the list as written.
 
 ---
 
