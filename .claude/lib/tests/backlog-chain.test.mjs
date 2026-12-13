@@ -35,10 +35,8 @@ const GIT = ['-c', 'user.name=Chain Test', '-c', 'user.email=chain@example.inval
   '-c', 'init.defaultBranch=main', '-c', 'core.hooksPath=/dev/null'];
 
 // Expected values, stated in fixtures/backlog-chain/README.md.
-const WARNINGS = {
-  new: ['warning: quality Tasks not planned: [audit:security], [audit:seo-geo], [audit:wcag], [upkeep:architecture-review], [upkeep:cleanup-workflow] — add them with /update-backlog (.claude/skills/backlog/quality-tasks.md); only [audit:seo-geo] and [audit:wcag] may be ruled out under ## Consciously out of scope'],
-  legacy: ['warning: quality Tasks not planned: [audit:security], [audit:seo-geo], [audit:wcag], [upkeep:architecture-review], [upkeep:cleanup-workflow] — add them with /update-backlog (.claude/skills/backlog/quality-tasks.md); only [audit:seo-geo] and [audit:wcag] may be ruled out under ## Consciously out of scope'],
-};
+const QUALITY_WARNING = 'warning: quality Tasks not planned: [audit:security], [audit:seo-geo], [audit:wcag], [upkeep:architecture-review], [upkeep:cleanup-workflow] — add them with /update-backlog (.claude/skills/backlog/quality-tasks.md); only [audit:seo-geo] and [audit:wcag] may be ruled out under ## Consciously out of scope';
+const WARNINGS = { new: [QUALITY_WARNING], legacy: [QUALITY_WARNING] };
 const CITES = {
   new: { 'E1-1': ['R-1', 'R-5'], 'E1-2': ['BR-2', 'R-2'], 'E1-3': ['R-3'], 'E1-4': ['BR-1', 'R-4'] },
   legacy: { 'E1-1': ['FL-1.A1', 'R-1', 'R-5'], 'E1-2': ['FL-1.A2', 'R-2'], 'E1-3': ['FL-1.A3', 'R-3'], 'E1-4': ['FL-1.A4', 'R-4'] },
@@ -133,7 +131,7 @@ function project(example, { edit } = {}) {
 
 /** A valid qa-ledger:v1 record of the branch tip for `plan` (built and checked by qa-ledger.sh itself). */
 function qaRecord(dir, plan) {
-  const st = spawnSync('bash', [LEDGER, 'state', 'HEAD'], { encoding: 'utf8', cwd: dir, env: ENV }).stdout.trim();
+  const st = run(LEDGER, ['state', 'HEAD'], { cwd: dir }).out.trim();
   assert.match(st, /^[0-9a-f]{12}$/, 'qa-ledger state');
   const build = g(dir, 'rev-parse', 'HEAD');
   return `## QA ledger — ${plan}
