@@ -416,6 +416,8 @@ UR="$(grep -F -- '| an unchanged re-run (Phase 4 step 4) |' "$ROOT/$AR" 2>/dev/n
   && in_slice "$S5" 'On an unchanged re-run the finding is reported the same way and the value is not replaced' \
   && in_slice "$S6" 'on an unchanged re-run, apply none' \
   && in_slice "$S7" 'a finding an unchanged re-run reported' && in_slice "$S7" 'the author does not replace the value' \
+  && in_slice "$S7" 'A kept A15 value finding of an unchanged re-run stops Phase 7 here' \
+  && in_slice "$S10" 'replaces its staged pair with the newest reviewed candidate' \
   && in_slice "$S10" 'reported — not applied' && in_slice "$S10" 'only the named fixes' \
   && in_slice "$S10" 'no new review round' && in_slice "$S10" 'rewrites its header to `**Status:** draft`' \
   && has "$IF" 'its reviews report their findings and apply none' && has "$IF" 'asks nothing and creates no ids'; }
