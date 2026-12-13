@@ -260,8 +260,7 @@ behaviour below is the same.
 grill memory update). The `wrapup` role reconciles them into `.agents/memory/` in the team's PR
 after acceptance per team-decision-model.md §3 — the only role `guard-team-memory.sh` lets write
 there. Every role puts what it noticed but did not do under `## Follow-ups`; wrapup turns the
-worthwhile ones into tickets. `team-record.sh` creates the file with the four headings when absent and appends
-`## Blockers`.
+worthwhile ones into tickets. `team-record.sh` creates the file with the four headings when absent and appends `## Blockers`.
 A github or jira follow-up ticket's body ends with the line `Follow-up of <ticket> · origin <origin>`;
 the third follow-up of one origin waits for the Operator's consent (a terminal, or the phrase
 `consent <ticket>` typed in the Supervisor window) before `/start-team` starts it (`team-lineage.sh`;
@@ -449,8 +448,7 @@ top-level `github.repo` when `teams.github` is absent — and `origin` matching 
   not offer the rest (exit 5, not offered). Callers ask the facts and the state document, never the provider name.
   A reader treats exit 5 with that line as *not offered* (the data is unavailable — say so, quoting
   the reason) and every other non-zero exit, a bare 5 included, as a failed read; `pr_provider: none` and a solo profile whose origin is no github.com repo answer not offered too.
-- The GitLab adapter (`team-pr-gitlab.sh`, #490): its per-call binding checks, REST verbs and
-  limits are in [pr-host-api.md](pr-host-api.md) → Merge requests (team adapter).
+- The GitLab adapter (`team-pr-gitlab.sh`, #490): its per-call binding checks, REST verbs and limits are in [pr-host-api.md](pr-host-api.md) → Merge requests (team adapter).
   `facts.merge_mode` is the block's `push` or `host-ff`; every merge path refuses `host-ff` until #489.
 - `team-pr-bitbucket.sh` (#494): block, uuid binding, `BITBUCKET_TEAM_*` on curl's stdin, `closed` (merge check and integrator refuse, validator judges as push, PR stays open until #496), `starter_root` refused, the `by-branch` limit — [pr-host-api.md](pr-host-api.md) §3.
 - Prompt blocks per provider: `.claude/team/pr/<provider>-<block>.md`.
@@ -476,8 +474,7 @@ top-level `github.repo` when `teams.github` is absent — and `origin` matching 
   -> the settings check (the auto-merge gate's classifier; a refusal is exit 3 unless the Operator confirms --settings-approved on a terminal)
   -> re-check eligibility -> the parents of M -> write the intent (`<main root>/.agents/team/integrate/<team>-<run>.json`) ->
   plain non-force push of the tested merge commit M -> verify base == M and PR `MERGED` ->
-  delete the team's remote branch (only at the validated S, never a long-lived branch or another
-  open PR's head; one line, never changes the exit).
+  delete the team's remote branch (only at the validated S, never a long-lived branch or another open PR's head; one line, never changes the exit).
   Exit: 0 integrated · 2 usage/ADO · 3 refused, no effect · 4 partial/unknown effect (inspect the
   intent, then rerun: recovery is state-dependent).
 - Integration contract: after a successful push the base equals the tested M. This is weaker than a CAS T -> M (the window between the last `ls-remote` and the push), and consciously accepted.
