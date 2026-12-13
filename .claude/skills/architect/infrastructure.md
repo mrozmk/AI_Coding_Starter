@@ -294,7 +294,7 @@ line — an `unknown` hosting item is never written as `existing`.
 - Ids are kept. An existing hosting `AD-n`, environments `AD-n` or per-context ops envelope row is
   cited as the row's decision, never duplicated; only rows with no decision are filled.
 - An active ownership, path or environments `AD-n` is reused, not re-asked.
-- A second identical run asks nothing and creates no ids.
+- A second identical run asks nothing and creates no ids — its reviews report their findings and apply none (`architect.md` Phase 4 step 4, an unchanged re-run).
 - New `AD-n` reach an existing `.agents/backlog.md` through `/update-backlog` (Phase 10 says so).
 
 ## 10. `--stack <area>`
