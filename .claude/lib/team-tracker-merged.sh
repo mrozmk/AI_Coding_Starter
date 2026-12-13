@@ -96,7 +96,8 @@ op_plan() {
   else
     # The shared shape (backlog-check.mjs JIRA_ISSUE_KEY_SOURCE, #478) bounded on both sides, with a
     # project part of 2+ characters: a deliberate free-text rule, so `OPS_CORE-42` never yields `CORE-42`.
-    re='(^|[^A-Za-z0-9_])([A-Z][A-Z0-9_]+-[0-9]+)($|[^A-Za-z0-9_])'
+    # An `_` may follow the key (`fix/ABC-12_login` → `ABC-12`), as before #478.
+    re='(^|[^A-Za-z0-9_])([A-Z][A-Z0-9_]+-[0-9]+)($|[^A-Za-z0-9])'
     if [[ "$TITLE" =~ $re ]] || [[ "$SOURCE" =~ $re ]]; then key="${BASH_REMATCH[2]}"; fi
     [ -n "$key" ] || { echo "skip: no ticket key — not transitioned"; exit 0; }
   fi

@@ -15,8 +15,9 @@ calls between its ops and reports. Tracker github or none ends at step 1 with a 
 
 - **PR form** — `bash .claude/lib/team-tracker-merged.sh plan --pr <n> --commit '<sha>' --title '<title>' --source '<ref>'`.
   The key is the first Jira key token of the title, else of the source ref — `[A-Z][A-Z0-9_]+-[0-9]+`
-  with a character outside `[A-Za-z0-9_]` or the text's edge on both sides, so `OPS_CORE-42` never
-  yields `CORE-42` and a one-letter `B-2` is no key; none →
+  with a character outside `[A-Za-z0-9_]` or the text's edge before it and a character outside
+  `[A-Za-z0-9]` or the text's edge after it, so `OPS_CORE-42` never yields `CORE-42`,
+  `fix/ABC-12_login` yields `ABC-12` and a one-letter `B-2` is no key; none →
   `skip: no ticket key — not transitioned`.
 - **Team form** — `bash .claude/lib/team-tracker-merged.sh plan --team <team> [--run <run>] [--pr <n> --commit '<sha>' --source '<ref>']`.
   The key is the ticket of the team's anchor (`.agents/team/anchors/<team>.json`), never a PR title.

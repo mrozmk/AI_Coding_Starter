@@ -221,6 +221,7 @@ pr_form 'Part B-2' refs/heads/fix/x 'skip: no ticket key — not transitioned' '
 pr_form 'fix ops_core-42' refs/heads/fix/x 'skip: no ticket key — not transitioned' 'lower-case key is no key (#478)'
 pr_form 'Fix ops_OPS_CORE-42' refs/heads/fix/x 'skip: no ticket key — not transitioned' 'a key glued to a word on the left is no key (#478)'
 pr_form 'Fix OPS_CORE-42x' refs/heads/fix/ABC-9-y 'move: ABC-9' 'a key glued to a word on the right is no key, the source key wins (#478)'
+pr_form '' refs/heads/fix/ABC-12_login 'move: ABC-12' 'a key followed by _ is a key, as on the base (#478)'
 L='a title key wins over a source key (D7, #478)'
 run "$R" $TM plan --pr 7 --commit c1 --title 'Fix OPS_CORE-42' --source refs/heads/fix/ABC-9-x
 expect 0 '' "$L"; [ "$(head -n 1 "$WORK/out")" = 'move: OPS_CORE-42' ] || fail "$L: $(head -n 1 "$WORK/out")"; ok
