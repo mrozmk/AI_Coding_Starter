@@ -356,13 +356,13 @@ run "$R18" consent --permitted-by x --on 2026-12-12 --reader y --site jira=https
 rjq "$R18" '.access.jira_projects == ["X"]' "$L"
 # The module and the record go by environment: a module path in argv[1] would run its CLI on import.
 access() {
-  N=$((N + 1))
   TH="$TH" REC="$1" node -e 'const { readFileSync } = require("node:fs");
 import(process.env.TH).then((m) => console.log(m.checkAccess(JSON.parse(readFileSync(process.env.REC, "utf8"))) ?? "ok"));'
 }
 [ "$(access "$R18/.agents/tracker-history.json")" = ok ] || fail "$L: checkAccess refused the one-letter key"
 jq '.access.jira_projects = ["x"]' "$R18/.agents/tracker-history.json" > "$WORK/r18-lower.json"
 [ "$(access "$WORK/r18-lower.json")" = 'jira_projects are malformed' ] || fail "$L: checkAccess took a lower-case key"
+N=$((N + 2))
 cp "$R18/.agents/tracker-history.json" "$WORK/r18.saved"
 run "$R18" record --limit 50 --project "x=$S"; rc_is 2 "$L"; has 'tracker-history: --project takes <KEY>=<reader state file>' "$L"
 run "$R18" record --failed mcp-error --project x; rc_is 2 "$L"; has 'tracker-history: --project must be a Jira project key' "$L"
