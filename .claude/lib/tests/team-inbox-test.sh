@@ -104,6 +104,15 @@ s4=$(FAKE_NOW=20261127T120003Z ti --main "$M" write Supervisor decision --from a
 s5=$(FAKE_NOW=20261127T120004Z ti --main "$M" write Supervisor decision --from adhoc-probe 2>/dev/null); rc5=$?
 ok '[ "$rc4" = 0 ] && grep -qx "event: decision" "$s4" && grep -qx "ref: runs/r9/decisions/d-1.md" "$s4" && grep -qx "d-1: which way" "$s4" && [ "$rc5" = 2 ]' \
   "a decision event to Supervisor from a team; refused from a role or ad-hoc session"
+# #590: the runner's stage health events — from the team (its anchor), never from anyone else.
+s7=$(FAKE_NOW=20261213T120000Z ti --main "$M" write Supervisor stage_error --from alfa --ticket 9 --run r9 \
+  --ref runs/r9/attention --message "attention:3 planner 1: API Error: 529 overloaded" 2>/dev/null); rc7=$?
+s8=$(FAKE_NOW=20261213T120001Z ti --main "$M" write Supervisor stage_idle --from alfa --ticket 9 --run r9 \
+  --ref runs/r9/attention --message "planner 1: idle for 30 min" 2>/dev/null); rc8=$?
+s9=$(FAKE_NOW=20261213T120002Z ti --main "$M" write Supervisor stage_error --from adhoc-probe 2>/dev/null); rc9=$?
+s10=$(FAKE_NOW=20261213T120003Z ti --main "$M" write Supervisor stage_idle --from Tester 2>/dev/null); rc10=$?
+ok '[ "$rc7" = 0 ] && grep -qx "event: stage_error" "$s7" && grep -qx "ref: runs/r9/attention" "$s7" && [ "$rc8" = 0 ] && grep -qx "event: stage_idle" "$s8" && [ "$rc9" = 2 ] && [ "$rc10" = 2 ]' \
+  "stage_error and stage_idle from a team; refused from an ad-hoc or role sender"
 
 # ---- #379: the environment pool tells the Supervisor --------------------------------------------
 s6=$(FAKE_NOW=20261129T120000Z ti --main "$M" write Supervisor environment --from env-pool \
