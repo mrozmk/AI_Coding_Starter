@@ -1,0 +1,25 @@
+{
+  "issue": {
+    "key": "PROJ-201",
+    "fields": {
+      "summary": "Add the count",
+      "issuetype": { "name": "Task" },
+      "parent": { "key": "PROJ-100" },
+      "description": {
+        "type": "doc",
+        "version": 1,
+        "content": [
+          { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Objective" }] },
+          { "type": "paragraph", "content": [{ "type": "text", "text": "The list shows how many open items it holds." }] },
+          { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Acceptance Criteria" }] },
+          { "type": "bulletList", "content": [
+            { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "The count shows the open items." }] }] },
+            { "type": "listItem", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "The page size is " }, { "type": "text", "text": "10", "marks": [{ "type": "strong" }] }] }] }
+          ] },
+          { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Technical Notes" }] },
+          { "type": "paragraph", "content": [{ "type": "text", "text": "The page size is 10 by default." }] }
+        ]
+      }
+    }
+  }
+}

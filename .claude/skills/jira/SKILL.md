@@ -4,7 +4,7 @@ description: Create, edit, search, comment, link, and transition Jira Cloud Epic
 when_to_use: |
   Triggered by phrases in Polish or English like "stwórz task", "create epic", "edytuj bug", "zaktualizuj", "dodaj komentarz", "add comment", "pokaż moje bugi", "show my bugs", "zmień status", "transition", "zablokuj przez", "blocked by", "powiąż z", "link to", or any reference to a Jira issue key (regex [A-Z]+-\d+). Also via explicit /jira invocation with optional subcommand as first argument: /jira bulk, /jira sync, /jira search, /jira transition, /jira comment, /jira link, /jira create, /jira update. Handles Epic / Task / Bug only — no sub-tasks.
 argument-hint: "[subcommand] [args...]"
-allowed-tools: mcp__atlassian__jira_get_issue mcp__atlassian__jira_search mcp__atlassian__jira_search_fields mcp__atlassian__jira_get_project_issue_types mcp__atlassian__jira_get_create_fields mcp__atlassian__jira_create_issue mcp__atlassian__jira_update_issue mcp__atlassian__jira_add_comment mcp__atlassian__jira_transition_issue mcp__atlassian__jira_get_transitions mcp__atlassian__jira_create_issue_link mcp__atlassian__jira_get_link_types mcp__atlassian__jira_get_all_projects mcp__atlassian__jira_batch_create_issues Bash(node .claude/skills/jira/scripts/ba-tasks.mjs:*) Bash(bash .claude/lib/team-tracker.sh which) Bash(bash .claude/lib/backlog-source.sh owner)
+allowed-tools: mcp__atlassian__jira_get_issue mcp__atlassian__jira_search mcp__atlassian__jira_search_fields mcp__atlassian__jira_get_project_issue_types mcp__atlassian__jira_get_create_fields mcp__atlassian__jira_create_issue mcp__atlassian__jira_update_issue mcp__atlassian__jira_add_comment mcp__atlassian__jira_transition_issue mcp__atlassian__jira_get_transitions mcp__atlassian__jira_create_issue_link mcp__atlassian__jira_get_link_types mcp__atlassian__jira_get_all_projects mcp__atlassian__jira_batch_create_issues Bash(node .claude/skills/jira/scripts/ba-tasks.mjs:*) Bash(bash .claude/lib/team-tracker.sh which) Bash(bash .claude/lib/backlog-source.sh owner) Bash(node .claude/lib/jira-search-read.mjs:*)
 ---
 
 # Jira skill
@@ -107,7 +107,7 @@ Inspect `$0` (first word of `$ARGUMENTS`). Route to the matching flow below:
 
 ## Flow A — Create (single issue)
 
-**`--ba-spec <spec>`** — the approved Task bodies of a `/brainstorm-ba` requirements spec, one create per ready Task: delegate entirely to [`references/ba-create-pattern.md`](references/ba-create-pattern.md). The extractor's summary, description and parent are used unchanged; every invariant above holds.
+**`--ba-spec <spec>`** — the approved Task bodies of a `/brainstorm-ba` requirements spec, one create per ready Task: delegate entirely to [`references/ba-create-pattern.md`](references/ba-create-pattern.md). The extractor's summary, description and parent are used unchanged; every invariant above holds. Each Task's key is written back into its block as a `- **Key:**` receipt (`pending` → `KEY (unverified)` → `KEY` after the issue is checked against the spec), so a rerun of the same command recovers the interrupted creates with the BA's confirmation and creates only the Tasks still without a receipt.
 
 1. **Identify** the target issue type: `Epic`, `Task`, or `Bug`. If user didn't say, ask.
 2. **Gather required fields** per `references/field-matrix.md`:

@@ -132,6 +132,51 @@ check $? "bulk points BA output to --ba-spec"
 S1=$(slice "$BCP" '**Step 1 — ' '**Step 2 — ')
 in_order "$S1" 'team-tracker.sh which' 'tracker=jira' '| Depends on |' '/update-backlog <spec>' 'ba-tasks.mjs'
 check $? "ba-create refuses a project that now has a backlog before extracting"
+# #463: Key receipts and the recover step
+S1o=$(slice "$BCP" '**Step 1 — ' '**Step 1b — ')
+S1b=$(slice "$BCP" '**Step 1b — ' '**Step 2 — ')
+in_order "$S1o" 'created in Jira by an earlier /jira create --ba-spec run' '<KEY> --existing' 'extract again' \
+  && printf '%s\n' "$S1o" | grep -qF 'never asked'
+check $? "ba-create asks before a full run on a spec without receipts"
+s1b_conditions() {  # s1b_conditions — Step 1b of $ROOT/$BCP states every condition of adopt and create
+  local s
+  s=$(slice "$BCP" '**Step 1b — ' '**Step 2 — ')
+  printf '%s\n' "$s" | grep -qF 'only for a candidate whose verify exits 0' \
+    && printf '%s\n' "$s" | grep -qF 'incomplete search (exit 3) offers only' \
+    && printf '%s\n' "$s" | grep -qF '(only after a complete search' \
+    && printf '%s\n' "$s" | grep -qF 'Epic Link confirmed by the BA' \
+    && printf '%s\n' "$s" | grep -qF 'until a read is complete, only `stop`'
+}
+# each clause bites: a copy that drops one of them fails the check
+bites=0
+PT=$(mktemp -d)
+mkdir -p "$PT/$(dirname "$BCP")"
+for clause in 'whose verify exits 0' 'offers only' 'only after a complete search'; do
+  sed "s/$clause//" "$ROOT/$BCP" >"$PT/$BCP"
+  ! ROOT="$PT" s1b_conditions || bites=1
+done
+rm "$PT/$BCP"
+s1b_conditions && [ "$bites" -eq 0 ]
+check $? "ba-create offers adopt and create only on their conditions"
+in_order "$S1b" 'ba-tasks.mjs jql' 'fresh directory per search' 'jira-search-read.mjs page' 'ba-tasks.mjs match' \
+    '--candidate <KEY>' 'adopt <KEY>' 'extractor again' 'nothing ready to create' \
+  && printf '%s\n' "$S1b" | grep -qF 'offers only' \
+  && printf '%s\n' "$S1b" | grep -qF 'no other /jira create --ba-spec run' \
+  && printf '%s\n' "$S1b" | grep -qF 'same --task'
+check $? "ba-create recovers pending Tasks with the BA's adopt, create or stop before any create"
+in_order "$S2" 'receipt <spec> <id> pending --sha <sha>' 'jira_create_issue(' 'receipt <spec> <id> <KEY> --attempt <attempt>' 'ba-tasks.mjs verify' \
+  && ! printf '%s\n' "$S2" | grep -qF 'clear --attempt'
+check $? "ba-create writes receipts around the create and verifies the key"
+in_order "$S3" '**Definite rejection** is only' 'names a create-payload field' 'clear --attempt <attempt>' 'Anything else is **unknown**' \
+  && printf '%s\n' "$S3" | grep -qF 'pending` stays' \
+  && printf '%s\n' "$S3" | grep -qF 'custom-field value' \
+  && lacks "$BCP" 'utworzy duplikaty' && has "$BCP" 'wznowi pracę'
+check $? "ba-create clears only after a definite rejection and says a rerun resumes"
+has "$CMD" 'the receipt written only by `/jira create --ba-spec`'
+check $? "Task block names the Key receipt line"
+has "$SK" 'written back into its block as a `- **Key:**` receipt' \
+  && has "$SK" 'Bash(node .claude/lib/jira-search-read.mjs:*)'
+check $? "Flow A --ba-spec names receipts and may page the recovery search"
 
 # ---- wiring ---------------------------------------------------------------------------------
 has .claude/commands/update-backlog.md 'resume it with `/brainstorm-ba <path>`' \

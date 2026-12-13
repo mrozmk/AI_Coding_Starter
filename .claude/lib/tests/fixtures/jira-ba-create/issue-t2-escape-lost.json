@@ -1,0 +1,1 @@
+{"key":"PROJ-202","summary":"Add the export","issue_type":{"name":"Task"},"parent":{"key":"PROJ-100"},"description":"Objective\nThe list can be exported as a file.\nAcceptance Criteria\nThe export holds every item.\nThe file name matches a.b exactly\nTechnical Notes\nThe export uses UTF-8."}
