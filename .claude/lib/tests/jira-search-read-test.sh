@@ -214,4 +214,19 @@ run jql --project PROJ --component 'a"b\c'
 case "$OUT" in *'component in ("a\"b\\c")'*) ;; *) fail "$L: component escaping: $OUT" ;; esac
 pass "$L"
 
+# ---- 12b. jql takes the one Jira key shape (#478) ----------------------------------------------
+L='jql'
+run jql --project OPS_CORE --epic OPS_CORE-42
+is 'project = "OPS_CORE" AND (parent = OPS_CORE-42) ORDER BY key ASC' 0 "$L: OPS_CORE-42 epic accepted (#478)"
+pass "$L: OPS_CORE-42 epic accepted (#478)"
+run jql --project OPS_CORE --epic ops_core-42
+[ "$RC" -eq 2 ] || fail "$L: lower-case underscore epic must exit 2 (#478), got $RC"
+pass "$L: lower-case underscore epic refused (#478)"
+run jql --project A --epic A-1
+is 'project = "A" AND (parent = A-1) ORDER BY key ASC' 0 "$L: one-letter project and epic accepted (#478)"
+pass "$L: one-letter project and epic accepted (#478)"
+run jql --project ops_core --all
+[ "$RC" -eq 2 ] || fail "$L: lower-case underscore project must exit 2 (#478), got $RC"
+pass "$L: lower-case underscore project must exit 2 (#478)"
+
 echo "jira-search-read-test: OK ($N checks)"

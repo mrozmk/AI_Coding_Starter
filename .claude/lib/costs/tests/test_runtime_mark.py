@@ -76,6 +76,17 @@ class RuntimeMarkTest(unittest.TestCase):
         self.assertNotIn("ticket", line)
         self.assertNotIn("name", line)
 
+    def test_underscore_ticket_kept_lowercase_dropped(self):
+        self.mark("session", "--provider", "claude", "--session", SID, "--source", "team-run",
+                  "--ticket", "OPS_CORE-42")
+        [line] = self.lines()
+        self.assertEqual(line["ticket"], "OPS_CORE-42")
+        os.remove(self.log)
+        self.mark("session", "--provider", "claude", "--session", SID, "--source", "team-run",
+                  "--ticket", "ops_core-42")
+        [line] = self.lines()
+        self.assertNotIn("ticket", line)
+
     def test_bad_session_skips_line(self):
         proc = self.mark("session", "--provider", "claude", "--session", "not-a-uuid",
                          "--source", "mail-role")

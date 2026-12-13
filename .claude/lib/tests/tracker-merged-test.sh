@@ -209,6 +209,24 @@ expect 0 'skip: no ticket key — not transitioned' "no key"; ok
 run "$R" $TM plan --pr 7 --commit '' --title 'Fix ABC-9 bug'
 expect 0 'comment=Merged in PR #7, merge commit unavailable' "empty commit"; ok
 
+case_mark "the PR form takes the one Jira key shape (#478)"
+pr_form() {  # pr_form <title> <source> <expected line> <label>
+  run "$R" $TM plan --pr 7 --commit c1 --title "$1" --source "$2"
+  expect 0 "$3" "$4"; ok; echo "PASS $4"
+}
+pr_form 'Fix OPS_CORE-42 bug' refs/heads/fix/x 'move: OPS_CORE-42' 'underscore key, not its suffix (#478)'
+pr_form 'B-2 for OPS_CORE-42' refs/heads/fix/x 'move: OPS_CORE-42' 'a key of two characters or more wins over B-2 (#478)'
+pr_form '' refs/heads/fix/OPS_CORE-42-x 'move: OPS_CORE-42' 'source ref underscore key (#478)'
+pr_form 'Part B-2' refs/heads/fix/x 'skip: no ticket key — not transitioned' 'one-letter key alone is no key (#478)'
+pr_form 'fix ops_core-42' refs/heads/fix/x 'skip: no ticket key — not transitioned' 'lower-case key is no key (#478)'
+pr_form 'Fix ops_OPS_CORE-42' refs/heads/fix/x 'skip: no ticket key — not transitioned' 'a key glued to a word on the left is no key (#478)'
+pr_form 'Fix OPS_CORE-42x' refs/heads/fix/ABC-9-y 'move: ABC-9' 'a key glued to a word on the right is no key, the source key wins (#478)'
+pr_form '' refs/heads/fix/ABC-12_login 'move: ABC-12' 'a key followed by _ is a key, as on the base (#478)'
+L='a title key wins over a source key (D7, #478)'
+run "$R" $TM plan --pr 7 --commit c1 --title 'Fix OPS_CORE-42' --source refs/heads/fix/ABC-9-x
+expect 0 '' "$L"; [ "$(head -n 1 "$WORK/out")" = 'move: OPS_CORE-42' ] || fail "$L: $(head -n 1 "$WORK/out")"; ok
+echo "PASS $L"
+
 case_mark "the team form takes the run's ticket"
 prof "$JIRA_GH"
 rm -f "$R/.agents/team/integrate/alfa-alfa-1.json"

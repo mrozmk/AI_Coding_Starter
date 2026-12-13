@@ -14,8 +14,9 @@ DEFAULT_STAGE_SKILLS = [
     "pr-create", "quick-change", "pr-merge",
 ]
 OPEN_END = "9999-12-31T00:00:00.000Z"
+# Jira key = backlog-check.mjs JIRA_ISSUE_KEY_SOURCE, #478; [0-9], not \d: Python's \d takes Unicode digits.
 TICKET_RE = re.compile(
-    r"^([A-Z][A-Z0-9]+-\d+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#\d+|[A-Za-z0-9_.-]+:L\d+)$")
+    r"^([A-Z][A-Z0-9_]*-[0-9]+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#\d+|[A-Za-z0-9_.-]+:L\d+)$")
 TS_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?"
     r"(Z|[+-]\d{2}:?\d{2})?)?$")

@@ -119,6 +119,23 @@ test('rejects BLOCKED without reference', () => {
   assert.deepEqual(errorsOf({ 'cart.md': catalogFile(scenario('CART-001', { status: 'BLOCKED (#12)' }), scenario('CART-002', { status: 'BLOCKED (ABC-7)' })) }), []);
 });
 
+test('tracker keys with an underscore: BLOCKED ref and Source token accepted, lower case rejected (#478)', () => {
+  const blocked = (key) => ({ 'cart.md': catalogFile(scenario('CART-001', { status: `BLOCKED (${key})` })) });
+  assert.deepEqual(errorsOf(blocked('OPS_CORE-42')), []);
+  has(errorsOf(blocked('ops_core-42')), /BLOCKED without a reference/);
+  const cli = (key) => {
+    const root = mkRoot({ '.claude/regression.json': CONFIG, ...Object.fromEntries(Object.entries(blocked(key)).map(([n, t]) => [`${CAT}/${n}`, t])) });
+    return run('catalog.mjs', ['--root', root]);
+  };
+  const ok = cli('OPS_CORE-42');
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  const bad = cli('ops_core-42');
+  assert.equal(bad.status, 1, bad.stdout + bad.stderr);
+  assert.match(bad.stdout, /BLOCKED without a reference/);
+  assert.deepEqual(errorsOf({ 'cart.md': catalogFile(scenario('CART-001', { source: 'OPS_CORE-42' })) }), []);
+  has(errorsOf({ 'cart.md': catalogFile(scenario('CART-001', { source: 'ops_core-42' })) }), /malformed Source token ops_core-42/);
+});
+
 test('rejects reused id of a DROPPED scenario', () => {
   const errors = errorsOf({ 'cart.md': catalogFile(scenario('CART-001', { status: 'DROPPED (D-3)' }), scenario('CART-001')) });
   assert.deepEqual(errors, [`${CAT}/cart.md:11: id CART-001 reuses the id of DROPPED scenario at ${CAT}/cart.md:3`]);
