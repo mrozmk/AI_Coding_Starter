@@ -207,4 +207,16 @@ for f in .claude/starter-sync-playbook.md .claude/commands/maintain/sync-from-st
 done
 check "$ok" "the core parser is shipped, preflighted and synced"
 
+# The starter's harness tests are never distributed (#607): the sync's no-task step and the
+# playbook's own section name the three path forms and the one report line.
+ok=0
+NT="$(section .claude/commands/maintain/sync-from-starter.md '^1b\. ' '^1c\. ')" || ok=1
+PB="$(section .claude/starter-sync-playbook.md '^### Harness tests ' '^### Category B ')" || ok=1
+for n in '`.claude/lib/tests/**`' '`*.test.mjs` under `.claude/lib/`' '`.claude/lib/costs/tests/**`' \
+  'N harness test files skipped — never distributed'; do
+  printf '%s' "$NT" | grep -qF -- "$n" || ok=1
+  printf '%s' "$PB" | grep -qF -- "$n" || ok=1
+done
+check "$ok" "the sync skips the harness tests without a task or a question"
+
 finish

@@ -63,6 +63,14 @@ but **if it doesn't, do not add them, and never make them a task or a question:*
 > spent diffing or prompting about the framework README, the starter license, or `CLAUDE.md`
 > regeneration is wasted in a project that's long past bootstrap.
 
+### Harness tests — **never distributed: no diff, no task, no question** (overrides the above)
+
+`.claude/lib/tests/**`, every `*.test.mjs` under `.claude/lib/`, and `.claude/lib/costs/tests/**`
+test the harness's own development and stay in the starter. Do not diff, list, add or ask about
+them, whether or not the project holds copies; the report carries one line:
+`N harness test files skipped — never distributed`. The category-A lines above that say "never
+`*.test.mjs`" and "never distributed" are this rule.
+
 ### Category B — **merge carefully**, show the diff and ask first
 
 - **The `shared` entries of `.claude/team/manifest.txt`** (`.claude/lib/codex-bg.sh`, `AGENTS.md`, `.claude/commands/{quick-change,check-implementation,brainstorm,execute}.md`) — files the harness needs but the project legitimately customizes (its own `CODEX_HOME`, its own worker contract). **Merge by hand, never overwrite**: take the starter's team-mode sections, keep every project-specific line. `team-setup.sh` reports these as `conflict (shared — merge by hand)` with a diff instead of touching them.
