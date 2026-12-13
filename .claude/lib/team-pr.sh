@@ -31,9 +31,9 @@
 # Never merges, never forces: the contract suite (team-pr-smoke.sh) greps every adapter.
 #
 # Exit codes: 0 ok · 2 usage/profile/provider · 3 refusal (identity, fork, conflict, ambiguous,
-#   published) · 4 recoverable (network, missing merge ref, GitHub still recomputing) · 5 not
-#   offered — the last stderr line starts "error: not offered — " (pr_provider none, a verb the
-#   adapter does not implement, a solo profile whose origin is no github.com repo).
+#   published) · 4 recoverable (network, missing merge ref, GitHub still recomputing) ·
+#   5 not offered — the last stderr line starts "error: not offered — " (pr_provider none, a verb
+#   the adapter does not implement, a solo profile whose origin is no github.com repo).
 # A reader takes exit 5 only together with that line as not offered; any other non-zero exit, a bare 5 included (jq exits 5 on an error), is a failed read.
 # Bash 3.2 compatible (macOS /bin/bash).
 set -euo pipefail

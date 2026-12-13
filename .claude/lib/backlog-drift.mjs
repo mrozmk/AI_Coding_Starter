@@ -219,15 +219,14 @@ function prReader(root, mode, r, sinceIso) {
   // The actual last stderr line (one trailing newline dropped) — the same line `tail -n 1` gives the claim.
   const err = (merged.stderr ?? '').replace(/\n$/, '');
   const last = err.slice(err.lastIndexOf('\n') + 1);
-  const notOffered = merged.status === 5 && last.startsWith(NOT_OFFERED);
+  // A PR layer that does not offer `merged` does not offer `body-get` either (the not-offered answer); any other failed `merged` keeps the subject fallback.
+  if (merged.status === 5 && last.startsWith(NOT_OFFERED)) return { lookup: () => ({ unread: `provider has no PR read (${last.slice(NOT_OFFERED.length)})` }) };
   let list = null;
   let why = null;
   if (merged.status === 0) { try { list = JSON.parse(merged.stdout); } catch (e) { why = `team-pr.sh merged: ${e.message}`; } }
-  else why = notOffered ? `provider has no PR read (${last.slice(NOT_OFFERED.length)})` : `team-pr.sh merged exit ${merged.status}`;
+  else why = `team-pr.sh merged exit ${merged.status}`;
   return {
     lookup: (l) => {
-      // A PR layer that does not offer `merged` does not offer `body-get` either (the not-offered answer); any other failed `merged` keeps the subject fallback.
-      if (notOffered) return { unread: why };
       let pr = list?.find((x) => x.merge_commit === l.sha);
       if (!pr) {
         const m = /\(#(\d+)\)$|^Merge pull request #(\d+)/m.exec(l.subject);
