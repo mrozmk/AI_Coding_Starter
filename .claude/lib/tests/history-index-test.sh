@@ -128,6 +128,12 @@ check "$P/manifest.json" '.scopes["jira/PROJ"].watermark != null and (any(.gaps[
 check "$P/jira/stats.json" '(.by_component_month.Shared | to_entries | all(.value | has("issues") and has("defects"))) and (.most_discussed | length > 0 and length <= 20) and (.link_hubs | length > 0 and length <= 20)' "$L"
 for d in "$P" "$P/jira" "$P/confluence"; do [ "$(file_mode "$d")" = 700 ] || fail "$L: mode of $d"; done
 for f in "$P"/manifest.json "$P"/jira/*; do [ "$(file_mode "$f")" = 600 ] || fail "$L: mode of $f"; done
+# a component named like an Object property is counted on its own, never lost or shared
+export HISTORY_INDEX_HOME="$WORK/h1c"
+mkdata cloud PROJ:3; tweak '.issues.PROJ[0].fields.components = [{name: "constructor"}, {name: "__proto__"}]'
+R="$WORK/r1c"; fixrepo "$R" PROJ
+hi sync --source jira; rc_is 0 "$L"
+check "$(jpart PROJ)/jira/stats.json" '([.by_component_month.constructor[].issues] | add) == 1 and ([.by_component_month["__proto__"][].issues] | add) == 1 and ([.by_component_month.Shared[].issues] | add) == 2' "$L"
 ok; pass "$L"
 
 # ---- 2. interrupted and resumed -----------------------------------------------------------------
@@ -402,6 +408,12 @@ cmp -s "$WORK/r11e.rec" "$(REC)" || fail "$L: a split enumeration below the thre
 tweak '.faults = {}'
 hi sync --source jira; rc_is 0 "$L"; out_has 'threshold: required (600 exact)' "$L"
 check "$(REC)" '.per_project.PROJ.keys == 300 and .per_project.PRJB.keys == 300 and .bound == "exact"' "$L"
+# a first sync whose sweep fails keeps the walk's complete enumeration
+export HISTORY_INDEX_HOME="$WORK/h11f"
+mkdata cloud PROJ:30; tweak '.faults.fail_keyonly_n = 1'
+R="$WORK/r11f"; fixrepo "$R" PROJ
+hi sync --source jira --sweep; rc_is 3 "$L"; out_has 'jira PROJ: sweep incomplete' "$L"; out_has 'threshold: optional (30 exact)' "$L"
+check "$(REC)" '.state == "optional" and .count == 30 and .bound == "exact"' "$L"
 pass "$L"
 
 # ---- 12. Data Center ----------------------------------------------------------------------------

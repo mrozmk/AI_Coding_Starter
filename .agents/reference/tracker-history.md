@@ -141,7 +141,9 @@ fingerprints agreed, store containment, no live lock.
   is `parent` with an Epic issue type (Cloud) or the "Epic Link" custom field (Data Center; missing
   → gap `epic unresolved`). Confluence: `id, space, title, status, parent_id, created, updated,
   version, gone?`. No description, comment body, assignee, reporter, page body or author.
-- **Secret scan** — every stored string passes the JS translation of `LEAK_HIGH_RE`
+- **Secret scan** — every stored name and text (summary, page title, labels, type, status, status
+  category, component and link-type names; ids, keys and dates are stored as returned) passes the
+  JS translation of `LEAK_HIGH_RE`
   (`.claude/hooks/lib/leak-patterns.sh`, `[:space:]` → `\s`) and the lowercase Atlassian token rule;
   a hit stores `[redacted]` and a manifest entry `{source, id, key|space, field, class}`.
 - **Gaps** — `run incomplete`, `not swept` (never, or since the last sweep), `unindexed after

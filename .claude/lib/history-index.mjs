@@ -11,8 +11,10 @@
 //
 // Store: ${HISTORY_INDEX_HOME:-$HOME/.agent-ops/history}/<host>/<account fingerprint>/ — dirs 0700,
 // files 0600. Privacy: no description, comment body, assignee, reporter, page body or author is
-// stored; every stored text passes the secret scan; output never carries issue or page text, and
-// no .env value is printed, logged, written or passed on.
+// stored; every stored name and text (summary, title, labels, type, status, component and link
+// type names) passes the secret scan, while ids, keys and dates are stored as the server returns
+// them; output never carries issue or page text, and no .env value is printed, logged, written or
+// passed on.
 // Exit 0 every scope complete · 3 a scope ended incomplete (gaps written) · 2 usage or a refusal
 // (before any request and any write).
 import {
@@ -479,7 +481,9 @@ function makeJira(ctx) {
     const ids = [...seen.keys()].sort();
     if (code) {
       setGap(m, name, 'run incomplete', `sweep ${code}`);
-      writeJson(enumFile(p), { generation: gen, complete: false, ids });
+      // A complete enumeration of this generation (a first walk earlier in this run) outranks a partial sweep.
+      const old = readJsonFile(enumFile(p));
+      if (!(old?.generation === gen && old.complete === true)) writeJson(enumFile(p), { generation: gen, complete: false, ids });
       part.save();
       return { line: `jira ${p}: sweep incomplete code=${code} page=${pageNo}`, complete: false };
     }
@@ -534,13 +538,14 @@ function refresh(ctx, jira, enumRan) {
 
 // ---- stats --------------------------------------------------------------------------------------
 function jiraStats(part, projects) {
-  const byComp = {}; const all = [];
+  // Prototype-free: a component may be named `constructor` or `__proto__`.
+  const byComp = Object.create(null); const all = [];
   for (const p of projects) for (const r of loadRows(join(part.dir, 'jira', `${p}.jsonl`)).values()) if (!r.gone) all.push(r);
   for (const r of all) {
     const month = typeof r.created === 'string' ? r.created.slice(0, 7) : 'unknown';
     const defect = /bug|defect/i.test(r.type ?? '');
     for (const c of r.components?.length ? r.components : ['(none)']) {
-      byComp[c] ??= {}; byComp[c][month] ??= { issues: 0, defects: 0 };
+      byComp[c] ??= Object.create(null); byComp[c][month] ??= { issues: 0, defects: 0 };
       byComp[c][month].issues += 1;
       if (defect) byComp[c][month].defects += 1;
     }
@@ -717,10 +722,6 @@ async function whoAmI(base, auth, path, fields) {
   return null;
 }
 
-async function identity(base, auth, name, path, field) {
-  return (await whoAmI(base, auth, path, [field])) ?? die(`identity unresolved for ${name}`);
-}
-
 // run: {runStart, sweep, lines, counter} — shared by both sources. Returns {incomplete, part}.
 async function syncJira(pre, run) {
   const j = pre.jira;
@@ -729,7 +730,8 @@ async function syncJira(pre, run) {
   try { info = await req(`${j.base}/rest/api/2/serverInfo`, j.auth); } catch { info = null; }
   if (typeof info?.deploymentType !== 'string') die('identity unresolved for JIRA_URL');
   const dep = info.deploymentType === 'Cloud' ? 'cloud' : 'dc';
-  const who = await identity(j.base, j.auth, 'JIRA_URL', '/rest/api/2/myself', dep === 'cloud' ? 'accountId' : 'name');
+  const who = (await whoAmI(j.base, j.auth, '/rest/api/2/myself', [dep === 'cloud' ? 'accountId' : 'name']))
+    ?? die('identity unresolved for JIRA_URL');
   const part = openPartition(pre.home, j, who, dep);
   let epicField = null;
   if (dep === 'dc') {
