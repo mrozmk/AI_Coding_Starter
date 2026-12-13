@@ -50,9 +50,12 @@ with a receipt is never created again; a rerun recovers it first.
 
    A run on a spec with no `- **Key:**` line at all asks once, before Step 1b:
    "Was this spec created in Jira by an earlier /jira create --ba-spec run — even partly? (tak/nie)".
-   - `tak` → the BA names the key of each Task already in Jira; for each,
+   - `tak` → the BA names the key of each Task already in Jira. Check the whole list before any
+     write: every id is a ready Task in `tasks` and every key is named once — else re-ask. Then for each,
      `node .claude/skills/jira/scripts/ba-tasks.mjs receipt <spec> <id> <KEY> --existing` (writes
-     `<KEY> (unverified)`; a refusal → stop, nothing created); then run the extractor once more
+     `<KEY> (unverified)`; a refusal → stop, nothing created, and print the `receipt … --existing`
+     commands of the keys not yet written: a spec with a receipt is never asked again, so they are
+     recorded before the next run); then run the extractor once more
      (extract again), and Step 1b checks those keys like any unverified receipt.
    - `nie` → continue.
 

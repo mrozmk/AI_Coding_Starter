@@ -486,6 +486,24 @@ if want; then
   pass
 fi
 
+NAME="verify: a body without acceptance criteria still needs a readable description"
+if want; then
+  unverified_copy nc.md
+  awk '/^<!-- body:T1 -->$/ {on=1} /^<!-- \/body:T1 -->$/ {on=0}
+    on && ($0 == "## Acceptance Criteria" || $0 == "- The count shows the open items." || $0 == "- The page size is 10") {next} {print}' \
+    "$WORK/nc.md" >"$WORK/nc-spec.md"
+  cp "$WORK/nc-spec.md" "$WORK/nc-ok.md"
+  run verify "$WORK/nc-spec.md" T1 --issue "$FX/issue-no-description.json"
+  rc_is 3
+  q '(.differences | map(.field)) == ["description"] and any(.notes[]; contains("description unreadable"))'
+  key_is "$WORK/nc-spec.md" T1 "PROJ-201 (unverified)"
+  run verify "$WORK/nc-ok.md" T1 --issue "$FX/issue-ok.json"
+  rc_is 0
+  q 'any(.notes[]; . == "no criteria section in the approved body")'
+  key_is "$WORK/nc-ok.md" T1 "PROJ-201"
+  pass
+fi
+
 NAME="jql: quoted project and a window from the attempt"
 if want; then
   export BA_TASKS_NOW=2026-12-13T10:07:30Z

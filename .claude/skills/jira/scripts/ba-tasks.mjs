@@ -520,10 +520,16 @@ function compareIssue(b, issue) {
   const type = typeName(issue.issue_type) ?? typeName(issue.issuetype) ?? typeName(issue.fields?.issuetype) ?? null;
   if (type !== b.type) diff('type', b.type, type);
 
+  // An unreadable description is a difference whether or not the approved body has criteria.
+  const desc = issue.description ?? issue.fields?.description;
+  if (typeof desc !== 'string' && !(desc && typeof desc === 'object' && Array.isArray(desc.content))) {
+    notes.push('description unreadable — criteria not checked');
+    diff('description', 'the approved body', null);
+    return { differences, notes };
+  }
   const { criteria, nextHeading, unreadable } = criteriaOf(b.description);
   if (criteria === null) { notes.push('no criteria section in the approved body'); return { differences, notes }; }
   if (unreadable) { diff('criteria', 'acceptance section', 'section not readable'); return { differences, notes }; }
-  const desc = issue.description ?? issue.fields?.description;
   let region = null;
   if (typeof desc === 'string') {
     const lines = desc.split('\n').map((l) => l.trim());
@@ -535,7 +541,7 @@ function compareIssue(b, issue) {
       if (end < 0) diff('criteria', `acceptance section up to "${nextHeading}"`, 'section end not found in the issue');
       else region = lines.slice(start + 1, end);
     }
-  } else if (desc && typeof desc === 'object' && Array.isArray(desc.content)) {
+  } else {
     const entries = adfEntries(desc);
     const start = entries.findIndex((e) => e.kind === 'heading' && ACCEPTANCE_TEXT.test(e.text.trim()));
     if (start < 0) diff('criteria', 'acceptance section', 'acceptance heading not found in the issue');
@@ -543,9 +549,6 @@ function compareIssue(b, issue) {
       const end = entries.findIndex((e, i) => i > start && e.kind === 'heading');
       region = entries.slice(start + 1, end < 0 ? entries.length : end).map((e) => e.text);
     }
-  } else {
-    notes.push('description unreadable — criteria not checked');
-    diff('description', 'the approved body', null);
   }
   if (region !== null) {
     // Backticks go on both sides: a code span may hold one, and the issue text may keep or drop it.
