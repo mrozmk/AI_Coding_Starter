@@ -160,7 +160,8 @@ way — stop and report, never auto-flip an existing link.
   · `capped keys=<n>`, exit 3 for the last two); `fail` records an MCP error; `summary` prints the
   unique keys. `/brainstorm-ba` Step 1 uses it.
 - **Counting** — `jql --project <KEY> --all` with `page … --max-keys <threshold>`: `capped` means
-  "more than the threshold", `done keys=<n>` is the exact count.
+  "more than the threshold", `done keys=<n>` is exact only for a token read, a single page shorter than the page size (duplicates counted), or an offset read that reached its first `total` — anything else is a lower bound (see Known limits).
+  `/setup:start` step 10 counts each client project this way and records the state through `tracker-history.mjs` — the threshold, states and record: `.agents/reference/tracker-history.md`.
 - **Known limits** (TeamLead decision, #461): a Server/DC response without `total` is serialised
   as `total: -1` and cannot be told from Cloud, so its full first page reads as the last one; and
   an offset read cannot see a swap in the result set that leaves `total` unchanged (one issue
