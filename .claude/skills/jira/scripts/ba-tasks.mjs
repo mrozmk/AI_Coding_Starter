@@ -23,15 +23,13 @@ import { join } from 'node:path';
 import { fenceScanner, JIRA_ISSUE_KEY_SOURCE } from '../../../lib/backlog-check.mjs';
 
 const usage = 'usage: node ba-tasks.mjs [receipt|jql|match|verify|criteria] <spec> … (see the header)';
-const die = (msg) => { process.stderr.write(`ba-tasks: ${msg}\n`); process.exit(2); };
-const refuse = (problems) => {
-  for (const p of problems) process.stderr.write(`ba-tasks: ${p}\n`);
-  process.exit(1);
-};
-// Thrown instead of die/refuse inside the locked section, so the lock is released before the exit.
+// Every refusal is thrown and turned into stderr lines and an exit code at the dispatch, so a lock's
+// finally always runs before the exit.
 class Refusal extends Error {
   constructor(problems, code = 1) { super(problems.join('; ')); this.problems = problems; this.code = code; }
 }
+const die = (msg) => { throw new Refusal([msg], 2); };
+const refuse = (problems) => { throw new Refusal(problems); };
 
 const ISSUE_KEY = new RegExp(`^${JIRA_ISSUE_KEY_SOURCE}$`);
 const KEY_VALUE = new RegExp(`^(?:pending (\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ) ([0-9a-f]{8})|(${JIRA_ISSUE_KEY_SOURCE})( \\(unverified\\))?)$`);
@@ -286,11 +284,12 @@ function criteriaOf(markdown) {
       if (m && m[1].length === top) {
         cur = [l.slice(m[0].length).replace(/^\[[ xX]\]\s+/, '')];
         items.push(cur);
-      } else if (cur && indent > top) cur.push(l.trim());
+      } else if (cur && indent > top) cur.push(l.trim().replace(/^(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, ''));
       else cur = null;
     }
   }
-  const criteria = items.map((parts) => toText(parts.join(' ')));
+  // An empty item (a bare `- [ ] `) is no criterion.
+  const criteria = items.map((parts) => toText(parts.join(' '))).filter((c) => c !== '');
   const unreadable = criteria.length === 0 && section.some((l) => l.trim() !== '');
   return { criteria, nextHeading, unreadable };
 }
@@ -302,9 +301,6 @@ const lit = (s) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
 function readText(path) {
   try { return readFileSync(path, 'utf8'); } catch { return die(`cannot read ${path}`); }
-}
-function readLocked(path) {
-  try { return readFileSync(path, 'utf8'); } catch { throw new Refusal([`cannot read ${path}`], 2); }
 }
 // A saved MCP result: plain JSON, a JSON string, or {result: "<json>"}.
 function readJson(path, what) {
@@ -345,21 +341,6 @@ function pendingBlock(a, id) {
 }
 const recordedKeys = (a) => new Map(a.blocks.filter((b) => b.receipt?.kind === 'key').map((b) => [b.receipt.key, b.id]));
 
-// Run fn; a Refusal becomes stderr lines and its exit code — after the finally of any lock.
-function settle(fn) {
-  let caught = null;
-  let result;
-  try { result = fn(); } catch (e) { caught = e; }
-  return { result, caught };
-}
-function exitOn(caught) {
-  if (!caught) return;
-  if (!(caught instanceof Refusal)) throw caught;
-  for (const p of caught.problems) process.stderr.write(`ba-tasks: ${p}\n`);
-  process.exit(caught.code);
-}
-const guarded = (fn) => { const { result, caught } = settle(fn); exitOn(caught); return result; };
-
 // The spec's real path: a symlink or a hard link would let the lock guard another name.
 function realSpec(specPath) {
   let st;
@@ -379,30 +360,26 @@ function withLock(real, fn) {
     try { const o = JSON.parse(readFileSync(owner, 'utf8')); if (Number.isInteger(o?.pid)) pid = o.pid; } catch { /* unreadable */ }
     return refuse([`lock held by pid ${pid}: ${lock} — remove it when no /jira create --ba-spec run is active`]);
   }
-  let out;
   try {
-    out = settle(() => {
-      const tmp = join(lock, `owner.tmp.${process.pid}`);
-      writeFileSync(tmp, `${JSON.stringify({ pid: process.pid, nonce })}\n`, { mode: 0o600 });
-      renameSync(tmp, owner);
-      return fn();
-    });
+    const tmp = join(lock, `owner.tmp.${process.pid}`);
+    writeFileSync(tmp, `${JSON.stringify({ pid: process.pid, nonce })}\n`, { mode: 0o600 });
+    renameSync(tmp, owner);
+    return fn();
   } finally {
     // Release only our own lock.
     try { if (JSON.parse(readFileSync(owner, 'utf8'))?.nonce === nonce) rmSync(lock, { recursive: true, force: true }); } catch { /* not ours */ }
   }
-  exitOn(out.caught);
-  return out.result;
 }
 
 // Replace, insert or remove the block's Key line; every other byte stays.
 function writeKey(real, a, b, value) {
   const raw = a.raw.slice();
-  const eol = raw[b.bodyIdx].endsWith('\r') ? '\r' : '';
-  const line = `- **Key:** ${value}${eol}`;
-  if (b.keyIdx.length === 0) raw.splice(b.bodyIdx, 0, line);
-  else if (value === null) raw.splice(b.keyIdx[0], 1);
-  else raw[b.keyIdx[0]] = line;
+  if (value === null) raw.splice(b.keyIdx[0], 1);
+  else {
+    const line = `- **Key:** ${value}${raw[b.bodyIdx].endsWith('\r') ? '\r' : ''}`;
+    if (b.keyIdx.length === 0) raw.splice(b.bodyIdx, 0, line);
+    else raw[b.keyIdx[0]] = line;
+  }
   const mode = statSync(real).mode & 0o7777;
   const tmp = `${real}.tmp.${process.pid}`;
   writeFileSync(tmp, raw.join('\n'), { mode });
@@ -428,7 +405,7 @@ function receipt(args) {
   const at = iso(now());
   const real = realSpec(specPath);
   const written = withLock(real, () => {
-    const a = checkedSpec(readLocked(real));
+    const a = checkedSpec(readText(real));
     const b = readyBlock(a, id);
     const r = b.receipt;
     const current = r ? r.value : 'no - **Key:** line';
@@ -462,7 +439,7 @@ function receipt(args) {
 function jql(args) {
   const [specPath, id] = args;
   if (args.length !== 2 || !/^T\d+$/.test(id ?? '')) die(usage);
-  const b = guarded(() => pendingBlock(checkedSpec(readText(specPath)), id));
+  const b = pendingBlock(checkedSpec(readText(specPath)), id);
   const minutes = Math.ceil((now().getTime() - Date.parse(b.receipt.since)) / 60000) + 10;
   const project = b.parent.slice(0, b.parent.lastIndexOf('-'));
   process.stdout.write(`project = ${lit(project)} AND reporter = currentUser() AND created >= "-${minutes}m" ORDER BY created ASC\n`);
@@ -475,8 +452,8 @@ function match(args) {
   if (!specPath || !/^T\d+$/.test(id ?? '') || !read || !searches.length) die(usage);
   const summary = readJson(read, 'summary');
   const pages = searches.map((f) => readJson(f, 'page'));
-  const a = guarded(() => checkedSpec(readText(specPath)));
-  const b = guarded(() => pendingBlock(a, id));
+  const a = checkedSpec(readText(specPath));
+  const b = pendingBlock(a, id);
   const summaryOf = (i) => i?.summary ?? i?.fields?.summary;
   const issues = pages.flatMap((p) => (p && Array.isArray(p.issues) ? p.issues : []));
   const pageKeys = new Set(issues.map((i) => i?.key));
@@ -516,6 +493,7 @@ function missingInOrder(text, criteria) {
   const missing = [];
   let pos = 0;
   for (const c of criteria) {
+    if (c === '') continue;
     let at = text.indexOf(c, pos);
     while (at >= 0) {
       const okBefore = !WORD.test(c[0]) || !WORD.test(text[at - 1] ?? '');
@@ -570,8 +548,9 @@ function compareIssue(b, issue) {
     diff('description', 'the approved body', null);
   }
   if (region !== null) {
+    // Backticks go on both sides: a code span may hold one, and the issue text may keep or drop it.
     const text = region.join(' ').replace(/`/g, '').replace(/\s+/g, ' ').trim();
-    for (const c of missingInOrder(text, criteria)) diff('criteria', c, 'not found in the acceptance section');
+    for (const c of missingInOrder(text, criteria.map((x) => x.replace(/`/g, '')))) diff('criteria', c, 'not found in the acceptance section');
   }
   return { differences, notes };
 }
@@ -593,15 +572,13 @@ function verify(args) {
   let r;
   if (candidate !== undefined) {
     // An adopt check: read-only, no lock.
-    r = guarded(() => {
-      const b = pendingBlock(checkedSpec(readText(specPath)), id);
-      if (key !== candidate) throw new Refusal([`issue file is ${key}, candidate is ${candidate}`]);
-      return report(b);
-    });
+    const b = pendingBlock(checkedSpec(readText(specPath)), id);
+    if (key !== candidate) refuse([`issue file is ${key}, candidate is ${candidate}`]);
+    r = report(b);
   } else {
     const real = realSpec(specPath);
     r = withLock(real, () => {
-      const a = checkedSpec(readLocked(real));
+      const a = checkedSpec(readText(real));
       const b = readyBlock(a, id);
       const rc = b.receipt;
       if (rc?.kind !== 'key' || key !== rc.key) throw new Refusal([`issue file is ${key}, receipt is ${rc?.value ?? 'none'}`]);
@@ -658,9 +635,15 @@ function extract(args) {
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
-if (cmd === 'receipt') receipt(rest);
-else if (cmd === 'jql') jql(rest);
-else if (cmd === 'match') match(rest);
-else if (cmd === 'verify') verify(rest);
-else if (cmd === 'criteria') criteria(rest);
-else extract(process.argv.slice(2));
+try {
+  if (cmd === 'receipt') receipt(rest);
+  else if (cmd === 'jql') jql(rest);
+  else if (cmd === 'match') match(rest);
+  else if (cmd === 'verify') verify(rest);
+  else if (cmd === 'criteria') criteria(rest);
+  else extract(process.argv.slice(2));
+} catch (e) {
+  if (!(e instanceof Refusal)) throw e;
+  for (const p of e.problems) process.stderr.write(`ba-tasks: ${p}\n`);
+  process.exit(e.code);
+}

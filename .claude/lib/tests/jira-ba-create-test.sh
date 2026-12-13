@@ -469,6 +469,23 @@ if want; then
   pass
 fi
 
+NAME="verify: an empty item, a nested item and a backtick in a code span still verify"
+if want; then
+  unverified_copy edge.md
+  awk -v a='- The count shows ``a`b`` items.' -v b='  - also when the list is empty' \
+    '!done && $0 == "- The count shows the open items." {print a; print b; print "- [ ] "; done=1; next} {print}' \
+    "$WORK/edge.md" >"$WORK/edge-spec.md"
+  awk '/^<!-- \/body:T1 -->$/ {exit} on; /^<!-- body:T1 -->$/ {on=1}' "$WORK/edge-spec.md" >"$WORK/edge-body.md"
+  run criteria "$WORK/edge-body.md"
+  rc_is 0
+  q '.criteria == ["The count shows a`b items. also when the list is empty","The page size is 10"]'
+  run verify "$WORK/edge-spec.md" T1 --issue "$FX/issue-edge-items.json"
+  rc_is 0
+  key_is "$WORK/edge-spec.md" T1 "PROJ-201"
+  [ ! -e "$WORK/edge-spec.md.ba-lock" ] || fail "verify left its lock"
+  pass
+fi
+
 NAME="jql: quoted project and a window from the attempt"
 if want; then
   export BA_TASKS_NOW=2026-12-13T10:07:30Z

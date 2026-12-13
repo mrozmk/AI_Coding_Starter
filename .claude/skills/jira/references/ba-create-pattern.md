@@ -96,8 +96,8 @@ through `ba-tasks.mjs`.
      - `stop`.
 
      An incomplete search (exit 3) offers only `stop`. One exception for `adopt`: a candidate
-     whose only difference is `parent` with the note `parent field empty` (the `epic_link` remedy)
-     is offered once the BA confirms its Epic Link by hand; its receipt then stays unverified
+     whose only difference is `parent` with `issue: null` (verify adds the note `parent field
+     empty`; the `epic_link` remedy) is offered once the BA confirms its Epic Link by hand; its receipt then stays unverified
      (Epic Link confirmed by the BA) and is never promoted.
   6. The answers: `adopt <KEY>` → `node .claude/skills/jira/scripts/ba-tasks.mjs receipt <spec> <id> <KEY> --attempt <attempt>`,
      then the `verify` above, as for an unverified Task. `create` →
@@ -169,7 +169,8 @@ Flow A step 7's two remedies, adapted:
 
 Labels, edited components and a required custom-field value given for the retry go through the
 workstation-path rule (a typed value holding a local path → re-ask) before the re-printed dry-run.
-The one retry reuses the same attempt; nothing is written before it. A final definite rejection →
+The one retry reuses the same attempt; nothing is written before it. A final definite rejection, or
+an `n` at the re-printed dry-run (the first rejection was already definite) →
 `node .claude/skills/jira/scripts/ba-tasks.mjs receipt <spec> <id> clear --attempt <attempt>` → `Odrzucone`.
 
 Anything else is **unknown**, and the receipt `pending` stays: an error after which the issue may
