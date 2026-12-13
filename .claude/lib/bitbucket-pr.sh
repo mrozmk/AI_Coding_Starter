@@ -642,6 +642,13 @@ op_cleanup_check() {
     and .source.repository.uuid == $u and .source.branch.name == $b) | "#\(.id)"] | join(",")' \
     "$TMP/open.json" 2>/dev/null)" || { echo "keep-both — open-PR lookup failed"; return 0; }
   [ -z "$open" ] || { echo "keep-both — source of open PR $open"; return 0; }
+  # An open PR into this branch (a stacked PR, from here or from a fork) needs it as its target.
+  bb_list "$TMP/topen.json" "$PR_ROW" "$BB_BASE/pullrequests?state=OPEN&pagelen=50&q=$(bbq \
+    "destination.branch.name = $(bbs "$src")")" || { echo "keep-both — open-PR lookup failed"; return 0; }
+  open="$(jq -r --arg u "$UUID" --arg b "$src" '[.[] | select(.state == "OPEN"
+    and .destination.repository.uuid == $u and .destination.branch.name == $b) | "#\(.id)"] | join(",")' \
+    "$TMP/topen.json" 2>/dev/null)" || { echo "keep-both — open-PR lookup failed"; return 0; }
+  [ -z "$open" ] || { echo "keep-both — target of open PR $open"; return 0; }
 
   # A fork's branch may still feed an open PR into its parent. Accepted limit (team-pr-bitbucket.sh
   # by-branch): a detached former parent is not seen.

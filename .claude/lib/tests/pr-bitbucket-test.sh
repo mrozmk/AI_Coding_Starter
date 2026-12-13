@@ -104,7 +104,8 @@ def term(field):
     m = re.search(re.escape(field) + r' = "((?:[^"\\]|\\.)*)"', q)
     return None if m is None else re.sub(r"\\(.)", r"\1", m.group(1))
 want = {("source", "branch", "name"): term("source.branch.name"),
-        ("source", "repository", "uuid"): term("source.repository.uuid")}
+        ("source", "repository", "uuid"): term("source.repository.uuid"),
+        ("destination", "branch", "name"): term("destination.branch.name")}
 def ok(r):
     if not isinstance(r, dict) or not isinstance(r.get("id"), int):
         return False
@@ -778,6 +779,10 @@ keep_case() {  # keep_case <label> <expected line> [<head sha>]
 }
 fresh; merged; jq '.id = 9 | .state = "OPEN" | .merge_commit = null' "$BB_DIR/merged.json" > "$BB_DIR/pr-9.json"
 keep_case shared 'keep-both — source of open PR #9'
+fresh; merged
+jq '.id = 9 | .state = "OPEN" | .merge_commit = null | .source.branch.name = "feat/8-y" | .destination.branch.name = "feat/7-x"' \
+  "$BB_DIR/merged.json" > "$BB_DIR/pr-9.json"
+keep_case stacked 'keep-both — target of open PR #9'
 fresh; merged; cp "$FXS/parent-repository.json" "$BB_DIR/repository.json"
 jq '[.id = 3 | .state = "OPEN" | .merge_commit = null]' "$BB_DIR/merged.json" > "$BB_DIR/parent-prs.json"
 keep_case parent 'keep-both — source of open PR upstream/widgets#3'

@@ -853,7 +853,8 @@ bash .claude/lib/bitbucket-pr.sh cleanup-check <ID> --repo-uuid '<REPO_UUID>' --
 
    (`HEAD_SHA` empty → passed as `-`.) One line decides:
    - `delete-remote <HEAD>` (merged, the PR's own recorded head is `HEAD_SHA`, not long-lived, no
-     open PR of this repository — or of its parent, for a fork — uses the branch, origin's branch
+     open PR of this repository — or of its parent, for a fork — uses the branch as its source,
+     no open PR targets it, origin's branch
      still at `HEAD_SHA`) →
 
 ```bash
