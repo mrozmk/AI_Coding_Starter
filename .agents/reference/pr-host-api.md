@@ -179,6 +179,81 @@ x-accepted-oauth-scopes: account                  # LEGACY OAuth name — not se
 Trust `error.detail.required`; the header uses the old OAuth-app naming. `x-oauth-scopes` is the
 quickest way to confirm a replacement token really carries the scopes you clicked.
 
+### Pull requests (solo commands — bitbucket-pr.sh)
+
+`/pr-create` Step 7a (opt-in `workflow.pr_open`) opens a pull request and `/pr-merge`
+`## Bitbucket path` merges one; both send every Bitbucket request through `.claude/lib/bitbucket-pr.sh`
+(REST 2.0 through `curl`). Decision (#495): the solo commands call this core helper, not the team
+adapter — `team-pr-bitbucket.sh` ships only with the team harness, binds to `teams.bitbucket` and
+the team's own token, and its merges stay `closed` until #496. The helper is core (no `team-` name,
+no manifest entry) and sources the core `team-profile.sh` for `team_bb_addr_key` and `team_bb_curl`
+(one copy of the stdin-config curl), never its team credential loader or origin check. Not
+validated live — ⏳ (§5).
+
+**Credential.** `BITBUCKET_PR_EMAIL` + `BITBUCKET_PR_TOKEN` — a personal Atlassian API token, separate
+from the read-only `/pr-comments` pair above (that one travels in curl's argv and stays on read
+scopes, because the write scope grants merge and decline); from the environment, else the repo
+root's `.env` (last value wins, quotes stripped, never sourced). Scopes: `read:repository:bitbucket`,
+`read:pullrequest:bitbucket`, `write:pullrequest:bitbucket`, `read:user:bitbucket`. A token without
+an email (a repository access token, Bearer) is refused — the commands act as you, not as the
+repository bot. The helper removes every Bitbucket variable from its environment before its first
+external command (no child inherits one) and sends the credential only as a curl config on stdin.
+
+**Binding.** `coords`: `git_origin.py resolve` must give `kind bitbucket` and a path of exactly
+`<workspace>/<repo>`; origin's fetch URL and every push URL must be https on `bitbucket.org` (443)
+or ssh on `ssh.bitbucket.org` (22) with that path (ssh on `bitbucket.org` is refused — Cloud serves
+SSH only on `ssh.bitbucket.org` since 2026-12-10). Then `GET /2.0/repositories/<ws>/<repo>`:
+`full_name` equal, each origin URL equal to the API's clone link of its family; later requests go to
+`…/repositories/<ws>/{uuid}`. The command keeps `REPO_UUID` from `coords` and passes `--repo-uuid` to
+every later op; an op whose fresh binding reads another uuid refuses before any PR request.
+
+| Op | Request | Notes |
+| --- | --- | --- |
+| coords | `GET /2.0/repositories/<ws>/<repo>` | `uuid`, `full_name`, `links.clone`, `parent` |
+| identity | `GET /2.0/user` | `display_name (nickname)` — the confirmed author |
+| find | `GET …/pullrequests?state=…&pagelen=50&q=source.branch.name = "<B>"` | every page under the first request's path, ≤ 50 pages, a page's `size` = the row count; kept: source and destination repository uuid ours, branch and state re-checked locally |
+| create | `POST …/pullrequests` `title, description, source, destination, close_source_branch: false, draft` | the lookup runs before and after the POST (a lost answer) |
+| state | `GET …/pullrequests/<id>` · `git ls-remote origin refs/heads/<source>` · `GET …/commit/<live head>/statuses` | the statuses as a complete, validated collection (`key` string, `state` ∈ `SUCCESSFUL`/`INPROGRESS`/`FAILED`/`STOPPED`) |
+| ready | `PUT …/pullrequests/<id>` `{"draft": false}` | then re-read: title, description, reviewers unchanged |
+| clear flag | `PUT …/pullrequests/<id>` `{"close_source_branch": false}` | then re-read; still set → refuse |
+| merge | `POST …/pullrequests/<id>/merge` `{type: pullrequest_merge_parameters, merge_strategy, close_source_branch: false}` | no `message`, never `async`; 400 / 409 → the host message verbatim, STOP; 202 / 555 → PR reads until `MERGED`, else STOP |
+| landed / head | `GET …/commit/<hash>` | full `hash` (must start with the asked prefix), `parents` |
+| open-PR check | `GET …/pullrequests?state=OPEN&q=…` · for a fork also the parent's `…/pullrequests?state=OPEN&q=source.repository.uuid = … AND source.branch.name = …` | any failure → keep the branch |
+
+**`decision`** (first match): `merged` · `closed` (`DECLINED`, `SUPERSEDED`) · `refuse — a fork's PR`
+· `draft` · `refuse — PR is in the merge queue` (`queued`) · `refuse — the PR head is not origin's
+branch head` (the 12-character `source.commit.hash` is not a prefix of origin's live head) ·
+`refuse — reviews not readable` (`participants` not an array of rows) · `refuse — changes
+requested by <name>` · `refuse — builds not readable` (a failed read, an unusable page or row, a
+state outside the four) · `refuse — build <name> failed|stopped` · `wait — build <names> in
+progress` · `mergeable` (a verified empty or all-`SUCCESSFUL` collection). Every build on the head
+gates — branch restrictions need an admin read, so this is stricter than GitHub's required-only
+rule, never looser. `landed_sha` of a merged PR: `merge_commit.hash` expanded through the commit
+endpoint, else empty.
+
+**Method map:** merge commit → `merge_commit` (a merge commit whose parents include the head) ·
+squash → `squash` (one squash commit) · rebase → `fast_forward` (the landed commit is the head). A
+strategy the repository does not allow, or a branch that cannot fast-forward, is the host's refusal
+— "merge `<BASE>` into the branch, push, re-run" for the fast-forward case, never a retry.
+
+**The head pin.** The merge API takes no head sha. Before the call — after every status page — one
+more PR read and one more `ls-remote`: `OPEN`, not draft, not queued, `close_source_branch` false,
+both repositories ours, both branches, the PR hash a prefix of the checked head, no requested
+changes, origin's branch at the checked head; any change → no merge request. After the call: the
+merged PR's hash and destination unchanged, the landed commit's parents include the head (merge
+commit) or the landed commit is the head (fast-forward); else exit 3 "merged, but not the checked
+head" — the command stops with no tracker step and no cleanup. The seconds between the pin read and
+the call are not covered (GitHub G5's window). A merged PR's head is its recorded hash expanded
+through the commit endpoint — never the live branch tip; unresolvable → both branches kept.
+
+**Accepted limits.** A team PR merged from a second machine that holds the team branch at its head
+is not caught (anchors are machine-local — provider parity). A detached former parent of a fork is
+not seen by the open-PR check. An `ssh.bitbucket.org` origin reaches the path only with
+`git_host: bitbucket` in the profile (the shared parser maps only `bitbucket.org`). A destination
+with a merge queue answers the merge call 202 and merges later: the command stops ("did not complete
+here"), and a rerun after `MERGED` finishes the tracker step and the cleanup. The credential never
+sits in a child's environment, a file or an argument.
+
 ### Pull requests (team adapter — team-pr-bitbucket.sh)
 
 The team PR layer's Bitbucket Cloud adapter (#494), reached through `.claude/lib/team-pr.sh` with
@@ -381,6 +456,8 @@ once a path is exercised, and paste the response shape if it diverges.
 | MR create / publish / merge (gitlab-mr.sh) | n/a | n/a | ⏳ #481 probes them |
 | team adapter (team-pr-gitlab.sh) | n/a | n/a | ⏳ offline against the `glab` stub only |
 | team adapter (team-pr-bitbucket.sh) | n/a | ⏳ offline against the `curl` stub only | n/a |
+| PR create / publish / merge (bitbucket-pr.sh) | n/a | ⏳ #496 — offline against the `curl` stub only | n/a |
+| merge strategies, async merge, draft listing (bitbucket-pr.sh) | n/a | ⏳ #496 (202 / 555 answers, `state=OPEN` listing drafts, a one-field PUT keeping the rest) | n/a |
 
 ---
 

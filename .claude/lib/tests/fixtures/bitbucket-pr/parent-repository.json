@@ -1,0 +1,19 @@
+{
+  "type": "repository",
+  "uuid": "{11111111-2222-3333-4444-555555555555}",
+  "full_name": "acme/widgets",
+  "name": "widgets",
+  "is_private": true,
+  "parent": {
+    "type": "repository",
+    "full_name": "upstream/widgets",
+    "uuid": "{99999999-8888-7777-6666-555555555555}"
+  },
+  "links": {
+    "clone": [
+      {"name": "https", "href": "https://bitbucket.org/acme/widgets.git"},
+      {"name": "ssh", "href": "git@bitbucket.org:acme/widgets.git"}
+    ],
+    "html": {"href": "https://bitbucket.org/acme/widgets"}
+  }
+}

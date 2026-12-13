@@ -1,0 +1,5 @@
+{
+  "type": "commit",
+  "hash": "<FIXTURE_SQUASH>",
+  "parents": [{"hash": "<BASE_SHA>"}]
+}

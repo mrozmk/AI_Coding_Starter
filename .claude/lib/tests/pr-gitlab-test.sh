@@ -604,7 +604,7 @@ grep -qF '.agents/reference/tracker-merged.md' "$W/gl.sec" || ok=1
 PV="$(exact_line "$W/prm.body" '## Provider')"
 awk -v s="${PV:-0}" 'NR > s && /^## / && NR > s + 1 { exit } NR > s' "$W/prm.body" > "$W/pv.sec"
 grep -F '`gitlab`' "$W/pv.sec" | grep -qF '`## GitLab path`' || ok=1
-grep -qF 'merging is supported for azure-devops, github and gitlab only' "$W/pv.sec" || ok=1
+grep -qF 'merging is supported for azure-devops, github, gitlab and bitbucket only' "$W/pv.sec" || ok=1
 TOOLS="$(front_tools "$PRM")"
 for op in coords identity find state check cleanup-check; do
   case "$TOOLS" in *"Bash(bash .claude/lib/gitlab-mr.sh $op:*)"*) ;; *) ok=1 ;; esac
