@@ -215,14 +215,19 @@ function prReader(root, mode, r, sinceIso) {
   if (r.name !== '.') return { lookup: () => ({ unread: `pr unresolved — PRs of ${r.name} not read (team-pr.sh reads the records repo only)`, unresolved: true }) };
   const call = (...args) => spawnSync('bash', [prSh, ...args], { cwd: root, encoding: 'utf8' });
   const merged = call('merged', '--base', r.branch, '--since', sinceIso);
+  const NOT_OFFERED = 'error: not offered — ';
+  // The actual last stderr line (one trailing newline dropped) — the same line `tail -n 1` gives the claim.
+  const err = (merged.stderr ?? '').replace(/\n$/, '');
+  const last = err.slice(err.lastIndexOf('\n') + 1);
+  const notOffered = merged.status === 5 && last.startsWith(NOT_OFFERED);
   let list = null;
   let why = null;
   if (merged.status === 0) { try { list = JSON.parse(merged.stdout); } catch (e) { why = `team-pr.sh merged: ${e.message}`; } }
-  else why = merged.status === 2 ? `provider has no PR read (${lines(merged.stderr ?? '')[0] ?? 'refused'})` : `team-pr.sh merged exit ${merged.status}`;
+  else why = notOffered ? `provider has no PR read (${last.slice(NOT_OFFERED.length)})` : `team-pr.sh merged exit ${merged.status}`;
   return {
     lookup: (l) => {
-      // A provider that refuses `merged` refuses `body-get` too; any other failed `merged` keeps the subject fallback.
-      if (merged.status === 2) return { unread: why };
+      // A PR layer that does not offer `merged` does not offer `body-get` either (the not-offered answer); any other failed `merged` keeps the subject fallback.
+      if (notOffered) return { unread: why };
       let pr = list?.find((x) => x.merge_commit === l.sha);
       if (!pr) {
         const m = /\(#(\d+)\)$|^Merge pull request #(\d+)/m.exec(l.subject);

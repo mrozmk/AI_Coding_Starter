@@ -270,12 +270,62 @@ run "$MAIN" $PR body-get "$PUB"
 expect 0 "new body line" "body-get reads back what body-set wrote"
 has "second" "$WORK/out" || fail "body-get lost a line"
 
+# nrun <dir> <cmd…> → RC, $WORK/stdout and $WORK/stderr apart ($WORK/out holds both for `fail`):
+# `run` merges the streams, so it cannot show which one carries the not-offered marker.
+nrun() {
+  local d="$1"; shift
+  set +e; (cd "$d" && "$@") > "$WORK/stdout" 2> "$WORK/stderr"; RC=$?; set -e
+  cat "$WORK/stdout" "$WORK/stderr" > "$WORK/out"
+}
+# nexpect <marker line> <label> — exit 5, nothing on stdout, the marker as stderr's last line.
+nexpect() {
+  [ "$RC" = 5 ] || fail "$2: exit $RC, expected 5"
+  [ ! -s "$WORK/stdout" ] || fail "$2: stdout is not empty"
+  [ "$(tail -n 1 "$WORK/stderr")" = "$1" ] || fail "$2: the last stderr line is not '$1'"
+}
+# A recording git first on PATH: the git stub does not log `remote get-url`.
+GSHIM="$WORK/gitshim"; mkdir -p "$GSHIM"
+printf '#!/usr/bin/env bash\ncase " $* " in *" remote get-url origin "*) echo "$*" >> "%s" ;; esac\nexec "%s" "$@"\n' \
+  "$WORK/git-origin.log" "$WORK/bin/git" > "$GSHIM/git"
+chmod +x "$GSHIM/git"
+
 setprofile '.teams.pr_provider = "azure-devops"'
-# The ADO adapter refuses what it does not implement before any origin read (origin is GitHub here)…
-for op in coords "readiness 8" "body-get 8"; do
-  run "$MAIN" $PR $op
-  expect 2 "azure-devops uses the team-lib.sh helpers" "team-pr.sh refuses ADO: $op"
+# The ADO adapter does not offer what it does not implement — before any origin read or az call
+# (origin is GitHub here)…
+# The az stub logs to $STUB_LOG, which exists only after a first stub call: a missing log is 0 calls.
+azcalls() { cat "$STUB_LOG" 2>/dev/null | grep -c '^az ' || true; }
+AZ0="$(azcalls)"
+rm -f "$WORK/git-origin.log"
+for op in coords "readiness 8" "body-get 8" "body-set 8 $WORK/nb.md" "prs 7" "files 8" "merged --base main --since 2026-11-01"; do
+  M="error: not offered — azure-devops does not offer ${op%% *} (the team-lib.sh helpers cover Azure DevOps)"
+  nrun "$MAIN" env PATH="$GSHIM:$PATH" $PR $op
+  nexpect "$M" "team-pr.sh: ADO does not offer ${op%% *}"
+  has "$M" "$WORK/out" || fail "team-pr.sh: ADO does not offer ${op%% *}: no marker"
 done
+[ "$(azcalls)" = "$AZ0" ] || fail "an unoffered ADO verb called az"
+[ ! -s "$WORK/git-origin.log" ] || fail "an unoffered ADO verb read the origin"
+run "$MAIN" env PATH="$GSHIM:$PATH" $PR state 8
+[ -s "$WORK/git-origin.log" ] || fail "the origin recorder did not see the state read"
+echo "PASS team-pr.sh: ADO does not offer its seven unimplemented verbs"
+run "$MAIN" $PR frobnicate
+expect 2 "azure-devops uses the team-lib.sh helpers (team-pr.sh is github-only)" "team-pr.sh: an unknown ADO verb stays a usage refusal"
+echo "PASS team-pr.sh: an unknown ADO verb stays a usage refusal"
+run "$MAIN" $PR
+expect 2 "azure-devops uses the team-lib.sh helpers (team-pr.sh is github-only)" "team-pr.sh: ADO with no verb stays a usage refusal"
+echo "PASS team-pr.sh: ADO with no verb stays a usage refusal"
+# The claim's open-PR check skips on ADO with the adapter's reason, and calls no az.
+setprofile '.teams.pr_provider = "azure-devops" | .teams.tracker = "jira"'
+AZ0="$(azcalls)"
+L="claim refs: Azure DevOps skips the PR check without an az call"
+SKIP="pr-check skipped (azure-devops does not offer prs (the team-lib.sh helpers cover Azure DevOps) — the branch check stands alone)"
+run "$MAIN" bash .claude/lib/team-claim.sh refs ABC-17
+expect 0 "$SKIP" "$L"
+nrun "$MAIN" bash .claude/lib/team-claim.sh refs ABC-17
+grep -qxF "$SKIP" "$WORK/stdout" || fail "$L: the skip line is not on stdout"
+! grep -qF "$SKIP" "$WORK/stderr" || fail "$L: the skip line is on stderr"
+[ "$(azcalls)" = "$AZ0" ] || fail "$L: az was called"
+echo "PASS $L"
+setprofile '.teams.pr_provider = "azure-devops"'
 # …and its gate verbs fail on the coordinates with team_ado_coords' own text.
 for op in "state 8" "identity 8 a b"; do
   run "$MAIN" $PR $op
@@ -2158,6 +2208,64 @@ expect 2 "" "prs: a solo github.repo is read whatever the tracker"
 echo '{"schema": 1, "tracker": "jira"}' > "$P"
 ro prs 176
 expect 0 "" "prs: a solo profile without github.repo takes the repo from origin"
+# A solo profile whose origin is no github.com repo has no GitHub PR layer: not offered, whatever
+# the tracker and github.repo say; a malformed github.repo stays a broken setting (exit 2).
+SOLO_ORIGIN_WAS="$SMOKE_ORIGIN"; SMOKE_ORIGIN=gitlab
+NO_GH="error: not offered — prs: origin is not a github.com repo — no GitHub PR layer"
+L="prs: a solo profile with a non-github origin is not offered"
+echo '{"schema": 1, "tracker": "jira"}' > "$P"
+nrun "$MAIN" $PR prs ABC-17
+nexpect "$NO_GH" "$L"; echo "PASS $L"
+L="prs: a solo github.repo with a non-github origin is not offered"
+echo '{"schema": 1, "tracker": "jira", "github": {"repo": "acme/widgets"}}' > "$P"
+nrun "$MAIN" $PR prs ABC-17
+nexpect "$NO_GH" "$L"; echo "PASS $L"
+L="prs: a solo github.repo with a non-github origin is not offered (tracker github)"
+echo '{"schema": 1, "tracker": "github", "github": {"repo": "acme/widgets"}}' > "$P"
+nrun "$MAIN" $PR prs 176
+nexpect "$NO_GH" "$L"; echo "PASS $L"
+L="prs: a malformed solo github.repo stays a usage refusal"
+echo '{"schema": 1, "tracker": "jira", "github": {"repo": "not a repo"}}' > "$P"
+run "$MAIN" $PR prs ABC-17
+expect 2 "github.repo 'not a repo' must be owner/repo" "$L"; echo "PASS $L"
+L="prs: a malformed solo github.repo stays a usage refusal (tracker none)"
+echo '{"schema": 1, "tracker": "none", "github": {"repo": "not a repo"}}' > "$P"
+run "$MAIN" $PR prs ABC-17
+expect 2 "github.repo 'not a repo' must be owner/repo" "$L"; echo "PASS $L"
+echo '{"schema": 1, "tracker": "jira"}' > "$P"
+L="merged: a solo non-github origin is not offered"
+nrun "$MAIN" $PR merged --base main --since 2026-11-01
+nexpect "error: not offered — merged: origin is not a github.com repo — no GitHub PR layer" "$L"; echo "PASS $L"
+L="body-get: a solo non-github origin is not offered"
+nrun "$MAIN" $PR body-get 70
+nexpect "error: not offered — body-get: origin is not a github.com repo — no GitHub PR layer" "$L"; echo "PASS $L"
+# The claim's open-PR check takes the not-offered answer as a skip, on stdout.
+CL_SKIP="pr-check skipped (prs: origin is not a github.com repo — no GitHub PR layer — the branch check stands alone)"
+for L in "claim refs: a solo non-github origin skips the PR check" \
+         "claim refs: a solo github.repo with a non-github origin skips the PR check"; do
+  case "$L" in
+    *github.repo*) echo '{"schema": 1, "tracker": "jira", "github": {"repo": "acme/widgets"}}' > "$P" ;;
+    *) echo '{"schema": 1, "tracker": "jira"}' > "$P" ;;
+  esac
+  run "$MAIN" bash .claude/lib/team-claim.sh refs ABC-17
+  expect 0 "$CL_SKIP" "$L"
+  nrun "$MAIN" bash .claude/lib/team-claim.sh refs ABC-17
+  grep -qxF "$CL_SKIP" "$WORK/stdout" || fail "$L: the skip line is not on stdout"
+  ! grep -qF "$CL_SKIP" "$WORK/stderr" || fail "$L: the skip line is on stderr"
+  echo "PASS $L"
+done
+# An origin that cannot be read is a failed read, never "no GitHub layer".
+L="prs: an unreadable solo origin is a failed read, never not offered"
+echo '{"schema": 1, "tracker": "jira"}' > "$P"
+GBAD="$WORK/gitshim-bad"; mkdir -p "$GBAD"
+printf '#!/usr/bin/env bash\ncase " $* " in *" remote get-url origin "*) exit 2 ;; esac\nexec "%s" "$@"\n' \
+  "$WORK/bin/git" > "$GBAD/git"
+chmod +x "$GBAD/git"
+nrun "$MAIN" env PATH="$GBAD:$PATH" $PR prs ABC-17
+expect 4 "origin cannot be read" "$L"
+case "$(tail -n 1 "$WORK/stderr")" in "error: not offered — "*) fail "$L: answered not offered" ;; esac
+echo "PASS $L"
+SMOKE_ORIGIN="$SOLO_ORIGIN_WAS"
 setprofile
 
 # ================================================================================================
@@ -2547,6 +2655,7 @@ for b in b1 b2 b3; do
   [ "$RC" = 0 ] || fail "$L: get ($b) exit $RC"
   cmp -s "$WORK/stdout" "$WORK/$b.md" || fail "$L: $b did not come back byte for byte"
 done
+echo "PASS $L"
 
 L="gitlab: publish and body-set refuse a fork's iid"
 glmr 906 feature/GL-f "$TRUNK" true fork
@@ -2704,6 +2813,7 @@ glrun prs 12
 [ "$RC" = 2 ] && has "the GitLab tracker is Jira" "$WORK/out" || fail "$L: an issue number exit $RC"
 GL_LIST_FAIL=1 glrun prs ABC-17
 [ "$RC" = 4 ] && [ ! -s "$WORK/stdout" ] || fail "$L: a failed list exit $RC"
+echo "PASS $L"
 L='gitlab: prs takes an underscore Jira key (#478)'
 glmr 947 feature/other-6 "$TRUNK" false; glset 947 '.title = "OPS_CORE-42 x"'
 glmark
@@ -2715,6 +2825,43 @@ echo "PASS $L"
 L='gitlab: prs refuses a lower-case underscore key (#478)'
 glrun prs ops_core-42
 [ "$RC" = 2 ] && has "prs needs a tracker key" "$WORK/out" || fail "$L: exit $RC"
+echo "PASS $L"
+
+L="gitlab: claim refs lists the open closing and branch MRs of a key"
+setprofile "$GL_PROFILE | .teams.tracker = \"jira\""
+glfresh claim
+glmr 960 feature/other-a "$TRUNK" false; glset 960 '.description = "Closes ABC-31"'
+glmr 961 feature/ABC-31-b "$TRUNK" false
+glmr 962 feature/ABC-31-c "$TRUNK" false "" merged
+glmr 963 feature/ABC-31-d "$TRUNK" false "" closed
+glmr 964 feature/other-e "$TRUNK" false; glset 964 '.title = "see ABC-31"'
+set +e; (cd "$MAIN" && bash .claude/lib/team-claim.sh refs ABC-31) > "$WORK/stdout" 2> "$WORK/out"; RC=$?; set -e
+[ "$RC" = 0 ] || fail "$L: exit $RC"
+printf '%s\n' "pr https://gitlab.example.com:8443/group/sub/widgets/-/merge_requests/960 closes" \
+  "pr https://gitlab.example.com:8443/group/sub/widgets/-/merge_requests/961 branch" > "$WORK/claim-want"
+sort "$WORK/stdout" | cmp -s - "$WORK/claim-want" || fail "$L: stdout $(cat "$WORK/stdout")"
+echo "PASS $L"
+
+L="gitlab: claim refs stops on a refused listing (tracker github)"
+setprofile "$GL_PROFILE | .teams.tracker = \"github\" | .teams.github = {repo: \"acme/widgets\", project_owner: \"owner\", project_number: 2, project_id: \"PVT_x\", status_field_id: \"PVTSSF_x\", status_options: {started: \"opt-started\", delivered: \"opt-delivered\"}}"
+glrun prs 31
+[ "$RC" = 2 ] && has "the GitLab tracker is Jira" "$WORK/out" || fail "$L: prs 31 exit $RC"
+set +e; (cd "$MAIN" && bash .claude/lib/team-claim.sh refs 31) > "$WORK/stdout" 2> "$WORK/out"; RC=$?; set -e
+[ "$RC" = 4 ] && has "open PRs for 31 cannot be listed — recoverable" "$WORK/out" || fail "$L: refs 31 exit $RC"
+echo "PASS $L"
+setprofile "$GL_PROFILE"
+
+L="gitlab: state reads opened, merged and closed as active, completed and abandoned"
+glmr 970 feature/GL-s "$TRUNK" false
+# The merged fixture carries a merge commit and a time, as a merged MR of the API does.
+glmr 971 feature/GL-t "$TRUNK" false "" merged
+glset 971 '.merge_commit_sha = "mc971" | .merged_at = "2026-12-01T10:00:00.000Z"'
+glmr 972 feature/GL-u "$TRUNK" false "" closed
+for s in "970 active" "971 completed" "972 abandoned"; do
+  glrun state "${s% *}"
+  [ "$RC" = 0 ] || fail "$L: ${s% *} exit $RC"
+  [ "$(jq -r .status "$WORK/stdout")" = "${s#* }" ] || fail "$L: ${s% *} is $(jq -r .status "$WORK/stdout")"
+done
 echo "PASS $L"
 
 L="gitlab: files lists every path and flags a capped list"
@@ -2738,6 +2885,7 @@ GL_DIFF_PUSH=1 glrun files 951
   || fail "$L: a push between pages"
 GL_LIST_FAIL= GL_API_FAIL_MSG=boom glrun files 951
 [ "$RC" = 4 ] && [ ! -s "$WORK/stdout" ] || fail "$L: a failed read exit $RC"
+echo "PASS $L"
 
 L="gitlab: merged lists merges since a date"
 glfresh merged
@@ -3323,10 +3471,32 @@ expect 0 '"provider":"azure-devops"' "$L"
 run "$GC" bash "$MAIN/.claude/lib/team-pr.sh" facts
 expect 2 "no teams profile" "$L: without the variable the clone's profile counts"
 
-L="dispatch: none keeps its refusal"
+L="dispatch: none answers not offered"
+NONE_M="error: not offered — teams.pr_provider=none: the PR layer is off — team-pr.sh needs pr_provider=github"
 setprofile "$GH_PROFILE | .teams.pr_provider = \"none\""
-run "$MAIN" $PR state 8
-expect 2 "teams.pr_provider=none: the PR layer is off — team-pr.sh needs pr_provider=github" "$L"
+nrun "$MAIN" $PR state 8
+expect 5 "$NONE_M" "$L"
+nexpect "$NONE_M" "$L"
+nrun "$MAIN" $PR facts
+expect 5 "$NONE_M" "$L: every verb"
+nexpect "$NONE_M" "$L: every verb"
+echo "PASS $L"
+
+L="claim refs: pr_provider none skips the PR check"
+NONE_SKIP="pr-check skipped (teams.pr_provider=none: the PR layer is off — team-pr.sh needs pr_provider=github — the branch check stands alone)"
+setprofile "$GH_PROFILE | .teams.pr_provider = \"none\" | .teams.tracker = \"jira\""
+run "$MAIN" bash .claude/lib/team-claim.sh refs ABC-17
+expect 0 "$NONE_SKIP" "$L"
+nrun "$MAIN" bash .claude/lib/team-claim.sh refs ABC-17
+grep -qxF "$NONE_SKIP" "$WORK/stdout" || fail "$L: the skip line is not on stdout"
+! grep -qF "$NONE_SKIP" "$WORK/stderr" || fail "$L: the skip line is on stderr"
+echo "PASS $L"
+L="claim refs: a skipped PR check keeps the branch line on stdout"
+nrun "$MAIN" bash .claude/lib/team-claim.sh refs AB-791
+[ "$RC" = 0 ] || fail "$L: exit $RC"
+printf '%s\n' "branch feature/AB-791-pushed" "$NONE_SKIP" | cmp -s - "$WORK/stdout" || fail "$L: stdout differs"
+! grep -qF "$NONE_SKIP" "$WORK/stderr" || fail "$L: the skip line is on stderr"
+echo "PASS $L"
 
 setprofile; SMOKE_ORIGIN=github
 cp "$WORK/az.generic" "$WORK/bin/az"
