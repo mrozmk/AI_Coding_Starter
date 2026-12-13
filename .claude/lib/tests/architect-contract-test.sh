@@ -251,7 +251,7 @@ check $? 'pinned regression literals kept'
 
 rc=1
 extract "$AR" '# architect:publish' "$WORK/publish.sh" && bash -n "$WORK/publish.sh" \
-  && has "$AR" 'STEP=stage' && has "$AR" 'STEP=publish' && has "$AR" 'STEP=hold' \
+  && has "$AR" 'STEP=stage' && has "$AR" 'STEP=publish' && has "$AR" 'STEP=hold' && has "$AR" 'STEP=compare' \
   && has "$AR" '/^\*\*Status:\*\*\s*draft\b/im' \
   && has .claude/lib/backlog-check.mjs 'ARCHITECTURE_DRAFT = /^\*\*Status:\*\*\s*draft\b/im' && rc=0
 check $rc 'architect.md carries the publish block'
@@ -403,6 +403,25 @@ check $? 'the feedback loop keeps a host fixed by a source'
 
 { has "$IF" 'reused, not re-asked' && has "$IF" 'asks nothing and creates no ids' && in_slice "$S3B" 'reused, not re-asked'; }
 check $? 'a re-run reuses ownership path and environments and creates no ids'
+
+# #550: a re-run whose authoring left every AD-n / NFR-n row as it was reports its review findings
+# and applies none; one in_slice per clause of the rule.
+S7="$(section "$AR" '## Phase 7 — Finalize')"
+row_line() { grep -nF -- "$1" "$ROOT/$AR" 2>/dev/null | head -n 1 | cut -d: -f1; }
+UR="$(grep -F -- '| an unchanged re-run (Phase 4 step 4) |' "$ROOT/$AR" 2>/dev/null | head -n 1)"
+{ in_slice "$S4" 'STEP=compare' && in_slice "$S4" 'compare: rows unchanged' && in_slice "$S4" '**unchanged re-run**' \
+  && in_slice "$S5" '| an unchanged re-run (Phase 4 step 4) |' \
+  && lt "$(row_line '| an unchanged re-run (Phase 4 step 4) |')" "$(row_line '| a kept `fundamental` finding (any severity) |')" \
+  && in_slice "$UR" 'apply nothing' && in_slice "$UR" 'no round 2' \
+  && in_slice "$S5" 'On an unchanged re-run the finding is reported the same way and the value is not replaced' \
+  && in_slice "$S6" 'on an unchanged re-run, apply none' \
+  && in_slice "$S7" 'a finding an unchanged re-run reported' && in_slice "$S7" 'the author does not replace the value' \
+  && in_slice "$S7" 'A kept A15 value finding of an unchanged re-run stops Phase 7 here' \
+  && in_slice "$S10" 'replaces its staged pair with the newest reviewed candidate' \
+  && in_slice "$S10" 'reported — not applied' && in_slice "$S10" 'only the named fixes' \
+  && in_slice "$S10" 'no new review round' && in_slice "$S10" 'rewrites its header to `**Status:** draft`' \
+  && has "$IF" 'its reviews report their findings and apply none' && has "$IF" 'asks nothing and creates no ids'; }
+check $? 'an unchanged re-run reports its review findings and applies none'
 
 { has "$DD" 'shared — see ## Infrastructure and delivery' \
   && grep -F '| `Dimension` |' "$ROOT/$DD" | grep -qF '`infrastructure`' \
@@ -706,6 +725,50 @@ if [ -s "$WORK/publish.sh" ]; then
   [ "$ok" -eq 0 ] && rc=0
 fi
 check $rc 'a clean staged pair passes the secret scan'
+
+# compare_ok <project> <stage> <expected line> — exit 0 with exactly that line, the live pair as
+# saved, no draft pair, and nothing new in the stage
+compare_ok() {
+  run_block "$1" compare "$2"
+  [ "$RC" -eq 0 ] && [ "$OUT" = "$3" ] && unchanged "$1" && no_draft_pair "$1" \
+    && [ "$(ls -A "$2" | tr '\n' ' ')" = 'docs live.sum ' ]
+}
+rc=1
+if [ -s "$WORK/publish.sh" ] && P="$(project empty)" && S="$(newdir stage)"; then
+  ok=0
+  mkdir -p "$P/docs/map"
+  printf '%s\n' '# Architecture — X' '**Status:** reviewed (critic: ship · codex: skipped — fixture)' '' 'Some prose.' '' \
+    '| AD-1 | all | style | x | x | x | Rule one. | active | x |' \
+    '| NFR-1 | Performance | fast | 1 s | test | R-1 | 2026-12-13 | active |' > "$P/docs/architecture.md"
+  printf 'nodes: []\n' > "$P/docs/map/system.yaml"
+  run_block "$P" stage "$S"; save "$P"
+  SAR="$S/docs/architecture.md"; SMY="$S/docs/map/system.yaml"
+  # prose and header only
+  set_draft "$SAR"; replace_in "$SAR" 's/^Some prose\.$/Other prose./'
+  cp "$SAR" "$WORK/c550-a"
+  compare_ok "$P" "$S" 'compare: rows unchanged' || ok=1
+  # a reworded decision rule, an added quality row
+  replace_in "$SAR" 's/Rule one\./Rule two./'
+  compare_ok "$P" "$S" 'compare: rows changed' || ok=1
+  cp "$WORK/c550-a" "$SAR"
+  printf '%s\n' '| NFR-2 | Security | safe | none | review | R-2 | 2026-12-13 | active |' >> "$SAR"
+  compare_ok "$P" "$S" 'compare: rows changed' || ok=1
+  # the map is not compared
+  cp "$WORK/c550-a" "$SAR"; echo 'links: []' >> "$SMY"
+  compare_ok "$P" "$S" 'compare: rows unchanged' || ok=1
+  # the live architecture edited after the stage
+  echo '## edited by hand' >> "$P/docs/architecture.md"; save "$P"
+  run_block "$P" compare "$S"
+  { [ "$RC" -eq 3 ] && in_slice "$ERR" 'changed since the stage was made' && unchanged "$P" && no_draft_pair "$P"; } || ok=1
+  # a first run: no live architecture
+  P="$(project empty)" && S="$(newdir stage)" && mkdir -p "$P/docs" || ok=1
+  run_block "$P" stage "$S"; save "$P"
+  draft "$S/docs/architecture.md"; printf '%s\n' '| AD-1 | all | style | x | x | x | Rule one. | active | x |' >> "$S/docs/architecture.md"
+  printf 'nodes: []\n' > "$S/docs/map/system.yaml"
+  compare_ok "$P" "$S" 'compare: rows changed' && [ ! -e "$P/docs/architecture.md" ] || ok=1
+  [ "$ok" -eq 0 ] && rc=0
+fi
+check $rc 'compare tells unchanged decision and quality rows from changed ones and writes nothing'
 
 # --- runs of the prd-section block ----------------------------------------------------------------
 OWN='Source of truth: docs/architecture.md'
