@@ -77,6 +77,17 @@ s="$(section "$TASK" '^### 6b\. Claim the ticket' '^### 7\. ')" \
   && printf '%s\n' "$s" | grep -qF '**Held**' && printf '%s\n' "$s" | grep -qF 'never a second claim' || held=1
 check "$held" "both commands reuse an own Jira claim (held)"
 
+# A failed `refs` stops the Jira start before any claim comment; its stdout is judged only after exit 0 (#492).
+refs_stop=0
+for s in "$(section "$TEAM" '^3b\. \*\*Claim the ticket\*\*' '^4\. \*\*Clone\.\*\*')" \
+         "$(section "$TASK" '^### 6b\. Claim the ticket' '^### 7\. ')"; do
+  for lit in '`refs` exits non-zero → stop the start before any claim comment' 'disregard its stdout' \
+             'Only after exit 0 are its' 'pr-check skipped ('; do
+    [ -n "$s" ] && printf '%s\n' "$s" | grep -qF -- "$lit" || refs_stop=1
+  done
+done
+check "$refs_stop" "both commands stop the Jira start on a non-zero refs exit"
+
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done
 [ "${#FAILS[@]}" -eq 0 ] || exit 1
 echo "start-claim-contract-test: OK ($N checks)"

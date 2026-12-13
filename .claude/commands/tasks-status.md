@@ -58,11 +58,13 @@ file stays English. Scratch files go to one `mktemp -d` directory, never into th
      `- [ ]` markers** — the executor never ticks them, so they measure nothing.
    - Nothing to go on → "no data", never a guess from the title or the status.
 
-5. **PR state — from the provider, never from git.** A team's PR: its `pr_status` from the
-   snapshot; `null` (the team has not finished) and `teams.pr_provider = github` →
-   `bash .claude/lib/team-pr.sh state <pr>`. A PR an extractor names on a task without a team:
-   the same call when `pr_provider = github`, otherwise print "PR #n — state unverified". Git
-   history may add "the code is on the trunk" as a hint, never as the PR's state.
+5. **PR state — from the provider, never from git.** With a `teams` block in the profile, two PRs
+   go to `bash .claude/lib/team-pr.sh state <pr>` → its `status`, whatever the PR host:
+   a team's PR whose snapshot `pr_status` is `null` (the team has not finished), and
+   a PR an extractor names on a task without a team.
+   A team PR with a snapshot status shows that status. Any exit ≠ 0, or no `teams` block (`state`
+   is a team-layer verb), prints "PR #n — state unverified". Git history may add "the code is on
+   the trunk" as a hint, never as the PR's state.
 
 6. **Who acts.** Sort every open item into one of two sections; each source is one list entry, so
    a new source is one more line, not a new step.

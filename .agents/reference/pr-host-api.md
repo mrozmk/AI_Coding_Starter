@@ -419,11 +419,11 @@ once a path is exercised, and paste the response shape if it diverges.
 
 | Fact | GitHub | Bitbucket Cloud | GitLab | Azure DevOps |
 |---|---|---|---|---|
-| PRs of a ticket (merged and follow-up included) | `team-pr.sh prs <key>` | `GET /pullrequests?q=…&state=MERGED` — **no helper — unavailable** | `team-pr.sh prs <KEY>` (team profile with `pr_provider: gitlab`); solo — **unavailable** | `GET …/pullrequests?searchCriteria.status=all` — **no helper — unavailable** |
-| Changed files | `team-pr.sh files <pr>` | `GET /pullrequests/{id}/diffstat` — **no helper — unavailable** | `team-pr.sh files <iid>` (team profile); solo — **unavailable** | `GET …/pullrequests/{id}/iterations/{id}/changes` — **no helper — unavailable** |
-| Description | `team-pr.sh body-get <pr>` | `GET /pullrequests/{id}` → `description` — **no helper — unavailable** | `team-pr.sh body-get <iid>` (team profile); solo — **unavailable** | `description` — **no helper — unavailable** |
-| Merge commit | `prs` → `merge_commit` | `merge_commit.hash` — **no helper — unavailable** | `prs` → `merge_commit` (team profile); solo — **unavailable** | `lastMergeCommit.commitId` — **no helper — unavailable** |
-| Merged PRs of a line (batch) | `team-pr.sh merged --base <L> --since <ISO>` | — **no helper — unavailable** | `team-pr.sh merged --base <L> --since <ISO>` (team profile); solo — **unavailable** | — **no helper — unavailable** |
+| PRs of a ticket (merged and follow-up included) | `team-pr.sh prs <key>` | `team-pr.sh prs <KEY>` (team profile with `pr_provider: bitbucket`); solo — **unavailable** | `team-pr.sh prs <KEY>` (team profile with `pr_provider: gitlab`); solo — **unavailable** | `team-pr.sh prs` — **not offered (exit 5)** |
+| Changed files | `team-pr.sh files <pr>` | `team-pr.sh files <id>` (team profile); solo — **unavailable** | `team-pr.sh files <iid>` (team profile); solo — **unavailable** | `team-pr.sh files` — **not offered (exit 5)** |
+| Description | `team-pr.sh body-get <pr>` | `team-pr.sh body-get <id>` (team profile); solo — **unavailable** | `team-pr.sh body-get <iid>` (team profile); solo — **unavailable** | `team-pr.sh body-get` — **not offered (exit 5)** |
+| Merge commit | `prs` → `merge_commit` | `prs` → `merge_commit` (team profile); solo — **unavailable** | `prs` → `merge_commit` (team profile); solo — **unavailable** | `team-pr.sh prs` — **not offered (exit 5)** |
+| Merged PRs of a line (batch) | `team-pr.sh merged --base <L> --since <ISO>` | `team-pr.sh merged --base <L> --since <ISO>` (team profile); solo — **unavailable** | `team-pr.sh merged --base <L> --since <ISO>` (team profile); solo — **unavailable** | `team-pr.sh merged` — **not offered (exit 5)** |
 
 `/qa-verify batch` maps its git units to tickets by `merge_commit`; any exit ≠ 0 leaves the batch
 without ticket keys (grouping by files and spec only).
@@ -444,10 +444,12 @@ GitHub discovery (`prs`):
 reference). A ticket's PRs are the `closes` and `branch` ones; `mentions` are shown, never used for
 files or merge commits. `files` sets `truncated: true` at GitHub's 3000-file stop.
 
-**Unavailable** (another host, `pr_provider` none, no teams block, a failed read) makes
-`/qa-verify` say so once per run: grouping uses links, deferral edges, spec and epic only, and a
-re-check verifies every observed row. `pr-api.sh resolve-pr` lists open PRs only, so it does not
-fill the gap for the other hosts.
+**Unavailable** — no `teams` block, or a not-offered answer (exit 5, last stderr line
+`error: not offered — <reason>`: Azure DevOps, `pr_provider` none, a solo non-GitHub origin) —
+makes `/qa-verify` say so once per run with its reason: grouping uses links, deferral edges, spec
+and epic only, and a re-check verifies every observed row. Any other exit ≠ 0 is a failed read
+for that ticket, stated per ticket. A bare exit 5 without the marker is a failed read, never not offered.
+`pr-api.sh resolve-pr` lists open PRs only, so it does not fill the gap.
 
 _Update §5 the moment a path is validated live. Update the relevant host section whenever a runtime
 probe reveals a shape that diverges from what is documented._

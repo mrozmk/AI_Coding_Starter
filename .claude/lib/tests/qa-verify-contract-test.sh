@@ -394,6 +394,31 @@ for neg in 'In this revision a `DEFERRED` row is a plain row' '**PR data is not 
   lacks "$CMD" "$neg"; check $? "qa-verify still says: $neg"
 done
 
+# Step 0.75 reads PR data with no provider test (#492): each clause the spec orders is pinned on its own.
+S075="$WORK/step075.md"
+awk '/^## Step 0\.75/ { f = 1 } /^## Step 0\.76/ { exit } f' "$ROOT/$CMD" > "$S075"
+pr_data=0
+while IFS= read -r lit; do
+  [ -n "$lit" ] || continue
+  grep -qF -- "$lit" "$S075" || { pr_data=1; echo "  missing in Step 0.75: $lit"; }
+done <<'EOF'
+**PR data** — whenever the profile has a `teams` block, whatever the PR host:
+team-pr.sh prs <key>
+team-pr.sh files <pr>
+team-pr.sh body-get <pr>
+a not-offered answer (exit 5, last stderr line `error: not offered — <reason>`)
+is stated once per run with its reason
+Any other exit ≠ 0 is a failed read for that ticket, stated per ticket
+EOF
+for lit in 'a failed `body-get` makes that PR'"'"'s ledger `unreadable`' \
+           'A merged PR with no `merge_commit` (Bitbucket, GitLab) makes the ticket'"'"'s ledger incomplete'; do
+  has "$CMD" "$lit" || { pr_data=1; echo "  missing in $CMD: $lit"; }
+done
+for neg in 'when the PR host is GitHub' 'another host, `pr_provider` none' 'another PR host included'; do
+  lacks "$CMD" "$neg" || { pr_data=1; echo "  still in $CMD: $neg"; }
+done
+check "$pr_data" "qa-verify: Step 0.75 reads PR data with no provider test"
+
 # Phase 1 prints the pool listing, the groups, the proposal and the feature path in that order —
 # looked up inside the Phase 1 section only (the same phrases occur in Step 0.8).
 P1="$WORK/phase1.md"

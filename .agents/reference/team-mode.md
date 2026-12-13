@@ -440,12 +440,15 @@ top-level `github.repo` when `teams.github` is absent — and `origin` matching 
   with `--identity` the fork, active and refs checks on that one response), `identity`, `readiness`
   (`merge`, `reason`, the tips: `ok`, exit 0 — the host's merge ref, two parents checked; `local`, reason `no-merge-ref`, exit 0 — no host merge ref, the integrator tests the local merge of the answered tips (GitLab, Bitbucket);
   `pending`, exit 4 — reason `stale-base`: the integrator builds the local merge, any other: rerun; `conflict`, exit 3), `create --draft|--ready`, `publish`, `body-get`, `body-set`, `facts` (`provider`, `merge_mode`
-  `push`|`host`|`host-ff`|`closed`, the TeamLead `deny` rules, the prompt `label`), `url`, `preflight`. Exit: 0 ok · 2
-  usage/profile/provider · 3 refusal · 4 recoverable (network, merge ref not ready). No adapter
-  merges or forces. The ADO adapter (`team-pr-azure-devops.sh`) implements `create`, `publish`,
+  `push`|`host`|`host-ff`|`closed`, the TeamLead `deny` rules, the prompt `label`), `url`, `preflight`,
+  and the read-only `prs <issue number | KEY>`, `files <pr>`, `merged --base <b> --since <ISO>`,
+  `by-branch <b>`. Exit: 0 ok · 2 usage/profile/provider · 3 refusal · 4 recoverable (network, merge ref not ready) · 5 not offered (last stderr line `error: not offered — <reason>`).
+  No adapter merges or forces. The ADO adapter (`team-pr-azure-devops.sh`) implements `create`, `publish`,
   `by-branch`, `state`, `identity`, `facts`, `url`, `preflight` (wrapping the `team-lib.sh`
-  helpers; create: the same before/after lookup, draft rules, a body ≤ 4000 characters) and refuses
-  the rest with exit 2. Callers ask the facts and the state document, never the provider name.
+  helpers; create: the same before/after lookup, draft rules, a body ≤ 4000 characters) and does
+  not offer the rest (exit 5, not offered). Callers ask the facts and the state document, never the provider name.
+  A reader treats exit 5 with that line as *not offered* (the data is unavailable — say so, quoting
+  the reason) and every other non-zero exit, a bare 5 included, as a failed read; `pr_provider: none` and a solo profile whose origin is no github.com repo answer not offered too.
 - The GitLab adapter (`team-pr-gitlab.sh`, #490): its per-call binding checks, REST verbs and
   limits are in [pr-host-api.md](pr-host-api.md) → Merge requests (team adapter).
   `facts.merge_mode` is the block's `push` or `host-ff`; every merge path refuses `host-ff` until #489.

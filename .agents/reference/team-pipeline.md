@@ -180,7 +180,11 @@ memory-only`), in this order:
 
 1. **Check** — refuse when the ticket is closed, in the `started` or `delivered` status (Jira: status
    category `In Progress` or `Done`), held by another machine or team (an unreleased claim comment),
-   or has an open PR (`closes`/`branch`) or a remote branch `<type>/<KEY>-…` carrying its key. The
+   or has an open PR (`closes`/`branch`) or a remote branch `<type>/<KEY>-…` carrying its key.
+   The open-PR check asks `team-pr.sh prs <KEY>` on every provider; when the PR layer does not
+   offer it (Azure DevOps, `pr_provider: none`, a solo non-GitHub origin) the check prints
+   `pr-check skipped (<reason> — …)` and the branch check stands alone; any other failure stops the
+   start (exit 4). On GitLab the check lists the project's whole MR history; past 5000 MRs that list is refused, so every claim there stops until the adapter lists open MRs only. The
    refusal is one line naming the status, the PR URLs, the branches and the holder's team and machine:
    `refused: #<KEY> — <findings>`.
 2. **Claim** — post one claim comment whose last line is the marker
