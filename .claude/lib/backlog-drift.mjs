@@ -26,7 +26,7 @@ import {
   parseBacklog, readBacklogFiles, loadInventory, loadSystem, deliveryFacts, planRecord, JIRA_CELL_KEY,
   writeAtomic, carryCapture, carryReview, sourcePrdOf, splitCells, findTaskTable, parseTables, cleanId,
   qualitiesRows, fenceMask, EPIC_DIR, within, realPath, listCell, sha256, sha12, rowProtected, ARCH_ID, NFR_ID,
-  OUTSIDE_ID, JIRA_ISSUE_KEY_SOURCE,
+  OUTSIDE_ID, JIRA_ISSUE_KEY_SOURCE, renderEpicFile, sourcesRoot, inSources, pendingUpdate,
 } from './backlog-check.mjs';
 import { globToRegExp } from './arch-assess.mjs';
 import { codeRoots } from './prime-ba.mjs';
@@ -34,7 +34,6 @@ import { isTeamClone } from './regression/run.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WATERMARK = '.agents/backlog/drift.json';
-const PENDING = '.agents/.pending-update';
 const NOT_REVIEWED = 'architecture not reviewed — not a source';
 
 class UsageError extends Error {}
@@ -44,7 +43,8 @@ class Refusal extends Error {
 const refuse = (code, reason) => { throw new Refusal(code, `backlog-drift: ${reason}`); };
 
 function git(root, args) {
-  const r = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  // core.quotePath=false: a non-ASCII path comes back as written, not C-quoted.
+  const r = spawnSync('git', ['-C', root, '-c', 'core.quotePath=false', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   return { ok: r.status === 0, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() };
 }
 const lines = (s) => s.split('\n').filter(Boolean);
@@ -60,10 +60,9 @@ function readProfile(root) {
 
 /** Refuses (exit 3) when `abs` resolves under the real `.agents/sources/` — before anything reads it. */
 function sourceGuard(root) {
-  const src = realPath(path.join(root, '.agents', 'sources'));
+  const src = sourcesRoot(root);
   return (abs, label) => {
-    if (src === null) return;
-    if (within(src, realPath(abs) ?? path.resolve(abs))) refuse(3, `${label} resolves under .agents/sources — the backlog stage never reads the sources`);
+    if (inSources(src, realPath(abs) ?? path.resolve(abs))) refuse(3, `${label} resolves under .agents/sources — the backlog stage never reads the sources`);
   };
 }
 
@@ -75,9 +74,8 @@ function preflight(root, op, { write }) {
   if (v !== 'local') refuse(3, `the backlog is owned by ${v} (backlog_source=${v}) — no local backlog to reconcile; /setup:start --rerun changes the owner`);
   const backlogPath = path.join(root, '.agents', 'backlog.md');
   if (!fs.existsSync(backlogPath)) refuse(3, 'no .agents/backlog.md');
-  if ((op === 'record' || (op === 'sync' && write)) && fs.existsSync(path.join(root, PENDING))) {
-    refuse(3, `${PENDING}/ exists — finish the pending /update-backlog first`);
-  }
+  const pending = op === 'record' || (op === 'sync' && write) ? pendingUpdate(root) : null;
+  if (pending) refuse(3, pending);
   const guard = sourceGuard(root);
   guard(backlogPath, '.agents/backlog.md');
   guard(path.join(root, EPIC_DIR), EPIC_DIR);
@@ -391,8 +389,10 @@ function buildReport(root, { prs }) {
   for (const e of a.errors) rr.signals.push(signal('architecture', '.', { detail: `architecture error: ${e}` }));
   const analysed = roots.every((r) => r.state === 'analysed');
   const all = roots.flatMap((r) => r.signals);
+  // A core-only install has no team-pr.sh: no PR is read, and no producer writes a Wrap-up either.
+  const notes = prs === 'auto' && !fs.existsSync(path.join(HERE, 'team-pr.sh')) ? ['prs: team harness not installed — no Wrap-up to read'] : [];
   return {
-    schema: 1,
+    schema: 1, notes,
     roots: roots.map(({ plans, ...r }) => ({ ...r, landings: r.landings.map((l) => ({ sha: l.sha, subject: l.subject, plans: l.plans, tasks: l.tasks ?? [], paths: l.paths.length })) })),
     cells, backlogSha: backlog.sha,
     clean: analysed && all.length === 0,
@@ -401,6 +401,7 @@ function buildReport(root, { prs }) {
 }
 
 function printReport(rep) {
+  for (const n of rep.notes) console.log(n);
   for (const r of rep.roots) {
     if (r.state !== 'analysed') { console.log(`root=${r.name} ${r.state} — ${r.reason}`); continue; }
     console.log(`root=${r.name} ${r.branch} ${sha7(r.from)}..${sha7(r.head)} (${r.since}) — ${r.landings.length} landing(s)`);
@@ -518,7 +519,8 @@ function terminalOf(ids, id) {
     const next = cur.successor;
     if (seen.includes(next)) return { error: `${id}: superseded chain cycle (${[...seen, next].join(' → ')})` };
     if (!ids.has(next)) return { error: `${id}: superseded by ${next}, which is not defined` };
-    if (next.split('-')[0] !== at.split('-')[0]) return { error: `${at}: superseded by ${next}, a different kind` };
+    // The kind rule binds architecture ids only, as in the checker; a PRD line may name any kind.
+    if (cur.source === 'architecture' && next.split('-')[0] !== at.split('-')[0]) return { error: `${at}: superseded by ${next}, a different kind` };
     seen.push(next);
     at = next;
     cur = ids.get(next);
@@ -608,18 +610,18 @@ function archAssess(root, { candidate = null } = {}) {
 /** `traces` written into the row's Traces cell (a Task or an `X-n` row) and a Task's Epic block meta line, in `dir`. */
 function applyTraces(dir, id, traces) {
   const file = path.join(dir, 'backlog.md');
-  writeAtomic(file, setRowCells(fs.readFileSync(file, 'utf8'), id, { Traces: traces.length ? traces.join(', ') : '—' }));
+  const md = setRowCells(fs.readFileSync(file, 'utf8'), id, { Traces: traces.length ? traces.join(', ') : '—' });
+  writeAtomic(file, md);
   const epicDir = path.join(dir, 'backlog');
   if (OUTSIDE_ID.test(id) || !fs.existsSync(epicDir)) return;
+  const task = parseBacklog(md).tasks.find((t) => t.id === id);
+  if (!task) return;
+  // The meta line is the checker's generated line: render it from the re-traced row.
   for (const name of fs.readdirSync(epicDir).filter((n) => /^E\d+-.*\.md$/.test(n))) {
     const p = path.join(epicDir, name);
-    const text = fs.readFileSync(p, 'utf8').split('\n');
-    const at = text.findIndex((l) => new RegExp(`^## ${id} — `).test(l));
-    if (at === -1) continue;
-    const meta = text.findIndex((l, i) => i > at && l.startsWith('>'));
-    if (meta === -1 || text.slice(at + 1, meta).some((l) => l.startsWith('## '))) continue;
-    text[meta] = text[meta].replace(/· Traces .*$/, `· Traces ${traces.length ? traces.join(', ') : '—'}`);
-    writeAtomic(p, text.join('\n'));
+    const text = fs.readFileSync(p, 'utf8');
+    const next = renderEpicFile(text, { tasks: [task] });
+    if (next !== text) writeAtomic(p, next);
   }
 }
 

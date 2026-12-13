@@ -828,7 +828,7 @@ function placeReviewLine(md, line) {
 }
 
 /** Why a backlog write must wait for /update-backlog under `root`, else null. */
-function pendingUpdate(root) {
+export function pendingUpdate(root) {
   const pending = path.join(root, '.agents', '.pending-update');
   if (!fs.existsSync(pending)) return null;
   return fs.existsSync(path.join(pending, 'manifest.json'))
@@ -952,14 +952,17 @@ function normalizeEpicText(text, tasks, kinds) {
   const scan = fenceScanner();
   let inNamed = false;
   const out = [];
-  for (const line of lines) {
-    if (scan(line)) { out.push(line); continue; }
+  for (const raw of lines) {
+    // A CRLF line is matched without its `\r` (`.` stops at it) and written back with it.
+    const cr = raw.endsWith('\r') ? '\r' : '';
+    const line = cr ? raw.slice(0, -1) : raw;
+    if (scan(line)) { out.push(raw); continue; }
     const h = TASK_HEADING.exec(line);
     if (h) inNamed = tasks.has(h[1]);
     else if (/^#{1,2}\s/.test(line)) inNamed = false;
     if (inNamed && kinds.has('link') && /^\*\*Mockups:\*\*/.test(line)) continue;
     const c = inNamed && kinds.has('retag') ? CRITERION_LINE.exec(line) : null;
-    out.push(c ? `${c[1]}${c[2].replace(LEADING_REGRESSION_TAG, '')}` : line);
+    out.push(c ? `${c[1]}${c[2].replace(LEADING_REGRESSION_TAG, '')}${cr}` : raw);
   }
   return out.join('\n');
 }
@@ -1753,7 +1756,7 @@ export function checkBacklog({ backlog, inventory, system, regression = { adopte
         continue;
       }
       if (def.state === 'withdrawn') errors.push(`Task ${t.id}: traces withdrawn ${id}`);
-      // A superseded requirement is protected history for work already built on it; an AD is not.
+      // A superseded requirement is protected history for work already built on it; an AD on an unprotected row is not.
       else if (def.state === 'superseded' && REGISTER_ID.test(id)) warnings.push(`Task ${t.id} traces ${id} (superseded by ${def.successor}${def.decision ? ` per ${def.decision}` : ''}) — protected history or stale trace?`);
       else if (def.state === 'superseded') errors.push(`Task ${t.id}: traces ${id}, superseded by ${def.successor} — trace ${def.successor} instead`);
       traced.add(id);
@@ -2324,8 +2327,8 @@ const byPath = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 const PDF_PAGE = /^(.+\.pdf)#page=([1-9]\d*)$/i;
 const SOURCES_REASON = 'inside .agents/sources — the backlog never reads the sources';
 // The canonical real path of `.agents/sources` (null when absent): the backlog never reads, hashes or ties it.
-const sourcesRoot = (realRoot) => realPath(path.join(realRoot, '.agents', 'sources'));
-const inSources = (src, real) => src !== null && within(src, real);
+export const sourcesRoot = (realRoot) => realPath(path.join(realRoot, '.agents', 'sources'));
+export const inSources = (src, real) => src !== null && within(src, real);
 
 /**
  * The design set: every mockup-type regular file under `dir` (when it resolves inside `root`) and

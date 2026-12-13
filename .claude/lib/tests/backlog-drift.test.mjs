@@ -185,6 +185,20 @@ test('refuses in a team clone', () => {
   assert.equal(r.code, 2, r.err);
 });
 
+test('record and sync --write wait for a pending /update-backlog, named as the checker names it', () => {
+  const { dir, prs } = deliveredE13();
+  const { file } = report(dir, prs);
+  write(dir, '.agents/.pending-update/manifest.json', '{}\n');
+  for (const r of [run('record', dir, '--code-root', '.', '--rev', g(dir, 'rev-parse', 'HEAD')), run('sync', dir, '--from', file, '--write')]) {
+    assert.equal(r.code, 3, r.out + r.err);
+    assert.ok(r.err.includes('an interrupted /update-backlog is pending — rerun /update-backlog first'), r.err);
+  }
+  fs.rmSync(path.join(dir, '.agents/.pending-update/manifest.json'));
+  const building = run('record', dir, '--code-root', '.', '--rev', g(dir, 'rev-parse', 'HEAD'));
+  assert.equal(building.code, 3, building.err);
+  assert.ok(building.err.includes('candidate build is in progress'), building.err);
+});
+
 test('usage: an unknown op or flag exits 2', () => {
   const dir = project();
   const op = run('nosuchop', dir);
@@ -253,6 +267,26 @@ test('a sync in a CRLF backlog keeps the line ending and carries the review', ()
   const line = read(dir, '.agents/backlog.md').split('\n').find((l) => l.startsWith('| E1-3 |'));
   assert.ok(line.endsWith('\r'), 'the rewritten row keeps its CRLF');
   assert.ok(wrote.out.includes('Review: carried (light: status,ref E1-3)'), wrote.out);
+});
+
+test('--prs auto without the team harness says no Wrap-up is read', () => {
+  // A core-only install: the lib without team-pr.sh.
+  const lib = path.join(fs.realpathSync(tmp('drift-core-')), 'lib');
+  fs.cpSync(LIB, lib, { recursive: true, filter: (src) => path.basename(src) !== 'team-pr.sh' && path.basename(src) !== 'tests' });
+  const { dir } = deliveredE13();
+  const r = spawnSync(process.execPath, [path.join(lib, 'backlog-drift.mjs'), 'report', '--root', dir, '--prs', 'auto'], { encoding: 'utf8', cwd: dir });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(r.stdout.includes('prs: team harness not installed — no Wrap-up to read'), r.stdout);
+  assert.ok(!r.stdout.includes('impact unread'), r.stdout);
+});
+
+test('a done plan with a non-ASCII name is read as landed', () => {
+  const dir = project();
+  landPlan(dir, 'płatność.md', 'E1-3', { qa: false });
+  const { data } = report(dir, prsFile(dir));
+  const landed = signals(data).find((s) => s.kind === 'landed-unsynced');
+  assert.ok(landed && landed.tasks.includes('E1-3'), JSON.stringify(signals(data)));
+  assert.deepEqual(landed.plans, ['.agents/plans/done/płatność.md']);
 });
 
 test('sync ignores a done plan that is not on the line', () => {
@@ -622,6 +656,16 @@ test('a draft architecture produces no intent', () => {
   }
 });
 
+test('arch --apply re-traces the meta line of a CRLF Epic file', () => {
+  const dir = project({ edit: (d) => { withNfr10(d, { nfr3: 'superseded by NFR-10' }); rewrite(d, '.agents/backlog/E1-pre-orders.md', (t) => t.replace(/\r?\n/g, '\r\n')); } });
+  const cand = path.join(tmp('drift-cand-'), 'c');
+  buildCandidate(dir, cand);
+  ok(run('arch', dir, '--candidate', cand, '--apply'));
+  const epic = fs.readFileSync(path.join(cand, 'backlog/E1-pre-orders.md'), 'utf8');
+  assert.ok(epic.includes('> Size M (4) · Scope MUST · Depends on E1-5 · Traces NFR-10, AD-1\r\n'), 'the CRLF meta line is re-traced');
+  assert.ok(!/[^\r]\n/.test(epic), 'every line keeps its CRLF');
+});
+
 test('the legacy retirement is proposed for a pending successor', () => {
   const qualities = (req) => `\n## Qualities\n\n| ID | ISO 25010 characteristic | Requirement | Target | Measured by | Source | Added | Status |\n|---|---|---|---|---|---|---|---|\n| NFR-10 | Performance efficiency | ${req} | p95 < 0.5 s | load test | conversation | 2026-02-01 | active |\n`;
   const legacy = (req) => project({ fixture: 'legacy', edit: (d) => rewrite(d, 'docs/architecture.md', (t) => t.replace('\n## Decisions', `${qualities(req)}\n## Decisions`)) });
@@ -649,6 +693,15 @@ test('the kind check covers architecture ids only; a register id may move to ano
   const arch = project({ edit: (d) => rewrite(d, 'docs/architecture.md', (t) => editRow(t, 'AD-2', setCell(ARCH_STATUS, 'superseded by NFR-1'))) });
   const bad = spawnSync(process.execPath, [CHECK, '--root', arch], { encoding: 'utf8' });
   assert.match(bad.stdout + bad.stderr, /AD-2: superseded by NFR-1, a different kind/);
+});
+
+test('arch applies the kind rule to architecture ids only, as the checker does', () => {
+  // A PRD §6 NFR-n may name a successor of another kind (prd-template.md: superseded by X-m).
+  const dir = project({ fixture: 'legacy', edit: (d) => rewrite(d, 'docs/PRD.md', (t) => editRow(t, 'NFR-3', setCell(7, 'superseded by R-1 per D-1'))) });
+  const a = archJson(dir);
+  assert.ok(!(a.errors ?? []).some((e) => /a different kind/.test(e)), JSON.stringify(a));
+  const { data } = report(dir, prsFile(dir));
+  assert.ok(!signals(data).some((s) => /a different kind/.test(s.detail)), JSON.stringify(signals(data)));
 });
 
 test('a successor chain resolves to its terminal row', () => {

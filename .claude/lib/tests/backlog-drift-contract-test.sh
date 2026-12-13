@@ -80,6 +80,10 @@ EXEMPT='not counting the fixed `Operator touches:`, `Backlog impact:` and `Follo
   && has .claude/team/tracker/none-wrapup.md "$EXEMPT"; }
 check $? 'the Wrap-up line cap exempts the fixed lines in every tracker fragment'
 
+{ has "$UB" 'run stops before the write with `<id>: protected by <key>, not by its row — the trace cannot be' \
+  && ! has "$UB" 'the protected form plus a `note`'; }
+check $? 'a tracker-started Task with an inactive trace stops the reconcile, it is not kept as history'
+
 { has "$BD" 'no local backlog to reconcile' && has "$BD" 'architecture not reviewed — not a source'; }
 check $? 'the drift script names its refusal and the draft rule'
 

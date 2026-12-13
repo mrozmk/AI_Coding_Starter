@@ -134,12 +134,15 @@ Phase 3 kind:
 | intent `add` | an active quality nothing traces → the placement question: a Task, or an outside row |
 | intent `question` | a withdrawn quality on an unprotected Task, or a tech Task left with no trace → Phase 4 question |
 | intent `retire-legacy` | a register intent, always asked: the PRD §6 row becomes `superseded by NFR-m per D-k` |
-| intent `note` | shown in the preview, nothing written |
+| a tracker-started Task — found by this command, not by `arch` (below) | a blocker in the preview, nothing written |
 
 Protected Tasks stay byte-identical (the checker's history rule keeps their inactive `NFR-n` /
 `AD-n` trace as a warning). An intent carrying `tracker: <key>` is resolved by the Protection rule
-(Phase 3) on the live status first: not started → applied as for an unprotected Task; started →
-the protected form plus a `note`. After the Operator approves a `retire-legacy`, write the PRD row
+(Phase 3) on the live status first: not started → applied as for an unprotected Task; started (or
+the tracker unreachable) → the history rule cannot keep its trace (it reads only the row), so the
+run stops before the write with `<id>: protected by <key>, not by its row — the trace cannot be
+kept as history`: the row's owner brings its `Status` / `Ref` in line with the tracker, then
+`/update-backlog` runs again. After the Operator approves a `retire-legacy`, write the PRD row
 into the candidate and run `node .claude/lib/backlog-drift.mjs arch --candidate .agents/.pending-update --apply`
 (it writes the deterministic `retrace` / `drop-trace` intents and skips those carrying `tracker`),
 then `arch --candidate .agents/.pending-update` again — it must print no `retrace` / `drop-trace`;

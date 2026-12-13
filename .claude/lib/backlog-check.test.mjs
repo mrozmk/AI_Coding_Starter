@@ -3625,6 +3625,24 @@ test('carry: a link keeps the review fresh', () => {
   assert.equal(gate(dir).code, 0, gate(dir).out);
 });
 
+test('carry: a retag and a link in CRLF Epic files keep the review fresh', () => {
+  const crlf = (d) => { for (const rel of ['.agents/backlog.md', EPIC_REL]) rewrite(d, rel, (t) => t.replace(/\r?\n/g, '\r\n')); };
+  const tagged = carryExample({ prepare: crlf });
+  const cap = capture(tagged);
+  retag(tagged);
+  const r = carry(tagged, cap, 'retag', 'E1-8');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(gate(tagged).code, 0, gate(tagged).out);
+
+  const linked = carryExample({ prepare: crlf });
+  const lcap = capture(linked);
+  touch(linked, MOCKUP_REL, '<p>orders</p>');
+  rewrite(linked, EPIC_REL, (t) => t.replace('**Out of scope:** printing.\r\n', `**Out of scope:** printing.\r\n**Mockups:** ${MOCKUP_REL}\r\n`));
+  const l = carry(linked, lcap, 'link', 'E1-5');
+  assert.equal(l.code, 0, l.out);
+  assert.equal(gate(linked).code, 0, gate(linked).out);
+});
+
 test('carry: a criterion edit next to a retag is not carried', () => {
   const dir = carryExample();
   const cap = capture(dir);
