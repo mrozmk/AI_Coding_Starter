@@ -506,7 +506,7 @@ overrule.
 
 An A15 value finding is fixed in the stage in the same round, whatever the round (the author
 replaces the value with the name of its secret-store entry); the finding, the round log and the
-report name the location and the key, never the value — except that on an unchanged re-run the value is reported, not replaced (location and key), and Phase 7 stops at the secret gate. The publish block's secret gate is the
+report name the location and the key, never the value. On an unchanged re-run the finding is reported the same way and the value is not replaced: Phase 7 stops at the secret gate. The publish block's secret gate is the
 backstop for a value no critic saw.
 
 **Decide** — top-down, first match wins:
@@ -960,7 +960,7 @@ unresolved blocker needs its evidence quoted, which is never compressed:
    `/update-backlog`".
 6. **Map** — nodes / links / flows counts; `--system-only` exit status (or the not-validated line).
 7. **Review** — critic verdict per round and the kept/dropped tally; every dropped blocker/major
-   with its evidence; Codex verdict or the skip reason; any 🔶 rethink signal. On an unchanged re-run: the line `unchanged re-run — reviews reported, nothing applied` and every kept finding of Phases 5–6 as `[#NN] <rule> <severity> <where> — <fix> — reported — not applied`; then: "To apply some, name them in this session" — the author then makes a new stage (Phase 0 step 4, `STEP=stage` into a new directory — the publish or the hold may have moved the live pair), applies only the named fixes, re-validates the map (Phase 4 step 3), runs Phase 7 (the named findings resolved, the rest still reported) and Phases 8–10; no new review round, as for Phase 6's applied fixes.
+   with its evidence; Codex verdict or the skip reason; any 🔶 rethink signal. On an unchanged re-run: the line `unchanged re-run — reviews reported, nothing applied` and every kept finding of Phases 5–6 as `[#NN] <rule> <severity> <where> — <fix> — reported — not applied`; then: "To apply some, name them in this session" — the author then makes a new stage (Phase 0 step 4, `STEP=stage` into a new directory — the publish or the hold may have moved the live pair), rewrites its header to `**Status:** draft` (Phase 4 step 1), applies only the named fixes, re-validates the map (Phase 4 step 3), runs Phase 7 (the named findings resolved, the rest still reported) and Phases 8–10; no new review round, as for Phase 6's applied fixes.
 8. **Next steps**, in order: `/maintain:refresh-brief` (the PRD's §7–§10 changed) → `/prime` →
    for `app_surface` `web`, `/setup:regression` (catalog stage — before the backlog, so it plans
    the regression Tasks and the delivery plan tags the criteria) →

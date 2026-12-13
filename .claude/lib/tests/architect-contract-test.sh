@@ -406,20 +406,18 @@ check $? 'a re-run reuses ownership path and environments and creates no ids'
 
 # #550: a re-run whose authoring left every AD-n / NFR-n row as it was reports its review findings
 # and applies none; one in_slice per clause of the rule.
-P4S="$(section "$AR" '## Phase 4 — Write the artifacts')"
 S7="$(section "$AR" '## Phase 7 — Finalize')"
-S10R="$(section "$AR" '## Phase 10 — Report')"
 row_line() { grep -nF -- "$1" "$ROOT/$AR" 2>/dev/null | head -n 1 | cut -d: -f1; }
 UR="$(grep -F -- '| an unchanged re-run (Phase 4 step 4) |' "$ROOT/$AR" 2>/dev/null | head -n 1)"
-{ in_slice "$P4S" 'STEP=compare' && in_slice "$P4S" 'compare: rows unchanged' && in_slice "$P4S" '**unchanged re-run**' \
+{ in_slice "$S4" 'STEP=compare' && in_slice "$S4" 'compare: rows unchanged' && in_slice "$S4" '**unchanged re-run**' \
   && in_slice "$S5" '| an unchanged re-run (Phase 4 step 4) |' \
   && lt "$(row_line '| an unchanged re-run (Phase 4 step 4) |')" "$(row_line '| a kept `fundamental` finding (any severity) |')" \
   && in_slice "$UR" 'apply nothing' && in_slice "$UR" 'no round 2' \
-  && in_slice "$S5" 'on an unchanged re-run the value is reported, not replaced' \
+  && in_slice "$S5" 'On an unchanged re-run the finding is reported the same way and the value is not replaced' \
   && in_slice "$S6" 'on an unchanged re-run, apply none' \
   && in_slice "$S7" 'a finding an unchanged re-run reported' && in_slice "$S7" 'the author does not replace the value' \
-  && in_slice "$S10R" 'reported — not applied' && in_slice "$S10R" 'only the named fixes' \
-  && in_slice "$S10R" 'no new review round' \
+  && in_slice "$S10" 'reported — not applied' && in_slice "$S10" 'only the named fixes' \
+  && in_slice "$S10" 'no new review round' && in_slice "$S10" 'rewrites its header to `**Status:** draft`' \
   && has "$IF" 'its reviews report their findings and apply none' && has "$IF" 'asks nothing and creates no ids'; }
 check $? 'an unchanged re-run reports its review findings and applies none'
 
@@ -745,7 +743,7 @@ if [ -s "$WORK/publish.sh" ] && P="$(project empty)" && S="$(newdir stage)"; the
   SAR="$S/docs/architecture.md"; SMY="$S/docs/map/system.yaml"
   # prose and header only
   set_draft "$SAR"; replace_in "$SAR" 's/^Some prose\.$/Other prose./'
-  cp "$SAR" "$WORK/c550-a"; cp "$SMY" "$WORK/c550-m"
+  cp "$SAR" "$WORK/c550-a"
   compare_ok "$P" "$S" 'compare: rows unchanged' || ok=1
   # a reworded decision rule, an added quality row
   replace_in "$SAR" 's/Rule one\./Rule two./'
