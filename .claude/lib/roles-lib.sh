@@ -26,7 +26,7 @@ ROLES_SHIPPED='{
             "contract": ".agents/reference/roles/advisor.md", "place": {"tab": "Supervisor", "slot": "side"}},
   "Astra": {"cli": "codex", "model": "default", "effort": "high",
             "contract": ".agents/reference/roles/advisor.md", "place": {"tab": "Supervisor", "slot": "side"}},
-  "TeamLead": {"standing": false, "cli": "claude", "model": "fable", "effort": "medium"}}'
+  "TeamLead": {"standing": false, "cli": "claude", "model": "opus", "effort": "xhigh"}}'
 ROLES_GENERIC='{"cli": "claude", "model": "opus", "effort": "high", "standing": true, "enabled": true}'
 # Per-name defaults for the fields a declaration leaves out (the old shape had only model/effort).
 ROLES_DEFAULTS='{
@@ -36,7 +36,7 @@ ROLES_DEFAULTS='{
             "contract": ".agents/reference/roles/advisor.md", "place": {"tab": "Supervisor", "slot": "side"}},
   "Astra": {"cli": "codex", "contract": ".agents/reference/roles/advisor.md",
             "place": {"tab": "Supervisor", "slot": "side"}},
-  "TeamLead": {"standing": false, "model": "fable", "effort": "medium"}}'
+  "TeamLead": {"standing": false, "model": "opus", "effort": "xhigh"}}'
 # → [{key, name, decl, cfg}] in declaration order. key: the profile key; name: the role (Advisor →
 # Fable; dropped when Fable is declared too); cfg: generic * name defaults * declaration (null when
 # the declaration is no object). A codex role keeps a default settings only if it declared one.

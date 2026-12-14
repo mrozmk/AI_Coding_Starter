@@ -3,6 +3,25 @@
 Changes that need an action, or a second look, in a project that already runs the team layer.
 Newest first.
 
+## The TeamLead defaults to Opus at effort xhigh (#614)
+
+**Before:** with no `teams.sessions.TeamLead` the per-run TeamLead (and the cli path, which runs on
+its model) ran `fable` at `medium`.
+
+**Now:** the shipped default is `opus` at `xhigh`; a profile's `teams.sessions.TeamLead` still
+wins, field by field — a declaration that names only `model` now gets effort `xhigh`.
+
+**Do:** (1) take the change with `/maintain:sync-from-starter` first — `team-profile.sh` is a core
+file, not in the team manifest, and `/setup:teams` refuses a stale core in its preflight — then run
+`/setup:teams` for `team-roles.sh` and `roles-lib.sh` and resolve the conflicts it reports; (2) to
+stay on Fable set both fields of `teams.sessions.TeamLead` to
+`{"standing": false, "model": "fable", "effort": "medium"}` — in a profile that already has a
+`teams.sessions` block, edit only that entry; in a profile without the block, copy the whole
+`teams.sessions` block from `.claude/project-profile.json.example` and change only `TeamLead` (a
+block that declares `TeamLead` alone replaces the shipped role list, so `/roles` would start no
+Supervisor and no Advisor); (3) a lead already running keeps its model, a new runner start takes
+the new default.
+
 ## A no-human-needed /delegate scope (#578)
 
 **Before:** the widest grant was `delegate everything …`: the merge-policy card, batch decisions,

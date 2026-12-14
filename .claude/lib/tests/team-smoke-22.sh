@@ -83,19 +83,31 @@ has "-s alfa-" "$STUB_LOG" && fail "(g) a session launched on an old base"
 mv "$WORK/tl.md" "$CLONE/.claude/team/prompts/teamlead.md"
 echo "team-smoke-22: (g) old base OK"
 
+# ---- (b-profile) a profile TeamLead wins over the shipped default --------------------------------
+case_mark "(b-profile) a profile TeamLead wins"
+cp "$MAIN/.claude/project-profile.json" "$WORK/prof.bp"
+prof '.teams.sessions.TeamLead = {standing: false, model: "sonnet", effort: "low"}'
+reset
+run "$MAIN" $TR alfa; expect 5 "launched: TeamLead (sonnet/low)" "(b-profile) runner"
+grep -- "-s smk-alfa-lead" "$STUB_LOG" | grep -qF -- "--model 'sonnet' --effort 'low'" \
+  || fail "(b-profile) lead launch ignored the profile"
+jq -e '.model == "sonnet" and .effort == "low"' "$TD/teamlead.json" >/dev/null || fail "(b-profile) teamlead.json"
+cp "$WORK/prof.bp" "$MAIN/.claude/project-profile.json"
+echo "PASS (b-profile) profile TeamLead wins"
+
 # ---- (b) brainstorm: the lead launches first, with its profile -----------------------------------
 case_mark "(b) brainstorm: the lead launches first"
 reset
-run "$MAIN" $TR alfa; expect 5 "launched: TeamLead (fable/medium)" "(b) runner, brainstorm"
+run "$MAIN" $TR alfa; expect 5 "launched: TeamLead (opus/xhigh)" "(b) runner, brainstorm"
 [ -n "$(line_of '-s smk-alfa-lead')" ] && [ -n "$(line_of '-s smk-alfa-planner')" ] \
   && [ "$(line_of '-s smk-alfa-lead')" -lt "$(line_of '-s smk-alfa-planner')" ] || fail "(b) lead not before the planner"
-for x in "/main-alfa/.agents/team/teamlead.settings.json' " "--model 'fable' --effort 'medium'" \
+for x in "/main-alfa/.agents/team/teamlead.settings.json' " "--model 'opus' --effort 'xhigh'" \
   "-e TEAM_SESSION_ROLE=TeamLead"; do
   grep -- "-s smk-alfa-lead" "$STUB_LOG" | grep -qF -- "$x" || fail "(b) lead launch lacks: $x"
 done
 grep -- "-s smk-alfa-lead" "$STUB_LOG" | grep -qF -- "--disallowedTools AskUserQuestion" \
   && fail "(b) the lead may raise AskUserQuestion: the launch still disables it"
-jq -e --arg r "$RUN_ID" '.run == $r and .model == "fable" and (.main_root | length > 0) and .ask_operator == true' \
+jq -e --arg r "$RUN_ID" '.run == $r and .model == "opus" and .effort == "xhigh" and (.main_root | length > 0) and .ask_operator == true' \
   "$TD/teamlead.json" >/dev/null || fail "(b) teamlead.json"
 jq -e --arg r "$RUN_ID" --arg s "$(cat "$RD/lead-1.session")" '.lead_ask_hooks[$s] | .run == $r
   and (.clean | type) == "boolean" and has("config_dir")' "$MAIN/.agents/team/anchors/alfa.json" >/dev/null \
@@ -107,6 +119,7 @@ has "$RUN_ID" "$RD/lead-1.prompt.md" && ! grep -q '{{' "$RD/lead-1.prompt.md" ||
 [ "$(ls "$SUP" | wc -l | tr -d ' ')" = 1 ] && grep -q '^event: session_dead' "$SUP"/* \
   && grep -q "^ref: runs/$RUN_ID/planner-" "$SUP"/* || fail "(b) dead planner: no single session_dead"
 echo "team-smoke-22: (b) launch OK"
+echo "PASS (b) default lead opus/xhigh"
 # The lead's session id comes from new_uuid: Python stands in for a missing uuidgen, and no
 # generator at all stops the lead launch before its session file or tmux session.
 PY3="$(command -v python3)"

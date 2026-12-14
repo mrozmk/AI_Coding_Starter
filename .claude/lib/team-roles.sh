@@ -54,8 +54,8 @@ team_role_cfg() {  # team_role_cfg <roles.json> <override> <role> [profile] → 
       | if type == "object" then . else {} end' "$4")" || return 1
     jq -cn --arg m "${TEAM_LEAD_MODEL:-}" --arg e "${TEAM_LEAD_EFFORT:-}" --argjson t "$tl" \
       --argjson p "$pr" --argjson o "$ov" '
-      {model: (if $m != "" then $m else (($t.model | strings) // "fable") end),
-       effort: (if $e != "" then $e else (($t.effort | strings) // "medium") end)}
+      {model: (if $m != "" then $m else (($t.model | strings) // "opus") end),
+       effort: (if $e != "" then $e else (($t.effort | strings) // "xhigh") end)}
       + (($p + $o) | if .permission then {permission} else {} end)'
     return
   fi
