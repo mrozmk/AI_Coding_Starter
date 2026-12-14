@@ -20,7 +20,7 @@ stay on Fable set both fields of `teams.sessions.TeamLead` to
 `teams.sessions` block from `.claude/project-profile.json.example` and change only `TeamLead` (a
 block that declares `TeamLead` alone replaces the shipped role list, so `/roles` would start no
 Supervisor and no Advisor); (3) a lead already running keeps its model, a new runner start takes
-the new default.
+the new default — also a cli stage that resumes a lead's session started before the upgrade.
 
 ## A no-human-needed /delegate scope (#578)
 

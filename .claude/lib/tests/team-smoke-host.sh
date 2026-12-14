@@ -547,7 +547,6 @@ rp '{"teams":{"sessions":{"TeamLead":{}}}}'
 rl 'roles_validate && roles_cfg TeamLead model && roles_cfg TeamLead effort'; expect 0 "" "(29) empty TeamLead declaration"
 [ "$(tr '\n' ' ' < "$WORK/out")" = "opus xhigh " ] || fail "(29) empty TeamLead declaration model/effort: $(cat "$WORK/out")"
 echo "PASS (29) TeamLead defaults opus xhigh"
-rp ""
 rp '{"teams":{"sessions":{"Supervisor":{"model":"opus","effort":"medium"},"TeamLead":{"model":"opus","effort":"high"},"Advisor":{"model":"opus","effort":"high"}}}}'
 rl 'roles_validate && roles_list --standing | tr "\n" " " && roles_cfg Fable settings && roles_cfg Advisor contract && roles_cfg Supervisor place.slot && roles_cfg TeamLead standing'
 expect 0 "warning: teams.sessions.Advisor is deprecated — read as Fable" "(29) legacy shape"
