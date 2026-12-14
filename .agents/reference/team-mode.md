@@ -163,7 +163,7 @@ No role exits its session — the runner ends it after accepting the record. Eac
 default), then by the project profile's optional `teams.roles.<role>` (same fields, committed), then
 per ticket by `.agents/team/roles.override.json` (entry `<role>=[<model>][/<effort>][/<permission>]`).
 The cli role has no `roles.json` entry: it runs on the TeamLead's model and effort
-(`teams.sessions.TeamLead`, default `fable` / `medium`); `teams.roles.cli` and the override set only
+(`teams.sessions.TeamLead`, default `opus` / `xhigh`); `teams.roles.cli` and the override set only
 its permission (`cli=//<auto|manual>` — a `cli=` model or effort is refused, a leftover one in a file
 is ignored with a `warn:`); in mode cli the override takes only `cli=…` entries.
 

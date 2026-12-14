@@ -271,12 +271,12 @@ team_profile_load() {
   # roles-lib.sh; its defaults here are the per-run ones).
   TEAM_LEAD_MODEL="$(jq -r '.teams.sessions.TeamLead.model // empty | strings' "$f" \
     2>/dev/null || true)"
-  TEAM_LEAD_MODEL="${TEAM_LEAD_MODEL:-fable}"
+  TEAM_LEAD_MODEL="${TEAM_LEAD_MODEL:-opus}"
   [[ "$TEAM_LEAD_MODEL" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}(\[[0-9a-z]+\])?$ ]] \
     || team_profile_die "teams.sessions.TeamLead.model=$TEAM_LEAD_MODEL is not a model name"
   TEAM_LEAD_EFFORT="$(jq -r '.teams.sessions.TeamLead.effort // empty | strings' "$f" \
     2>/dev/null || true)"
-  TEAM_LEAD_EFFORT="${TEAM_LEAD_EFFORT:-medium}"
+  TEAM_LEAD_EFFORT="${TEAM_LEAD_EFFORT:-xhigh}"
   case "$TEAM_LEAD_EFFORT" in
     low|medium|high|xhigh|max) ;;
     *) team_profile_die \

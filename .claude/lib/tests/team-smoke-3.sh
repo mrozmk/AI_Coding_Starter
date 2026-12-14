@@ -80,11 +80,10 @@ expect 1 "mode cli" "cli refuses creating an override"
 [ ! -e "$TD/roles.override.json" ] || fail "cli roles created an override"
 [ ! -s "$STUB_LOG" ] || fail "cli role refusal notified or launched a tool"
 cp "$WORK/cli-override" "$TD/roles.override.json"; : > "$STUB_LOG"
-run "$MAIN" $TR alfa
-expect 5 "dead attempt 2 of cli" "cli launch retries then stops"
-CLI_LINE="-n alfa-cli --model 'fable' --effort 'medium' --permission-mode"
+run "$MAIN" $TR alfa; expect 5 "dead attempt 2 of cli" "cli launch retries then stops"
+CLI_LINE="-n alfa-cli --model 'opus' --effort 'xhigh' --permission-mode"
 has "$CLI_LINE 'auto' --disallowedTools AskUserQuestion -- " "$STUB_LOG" \
-  || fail "cli launch lacks the TeamLead's model/effort, the permission or the AskUserQuestion block"
+  || fail "cli launch lacks the TeamLead's model/effort, the permission or the AskUserQuestion block"; echo "PASS cli default opus/xhigh"
 jq -e --arg b "$BASE" '.role == "cli" and .mode == "cli" and .attempt == 2 and .input_rev == $b
   and .permission_mode == "auto"' \
   "$TD/session.json" >/dev/null || fail "cli session.json: $(cat "$TD/session.json")"
@@ -93,21 +92,22 @@ has "not a cli change" "$RD/cli-1.prompt.md" || fail "cli prompt not rendered fr
 rm -f "$TD/session.json"
 run "$MAIN" $TR alfa roles cli=//manual
 expect 0 '"cli":{"permission":"manual"}' "cli accepts a permission override"
-: > "$STUB_LOG"
-run "$MAIN" $TR alfa
-expect 5 "dead attempt 2 of cli" "cli launch with a manual override"
+: > "$STUB_LOG"; run "$MAIN" $TR alfa; expect 5 "dead attempt 2 of cli" "cli launch with a manual override"
 has "$CLI_LINE 'manual' --disallowedTools" "$STUB_LOG" || fail "cli launch ignored cli.permission manual"
 [ "$(jq -r .permission_mode "$TD/session.json")" = manual ] || fail "cli session.json not manual"
 # The cli path runs on the TeamLead's model (teams.sessions.TeamLead); a teams.roles.cli model is
 # ignored with a warn:, and a cli= model/effort override is refused.
-rm -f "$TD/session.json" "$TD/roles.override.json"
-PROF="$MAIN/.claude/project-profile.json"; cp "$PROF" "$WORK/prof-cli"
+rm -f "$TD/session.json" "$TD/roles.override.json"; PROF="$MAIN/.claude/project-profile.json"; cp "$PROF" "$WORK/prof-cli"
 jq '.teams.sessions.TeamLead = {model: "claude-fable-5-2", effort: "high"}
   | .teams.roles = {cli: {model: "sonnet"}}' "$WORK/prof-cli" > "$PROF"
-: > "$STUB_LOG"; run "$MAIN" $TR alfa
+: > "$STUB_LOG"; run "$MAIN" $TR alfa; expect 5 "dead attempt 2 of cli" "cli launch with a profile TeamLead"
 has "-n alfa-cli --model 'claude-fable-5-2' --effort 'high' --permission-mode 'auto'" "$STUB_LOG" \
-  || fail "cli launch did not take the TeamLead's model from teams.sessions.TeamLead"
-has "warn: cli model/effort override ignored" "$WORK/out" || fail "a teams.roles.cli model was not warned about"
+  && ! grep -- "-n alfa-cli" "$STUB_LOG" | grep -vqF -- "--model 'claude-fable-5-2' --effort 'high'" \
+  || fail "a cli attempt did not take the TeamLead's model from teams.sessions.TeamLead"
+has "warn: cli model/effort override ignored" "$WORK/out" || fail "a teams.roles.cli model was not warned about"; echo "PASS cli takes teams.sessions.TeamLead"
+( unset TEAM_LEAD_MODEL TEAM_LEAD_EFFORT; . "$SRC/.claude/lib/team-roles.sh"; jq 'del(.teams.sessions.TeamLead)' "$WORK/prof-cli" > "$WORK/prof-nolead"
+  team_role_cfg "$SRC/.claude/team/roles.json" "$WORK/none" cli "$WORK/prof-nolead" ) > "$WORK/cfg.out"   # the dashboard path: no TEAM_LEAD_*, no TeamLead
+[ "$(jq -r '.model + " " + .effort' "$WORK/cfg.out")" = "opus xhigh" ] || fail "team_role_cfg cli model fallback: $(cat "$WORK/cfg.out")"; echo "PASS cli fallback opus/xhigh"
 rm -f "$TD/session.json"
 run "$MAIN" $TR alfa roles cli=sonnet/high
 expect 1 "the cli path is the TeamLead's session" "cli refuses a model/effort override"

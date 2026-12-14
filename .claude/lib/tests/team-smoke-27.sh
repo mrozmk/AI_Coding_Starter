@@ -107,7 +107,7 @@ reset
 # The launched lead is alive (its new-session is in the log): the choice waits, no TeamLead died.
 echo '[ "$s" != alfa-lead ] || ! grep -q -- "-s smk-alfa-lead" "$STUB_LOG" || exit 0' > "$WORK/hs.case"
 export CANCEL_AT=8
-run "$MAIN" $TR alfa; expect 6 "launched: TeamLead (fable/medium)" "(31) first start"
+run "$MAIN" $TR alfa; expect 6 "launched: TeamLead (opus/xhigh)" "(31) first start"
 has "waiting for TeamLead: mode choice" "$WORK/out" || fail "(31) no mode-choice wait"
 ! has "TeamLead died" "$WORK/out" && ! has "-s smk-alfa-planner" "$STUB_LOG" || fail "(31) a stage launched, or the lead died"
 [ "$(jq -r .mode "$TD/team.json")" = lead ] || fail "(31) the mode changed without a verdict"
@@ -186,8 +186,9 @@ echo "team-smoke-27: (31r) restart before apply OK"
 case_mark "(21r) chosen cli resumes the lead"
 reset; setmode cli "$(choice)"; lead_json "$S"
 run "$MAIN" $TR alfa; expect 5 "launched: cli attempt 1" "(21r) runner"
-grep -qF -- "claude --resume $S -n alfa-cli --model 'fable' --effort 'medium' --permission-mode 'auto'" <<<"$(cli_line)" \
+grep -qF -- "claude --resume $S -n alfa-cli --model 'opus' --effort 'xhigh' --permission-mode 'auto'" <<<"$(cli_line)" \
   || fail "(21r) cli launch: $(cli_line)"
+echo "PASS (21r) cli default opus/xhigh"
 ! grep -qF -- "--session-id" <<<"$(cli_line)" || fail "(21r) a resumed cli also got --session-id"
 [ "$(jq -r .session_id "$TD/session.json")" = "$S" ] || fail "(21r) session.json session_id is not S"
 # Another Claude config dir than the choosing lead's: refused before session.json.
@@ -222,7 +223,7 @@ PROF="$MAIN/.claude/project-profile.json"; cp "$PROF" "$WORK/prof.keep"
 jq '.teams.roles = {cli: {permission: "manual"}}' "$WORK/prof.keep" > "$PROF"
 reset; setmode cli
 run "$MAIN" $TR alfa; expect 5 "launched: cli attempt 1" "(21p) profile manual"
-grep -qF -- "-n alfa-cli --model 'fable' --effort 'medium' --permission-mode 'manual'" <<<"$(cli_line)" || fail "(21p) $(cli_line)"
+grep -qF -- "-n alfa-cli --model 'opus' --effort 'xhigh' --permission-mode 'manual'" <<<"$(cli_line)" || fail "(21p) $(cli_line)"
 reset; run "$MAIN" $TR alfa roles cli=//auto; expect 0 '"cli":{"permission":"auto"}' "(21p) override"
 : > "$STUB_LOG"; run "$MAIN" $TR alfa; expect 5 "launched: cli attempt 1" "(21p) override auto"
 grep -qF -- "--permission-mode 'auto'" <<<"$(cli_line)" || fail "(21p) the override did not win: $(cli_line)"
