@@ -1,0 +1,210 @@
+{
+  "total": 4,
+  "start_at": 0,
+  "max_results": 50,
+  "issues": [
+    {
+      "id": "10007",
+      "key": "PAY-7",
+      "summary": "Checkout",
+      "issue_type": {
+        "name": "Epic"
+      },
+      "status": {
+        "name": "Done",
+        "category": "Done",
+        "color": "green"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "issuelinks": [],
+      "updated": "2026-12-01 10:00:00 UTC"
+    },
+    {
+      "id": "10008",
+      "key": "PAY-8",
+      "summary": "Retry a failed checkout",
+      "issue_type": {
+        "name": "Story"
+      },
+      "status": {
+        "name": "In Progress",
+        "category": "In Progress",
+        "color": "yellow"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "parent": {
+        "id": "10007",
+        "key": "PAY-7",
+        "fields": {
+          "summary": "Checkout",
+          "status": {
+            "name": "Done",
+            "category": "Done",
+            "color": "green"
+          },
+          "issuetype": {
+            "name": "Epic"
+          }
+        }
+      },
+      "issuelinks": [
+        {
+          "id": "20010",
+          "type": {
+            "name": "Blocks",
+            "inward": "is blocked by",
+            "outward": "blocks"
+          },
+          "inward_issue": {
+            "id": "30004",
+            "key": "OPS-4",
+            "fields": {
+              "summary": "Open the payment gateway port",
+              "status": {
+                "name": "In Progress",
+                "category": "In Progress",
+                "color": "yellow"
+              }
+            }
+          }
+        },
+        {
+          "id": "20011",
+          "type": {
+            "name": "Blocks",
+            "inward": "is blocked by",
+            "outward": "blocks"
+          },
+          "inward_issue": {
+            "id": "10011",
+            "key": "PAY-11",
+            "fields": {
+              "summary": "Card form",
+              "status": {
+                "name": "Done",
+                "category": "Done",
+                "color": "green"
+              }
+            }
+          }
+        },
+        {
+          "id": "20001",
+          "type": {
+            "name": "Blocks",
+            "inward": "is blocked by",
+            "outward": "blocks"
+          },
+          "outward_issue": {
+            "id": "10010",
+            "key": "PAY-10",
+            "fields": {
+              "summary": "Show the retry count",
+              "status": {
+                "name": "To Do",
+                "category": "To Do",
+                "color": "blue-gray"
+              }
+            }
+          }
+        }
+      ],
+      "updated": "2026-12-01 10:00:00 UTC"
+    },
+    {
+      "id": "10010",
+      "key": "PAY-30",
+      "summary": "Show the retry count",
+      "issue_type": {
+        "name": "Story"
+      },
+      "status": {
+        "name": "To Do",
+        "category": "To Do",
+        "color": "blue-gray"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "parent": {
+        "id": "10007",
+        "key": "PAY-7",
+        "fields": {
+          "summary": "Checkout",
+          "status": {
+            "name": "Done",
+            "category": "Done",
+            "color": "green"
+          },
+          "issuetype": {
+            "name": "Epic"
+          }
+        }
+      },
+      "issuelinks": [
+        {
+          "id": "20001",
+          "type": {
+            "name": "Blocks",
+            "inward": "is blocked by",
+            "outward": "blocks"
+          },
+          "inward_issue": {
+            "id": "10008",
+            "key": "PAY-8",
+            "fields": {
+              "summary": "Retry a failed checkout",
+              "status": {
+                "name": "In Progress",
+                "category": "In Progress",
+                "color": "yellow"
+              }
+            }
+          }
+        }
+      ],
+      "updated": "2026-12-10 09:00:00 UTC"
+    },
+    {
+      "id": "10011",
+      "key": "PAY-11",
+      "summary": "Card form",
+      "issue_type": {
+        "name": "Story"
+      },
+      "status": {
+        "name": "Done",
+        "category": "Done",
+        "color": "green"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "parent": {
+        "id": "10007",
+        "key": "PAY-7",
+        "fields": {
+          "summary": "Checkout",
+          "status": {
+            "name": "Done",
+            "category": "Done",
+            "color": "green"
+          },
+          "issuetype": {
+            "name": "Epic"
+          }
+        }
+      },
+      "issuelinks": [],
+      "updated": "2026-12-01 10:00:00 UTC"
+    }
+  ]
+}

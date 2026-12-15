@@ -1,0 +1,3 @@
+{
+  "result": "{\"id\":\"10007\",\"key\":\"PAY-7\",\"summary\":\"Checkout\",\"issue_type\":{\"name\":\"Epic\"},\"status\":{\"name\":\"Done\",\"category\":\"Done\",\"color\":\"green\"},\"project\":{\"key\":\"PAY\",\"name\":\"Payments\"},\"issuelinks\":[],\"updated\":\"2026-12-01 10:00:00 UTC\"}"
+}

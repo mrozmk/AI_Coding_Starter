@@ -2,9 +2,9 @@
 name: jira
 description: Create, edit, search, comment, link, and transition Jira Cloud Epics, Tasks, and Bugs via mcp-atlassian. Use when the user mentions Jira, a PROJ-XXX issue key, or asks to create/update/search/comment/transition tasks, epics, or bugs. Supports bulk creation under a parent Epic, and `/jira sync` to mirror .agents/backlog.md (Epics/Tasks) into Jira.
 when_to_use: |
-  Triggered by phrases in Polish or English like "stwórz task", "create epic", "edytuj bug", "zaktualizuj", "dodaj komentarz", "add comment", "pokaż moje bugi", "show my bugs", "zmień status", "transition", "zablokuj przez", "blocked by", "powiąż z", "link to", or any reference to a Jira issue key (regex [A-Z]+-\d+). Also via explicit /jira invocation with optional subcommand as first argument: /jira bulk, /jira sync, /jira search, /jira transition, /jira comment, /jira link, /jira create, /jira update. Handles Epic / Task / Bug only — no sub-tasks.
+  Triggered by phrases in Polish or English like "stwórz task", "create epic", "edytuj bug", "zaktualizuj", "dodaj komentarz", "add comment", "pokaż moje bugi", "show my bugs", "zmień status", "transition", "zablokuj przez", "blocked by", "powiąż z", "link to", or any reference to a Jira issue key (regex [A-Z]+-\d+). Also via explicit /jira invocation with optional subcommand as first argument: /jira bulk, /jira sync, /jira search, /jira transition, /jira comment, /jira link, /jira create, /jira update, /jira adopt. Handles Epic / Task / Bug only — no sub-tasks.
 argument-hint: "[subcommand] [args...]"
-allowed-tools: mcp__atlassian__jira_get_issue mcp__atlassian__jira_search mcp__atlassian__jira_search_fields mcp__atlassian__jira_get_project_issue_types mcp__atlassian__jira_get_create_fields mcp__atlassian__jira_create_issue mcp__atlassian__jira_update_issue mcp__atlassian__jira_add_comment mcp__atlassian__jira_transition_issue mcp__atlassian__jira_get_transitions mcp__atlassian__jira_create_issue_link mcp__atlassian__jira_get_link_types mcp__atlassian__jira_get_all_projects mcp__atlassian__jira_batch_create_issues Bash(node .claude/skills/jira/scripts/ba-tasks.mjs:*) Bash(bash .claude/lib/team-tracker.sh which) Bash(bash .claude/lib/backlog-source.sh owner) Bash(node .claude/lib/jira-search-read.mjs:*)
+allowed-tools: mcp__atlassian__jira_get_issue mcp__atlassian__jira_search mcp__atlassian__jira_search_fields mcp__atlassian__jira_get_project_issue_types mcp__atlassian__jira_get_create_fields mcp__atlassian__jira_create_issue mcp__atlassian__jira_update_issue mcp__atlassian__jira_add_comment mcp__atlassian__jira_transition_issue mcp__atlassian__jira_get_transitions mcp__atlassian__jira_create_issue_link mcp__atlassian__jira_get_link_types mcp__atlassian__jira_get_all_projects mcp__atlassian__jira_batch_create_issues Bash(node .claude/skills/jira/scripts/ba-tasks.mjs:*) Bash(bash .claude/lib/team-tracker.sh which) Bash(bash .claude/lib/backlog-source.sh owner) Bash(node .claude/lib/jira-search-read.mjs:*) Bash(node .claude/lib/jira-adopt.mjs:*)
 ---
 
 # Jira skill
@@ -95,6 +95,7 @@ Inspect `$0` (first word of `$ARGUMENTS`). Route to the matching flow below:
 | `discard <E<n>>` | Delete an unsent draft folder after confirm — local |
 | `export <dir>` | Back up `.agents/jira/` outside the repo — local |
 | `resync <E<n> \| --all> [--dry-run] [--export <dir>]` | Read groomed Jira text back into `sent/` (approved sections only), report structural and AC drift, learn grooming patterns — read-only toward Jira (Flow I → `references/resync-pattern.md`) |
+| `adopt <EPIC-KEY> [--epic-field parent\|epic-link]` | Stage one Jira Epic and its children read-only into `.agents/backlog/adoption/<EPIC-KEY>.md` for the order author; publish with `/update-backlog <that file>` (Flow J → `references/adopt-pattern.md`) |
 | `search` | JQL search (Flow D) |
 | `comment` | Add comment (Flow E) |
 | `link` | Create issue link (Flow F) |
@@ -370,6 +371,15 @@ structure (links, parent) and AC changes are reported as drift with a suggested 
 intent or a queued `send --ops-only` operation — never adopted; grooming patterns go to memory
 (appended at the END) and, once confirmed in two runs, to a proposed diff of the editable style
 defaults.
+
+## Flow J — Adopt (a named Jira slice → staging file)
+
+Delegate entirely to [`references/adopt-pattern.md`](references/adopt-pattern.md). **Read-only
+toward Jira.** Refused under plan owner `tracker`, `none` or `invalid` (it writes the local plan's
+staging file). It reads one Epic and its children and stages them with
+`node .claude/lib/jira-adopt.mjs stage` for the order author, who decides every row; the publish is
+`/update-backlog <staging file>`. Adopted rows are bare keys: `/jira sync` creates no link on them
+(Step 7), and `/jira send` writes no Epic scope onto an adopted Epic.
 
 ---
 

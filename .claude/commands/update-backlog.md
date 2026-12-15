@@ -1,7 +1,7 @@
 ---
 description: Apply post-baseline scope changes (meeting notes, specs, discovery, decisions said in chat) to the PRD register AND .agents/backlog.md in one reviewed, validated write — protects work in progress, shows impact before acceptance, records one D-n
-argument-hint: "[<note | spec | docs/discovery.md> …] — empty = every pending source | --drift"
-allowed-tools: Bash(node .claude/lib/regression/catalog.mjs:*), Bash(node .claude/lib/backlog-migrate.mjs:*), Bash(bash .claude/lib/backlog-source.sh owner), Bash(node .claude/lib/backlog-drift.mjs:*)
+argument-hint: "[<note | spec | docs/discovery.md | .agents/backlog/adoption/<KEY>.md> …] — empty = every pending source | --drift"
+allowed-tools: Bash(node .claude/lib/regression/catalog.mjs:*), Bash(node .claude/lib/backlog-migrate.mjs:*), Bash(bash .claude/lib/backlog-source.sh owner), Bash(node .claude/lib/backlog-drift.mjs:*), Bash(node .claude/lib/jira-adopt.mjs:*), Bash(node .claude/lib/backlog-install.mjs:*), Bash(node .claude/lib/jira-search-read.mjs:*), mcp__atlassian__jira_search, mcp__atlassian__jira_get_project_issue_types
 ---
 
 # Update Backlog: Scope Change → Register + Backlog
@@ -18,6 +18,9 @@ When `.claude/regression.json` exists, condition (c) also needs `node .claude/li
 Two writes of Drift mode are exempt, and only these: the watermark `record` of a clean or settled
 interval, and the `sync --write` of a sync-only interval — the script validates that sync against
 the candidate checker and re-reads `backlog.md` before its atomic write.
+An adoption run (### Adoption source) also needs `jira-adopt.mjs verify` and `build` clean,
+condition (c) with `--adoption`, and installs and recovers only through
+`node .claude/lib/backlog-install.mjs`.
 </HARD-GATE>
 
 **What this is.** The **only** structural writer of the Task table and the Epic map of
@@ -26,8 +29,10 @@ writes the Epic files `.agents/backlog/E<n>-<slug>.md` — Task headings, Summar
 lines, criteria and `**Mockups:**` lines; `/setup:create-backlog`'s stage 2 writes Goal / scope lines, criteria and `**Mockups:**` lines
 there too, never the table. `/check-backlog` and `/jira resync` route their changes through this
 command's apply phase. It never writes `Status` of a row with a Jira key, any `Jira`
-cell, `.agents/jira/`, or `**Last check:**`; it never regenerates Epics, never renumbers an id and
-never puts emoji markers in table cells.
+cell, `.agents/jira/`, or `**Last check:**` — except an adoption run (### Adoption source): the
+verified bindings of an approved candidate — the adopted rows' and slice Epic's `Jira` cells,
+appended `adoption.md` rows, the receipt; never a `Status` of another keyed row. It never
+regenerates Epics, never renumbers an id and never puts emoji markers in table cells.
 When `.claude/regression.json` exists, the catalog files of the scenarios it edits are a write target too, written only under the validated `catalog.path` (regression.md §16.5).
 
 **Precondition:** `/prime` ran this session. `.agents/backlog.md` and its PRD exist (the backlog header's `**Source PRD:**`, `docs/PRD.md` only when the header has none — every `docs/PRD.md` below means that path) — else
@@ -42,7 +47,16 @@ Questions and the preview in the project's communication language; every artifac
 
 **Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), first, before step 1, and again right before Phase 8's write (R6): `tracker` → stop: "plan owner is tracker — the tracker owns the plan; take requirement work to /brainstorm-ba"; `none` → stop: "plan owner is none — this project keeps no plan; record a local owner with /setup:start --rerun first"; `invalid` → stop with the `repair=` line; `local` and `legacy` → the update below. A register-only change under a non-local owner goes to `/discover` update mode.
 
-1. **Interrupted write.** `.agents/.pending-update/manifest.json` exists → remove every leftover
+1. **Interrupted write.** A manifest with an `adoption` key →
+   `node .claude/lib/backlog-install.mjs recover` (a manifest with `regression/` targets: Phase 0's
+   catalog containment check below first), before any adoption precondition or judging the
+   installed `adoption.md`. A line ending
+   `architecture changed: close, then the architecture reconcile` → delete the pending dir without
+   the review or any `record`, then the architecture reconcile of the new version; otherwise by its
+   first word: `untouched` → discard (`node .claude/lib/backlog-install.mjs discard`) or redo ·
+   `installed` / `rolled-forward` → Phase 8 step 5's catalog check, then step 6 · `unexpected` /
+   `damaged` → stop, keep the dir. Every other manifest:
+   `.agents/.pending-update/manifest.json` exists → remove every leftover
    `<target>.tmp` first, then classify each target the manifest lists by its current hash:
    = `original` → untouched (absence counts as the original of a new Epic file); = `candidate` →
    installed (absence counts as the candidate of an Epic file the run removed); anything else →
@@ -165,6 +179,54 @@ live status as above (not started → made in the candidate as `--apply` makes i
 again; started → the stop line above); the other intents go through Phases 3–4. A second `arch`
 over the installed result prints none.
 
+### Adoption source — a staging file
+
+`/update-backlog .agents/backlog/adoption/<KEY>.md` publishes one named Jira slice staged by
+`/jira adopt` ([jira-adoption.md → Adopting a named slice](../../.agents/reference/jira-adoption.md#adopting-a-named-slice)).
+Phase 0 step 1 runs first, as always. Preconditions: plan owner `local` or `legacy`, a new-format
+backlog, no other pending write — `jira-adopt.mjs` refuses each with one line.
+
+An adoption is an already-placed structural intent: its Task rows and bindings come from `build`.
+The ordinary story-add steps that allocate an `R-n`, default `Status` / `Jira`, or ask placement do
+not run — no new R-n for an adopted Task; an adopted Task keeps its staged `Traces` (a traced
+`R-n`, or `—`). Still run: the Quality-Tasks rules, protection, impact, the Phase 7 approval.
+
+1. `node .claude/lib/jira-adopt.mjs check --stage <file>` — exit 1 → show its lines, stop (the
+   order author fixes the staging file; this command never edits it).
+2. `node .claude/lib/jira-adopt.mjs keys --stage <file>` → JSON `{ project, epicField, fields,
+   batches, context }`. Per batch: `node .claude/lib/jira-search-read.mjs jql --project <P> --key …`
+   and `jira_search(jql=…, fields=<fields>, limit=50)` paged with `jira-search-read.mjs page` to
+   `done`, each batch with its own state file. The members read: `jql --project <P> --epic <KEY>`
+   with the staged `**Epic field:**`, paged to `done`. Per `context` project: `jql --project <X>
+   --key …`, paged to `done`. A fresh `jira_get_project_issue_types(<P>)` → `--types`. Every result
+   is Written to the scratchpad, never printed.
+3. `node .claude/lib/jira-adopt.mjs verify --stage <file> --types <f> --batch <state> --page <f>… [--batch …] --members <state> --page <f>… [--context <state> --page <f>…] --out .agents/.pending-update/adoption-verified.json`
+   — before the Phase 6 copy. Exit 1 → show every refusal, stop (a refusing verify writes nothing).
+   `nothing to adopt` (a replay: every `adopt` row already published)
+   → delete `.agents/.pending-update/`, stop. Its reported lines (`changed since staging`, `slice
+   Epic … is Done in Jira`, `already adopted`) go to the preview.
+4. Phase 6 copy, then `node .claude/lib/jira-adopt.mjs build --stage <file> --verified .agents/.pending-update/adoption-verified.json --candidate .agents/.pending-update --on <today> --dn <next D>`
+   — the Task rows, the Epic binding and recomputed `Pts`, the Epic-file headings, the appended
+   `adoption.md` rows and the receipt. Its `note: closing audit` lines and the other Quality-Tasks
+   rules run as Phase 3 for `add` intents (a protected audit → the Phase 4 question).
+5. A pending discovery `D-n` (Reconcile mode) is reconciled jointly: an `R-n` an adopted Task
+   traces gets that Task — no keyless `add` Task is built for it — and `**Current:**` bumps once.
+   The adoption's own `D-n`: kind `scope`, `Sources:` the staging file and its hash, `Tasks:` the
+   new ids, `Decision:` the order author's approval words.
+6. `node .claude/lib/backlog-check.mjs --candidate .agents/.pending-update --adoption --write` —
+   condition (c) of an adoption run (the candidate's own `adoption.md` judged, which may only add
+   adopted rows).
+7. The preview adds: the new rows, the dispositions by class (adopted · outside by rule · outside by
+   decision · duplicate · left the slice), every `changed since staging` line, every edge and its
+   resolution, the Epic binding, the recomputed points and every quality-Task change.
+8. A Phase 7 correction of the staging file → `node .claude/lib/backlog-install.mjs discard` first
+   (own, untouched candidate only), the order author edits and saves the file, then the run
+   restarts at Phase 2 — reload, a new `snapshot` — and from step 1 here again (`keys`, fresh
+   reads, `verify`). A patch outside the staging file rebuilds with the same verified result.
+
+Phase 6 writes the manifest through `backlog-install.mjs manifest` and Phase 8 installs through
+`backlog-install.mjs install` (both below); a replay of a published file ends at step 3.
+
 ## Drift mode — `--drift`
 
 What landed since the last check, reconciled with the backlog. Run only in the main checkout,
@@ -216,8 +278,10 @@ and one `D-n`.
 ## Phase 1 — Sources
 
 - **Arguments** → those paths. Allowed: `.agents/meeting-notes/*.md` (corrections included),
-  `.agents/specs/*.md`, `docs/discovery.md`. Raw `.agents/sources/` files are never a direct source
-  here — they enter through notes or `/discover`.
+  `.agents/specs/*.md`, `docs/discovery.md`, and `.agents/backlog/adoption/<KEY>.md` — a staging
+  file of `/jira adopt`, recognised by its `# Adoption stage:` first line → ### Adoption source.
+  Raw `.agents/sources/` files are never a direct source here — they enter through notes or
+  `/discover`; staging files are never pending sources (only an argument publishes one).
 - **No arguments** → the **pending sources**: the effective source set (notes with their
   corrections applied, `/discover`'s rule) plus `.agents/specs/*.md` and `docs/discovery.md`,
   **minus** every file whose hash (`node .claude/lib/prime-ba.mjs hash <file>` — for
@@ -247,6 +311,7 @@ Read the sources, `docs/PRD.md`, `.agents/backlog.md` and every Epic file in `.a
 current AC, its source and `nextAc`).
 When `.claude/regression.json` exists, also record the sha256 of every catalog file of `catalog.path` (regression.md §16.5).
 Record the sha256 of `.agents/backlog/adoption.md` (or `absent`) with the other original hashes — the adoption agreement the Ownership rule (Phase 3) read.
+An adoption run records the hashes with `node .claude/lib/backlog-install.mjs snapshot --stage <file> --out <scratch>/adoption-snapshot.json` (the scratchpad, outside the repo — the helper refuses a path inside it).
 When the architecture is a source (reconcile mode, Drift mode), record its digest from the
 `digest` field of `arch --json`. When the run's intents may all be light (`retag`, `link`, a Status /
 `Ref` sync), run `node .claude/lib/backlog-check.mjs --carry-capture --out .agents/.pending-update/carry.json`
@@ -416,6 +481,13 @@ of every Epic file** — changed or not; an Epic file the run removes is absent,
   (original = candidate = its Phase 2 sha256, or `absent`). `after: [...]` lists the post-install actions with their inputs — the review
   carry (the saved capture, its kinds and Task ids), each root's `record` (`--code-root`, `--rev`),
   the review to start (Phase 8 step 7).
+  An adoption run writes it, after `mockups.json`, with
+  `node .claude/lib/backlog-install.mjs manifest --stage <file> --originals <scratch>/adoption-snapshot.json --after <scratch>/after.json`,
+  in this shape: `{ "v": 1, "adoption": { "stage": "<staging file>" }, "targets": [{ "path", "from",
+  "original", "candidate" }], "inputs": [{ "path", "sha256" }], "after": [...] }` —
+  `.agents/backlog/adoption.md` and the staging file are **targets** there (not inputs);
+  `adoption-verified.json` is no target. The helper takes every original from the Phase 2 snapshot
+  and refuses any binding change `verify` did not verify (`unverified binding change: <KEY>`).
 
 ## Phase 7 — Preview and review gate
 
@@ -429,6 +501,11 @@ nothing else written.
 
 Each install is atomic: copy the candidate file to `<target>.tmp` in the target's own directory,
 then rename it over the target.
+
+An adoption run performs steps 1–5 as `node .claude/lib/backlog-install.mjs install` (it checks
+every candidate's bytes before the first replacement and installs `adoption.md` and the receipt
+last; exit 1 → `changed during the run` deletes the pending dir as step 1 says; any other refusal
+keeps it for Phase 0), then steps 6–7 as written.
 
 1. Re-check every target against Phase 2 — its sha256, or its absence for a target that did not
    exist — changed → abort, delete the pending dir, write nothing ("the file changed during the run

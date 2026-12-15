@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Offline test of the backlog scripts through their CLIs: the checker (backlog-check.mjs), the
-# migrator (backlog-migrate.mjs), the delivery plan (delivery-plan.mjs) and the Jira issue reader of
-# adopted rows (jira-criteria.mjs). Runs their four node:test files in one node --test call.
+# migrator (backlog-migrate.mjs), the delivery plan (delivery-plan.mjs), the Jira issue reader of
+# adopted rows (jira-criteria.mjs) and the named-slice adoption (jira-adopt.mjs) with its install
+# transaction (backlog-install.mjs). Runs their six node:test files in one node --test call.
 #
 # Usage: bash .claude/lib/tests/backlog-node-test.sh [root]   (default: this checkout)
 set -u
@@ -11,7 +12,8 @@ T=$(mktemp "${TMPDIR:-/tmp}/backlognode.XXXXXX") || { echo "backlog-node-test: F
 trap 'rm -f "$T"' EXIT
 node --test --test-reporter=tap "$ROOT/.claude/lib/backlog-check.test.mjs" \
   "$ROOT/.claude/lib/backlog-migrate.test.mjs" "$ROOT/.claude/lib/delivery-plan.test.mjs" \
-  "$ROOT/.claude/lib/tests/jira-criteria.test.mjs" >"$T" 2>&1
+  "$ROOT/.claude/lib/tests/jira-criteria.test.mjs" "$ROOT/.claude/lib/tests/jira-adopt.test.mjs" \
+  "$ROOT/.claude/lib/tests/backlog-install.test.mjs" >"$T" 2>&1
 RC=$?
 # node's exit status decides first: a run that crashes after some `ok` lines is a failure.
 if [ "$RC" -ne 0 ] || grep -q '^not ok ' "$T" || ! grep -q '^ok ' "$T"; then
