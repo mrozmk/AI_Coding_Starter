@@ -14,7 +14,7 @@
 // stored; every stored name and text (summary, title, labels, type, status, component and link
 // type names) passes the secret scan, while ids, keys and dates are stored as the server returns
 // them; output never carries issue or page text, and no .env value is printed, logged, written or
-// passed on.
+// passed on. Read-only exports for history-distil.mjs: storePreflight and readRowsStrict.
 // Exit 0 every scope complete · 3 a scope ended incomplete (gaps written) · 2 usage or a refusal
 // (before any request and any write).
 import {
@@ -116,21 +116,21 @@ export function nearestExisting(p) {
 }
 
 // A store file is no symlink and a regular file with one link (a hard link could reach a checkout).
-function refuseUnsafe(st) {
-  if (st.isSymbolicLink()) die('symlink in the store path — remove it');
-  if (!st.isFile() || st.nlink !== 1) die('unsafe file in the store path — remove it');
+function refuseUnsafe(st, fail = die) {
+  if (st.isSymbolicLink()) fail('symlink in the store path — remove it');
+  if (!st.isFile() || st.nlink !== 1) fail('unsafe file in the store path — remove it');
 }
 
 // Every existing path under <home>/<host>: no symlink, no git work tree, only single-link regular files.
-function checkTree(p) {
+function checkTree(p, fail = die) {
   let st;
   try { st = lstatSync(p); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
   if (st.isDirectory()) {
-    if (insideGit(p)) die('store path is inside a git work tree');
+    if (insideGit(p)) fail('store path is inside a git work tree');
     let names = [];
     try { names = readdirSync(p); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-    for (const n of names) checkTree(join(p, n));
-  } else refuseUnsafe(st);
+    for (const n of names) checkTree(join(p, n), fail);
+  } else refuseUnsafe(st, fail);
 }
 
 function safeTarget(path) {
@@ -273,10 +273,46 @@ function storeHome() {
   return resolve(process.env.HISTORY_INDEX_HOME || join(homedir(), '.agent-ops', 'history'));
 }
 
-function precheckStore(home, host) {
+function precheckStore(home, host, fail = die) {
   const anc = realpathSync.native(nearestExisting(home));
-  if (insideGit(anc)) die('store home is inside a git work tree — set HISTORY_INDEX_HOME outside every checkout');
-  checkTree(join(home, host));
+  if (insideGit(anc)) fail('store home is inside a git work tree — set HISTORY_INDEX_HOME outside every checkout');
+  checkTree(join(home, host), fail);
+}
+
+// The containment preflight of a reader (history-distil verify / invalidate): the sync's own rules,
+// read-only — nothing is created. Returns the partition dir and whether its manifest exists.
+export function storePreflight(host, fp, fail = die) {
+  const home = storeHome();
+  precheckStore(home, host, fail);
+  const dir = join(home, host, fp);
+  if (existsSync(dir)) {
+    const realHome = realpathSync.native(home);
+    for (const d of [join(home, host), dir, join(dir, 'jira')]) {
+      if (!existsSync(d)) continue;
+      const real = realpathSync.native(d);
+      if (!real.startsWith(realHome + sep) || insideGit(real)) fail('store path escapes the store home or lies in a git work tree');
+    }
+  }
+  return { dir, exists: existsSync(join(dir, 'manifest.json')) };
+}
+
+// The rows of one store file read strictly: a Map by issue key (last row of an id wins, `gone` rows
+// included), or null when the file is absent, not a single-link regular file, or holds a malformed row.
+export function readRowsStrict(path) {
+  let st;
+  try { st = lstatSync(path); } catch { return null; }
+  if (!st.isFile() || st.nlink !== 1) return null;
+  let text;
+  try { text = readFileSync(path, 'utf8'); } catch { return null; }
+  const byId = new Map();
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    let r;
+    try { r = JSON.parse(line); } catch { return null; }
+    if (!r || typeof r !== 'object' || typeof r.id !== 'string' || typeof r.key !== 'string') return null;
+    byId.set(r.id, r);
+  }
+  return new Map([...byId.values()].map((r) => [r.key, r]));
 }
 
 // side: {base, host} of one service; the account partition is keyed by its full site and identity.
@@ -419,7 +455,10 @@ function makeJira(ctx) {
       const out = issues.map((i) => jiraRow(i, p, dep, ctx.epicField, red));
       appendLines(file(p), out);
       for (const r of out) {
-        (before.has(r.id) ? updated : added).add(r.id);
+        // An overlap re-read of an unchanged row (same stored `updated`) counts in neither.
+        const prev = rows.get(r.id);
+        if (!before.has(r.id)) added.add(r.id);
+        else if (prev?.updated !== r.updated) updated.add(r.id);
         rows.set(r.id, r);
         if (ids) ids.add(r.id);
       }

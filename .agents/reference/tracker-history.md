@@ -150,7 +150,8 @@ fingerprints agreed, store containment, no live lock.
   sweep`, `epic unresolved`, `source unsupported`.
 - **Network** — redirects are never followed (`redirect`), 429 is retried three times on
   `Retry-After` (default 5 s), other non-2xx are `http-<code>`.
-- **Output** — `jira <P>: complete rows=<n> new=<n> updated=<n>` · `jira <P>: incomplete
+- **Output** — `jira <P>: complete rows=<n> new=<n> updated=<n>` (a row whose stored `updated`
+  changed; an unchanged re-read inside the 24 h overlap counts in neither) · `jira <P>: incomplete
   code=<code> page=<n>` · `confluence <S>: complete pages=<n> gone=<n>`, one `threshold:` line when
   Jira ran, `redactions: <n>`. Never a summary, title or bulk keys. Exit 0 complete, 3 a scope
   incomplete, 2 a refusal. `status` prints the partitions, scopes and gaps without the network.
@@ -269,8 +270,12 @@ with `deciding records changed since render` when PRD, discovery or decisions ch
 excluded counts, predicates, estimate, site and partition fingerprints), then after `render`
 `status: distilled`, `page {path, sha256}`, `reads` (counts and per-key status), `refused`
 (`{id, reason}`), `handoffs`, `questions` (`ref, class, claims, text, basis, blocks, routing,
-id, linked, settled_by`), `deciding_sha256` and `measure` (items read, followed, claims,
-refused, tokens, `client_minutes: null`).
+id, linked, settled_by, keys`), `deciding_sha256` and `measure` (items read, followed, claims,
+refused, tokens, `client_minutes: null`). For the claim refresh (#466) `render` also records
+`claims` (`{id, kind, cites: [{key, version}]}` — no statement), `claims_sha256` (of that map),
+`claims_page_sha256` (the page the map was bound to), and the durable `question_keys`
+(`{ref: [keys]}`, the first binding kept — [D-Q]); `invalidate` adds `invalidated`
+(`{on, claims: [{id, state, key}], redistil?}`) with `status: stale`.
 
 **Readiness** (`node .claude/lib/history-readiness.mjs`, the `/prime` knowledge line and the
 `/prime-ba` `OWNER` row; first match wins; no page body, no private store):
@@ -293,6 +298,72 @@ refused, tokens, `client_minutes: null`).
 **Honest limit.** The index partition is bound to the account of the sync's `.env`; the
 Workflow readers read through the Jira MCP, which must run under the same account, or the live
 versions will not match and the claims are refused as `version mismatch`.
+
+## Claim refresh
+
+`/setup:distil-history --refresh` (#466) rechecks every distilled topic's citations against the
+private index — offline, never the tracker — and marks the claims whose sources changed or
+vanished. Two ops of `node .claude/lib/history-distil.mjs`:
+
+| Operation | Does | Writes |
+|---|---|---|
+| verify | classifies every citation and claim, and reports per cited scope whether a sync or a sweep is due | nothing |
+| invalidate | marks the stale claims on the page and in the coverage record | the coverage record, `concepts/<topic>.md`, `log.md` |
+
+Both take `[--topic <name>] [--date YYYY-MM-DD]`; exit codes as in Distillation (2 refusal,
+3 lock or unsafe target, 4 changed during the write). Every read and every refusal comes before
+any lock; the store is opened only after the same containment preflight `sync` runs (no symlink,
+outside every git work tree, only single-link regular files), and a partition that a sync is rewriting (its lock
+present, or its manifest changed during the read) is read as unverifiable. stdout carries topic
+names, claim ids, counts and codes — never a statement, a quote or an issue key.
+
+**Citation states**, first match wins:
+
+| State | Condition |
+|---|---|
+| `unverifiable` | a Confluence citation, a citation without a version, a scope the index does not hold or cannot read, a row without `updated`, or a gone row under an `unindexed after sweep` gap |
+| `withdrawn` | the row is marked gone by a sweep |
+| `absent` | the scope is indexed but holds no row for the key |
+| `changed` | the row's `updated` is later than the cited version |
+| `behind` | the row's `updated` is earlier than the cited version — the index lags the reader |
+| `current` | the row's `updated` equals the cited version |
+
+Versions compare as instants (`Z` and `+0000` agree), as strings when either does not parse. A
+claim takes the first of `withdrawn`, `changed`, `unverifiable`, `absent`, `behind`, `current`
+among its citations; it is **stale** when that is `withdrawn` or `changed`.
+
+**Due.** `SWEEP_DAYS = 30`. A cited scope's `sweep_due` holds when it was never swept, carries a
+`not swept` gap (a run started after the last sweep), was swept more than 30 days ago, or was
+swept before a citing topic was distilled. `sync_due` holds when any of its citations is
+`behind`. A topic with a blocking note — not distilled, site changed, outside the current
+agreement, claims not recorded, claim map unreadable, an interrupted write, page edited by hand
+or missing — is reported with the note and not classified.
+
+**Page mark.** `invalidate` rewrites the claim line's `inferred` field to
+`· invalidated (<state> <date>) —` (the line found by position, exactly one match, or the topic
+is skipped), sets `status: stale` in the frontmatter and writes one
+`**Invalidated**: <n> claims on <date> — /setup:distil-history --resume <topic> re-distils the topic`
+line after `**Last updated**:`. A page not at its recorded sha, or a product wiki, is skipped
+with its reason.
+
+**Write order and recovery.** Under the wiki lock, after rechecking that nothing changed since
+the reads: 1. the coverage record with `page.pending_sha256` and `pending_op: invalidate`, 2. the
+page, 3. the `## [<date>] invalidate | <topic> — <n> claims` log line (skipped when present),
+4. the final record (`status: stale`, `invalidated`, the new page sha as `page.sha256` and
+`claims_page_sha256`). An interrupted run is finished by the next `invalidate`; until then
+`args`, `render` and `ledger` refuse with `interrupted invalidate — rerun /setup:distil-history --refresh`.
+
+**Question identity** [D-Q]. A re-render reuses the `Q-n` of a question whose cited keys are the
+keys first bound to its ref in `question_keys`; a question whose keys differ is held as
+`question evidence changed`.
+
+**Re-distil.** `/setup:distil-history --resume <topic>` on a stale topic runs `args`, the
+Workflow, `render` and `ledger`. Only a page-producing render clears `stale` and `invalidated`;
+`nothing survived` keeps the marked page, records `redistil`, and leaves the topic unresolved —
+retiring it is a human decision.
+
+**Honest limit.** The index holds no Confluence versions: a Confluence citation is always
+`unverifiable`, never marked stale.
 
 ## Known limits
 

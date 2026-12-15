@@ -1197,6 +1197,560 @@ test('ledger refuses routing that the deciding records outdated', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
+// Claim refresh (#466)
+// ---------------------------------------------------------------------------------------------
+
+const reindex = (f, edit = (r) => r, opts = {}) => partition(f.home, { rows: buildRows().rows.map(edit), ...opts });
+const opRun = (op, key) => (f, extra = []) => {
+  const r = distil(f, [op, ...(extra.includes('--date') ? [] : ['--date', DATE]), ...extra]);
+  return { ...r, [key]: r.status === 0 ? JSON.parse(r.stdout) : null };
+};
+const verify = opRun('verify', 'report');
+const invalidate = opRun('invalidate', 'summary');
+const topicOf = (rep, t = 'billing') => rep.topics.find((x) => x.topic === t);
+const cov = (f) => json(f.d, COVERAGE).topics.billing;
+const CLAIM_IDS = ['d1', 'd2', 'd3', 'd4', 'r1', 'r2', 'r3', 't1', 'i1', 'f1', 's1'];
+const allCurrent = (over = {}) => ({ ...Object.fromEntries(CLAIM_IDS.map((id) => [id, 'current'])), ...over });
+/** Edits the coverage claim map of `billing` in place and re-binds its digest. */
+function rebind(f, edit) {
+  const c = json(f.d, COVERAGE);
+  const t = c.topics.billing;
+  edit(t);
+  t.claims_sha256 = sha256(JSON.stringify(t.claims));
+  writeJson(f.d, COVERAGE, c);
+}
+
+test('render records the claim map bound to the final page', () => {
+  const f = rendered();
+  const t = cov(f);
+  assert.deepEqual(t.claims.map((c) => c.id), CLAIM_IDS);
+  assert.deepEqual(t.claims[0], { id: 'd1', kind: 'decision', cites: [{ key: f.keys[0], version: VERSIONS[f.keys[0]] }] });
+  assert.deepEqual(t.claims.find((c) => c.id === 'f1').cites.map((x) => x.key), [f.keys[9], f.keys[10]]);
+  const page = read(f.d, PAGE);
+  assert.equal(t.claims_page_sha256, t.page.sha256);
+  assert.equal(t.page.sha256, sha256(page));
+  assert.equal(t.claims_sha256, sha256(JSON.stringify(t.claims)));
+  const map = JSON.stringify(t.claims);
+  assert.ok(!map.includes('Invoices') && !map.includes('quote of'), map);
+
+  // An interrupted re-render keeps the map bound to the page still on disk.
+  const concepts = path.join(f.d, '.agents/wiki/concepts');
+  fs.chmodSync(concepts, 0o555);
+  let r;
+  try { r = renderWith(f, result(f), ['--date', '2026-12-16']); } finally { fs.chmodSync(concepts, 0o755); }
+  assert.notEqual(r.status, 0);
+  const pending = cov(f);
+  assert.ok(pending.page.pending_sha256);
+  assert.equal(pending.claims_page_sha256, sha256(page));
+  assert.equal(pending.page.sha256, sha256(page));
+
+  // Two interruptions: after the page write (the index and log blocked), then before the page write.
+  assert.equal(renderWith(f, result(f)).status, 0, 'a clean render first');
+  const wiki = path.join(f.d, '.agents/wiki');
+  fs.chmodSync(wiki, 0o555);
+  try { r = renderWith(f, result(f), ['--date', '2026-12-16']); } finally { fs.chmodSync(wiki, 0o755); }
+  assert.notEqual(r.status, 0);
+  assert.ok(read(f.d, PAGE).includes('updated: 2026-12-16'), 'the first interruption wrote its page');
+  fs.chmodSync(concepts, 0o555);
+  try { r = renderWith(f, result(f), ['--date', '2026-12-17']); } finally { fs.chmodSync(concepts, 0o755); }
+  assert.notEqual(r.status, 0);
+  assert.equal(cov(f).page.sha256, sha256(read(f.d, PAGE)), 'the record names the page on disk');
+  r = renderWith(f, result(f), ['--date', '2026-12-17']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(cov(f).claims_page_sha256, sha256(read(f.d, PAGE)));
+});
+
+test('a re-render reuses the Q-n of an unchanged question', () => {
+  const f = rendered();
+  assert.equal(ledger(f).status, 0);
+  const id = qOf(f, 'd2').id;
+  assert.ok(id, 'd2 has a Q-n');
+  assert.deepEqual(qOf(f, 'r1,r2').keys, [f.keys[4], f.keys[5]].sort());
+  assert.equal(renderWith(f, result(f), ['--date', '2026-12-16']).status, 0);
+  assert.equal(qOf(f, 'd2').routing, 'ledger');
+  const l = ledger(f);
+  assert.equal(l.status, 0, l.stderr);
+  assert.deepEqual(l.summary.written, []);
+  assert.ok(l.summary.reused.includes(id), JSON.stringify(l.summary));
+});
+
+test('a re-render holds a question whose cited keys changed', () => {
+  const f = rendered();
+  assert.equal(ledger(f).status, 0);
+  const old = qOf(f, 'd2');
+  const disc = read(f.d, DISC);
+  const changed = (g) => {
+    const res = result(g);
+    res.claims = res.claims.map((c) => (c.id === 'd2' ? { ...c, citations: [cite(g, g.keys[12])] } : c));
+    return res;
+  };
+  const held = () => {
+    const q = qOf(f, 'd2');
+    assert.equal(q.routing, 'held');
+    assert.equal(q.held, 'question evidence changed');
+    assert.equal(q.id, null);
+    assert.deepEqual(q.keys, [f.keys[12]]);
+  };
+  let r = renderWith(f, changed(f), ['--date', '2026-12-16']);
+  assert.equal(r.status, 0, r.stderr);
+  held();
+  assert.equal(r.summary.held, 1);
+  const l = ledger(f);
+  assert.equal(l.status, 0, l.stderr);
+  assert.deepEqual(l.summary.written, []);
+  assert.ok(!l.summary.reused.includes(old.id), JSON.stringify(l.summary));
+  assert.equal(read(f.d, DISC), disc);
+
+  r = renderWith(f, changed(f), ['--date', '2026-12-16']);
+  assert.equal(r.status, 0, r.stderr);
+  held();
+  // An omitted question does not unbind its ref.
+  const omitted = result(f);
+  omitted.claims = omitted.claims.map((c) => (c.id === 'd2' ? { ...c, reason: 'Checkout cannot convert.' } : c));
+  assert.equal(renderWith(f, omitted).status, 0);
+  assert.equal(qOf(f, 'd2'), undefined);
+  assert.equal(renderWith(f, changed(f)).status, 0);
+  held();
+  assert.deepEqual(cov(f).question_keys[old.ref], [f.keys[1]]);
+});
+
+const later = (r) => ({ ...r, updated: iso('2026-12-14') });
+const goneRow = (r) => ({ ...r, gone: '2026-12-10' });
+/** An index edit: `edits` maps a key to the row change. */
+const rowsWith = (edits) => (r) => (edits[r.key] ? edits[r.key](r) : r);
+const SCOPE = { watermark: '2026-12-01T00:00:00.000Z', progress: null, last_run: { outcome: 'complete' }, swept_at: '2026-12-01T00:00:00.000Z', rows: 119, gone: 1 };
+const scopeWith = (over) => ({ 'jira/PROJ': { ...SCOPE, ...over } });
+
+test('verify reports exactly the claims citing an edited issue as changed', () => {
+  const f = rendered();
+  reindex(f, rowsWith({ [f.keys[0]]: later }));
+  let v = verify(f);
+  assert.equal(v.status, 0, v.stderr);
+  assert.deepEqual(topicOf(v.report).claims, allCurrent({ d1: 'changed' }));
+  assert.deepEqual(topicOf(v.report).stale, ['d1']);
+  assert.equal(topicOf(v.report).note, null);
+  // The same instant spelled with Z instead of +0000 is the same version.
+  const zulu = (r) => ({ ...r, updated: VERSIONS[r.key].replace('+0000', 'Z') });
+  reindex(f, rowsWith({ [f.keys[0]]: later, [f.keys[1]]: zulu }));
+  v = verify(f);
+  assert.deepEqual(topicOf(v.report).claims, allCurrent({ d1: 'changed' }));
+
+  // f1 cites two keys: the claim's state and its evidence key follow the first matching citation.
+  for (const [edits, state, at] of [
+    [{ 10: later }, 'changed', 10],
+    [{ 9: later, 10: goneRow }, 'withdrawn', 10],
+    [{ 9: goneRow, 10: later }, 'withdrawn', 9],
+  ]) {
+    const g = rendered();
+    reindex(g, rowsWith(Object.fromEntries(Object.entries(edits).map(([i, e]) => [g.keys[i], e]))));
+    assert.equal(topicOf(verify(g).report).claims.f1, state);
+    const s = invalidate(g);
+    assert.equal(s.status, 0, s.stderr);
+    assert.deepEqual(cov(g).invalidated.claims.find((x) => x.id === 'f1'), { id: 'f1', state, key: g.keys[at] });
+    assert.ok(claimLine(read(g.d, PAGE), 'f1').includes(`· invalidated (${state} ${DATE}) —`), claimLine(read(g.d, PAGE), 'f1'));
+    assert.equal(topicOf(verify(g).report).claims.f1, state);
+  }
+});
+
+test('verify reports a gone row as withdrawn and a missing row as absent', () => {
+  const f = distilled();
+  const r8 = claim(f, 'r8', 'rule', 'Issued invoices follow the ledger.', [], {
+    citations: [{ key: 'PROJ-200', version: iso('2025-01-01'), date: '2025-01-01', quote: 'quote of PROJ-200' }],
+  });
+  const r = renderWith(f, minimal(f, [r8], { followed: result(f).followed }));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.summary.claims, 2, JSON.stringify(r.summary.refused));
+  reindex(f, rowsWith({ [f.keys[0]]: goneRow }));
+  let t = topicOf(verify(f).report);
+  assert.deepEqual(t.claims, { d1: 'withdrawn', r8: 'absent' });
+  assert.deepEqual(t.stale, ['d1']);
+  // A gone row under an `unindexed after sweep` gap may be a returning id whose fetch failed.
+  reindex(f, rowsWith({ [f.keys[0]]: goneRow }), { gaps: [{ scope: 'jira/PROJ', kind: 'unindexed after sweep', detail: '1', since: '2026-12-10T00:00:00Z' }] });
+  t = topicOf(verify(f).report);
+  assert.deepEqual(t.claims, { d1: 'unverifiable', r8: 'absent' });
+  assert.deepEqual(t.stale, []);
+  const before = snapshot(f.d, WIKI_FILES);
+  const s = invalidate(f);
+  assert.equal(s.status, 0, s.stderr);
+  assert.deepEqual(s.summary, { invalidated: [], skipped: [], unchanged: ['billing'] });
+  assert.deepEqual(snapshot(f.d, WIKI_FILES), before);
+});
+
+/** The fixture record with `projects` agreed (scope and access alike). */
+function agreeProjects(f, projects) {
+  const rec = json(f.d, '.agents/tracker-history.json');
+  record(f.d, { scope: { jira_projects: projects }, access: { ...rec.access, jira_projects: projects } });
+}
+
+test('verify classifies behind and unverifiable citations', () => {
+  const f = distilled();
+  const r = renderWith(f, minimal(f, [claim(f, 'r8', 'rule', 'Edited issues keep their live version.', [f.edited])]));
+  assert.equal(r.status, 0, r.stderr);
+  agreeProjects(f, ['PROJ', 'OTHER']);
+  rebind(f, (t) => t.claims.push(
+    { id: 'c1', kind: 'rule', cites: [{ key: 'conf:DOC/123', version: '7' }] },
+    { id: 'n1', kind: 'rule', cites: [{ key: f.keys[1], version: null }] },
+    { id: 'o1', kind: 'rule', cites: [{ key: 'OTHER-1', version: '2026-01-01T10:00:00.000+0000' }] },
+  ));
+  let v = verify(f);
+  assert.equal(v.status, 0, v.stderr);
+  assert.deepEqual(topicOf(v.report).claims, { d1: 'current', r8: 'behind', c1: 'unverifiable', n1: 'unverifiable', o1: 'unverifiable' });
+  assert.deepEqual(topicOf(v.report).stale, []);
+  fs.appendFileSync(path.join(f.home, 'acme.atlassian.net', PART, 'jira', 'PROJ.jsonl'), '{"id":');
+  v = verify(f);
+  assert.equal(v.status, 0, v.stderr);
+  assert.deepEqual(topicOf(v.report).claims, { d1: 'unverifiable', r8: 'unverifiable', c1: 'unverifiable', n1: 'unverifiable', o1: 'unverifiable' });
+  assert.deepEqual(topicOf(v.report).stale, []);
+});
+
+test('verify states when a sweep is due', () => {
+  const f = rendered();
+  const line = (extra = []) => {
+    const v = verify(f, extra);
+    assert.equal(v.status, 0, v.stderr);
+    assert.ok(!v.stdout.includes(AKIA), v.stdout);
+    return v.report.index[0];
+  };
+  let l = line();
+  assert.equal(l.scope, 'jira/PROJ');
+  assert.equal(l.partition, PART);
+  assert.equal(l.swept, '2026-12-01');
+  assert.equal(l.sweep_due, true, 'swept before the distillation');
+  const at20 = ['--date', '2026-12-20'];
+  const swept16 = { swept_at: '2026-12-16T00:00:00.000Z' };
+  reindex(f, undefined, { scopes: scopeWith(swept16) });
+  assert.equal(line(at20).sweep_due, false);
+  assert.equal(line(['--date', '2027-01-20']).sweep_due, true, 'older than SWEEP_DAYS');
+  reindex(f, undefined, { scopes: scopeWith(swept16), gaps: [{ scope: 'jira/PROJ', kind: 'not swept', detail: 'since 2026-12-16', since: '2026-12-17T00:00:00Z' }] });
+  l = line(at20);
+  assert.equal(l.sweep_due, true);
+  assert.ok(l.gaps.includes('not swept'), JSON.stringify(l));
+  reindex(f, undefined, { scopes: scopeWith({ swept_at: null }) });
+  assert.equal(line(at20).sweep_due, true, 'never swept');
+  reindex(f, undefined, { scopes: scopeWith({ ...swept16, last_run: { started: '2026-12-18T00:00:00.000Z', outcome: 'complete' } }) });
+  l = line(at20);
+  assert.equal(l.sweep_due, true, 'a delta after the sweep');
+  assert.ok(l.gaps.includes('not swept'), JSON.stringify(l));
+  reindex(f, undefined, { scopes: scopeWith({ ...swept16, progress: { lower: null, after_key: 'PROJ-40', run_started: '2026-12-18T00:00:00.000Z' } }),
+    gaps: [{ scope: 'jira/PROJ', kind: `x ${AKIA}`, detail: '1', since: '2026-12-18T00:00:00Z' }] });
+  l = line(at20);
+  assert.ok(l.gaps.includes('run incomplete'), JSON.stringify(l));
+  assert.ok(!l.gaps.some((g) => g.startsWith('x ')), JSON.stringify(l));
+
+  const g = distilled();
+  assert.equal(renderWith(g, minimal(g, [claim(g, 'r8', 'rule', 'Edited issues keep their live version.', [g.edited])])).status, 0);
+  reindex(g, undefined, { scopes: scopeWith(swept16) });
+  const v = verify(g, at20);
+  assert.equal(v.report.index[0].sweep_due, false);
+  assert.equal(v.report.index[0].sync_due, true, 'a citation ahead of the index');
+});
+
+test('verify refuses a claim map it cannot trust', () => {
+  const f = rendered();
+  const covText = read(f.d, COVERAGE);
+  const page = read(f.d, PAGE);
+  const restore = () => { write(f.d, COVERAGE, covText); write(f.d, PAGE, page); };
+  const edit = (fn) => { const c = JSON.parse(covText); fn(c.topics.billing, c); writeJson(f.d, COVERAGE, c); };
+  const noted = (note, label) => {
+    const v = verify(f);
+    assert.equal(v.status, 0, `${label}: ${v.stderr}`);
+    assert.ok(!v.stdout.includes(AKIA), `${label}: ${v.stdout}`);
+    const t = topicOf(v.report);
+    assert.equal(t.note, note, label);
+    assert.deepEqual(t.claims, {}, label);
+    assert.deepEqual(t.stale, [], label);
+    restore();
+    return v;
+  };
+  const MAP = 'claim map unreadable — re-render';
+  const INTERRUPTED = 'interrupted write — rerun /setup:distil-history --resume billing';
+  rebind(f, (t) => { t.claims[0].id = 'BAD ID'; });
+  noted(MAP, 'bad id');
+  edit((t) => { [t.claims[0].cites, t.claims[1].cites] = [t.claims[1].cites, t.claims[0].cites]; });
+  reindex(f, rowsWith({ [f.keys[0]]: later, [f.keys[1]]: later }));
+  const before = snapshot(f.d, WIKI_FILES);
+  const s = invalidate(f);
+  assert.equal(s.status, 0, s.stderr);
+  assert.deepEqual(snapshot(f.d, WIKI_FILES), before, 'a mis-merged map is never written from');
+  noted(MAP, 'swapped cites');
+  reindex(f);
+  fs.rmSync(path.join(f.d, PAGE));
+  noted('page missing — rerun /setup:distil-history --resume billing', 'page deleted');
+  partition(f.home, { scopes: { 'jira/PROJ': { ...SCOPE, watermark: [`x ${AKIA}`] } } });
+  const v = verify(f);
+  assert.equal(v.report.index[0].watermark, null);
+  assert.ok(!v.stdout.includes(AKIA), v.stdout);
+  reindex(f);
+  rebind(f, (t) => { t.claims[0].cites[0].key = AKIA; });
+  noted(MAP, 'secret key');
+  edit((t) => { t.page.pending_sha256 = sha256('x'); });
+  noted(INTERRUPTED, 'pending hash');
+  edit((t) => { t.claims_page_sha256 = sha256('x'); });
+  noted(INTERRUPTED, 'unbound map');
+  edit((t) => { delete t.claims; });
+  noted('claims not recorded — re-render', 'no map');
+  edit((t) => { t.site_fp = sha256('x').slice(0, 16); });
+  noted('unverifiable — site changed', 'site');
+  edit((t) => { t.partition = '../x'; });
+  noted('unverifiable — site changed', 'partition traversal');
+  write(f.d, PAGE, `${page}\nHand note.\n`);
+  noted('page edited by hand — restore it from git or remove it', 'hand edit');
+  const rec = read(f.d, '.agents/tracker-history.json');
+  agreeProjects(f, ['OTHER']);
+  const partDir = path.join(f.home, 'acme.atlassian.net', PART);
+  fs.chmodSync(partDir, 0o000);
+  try { noted('unverifiable — outside the current agreement', 'agreement narrowed'); } finally { fs.chmodSync(partDir, 0o755); }
+  write(f.d, '.agents/tracker-history.json', rec);
+  edit((t, c) => { c.topics[`Bad Name ${AKIA}`] = { status: `x ${AKIA}` }; });
+  const bad = verify(f);
+  assert.equal(bad.status, 0, bad.stderr);
+  assert.ok(!bad.stdout.includes(AKIA), bad.stdout);
+  const odd = bad.report.topics.find((x) => x.topic === null);
+  assert.ok(Number.isInteger(odd.ordinal), JSON.stringify(odd));
+  assert.equal(odd.status, 'unknown');
+  assert.equal(odd.note, 'topic record unreadable');
+  assert.deepEqual(odd.claims, {});
+  restore();
+  for (const args of [['verify', '--topic'], ['verify', '--bogus']]) assert.equal(distil(f, args).status, 2, args.join(' '));
+});
+
+/** Selects, approves and renders a second topic `name` over the same area; `claims` its result's claims. */
+function addTopic(f, name, claims, keywords) {
+  const p = out('p.json');
+  let r = distil(f, ['select', '--area', `${name}=Billing`, '--module', 'src/billing', '--date', DATE, '--out', p]);
+  assert.equal(r.status, 0, r.stderr);
+  r = distil(f, ['approve', '--selection', p, '--approved-by', 'Dev Lead', '--client', 'Client CTO', '--on', DATE]);
+  assert.equal(r.status, 0, r.stderr);
+  const rf = out('result.json');
+  fs.writeFileSync(rf, JSON.stringify({ ...minimal(f), claims, keywords }));
+  r = distil(f, ['render', '--topic', name, '--result', rf, '--date', DATE]);
+  assert.equal(r.status, 0, r.stderr);
+  return `.agents/wiki/concepts/${name}.md`;
+}
+const MARKER_STATEMENT = 'Invoices are issued · invalidated (changed 2026-01-01) — on the first day of each month.';
+
+test('invalidate marks exactly the stale claims, the record and the log once', () => {
+  const f = rendered({}, () => {}, (g) => {
+    const res = result(g);
+    res.claims[0] = { ...res.claims[0], statement: MARKER_STATEMENT };
+    return res;
+  });
+  assert.equal(ledger(f).status, 0);
+  const two = addTopic(f, 'billing-two', [claim(f, 't1', 'term', 'A proforma is an invoice draft sent before payment.', [f.keys[7]])],
+    ['proforma', 'invoice', 'draft', 'payment', 'billing']);
+  const three = addTopic(f, 'billing-three', [claim(f, 'd1', 'decision', 'Invoices are issued on the first day of each month.', [f.keys[0]], { reason: 'The bank batch runs then.' })],
+    ['issued', 'first', 'day', 'month', 'billing']);
+  const TOPIC_FILES = [...WIKI_FILES, two, three];
+  const ALL = ['billing', 'billing-three', 'billing-two'];
+  const twoEntry = () => JSON.stringify(json(f.d, COVERAGE).topics['billing-two']);
+  const twoBefore = { page: read(f.d, two), entry: twoEntry() };
+  let before = snapshot(f.d, TOPIC_FILES);
+  let s = invalidate(f);
+  assert.equal(s.status, 0, s.stderr);
+  assert.deepEqual(s.summary, { invalidated: [], skipped: [], unchanged: ALL });
+  assert.deepEqual(snapshot(f.d, TOPIC_FILES), before);
+
+  reindex(f, rowsWith({ [f.keys[0]]: later, [f.keys[4]]: goneRow }));
+  s = invalidate(f);
+  assert.equal(s.status, 0, s.stderr);
+  assert.deepEqual(s.summary.invalidated, [{ topic: 'billing', claims: 2 }, { topic: 'billing-three', claims: 1 }]);
+  assert.deepEqual(s.summary.unchanged, ['billing-two']);
+  const page = read(f.d, PAGE);
+  const d1 = claimLine(page, 'd1');
+  assert.ok(d1.startsWith('- **d1** · decision · observed · invalidated (changed 2026-12-15) — '), d1);
+  assert.ok(d1.includes(MARKER_STATEMENT), d1);
+  assert.ok(!d1.includes('· inferred —'), d1);
+  assert.ok(claimLine(page, 'r1').includes('· invalidated (withdrawn 2026-12-15) —'), claimLine(page, 'r1'));
+  assert.ok(claimLine(page, 'd2').includes('· inferred —'), claimLine(page, 'd2'));
+  assert.ok(/^---\n[\s\S]*?^status: stale$[\s\S]*?\n---\n/m.test(page), page.slice(0, 400));
+  assert.ok(page.split('\n').includes('**Invalidated**: 2 claims on 2026-12-15 — /setup:distil-history --resume billing re-distils the topic'), page);
+  const t = cov(f);
+  assert.equal(t.status, 'stale');
+  assert.deepEqual(t.invalidated, { on: DATE, claims: [{ id: 'd1', state: 'changed', key: f.keys[0] }, { id: 'r1', state: 'withdrawn', key: f.keys[4] }] });
+  assert.equal(t.page.sha256, sha256(page));
+  assert.equal(t.claims_page_sha256, sha256(page));
+  assert.ok(!('pending_sha256' in t.page) && !('pending_op' in t.page), JSON.stringify(t.page));
+  const logLines = (line) => read(f.d, '.agents/wiki/log.md').split('\n').filter((l) => l === line).length;
+  assert.equal(logLines('## [2026-12-15] invalidate | billing — 2 claims'), 1);
+  assert.equal(logLines('## [2026-12-15] invalidate | billing-three — 1 claims'), 1);
+  assert.equal(json(f.d, COVERAGE).topics['billing-three'].status, 'stale');
+
+  before = snapshot(f.d, TOPIC_FILES);
+  const again = invalidate(f);
+  assert.equal(again.status, 0, again.stderr);
+  assert.deepEqual(again.summary, { invalidated: [], skipped: [], unchanged: ALL });
+  assert.deepEqual(snapshot(f.d, TOPIC_FILES), before);
+  assert.equal(read(f.d, two), twoBefore.page);
+  assert.equal(twoEntry(), twoBefore.entry);
+  for (const r of [s, again]) {
+    assert.ok(!r.stdout.includes('Invoices'), r.stdout);
+    assert.ok(!/PROJ-[0-9]/.test(r.stdout), r.stdout);
+  }
+  for (const extra of [['--topic'], ['--topik', 'billing']]) {
+    const r = invalidate(f, extra);
+    assert.equal(r.status, 2, extra.join(' '));
+    assert.deepEqual(snapshot(f.d, TOPIC_FILES), before);
+  }
+  const v = topicOf(verify(f).report);
+  assert.equal(v.claims.d1, 'changed');
+  assert.equal(v.status, 'stale');
+  assert.equal(v.note, null);
+  assert.deepEqual(v.invalidated, ['d1', 'r1']);
+});
+
+test('invalidate completes its own interrupted write', () => {
+  const f = rendered();
+  const first = read(f.d, PAGE);
+  reindex(f, rowsWith({ [f.keys[0]]: later }));
+  const concepts = path.join(f.d, '.agents/wiki/concepts');
+  fs.chmodSync(concepts, 0o555);
+  let r;
+  try { r = invalidate(f); } finally { fs.chmodSync(concepts, 0o755); }
+  assert.notEqual(r.status, 0);
+  assert.equal(read(f.d, PAGE), first);
+  assert.equal(cov(f).page.pending_op, 'invalidate');
+  assert.ok(cov(f).page.pending_sha256);
+  assert.ok(!exists(f.d, '.agents/wiki/meta/.history-distil.lock'));
+  assert.equal(topicOf(verify(f).report).note, 'interrupted invalidate — rerun /setup:distil-history --refresh');
+  const decided = snapshot(f.d, [DISC, PRD]);
+  const o = out('args.json');
+  for (const x of [distil(f, ['args', '--topic', 'billing', '--date', DATE, '--out', o]), renderWith(f, result(f)), ledger(f)]) {
+    assert.equal(x.status, 2, x.stderr);
+    assert.ok(x.stderr.includes('interrupted invalidate'), x.stderr);
+  }
+  assert.ok(!fs.existsSync(o));
+  assert.deepEqual(snapshot(f.d, [DISC, PRD]), decided);
+
+  r = invalidate(f);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.summary.invalidated, [{ topic: 'billing', claims: 1 }]);
+  const page = read(f.d, PAGE);
+  assert.ok(claimLine(page, 'd1').includes('· invalidated (changed 2026-12-15) —'));
+  const LOG = '## [2026-12-15] invalidate | billing — 1 claims';
+  const logCount = () => read(f.d, '.agents/wiki/log.md').split('\n').filter((l) => l === LOG).length;
+  assert.equal(logCount(), 1);
+  let t = cov(f);
+  assert.equal(t.status, 'stale');
+  assert.deepEqual(t.invalidated, { on: DATE, claims: [{ id: 'd1', state: 'changed', key: f.keys[0] }] });
+  assert.equal(t.page.sha256, sha256(page));
+  assert.equal(t.claims_page_sha256, sha256(page));
+  assert.ok(!('pending_sha256' in t.page) && !('pending_op' in t.page));
+
+  // Interrupted after the page write: the next day's rerun finishes the record, not a second log line.
+  const c = json(f.d, COVERAGE);
+  Object.assign(c.topics.billing, {
+    page: { path: 'concepts/billing.md', sha256: sha256(first), pending_sha256: sha256(page), pending_op: 'invalidate' },
+    claims_page_sha256: sha256(first), status: 'distilled',
+  });
+  writeJson(f.d, COVERAGE, c);
+  r = invalidate(f, ['--date', '2026-12-16']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(read(f.d, PAGE), page);
+  assert.equal(logCount(), 1);
+  t = cov(f);
+  assert.equal(t.status, 'stale');
+  assert.equal(t.page.sha256, sha256(page));
+  assert.equal(t.claims_page_sha256, sha256(page));
+  assert.ok(!('pending_op' in t.page));
+});
+
+test('invalidate skips a runtime-reader wiki and a page not at its sha', () => {
+  const f = rendered();
+  reindex(f, rowsWith({ [f.keys[0]]: later }));
+  write(f.d, '.agents/wiki/SCHEMA.md', fx('SCHEMA-both.md'));
+  let before = snapshot(f.d, WIKI_FILES);
+  let s = invalidate(f);
+  assert.equal(s.status, 0, s.stderr);
+  assert.deepEqual(s.summary, { invalidated: [], skipped: [{ topic: 'billing', reason: 'history pages need a developer-only wiki (Scenario A)' }], unchanged: [] });
+  assert.deepEqual(snapshot(f.d, WIKI_FILES), before);
+  assert.ok(!exists(f.d, '.agents/wiki/meta/.history-distil.lock'));
+  write(f.d, '.agents/wiki/SCHEMA.md', fx('SCHEMA-dev.md'));
+  write(f.d, PAGE, `${read(f.d, PAGE)}\nHand note.\n`);
+  before = snapshot(f.d, WIKI_FILES);
+  s = invalidate(f);
+  assert.equal(s.status, 0, s.stderr);
+  assert.deepEqual(s.summary.skipped, [{ topic: 'billing', reason: 'page edited by hand — restore it from git or remove it' }]);
+  assert.deepEqual(snapshot(f.d, WIKI_FILES), before);
+});
+
+test('verify and invalidate refuse an unsafe store path and leave no lock', () => {
+  const f = rendered();
+  reindex(f, rowsWith({ [f.keys[0]]: later }));
+  const before = snapshot(f.d, WIKI_FILES);
+  const refused = (want, env = {}) => {
+    for (const op of ['verify', 'invalidate']) {
+      const r = distil(f, [op, '--date', DATE], env);
+      assert.equal(r.status, 2, `${op}: ${r.stdout}${r.stderr}`);
+      assert.ok(r.stderr.includes(want), `${op}: ${r.stderr}`);
+      assert.ok(!exists(f.d, '.agents/wiki/meta/.history-distil.lock'), op);
+      assert.deepEqual(snapshot(f.d, WIKI_FILES), before, op);
+    }
+  };
+  const dir = path.join(f.home, 'acme.atlassian.net', PART);
+  const copy = path.join(tmp('hdistil-copy-'), PART);
+  fs.cpSync(dir, copy, { recursive: true });
+  fs.rmSync(dir, { recursive: true });
+  fs.symlinkSync(copy, dir);
+  refused('symlink');
+  refused('git work tree', { HISTORY_INDEX_HOME: path.join(f.d, 'store') });
+});
+
+test('render clears staleness only when it writes a page', () => {
+  const f = rendered();
+  reindex(f, rowsWith({ [f.keys[0]]: later }));
+  assert.equal(invalidate(f).status, 0);
+  const marked = read(f.d, PAGE);
+  let before = snapshot(f.d, [COVERAGE, PAGE]);
+  let r = renderWith(f, { ...result(f), keywords: ['invoice'] });
+  assert.equal(r.status, 2, r.stderr);
+  assert.deepEqual(snapshot(f.d, [COVERAGE, PAGE]), before);
+
+  r = renderWith(f, { ...result(f), claims: [], conflicts: [], questions: [] });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.summary.notWritten, 'nothing survived');
+  assert.equal(read(f.d, PAGE), marked);
+  assert.equal(cov(f).status, 'stale');
+  assert.deepEqual(cov(f).invalidated.redistil, { on: DATE, outcome: 'nothing survived' });
+  assert.equal(topicOf(verify(f).report).note, 'stale — nothing survived; the marked page stays');
+  const l = ledger(f);
+  assert.equal(l.status, 2);
+  assert.ok(l.stderr.includes('topic not distilled'), l.stderr);
+
+  const o = out('args.json');
+  const a = distil(f, ['args', '--topic', 'billing', '--date', DATE, '--out', o]);
+  assert.equal(a.status, 0, a.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(o, 'utf8')).keys, f.keys);
+  const NEW = iso('2026-12-14');
+  const res = result(f);
+  res.reads = res.reads.map((x) => (x.key === f.keys[0] ? { ...x, version: NEW } : x));
+  res.claims[0] = { ...res.claims[0], citations: [{ ...res.claims[0].citations[0], version: NEW, date: '2026-12-14' }] };
+  r = renderWith(f, res, ['--date', '2026-12-16']);
+  assert.equal(r.status, 0, r.stderr);
+  const t = cov(f);
+  assert.equal(t.status, 'distilled');
+  assert.ok(!('invalidated' in t), JSON.stringify(t.invalidated));
+  assert.deepEqual(t.claims[0].cites, [{ key: f.keys[0], version: NEW }]);
+  const page = read(f.d, PAGE);
+  assert.ok(!page.includes('invalidated ('), page);
+  assert.ok(page.split('\n').includes('status: inferred'));
+  before = topicOf(verify(f).report);
+  assert.deepEqual(before.claims, allCurrent());
+});
+
+test('verify writes nothing and prints no claim text', () => {
+  const f = rendered();
+  reindex(f, rowsWith({ [f.keys[0]]: later }));
+  const files = [...WIKI_FILES, DISC, PRD];
+  const before = snapshot(f.d, files);
+  const v = verify(f);
+  assert.equal(v.status, 0, v.stderr);
+  assert.deepEqual(snapshot(f.d, files), before);
+  assert.ok(!exists(f.d, '.agents/wiki/meta/.history-distil.lock'));
+  for (const s of ['Invoices', 'quote of']) assert.ok(!v.stdout.includes(s), s);
+  assert.ok(!/PROJ-[0-9]/.test(v.stdout), v.stdout);
+});
+
+// ---------------------------------------------------------------------------------------------
 // readiness
 // ---------------------------------------------------------------------------------------------
 
@@ -1428,4 +1982,66 @@ test('command and reference texts pin the distillation contract', async () => {
   const codes = body.split('\n').map((l) => /^\| `([^`]+)` \|/.exec(l)?.[1]).filter(Boolean);
   const { REASONS } = await import('../history-distil.mjs');
   assert.deepEqual(codes, REASONS);
+});
+
+test('command, template and reference texts pin the claim refresh contract', async () => {
+  const text = (rel) => fs.readFileSync(path.join(REPO, rel), 'utf8');
+  /** The lines from `heading` up to the next heading of the same or a higher level. */
+  const section = (body, heading) => {
+    const lines = body.split('\n');
+    const at = lines.findIndex((l) => l === heading || l.startsWith(`${heading} `));
+    assert.ok(at >= 0, heading);
+    const level = /^#+/.exec(heading)[0].length;
+    const end = lines.findIndex((l, i) => i > at && /^#+ /.test(l) && /^#+/.exec(l)[0].length <= level);
+    return lines.slice(at, end < 0 ? undefined : end);
+  };
+  const onOneLine = (lines, ...lits) => assert.ok(lines.some((l) => lits.every((x) => l.includes(x))), lits.join(' + '));
+
+  const CMD = text('.claude/commands/setup/distil-history.md');
+  const refresh = section(CMD, '## --refresh');
+  const order = [
+    'node .claude/lib/history-distil.mjs verify', '! node .claude/lib/history-index.mjs sync --sweep',
+    'node .claude/lib/history-distil.mjs invalidate', '/setup:distil-history --resume <topic>',
+  ].map((lit) => refresh.findIndex((l) => l.includes(lit)));
+  assert.ok(order.every((i) => i >= 0), JSON.stringify(order));
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
+  const resume = section(CMD, '## --resume <topic>');
+  onOneLine(resume, 'stale', 'args', 'Workflow', 'render', 'ledger');
+  onOneLine(resume, 'nothing survived');
+  onOneLine(resume, 'skip `ledger`');
+  const fm = /^---\n([\s\S]*?)\n---\n/.exec(CMD)[1];
+  assert.ok(fm.split('\n').some((l) => l.startsWith('argument-hint:') && l.includes('--refresh')), fm);
+
+  const WIKI = text('.claude/commands/setup/createwikillm.md').split('\n');
+  const from = WIKI.findIndex((l) => l.startsWith('### 5.3'));
+  const to = WIKI.findIndex((l, i) => i > from && l.startsWith('## Step 6'));
+  assert.ok(from >= 0 && to > from);
+  const lint = WIKI.slice(from, to);
+  onOneLine(lint, 'allowed-tools: Bash(node .claude/lib/history-distil.mjs verify)');
+  const claims = lint.slice(lint.findIndex((l) => l.startsWith('**History claims**')));
+  const block = claims.slice(0, claims.findIndex((l, i) => i > 0 && /^\*\*[A-Z]/.test(l)));
+  assert.ok(block.length > 1, 'History claims block');
+  onOneLine(block, 'history-coverage.json', 'node .claude/lib/history-distil.mjs verify');
+  onOneLine(block, 'stale', 'invalidated', 'critical');
+  onOneLine(block, 'sweep_due', 'warning');
+  onOneLine(block, 'never a statement or a quote');
+  assert.ok(!block.some((l) => l.includes('critical') && l.includes('sweep_due')), 'sweep_due maps to warning, not critical');
+  const ingest = WIKI.slice(WIKI.findIndex((l) => l.startsWith('### 5.1')), WIKI.findIndex((l) => l.startsWith('### 5.2')));
+  onOneLine(ingest, 'never edits a `generator: history-distil` page');
+  onOneLine(section(lint.join('\n'), '### 2.'), 'generator: history-distil', 'every other category');
+  onOneLine(section(lint.join('\n'), '### 4.'), 'never edits a `generator: history-distil` page');
+  onOneLine(section(lint.join('\n'), '## CRITICAL rules'), 'Never hand-edit a `generator: history-distil` page');
+
+  const ref = text('.agents/reference/tracker-history.md');
+  const heads = ref.split('\n').filter((l) => /^## /.test(l));
+  const pos = (h) => heads.indexOf(h);
+  assert.ok(pos('## Distillation') >= 0 && pos('## Distillation') < pos('## Claim refresh') && pos('## Claim refresh') < pos('## Known limits'), heads.join(' | '));
+  const states = section(ref, '## Claim refresh').map((l) => /^\| `([^`]+)` \|/.exec(l)?.[1]).filter(Boolean);
+  const { CLAIM_STATES } = await import('../history-distil.mjs');
+  assert.deepEqual(states, CLAIM_STATES);
+  for (const lit of ['SWEEP_DAYS = 30', 'question_keys', 'claims_page_sha256']) assert.ok(ref.includes(lit), lit);
+
+  const row = text('.agents/reference/security-egress.md').split('\n')
+    .find((l) => l.startsWith('| `.claude/commands/setup/distil-history.md` → `.claude/lib/history-distil.mjs`')) ?? '';
+  for (const lit of ['`verify`', '`invalidate`', 'Bash(node .claude/lib/history-distil.mjs verify)']) assert.ok(row.includes(lit), lit);
 });

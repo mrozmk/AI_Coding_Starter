@@ -1,6 +1,6 @@
 ---
 description: Distil one approved area of the client's tracker history into a cited, inferred wiki topic page and owned open questions in the /discover ledger
-argument-hint: "[<area>] | --resume <topic>"
+argument-hint: "[<area>] | --resume <topic> | --refresh"
 allowed-tools: Bash(node .claude/lib/history-distil.mjs:*), Bash(node .claude/lib/history-readiness.mjs:*)
 ---
 
@@ -21,7 +21,9 @@ write is deterministic, in `node .claude/lib/history-distil.mjs` (rules:
 > to invoke the `Workflow` tool.
 
 **Arguments:** an area name (optional — Phase 0 proposes one), or
-`/setup:distil-history --resume <topic>` to continue a topic the coverage record already holds.
+`/setup:distil-history --resume <topic>` to continue a topic the coverage record already holds, or
+`/setup:distil-history --refresh` — checks every distilled topic's citations against the index and
+marks stale claims.
 
 ## Preconditions
 
@@ -92,12 +94,38 @@ questions as `Q-n` to `docs/discovery.md` `## Open questions` and mirrors each i
 creates `docs/discovery.md` itself, under the discovery lock, when absent. Settled, linked and
 technical items get no `Q-n`; technical ones are the page's handoffs.
 
-## `--resume <topic>`
+## --refresh
 
-Read the topic's state from `node .claude/lib/history-readiness.mjs` and the coverage record:
+Offline: it reads the private index, never the tracker (rules:
+[tracker-history.md → Claim refresh](../../../.agents/reference/tracker-history.md#claim-refresh)).
 
+1. Run `node .claude/lib/history-distil.mjs verify`. Report each index line (scope, watermark,
+   swept, gaps). When a line has `sweep_due`, tell the human to run
+   `! node .claude/lib/history-index.mjs sync --sweep` (a `!` line — never run it yourself,
+   tracker-history.md → Egress), then rerun `--refresh`; when only `sync_due`, the same with
+   `! node .claude/lib/history-index.mjs sync` (no `--sweep`).
+2. Run `node .claude/lib/history-distil.mjs invalidate`. Report the invalidated topics with their
+   claim counts, the skipped topics with their reasons, and the unchanged ones.
+3. List each stale topic as `/setup:distil-history --resume <topic>`.
+4. Exit 2/3/4 → report the message. Topics whose note is `stale — nothing survived` are listed as
+   unresolved: their marked page stays, and retiring them is a human decision.
+
+## --resume <topic>
+
+Read the topic's state from `node .claude/lib/history-readiness.mjs` and the coverage record. A
+pending operation goes before the status:
+
+- `page.pending_op: invalidate` → `/setup:distil-history --refresh` (it finishes the write),
+  nothing else;
+- another `page.pending_sha256` → rerun `render` from the kept `result.json` (a new Workflow run
+  when it is gone), and only then `ledger`;
 - `selected` → `args`, then the Workflow, render and ledger as above — from the committed
   approval; the scratchpad proposal may be gone;
+- stale → args, then the Workflow, render and ledger, as for selected. A render exit 2, or
+  `notWritten: "nothing survived"` → report the topic as unresolved with the render's reason,
+  and skip `ledger`. Only a page-producing render clears `stale`;
+- `distilled` whose `verify` note is `page missing`, `claims not recorded` or `claim map
+  unreadable` → `args`, the Workflow, `render`, `ledger` (a hand-edited page stays refused);
 - `distilled` with a ledger question without an id → `ledger`. On `deciding records changed
   since render`, rerun `render` from the kept `result.json` (a new Workflow run when it is gone),
   then `ledger`.
@@ -116,6 +144,18 @@ Read the topic's state from `node .claude/lib/history-readiness.mjs` and the cov
 **Next:** <the line of node .claude/lib/history-readiness.mjs> — usually /discover --fault-lines to put the questions to the client.
 ```
 
+The refresh variant — ids, counts and codes only:
+
+```
+## /setup:distil-history --refresh
+
+**Index:** <scope> · watermark <date> · swept <date | never> · <sweep due | sync due | current>, …
+**Invalidated:** <topic: n claims, …> | none
+**Skipped:** <topic: reason, …> | none
+**Unchanged:** <topic, …> | none
+**Next:** <! node .claude/lib/history-index.mjs sync --sweep, then --refresh | /setup:distil-history --resume <topic> per stale topic | none>
+```
+
 ## Critical rules
 
 - **Never print a statement or a quote** — the summary, the report and every message carry
@@ -123,6 +163,8 @@ Read the topic's state from `node .claude/lib/history-readiness.mjs` and the cov
 - **Never write the Workflow result into the repository** — the scratchpad only.
 - **Never edit a `generator: history-distil` page by hand** — `render` refuses to overwrite a page
   it did not write or that changed since; a hand edit blocks the next run of that topic.
+- **Never mark or unmark a claim by hand** — `invalidate` owns the marks, and a re-render clears
+  them.
 - **The checkpoint is two-party** — no approval without the developer's and the client's names.
 - **Checkpoint 2 of `/setup:map-codebase` does not wait for this command** [D5] — the knowledge
   pass runs after the client agreement and the sync, whenever they happen.

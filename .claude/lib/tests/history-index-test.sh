@@ -562,4 +562,42 @@ for mode in cloud dc conf; do
 done
 pass "$L"
 
+# ---- 16. a failed delta run keeps the watermark -------------------------------------------------
+L='a failed delta run keeps the previous watermark and resumes'
+export HISTORY_INDEX_HOME="$WORK/h21"
+mkdata cloud PROJ:260; tweak '.issues.PROJ |= map(.fields.updated = $u)' --arg u "$NOW"
+R="$WORK/r21"; fixrepo "$R" PROJ
+hi sync --source jira; rc_is 0 "$L"
+P=$(jpart PROJ)
+WM=$(jq -r '.scopes["jira/PROJ"].watermark' "$P/manifest.json")
+[ -n "$WM" ] && [ "$WM" != null ] || fail "$L: no watermark after a complete sync"
+tweak '.faults.fail_search_n = 2'
+hi sync --source jira; rc_is 3 "$L"; out_has 'jira PROJ: incomplete code=http-503 page=2' "$L"
+jq -e --arg w "$WM" '.scopes["jira/PROJ"] | .watermark == $w and .progress.lower != null and .progress.after_key != null' \
+  "$P/manifest.json" >/dev/null || fail "$L: the failed delta moved the watermark or kept no progress"
+ok
+gap "$P" jira/PROJ 'run incomplete' || fail "$L: no run incomplete gap"
+ok
+tweak '.faults = {}'
+L0=$(nreq)
+hi sync --source jira; rc_is 0 "$L"
+logged "$L0" '(map(select(.jql))[0].jql) as $q | ($q | contains("key > ")) and ($q | contains("updated >="))' "$L"
+jq -e --arg w "$WM" '.scopes["jira/PROJ"] | .watermark > $w and .progress == null' "$P/manifest.json" >/dev/null \
+  || fail "$L: the resumed run did not advance the watermark"
+ok
+! gap "$P" jira/PROJ 'run incomplete' || fail "$L: gap not cleared"
+ok; pass "$L"
+
+# ---- 17. the overlap re-read is not counted -----------------------------------------------------
+L='an overlap re-read of an unchanged row is not counted updated'
+export HISTORY_INDEX_HOME="$WORK/h22"
+mkdata cloud PROJ:30; tweak '.issues.PROJ |= map(.fields.updated = $u)' --arg u "$NOW"
+R="$WORK/r22"; fixrepo "$R" PROJ
+hi sync --source jira; rc_is 0 "$L"; out_has 'jira PROJ: complete rows=30 new=30 updated=0' "$L"
+hi sync --source jira; rc_is 0 "$L"; out_has 'jira PROJ: complete rows=30 new=0 updated=0' "$L"
+LATER=$(jq -rn --arg n "$NOW" '$n | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 + 60 | strftime("%Y-%m-%dT%H:%M:%S.000Z")')
+tweak '.issues.PROJ |= map(if .key == "PROJ-3" then .fields.updated = $l else . end)' --arg l "$LATER"
+hi sync --source jira; rc_is 0 "$L"; out_has 'jira PROJ: complete rows=30 new=0 updated=1' "$L"
+pass "$L"
+
 echo "history-index-test: OK ($N checks)"
