@@ -387,14 +387,15 @@ never an answer, a subject or a respondent. A refusal is `<Q-n|topic|round|page>
 | `shown` | every history `Q-n` the round showed, answered or not |
 | `answers[]` | `{q, route, subject, answer, confirms[], respondent?}` — `route` one of `vocabulary`, `rule`, `intent`, `decision`; `subject` ≤ 120 (empty only for `intent`); `answer` ≤ 500, one line; `confirms` the claim ids the answer confirms |
 
-**Reason codes**, checked in this order; the round writes nothing on any of them:
+**Reason codes** — the first failing check refuses the round (a refusal names one code, not the
+first of this table); the round writes nothing on any of them:
 
 | Code | When |
 |---|---|
 | `answer without date` | `on` or `session` is not a real `YYYY-MM-DD` date |
 | `answer without respondent` | no respondent for the round or an answer |
 | `minutes missing` | `minutes` absent, not an integer, or outside 0–1440 |
-| `not a history question` | a shown id is not a ledger `Q-n` whose ref one distilled topic binds in `question_keys` |
+| `not a history question` | a shown id is not a ledger `Q-n` whose ref one topic binds in `question_keys` |
 | `question not open` | an answered `Q-n` is closed or parked |
 | `answer not shown` | an answered `Q-n` is not in `shown` |
 | `answered twice` | one `Q-n` answered twice in the round |

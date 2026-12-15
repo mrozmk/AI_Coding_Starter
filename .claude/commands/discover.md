@@ -387,7 +387,9 @@ conflicts it leaves become owned `Q-n` without a new interview.
    `.agents/wiki/meta/history-coverage.json`: its ref → the topic whose `question_keys` binds it;
    that topic's `questions` entry with `id` equal to the `Q-n` gives the claim ids and the class,
    and `claims[].kind` the kind (the route default below). Propose `confirms` only from that entry's claims, and `[]` when the entry is held, has no such `id`, or the topic is not
-   `distilled`.
+   `distilled` — or when the `Q-n` line no longer starts with `- **Q-n** — <that entry's text> · basis: `
+   (a re-distil reworded the question under the same id; the writer refuses a confirmation of it
+   and with it the whole round, while `[]` still records the answer).
 5. **Write `docs/discovery.md`** — append the new `Q-n` (next free id); close each answered one
    — new or earlier — and log each shown question in the round-record shape
    (`discovery-template.md` → Clarifications) under `## Clarifications` /

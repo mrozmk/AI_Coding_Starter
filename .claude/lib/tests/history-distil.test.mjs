@@ -1885,11 +1885,11 @@ const noLock = (f) => {
   assert.ok(!exists(f.d, '.agents/wiki/meta/.history-distil.lock'), 'wiki lock left');
   assert.ok(!exists(f.d, 'docs/.discover-runs.lock'), 'discover lock left');
 };
-/** The lines from `heading` up to the next heading of the same or a higher level. */
+/** The lines from `heading` up to the next heading of the same or a higher level; the heading must exist. */
 function sectionOf(body, heading) {
   const lines = body.split('\n');
-  const at = lines.indexOf(heading);
-  if (at < 0) return [];
+  const at = lines.findIndex((l) => l === heading || l.startsWith(`${heading} `));
+  assert.ok(at >= 0, heading);
   const level = /^#+/.exec(heading)[0].length;
   const end = lines.findIndex((l, i) => i > at && /^#+ /.test(l) && /^#+/.exec(l)[0].length <= level);
   return lines.slice(at, end < 0 ? undefined : end);
@@ -2487,26 +2487,17 @@ test('command and reference texts pin the distillation contract', async () => {
 
 test('command, template and reference texts pin the claim refresh contract', async () => {
   const text = (rel) => fs.readFileSync(path.join(REPO, rel), 'utf8');
-  /** The lines from `heading` up to the next heading of the same or a higher level. */
-  const section = (body, heading) => {
-    const lines = body.split('\n');
-    const at = lines.findIndex((l) => l === heading || l.startsWith(`${heading} `));
-    assert.ok(at >= 0, heading);
-    const level = /^#+/.exec(heading)[0].length;
-    const end = lines.findIndex((l, i) => i > at && /^#+ /.test(l) && /^#+/.exec(l)[0].length <= level);
-    return lines.slice(at, end < 0 ? undefined : end);
-  };
   const onOneLine = (lines, ...lits) => assert.ok(lines.some((l) => lits.every((x) => l.includes(x))), lits.join(' + '));
 
   const CMD = text('.claude/commands/setup/distil-history.md');
-  const refresh = section(CMD, '## --refresh');
+  const refresh = sectionOf(CMD, '## --refresh');
   const order = [
     'node .claude/lib/history-distil.mjs verify', '! node .claude/lib/history-index.mjs sync --sweep',
     'node .claude/lib/history-distil.mjs invalidate', '/setup:distil-history --resume <topic>',
   ].map((lit) => refresh.findIndex((l) => l.includes(lit)));
   assert.ok(order.every((i) => i >= 0), JSON.stringify(order));
   assert.deepEqual([...order].sort((a, b) => a - b), order);
-  const resume = section(CMD, '## --resume <topic>');
+  const resume = sectionOf(CMD, '## --resume <topic>');
   onOneLine(resume, 'stale', 'args', 'Workflow', 'render', 'ledger');
   onOneLine(resume, 'nothing survived');
   onOneLine(resume, 'skip `ledger`');
@@ -2529,15 +2520,15 @@ test('command, template and reference texts pin the claim refresh contract', asy
   assert.ok(!block.some((l) => l.includes('critical') && l.includes('sweep_due')), 'sweep_due maps to warning, not critical');
   const ingest = WIKI.slice(WIKI.findIndex((l) => l.startsWith('### 5.1')), WIKI.findIndex((l) => l.startsWith('### 5.2')));
   onOneLine(ingest, 'never edits a `generator: history-distil` page');
-  onOneLine(section(lint.join('\n'), '### 2.'), 'generator: history-distil', 'every other category');
-  onOneLine(section(lint.join('\n'), '### 4.'), 'never edits a `generator: history-distil` page');
-  onOneLine(section(lint.join('\n'), '## CRITICAL rules'), 'Never hand-edit a `generator: history-distil` page');
+  onOneLine(sectionOf(lint.join('\n'), '### 2.'), 'generator: history-distil', 'every other category');
+  onOneLine(sectionOf(lint.join('\n'), '### 4.'), 'never edits a `generator: history-distil` page');
+  onOneLine(sectionOf(lint.join('\n'), '## CRITICAL rules'), 'Never hand-edit a `generator: history-distil` page');
 
   const ref = text('.agents/reference/tracker-history.md');
   const heads = ref.split('\n').filter((l) => /^## /.test(l));
   const pos = (h) => heads.indexOf(h);
   assert.ok(pos('## Distillation') >= 0 && pos('## Distillation') < pos('## Claim refresh') && pos('## Claim refresh') < pos('## Known limits'), heads.join(' | '));
-  const states = section(ref, '## Claim refresh').map((l) => /^\| `([^`]+)` \|/.exec(l)?.[1]).filter(Boolean);
+  const states = sectionOf(ref, '## Claim refresh').map((l) => /^\| `([^`]+)` \|/.exec(l)?.[1]).filter(Boolean);
   const { CLAIM_STATES } = await import('../history-distil.mjs');
   assert.deepEqual(states, CLAIM_STATES);
   for (const lit of ['SWEEP_DAYS = 30', 'question_keys', 'claims_page_sha256']) assert.ok(ref.includes(lit), lit);
@@ -2549,19 +2540,10 @@ test('command, template and reference texts pin the claim refresh contract', asy
 
 test('command, template and reference texts pin the answer routing contract', async () => {
   const text = (rel) => fs.readFileSync(path.join(REPO, rel), 'utf8');
-  /** The lines from `heading` up to the next heading of the same or a higher level. */
-  const section = (body, heading) => {
-    const lines = body.split('\n');
-    const at = lines.findIndex((l) => l === heading || l.startsWith(`${heading} `));
-    assert.ok(at >= 0, heading);
-    const level = /^#+/.exec(heading)[0].length;
-    const end = lines.findIndex((l, i) => i > at && /^#+ /.test(l) && /^#+/.exec(l)[0].length <= level);
-    return lines.slice(at, end < 0 ? undefined : end);
-  };
   const onOneLine = (lines, ...lits) => assert.ok(lines.some((l) => lits.every((x) => l.includes(x))), lits.join(' + '));
 
   const DISCOVER = text('.claude/commands/discover.md');
-  const fm = /^---\n([\s\S]*?)\n---\n/.exec(DISCOVER)[1];
+  const fm = fmOf(DISCOVER);
   const tools = (fm.split('\n').find((l) => l.startsWith('allowed-tools:')) ?? '').replace(/^allowed-tools:\s*/, '').split(/,\s*/).map((s) => s.trim());
   for (const grant of ['Bash(node .claude/lib/history-distil.mjs answer:*)', 'Bash(bash .claude/lib/backlog-source.sh owner)']) {
     assert.ok(tools.includes(grant), `${grant}: ${tools.join(' | ')}`);
@@ -2572,7 +2554,7 @@ test('command, template and reference texts pin the answer routing contract', as
   const gate = lines.slice(gateAt, gateEnd);
   onOneLine(gate, 'node .claude/lib/history-distil.mjs answer');
   onOneLine(gate, '`.agents/reference/tracker-history.md` → Answers');
-  const fault = section(DISCOVER, '### Fault-line mode (`--fault-lines`)');
+  const fault = sectionOf(DISCOVER, '### Fault-line mode (`--fault-lines`)');
   for (const lit of [
     'node .claude/lib/history-distil.mjs answer --round <file>', 'bookkeeping prompt', 'does not count against the five',
     'recompute the Definition of Ready after the answer call', 'Propose `confirms` only from that entry\'s claims',
@@ -2585,10 +2567,10 @@ test('command, template and reference texts pin the answer routing contract', as
 
   const DISTIL = text('.claude/commands/setup/distil-history.md');
   onOneLine(DISTIL.split('\n'), 'client_minutes: <measure.client_minutes from the coverage record');
-  onOneLine(section(DISTIL, '## --resume <topic>'), 'page.pending_op: answer', 'node .claude/lib/history-distil.mjs answer --resume');
+  onOneLine(sectionOf(DISTIL, '## --resume <topic>'), 'page.pending_op: answer', 'node .claude/lib/history-distil.mjs answer --resume');
 
   // coverage.md §5 items 6 and 8 (numbered items restart per section).
-  const walk = section(text('.claude/skills/discover/coverage.md'), '## 5. Walkthrough');
+  const walk = sectionOf(text('.claude/skills/discover/coverage.md'), '## 5. Walkthrough');
   const items = (n) => {
     const at = walk.findIndex((l) => l.startsWith(`${n}. **`));
     assert.ok(at >= 0, `coverage.md §5 item ${n}`);
@@ -2605,7 +2587,7 @@ test('command, template and reference texts pin the answer routing contract', as
   const heads = REF.split('\n').filter((l) => /^## /.test(l));
   const pos = (h) => heads.indexOf(h);
   assert.ok(pos('## Claim refresh') >= 0 && pos('## Claim refresh') < pos('## Answers') && pos('## Answers') < pos('## Known limits'), heads.join(' | '));
-  const answers = section(REF, '## Answers');
+  const answers = sectionOf(REF, '## Answers');
   // The reason table: from its `**Reason codes**` lead-in to the first non-table line after the rows.
   const from = answers.findIndex((l) => l.startsWith('**Reason codes**'));
   assert.ok(from >= 0, '**Reason codes**');

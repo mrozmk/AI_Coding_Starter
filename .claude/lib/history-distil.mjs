@@ -42,6 +42,14 @@ import { loadInventory, sha256, within } from './backlog-check.mjs';
 
 export const KINDS = ['decision', 'rule', 'term', 'integration', 'defect'];
 export const STATES = ['observed', 'historical exception', 'superseded'];
+// A topic page claim line: `- **<id>** · <kind> · <state> · <marker> — <statement>`.
+const DAY_RE = '[0-9]{4}-[0-9]{2}-[0-9]{2}';
+const CONFIRMED_MARK = `confirmed ${DAY_RE} \\(Q-[0-9]+\\)`;
+const INVALIDATED_MARK = `invalidated \\((?:changed|withdrawn) ${DAY_RE}\\)`;
+const ANY_MARK = `inferred|${CONFIRMED_MARK}|${INVALIDATED_MARK}`;
+const INVALIDATED_RE = new RegExp(`^(?:${INVALIDATED_MARK})$`);
+/** The head of `id`'s claim line — groups: 1 id and kind, 2 the state field, 3 the marker; `state` and `marker` are regex sources. */
+const claimHead = (id, state, marker, flags = '') => new RegExp(`^(- \\*\\*${id}\\*\\* · (?:${KINDS.join('|')}) · )((?:${state}) · )(${marker}) — `, flags);
 // The closed reason codes of a refused item, in the order of the Claim contract table, then the codes of
 // the associations (followed entries, conflicts, qualifications, keywords).
 export const REASONS = [
@@ -472,6 +480,10 @@ const RUNTIME_READER = /at runtime|context injection|product LLM|Scenario [BC]|^
 const WIKI_REFUSAL = 'history pages need a developer-only wiki (Scenario A)';
 const KIND_HEADINGS = { decision: 'Decisions', rule: 'Rules', term: 'Terms', integration: 'Integrations', defect: 'Defects' };
 const CLASS_RANK = { 'prd-conflict': 0, conflict: 1, gap: 2 };
+/** A question candidate's key: its class, sorted claim ids and (a PRD conflict) the quote. */
+const candId = (cls, claims, quote) => `${cls}|${[...claims].sort().join(',')}|${cls === 'prd-conflict' ? quote : ''}`;
+/** The history ref of candidate `id` in `topic` — the ledger line's `ref hq-…`. */
+const questionRef = (topic, id) => `hq-${sha256(`${topic}|${id}`).slice(0, 12)}`;
 
 /** The `## Who reads this wiki` section of SCHEMA.md names a runtime reader (Scenario B or C). */
 function productWiki(schema) {
@@ -628,20 +640,28 @@ function renderPage(topic, t, survivors, extra, date) {
   return { text: `${L.join('\n')}\n`, title, claims: survivors.length };
 }
 
+/** The index of the first `## ` line after `at`, else the line count. */
+function sectionEnd(lines, at) {
+  const end = lines.findIndex((l, i) => i > at && l.startsWith('## '));
+  return end < 0 ? lines.length : end;
+}
+
+/** The last non-blank line index in `(from, end)`; `from` when the span is blank. */
+function lastFilled(lines, from, end) {
+  let last = from;
+  for (let i = from + 1; i < end; i += 1) if (lines[i].trim()) last = i;
+  return last;
+}
+
 function upsertIndex(index, slug, line) {
   const lines = index.replace(/\n$/, '').split('\n');
   const link = `](concepts/${slug}.md)`;
   const at = lines.findIndex((l) => l.trim() === '## Concepts');
   if (at < 0) { lines.push('', '## Concepts', line); return `${lines.join('\n')}\n`; }
-  let end = lines.findIndex((l, i) => i > at && l.startsWith('## '));
-  if (end < 0) end = lines.length;
+  const end = sectionEnd(lines, at);
   const hit = lines.findIndex((l, i) => i > at && i < end && l.includes(link));
   if (hit >= 0) lines[hit] = line;
-  else {
-    let last = at;
-    for (let i = at + 1; i < end; i += 1) if (lines[i].trim()) last = i;
-    lines.splice(last + 1, 0, line);
-  }
+  else lines.splice(lastFilled(lines, at, end) + 1, 0, line);
   return `${lines.join('\n')}\n`;
 }
 
@@ -801,10 +821,9 @@ function render(args) {
     });
 
     // Candidates, keyed by class, claim ids and (a PRD conflict) the quote.
-    const cid = (cls, claims, quote) => `${cls}|${[...claims].sort().join(',')}|${cls === 'prd-conflict' ? quote : ''}`;
     const cands = new Map();
     const addCand = (cls, claims, extra) => {
-      const k = cid(cls, claims, extra.prd_quote);
+      const k = candId(cls, claims, extra.prd_quote);
       if (!cands.has(k)) cands.set(k, { cid: k, class: cls, claims: [...claims].sort(), ...extra, quals: [] });
     };
     for (const c of survivors) {
@@ -817,7 +836,7 @@ function render(args) {
       if (!q || typeof q !== 'object') { refuse(id, 'question without candidate'); return; }
       if (q.id !== undefined && q.id !== id) { refuse(id, secret(q.id) ? 'secret pattern' : 'question without candidate'); return; }
       if ([q.subject, q.settled_by, q.same_as, q.blocks_reason, q.prd_quote].some(secret)) { refuse(id, 'secret pattern'); return; }
-      const cand = cands.get(cid(q.class, list(q.for), q.prd_quote));
+      const cand = cands.get(candId(q.class, list(q.for), q.prd_quote));
       if (!cand || !list(q.for).length) { refuse(id, 'question without candidate'); return; }
       cand.quals.push({ ...q, qid: id });
     });
@@ -843,7 +862,7 @@ function render(args) {
         text = ledgerSpan(cand.missing === 'owner unknown' ? `Who owns this ${topic} integration: ${oneLine(cl[0].statement)}?` : `Why was this ${topic} decision taken: ${oneLine(cl[0].statement)}?`);
         basis = `history ${topic} ${date} — gap — ${cand.missing} ${at(cl[0])}`;
       }
-      const ref = `hq-${sha256(`${topic}|${cand.cid}`).slice(0, 12)}`;
+      const ref = questionRef(topic, cand.cid);
       const keys = [...new Set(cl.flatMap((c) => c.citations.map((x) => x.key)))].sort();
       const q = { ref, class: cand.class, claims: cand.claims, text, basis, blocks: 'no', routing: 'held', held: null, id: null, linked: null, settled_by: null, keys };
       // [D-Q]: a ref first bound to other keys names other evidence — never reuse its Q-n.
@@ -943,10 +962,7 @@ function appendToSection(text, heading, add, whenAbsent) {
   const lines = text.replace(/\n+$/, '').split('\n');
   const at = lines.indexOf(heading);
   if (at < 0) return `${[...lines, '', ...whenAbsent, ...add].join('\n')}\n`;
-  let end = lines.findIndex((l, i) => i > at && l.startsWith('## '));
-  if (end < 0) end = lines.length;
-  let last = at;
-  for (let i = at + 1; i < end; i += 1) if (lines[i].trim()) last = i;
+  const last = lastFilled(lines, at, sectionEnd(lines, at));
   if (last === at) add = ['', ...add];
   lines.splice(last + 1, 0, ...add);
   return `${lines.join('\n')}\n`;
@@ -1265,12 +1281,12 @@ function markPage(text, marks, topic, date) {
   // A client-confirmed claim keeps its state field; only its marker becomes `invalidated (…)`.
   const states = `${STATES.join('|')}|client-confirmed`;
   for (const m of marks) {
-    const re = new RegExp(`^(- \\*\\*${m.id}\\*\\* · (?:${KINDS.join('|')}) · (?:${states}) · )(inferred|confirmed [0-9]{4}-[0-9]{2}-[0-9]{2} \\(Q-[0-9]+\\)|invalidated \\((?:changed|withdrawn) [0-9]{4}-[0-9]{2}-[0-9]{2}\\)) — `);
+    const re = claimHead(m.id, states, ANY_MARK);
     const hits = [];
     lines.forEach((l, i) => { if (i > fmEnd) { const x = re.exec(l); if (x) hits.push([i, x]); } });
     if (hits.length !== 1) return null;
     const [i, x] = hits[0];
-    if (!x[2].startsWith('invalidated')) lines[i] = `${x[1]}invalidated (${m.state} ${date}) — ${lines[i].slice(x[0].length)}`;
+    if (!INVALIDATED_RE.test(x[3])) lines[i] = `${x[1]}${x[2]}invalidated (${m.state} ${date}) — ${lines[i].slice(x[0].length)}`;
   }
   const st = lines.findIndex((l, i) => i > 0 && i < fmEnd && (l === 'status: inferred' || l === 'status: stale'));
   if (st < 0) return null;
@@ -1485,8 +1501,7 @@ function confirmable(topic, t, q, ref, entry, id) {
   }
   const bound = t.question_keys?.[ref];
   if (!Array.isArray(bound) || [...keys].sort().join('\n') !== [...bound].sort().join('\n')) return false;
-  return tq.class === 'prd-conflict'
-    || ref === `hq-${sha256(`${topic}|${tq.class}|${[...tq.claims].sort().join(',')}|`).slice(0, 12)}`;
+  return tq.class === 'prd-conflict' || ref === questionRef(topic, candId(tq.class, tq.claims));
 }
 
 /**
@@ -1510,12 +1525,10 @@ function flipPage(text, flips, add, on) {
   const lines = text.split('\n');
   const fmEnd = lines.indexOf('---', 1);
   if (lines[0] !== '---' || fmEnd < 0) return null;
-  const kinds = KINDS.join('|');
   const hits = (re) => lines.flatMap((l, i) => (i > fmEnd && re.test(l) ? [i] : []));
   for (const { id, q } of flips) {
-    const done = new RegExp(`^- \\*\\*${id}\\*\\* · (?:${kinds}) · client-confirmed · confirmed [0-9]{4}-[0-9]{2}-[0-9]{2} \\(Q-[0-9]+\\) — `);
-    if (hits(done).length === 1) continue;
-    const re = new RegExp(`^(- \\*\\*${id}\\*\\* · (?:${kinds}) · )(?:${STATES.join('|')}) · inferred — `);
+    if (hits(claimHead(id, 'client-confirmed', CONFIRMED_MARK)).length === 1) continue;
+    const re = claimHead(id, STATES.join('|'), 'inferred');
     const at = hits(re);
     if (at.length !== 1) return null;
     const x = re.exec(lines[at[0]]);
@@ -1525,10 +1538,7 @@ function flipPage(text, flips, add, on) {
   if (!fresh.length) return lines.join('\n');
   const at = lines.findIndex((l, i) => i > fmEnd && l === '## Client answers');
   if (at >= 0) {
-    let end = lines.findIndex((l, i) => i > at && l.startsWith('## '));
-    if (end < 0) end = lines.length;
-    let last = at;
-    for (let i = at + 1; i < end; i += 1) if (lines[i].trim()) last = i;
+    const last = lastFilled(lines, at, sectionEnd(lines, at));
     lines.splice(last + 1, 0, ...(last === at ? ['', ...fresh] : fresh));
   } else {
     let before = lines.findIndex((l, i) => i > fmEnd && l === '## Handoffs — technical');
@@ -1540,7 +1550,7 @@ function flipPage(text, flips, add, on) {
 }
 
 /** The count of claims of `claims` whose page line carries the `client-confirmed` state field. */
-const confirmedCount = (text, claims) => claims.filter((c) => new RegExp(`^- \\*\\*${c.id}\\*\\* · (?:${KINDS.join('|')}) · client-confirmed · `, 'm').test(text)).length;
+const confirmedCount = (text, claims) => claims.filter((c) => claimHead(c.id, 'client-confirmed', ANY_MARK, 'm').test(text)).length;
 
 /** `rows` under `## Clarifications` → `### Session <session> (fault-lines)`; block and section created when absent. */
 function clarifySession(text, session, rows) {
@@ -1555,14 +1565,12 @@ function clarifySession(text, session, rows) {
     else lines.splice(at, 0, '## Clarifications', '', head, '', ...fresh, '');
     return `${lines.join('\n')}\n`;
   }
-  let end = lines.findIndex((l, i) => i > sec && l.startsWith('## '));
-  if (end < 0) end = lines.length;
+  const end = sectionEnd(lines, sec);
   const blk = lines.findIndex((l, i) => i > sec && i < end && l === head);
   const from = blk >= 0 ? blk : sec;
   let stop = blk >= 0 ? lines.findIndex((l, i) => i > blk && i < end && l.startsWith('#')) : end;
   if (stop < 0) stop = end;
-  let last = from;
-  for (let i = from + 1; i < stop; i += 1) if (lines[i].trim()) last = i;
+  const last = lastFilled(lines, from, stop);
   const add = blk >= 0 ? (last === blk ? ['', ...fresh] : fresh) : ['', head, '', ...fresh];
   if (last + 1 < lines.length && lines[last + 1].trim()) add.push('');
   lines.splice(last + 1, 0, ...add);
@@ -1616,9 +1624,7 @@ function indexRef(index, kind) {
   const lines = index.replace(/\n+$/, '').split('\n');
   const at = lines.indexOf('## Reference');
   if (at < 0) return `${[...lines, '', '## Reference', line].join('\n')}\n`;
-  let end = lines.findIndex((l, i) => i > at && l.startsWith('## '));
-  if (end < 0) end = lines.length;
-  const body = lines.slice(at + 1, end);
+  const body = lines.slice(at + 1, sectionEnd(lines, at));
   if (body.some((l) => l.includes(`](reference/${p.file})`))) return index;
   const filled = body.map((l, i) => [l, at + 1 + i]).filter(([l]) => l.trim());
   if (filled.length === 1 && filled[0][0].startsWith('(empty —')) lines[filled[0][1]] = line;
@@ -1638,42 +1644,30 @@ function publishNew(abs, text) {
   } finally { fs.unlinkSync(tmp); }
 }
 
-/**
- * Checks and writes one round, fresh or (`pending` set) the recovery of the persisted one: 1. coverage pending,
- * 2. topic pages, 3. reference pages and index.md, 4. decisions.md, 5. docs/discovery.md, 6. PRD §13, 7. log.md,
- * 8. coverage final. Every step after 1 skips by its marker, so a recovery repeats nothing.
- */
-function applyRound(root, covText, cov, round, pending) {
-  const resumed = pending !== null;
-  const roundSha = sha256(JSON.stringify(round));
-  checkRound(round);
-  if (pending) checkTargets(root, round);
-  const entries = questionEntries(readIf(root, 'docs/discovery.md') ?? '');
-  const res = resolveShown(cov, entries, round);
-  if (pending) {
-    for (const q of round.shown) {
-      const b = pending.bindings?.[q];
-      const r = res.get(q);
-      if (!b || b.ref !== r.ref || b.topic !== r.topic) fail(`${qLabel(q)}: not a history question`);
-      const a = round.answers.find((x) => x.q === q);
-      const suffix = a ? answerSuffix(a, round.on) : null;
-      const text = r.entry.text;
-      const ours = sha256(text) === b.entry_sha256
-        || (suffix !== null && text.endsWith(suffix) && sha256(text.slice(0, -suffix.length)) === b.entry_sha256);
-      if (!ours) fail(`${q}: question not open`);
-    }
-  } else {
-    const disc = readIf(root, 'docs/discovery.md') ?? '';
-    const open = openQuestions(disc);
-    const parked = parkedQuestions(disc);
-    for (const a of round.answers) if (!open.has(a.q) || parked.has(a.q)) fail(`${a.q}: question not open`);
+/** Recovery: every shown entry is the bound one, or the bound one plus exactly this round's suffix. */
+function checkBindings(pending, round, res) {
+  for (const q of round.shown) {
+    const b = pending.bindings?.[q];
+    const r = res.get(q);
+    if (!b || b.ref !== r.ref || b.topic !== r.topic) fail(`${qLabel(q)}: not a history question`);
+    const a = round.answers.find((x) => x.q === q);
+    const suffix = a ? answerSuffix(a, round.on) : null;
+    const text = r.entry.text;
+    const ours = sha256(text) === b.entry_sha256
+      || (suffix !== null && text.endsWith(suffix) && sha256(text.slice(0, -suffix.length)) === b.entry_sha256);
+    if (!ours) fail(`${q}: question not open`);
   }
-  for (const a of round.answers) {
-    const r = res.get(a.q);
-    for (const id of a.confirms) {
-      if (!confirmable(r.topic, cov.topics[r.topic], a.q, r.ref, r.entry, id)) fail(`${a.q}: claim not confirmable`);
-    }
-  }
+}
+
+/** Check 7 (a fresh round): every answered Q-n is open and not parked. */
+function checkOpen(disc, round) {
+  const open = openQuestions(disc);
+  const parked = parkedQuestions(disc);
+  for (const a of round.answers) if (!open.has(a.q) || parked.has(a.q)) fail(`${a.q}: question not open`);
+}
+
+/** Check 9 and the topic page plan: per touched topic its text now, the next text, its sha, answers and flips. */
+function planPages(root, cov, round, res, pending) {
   const touched = [...new Set(round.answers.map((a) => res.get(a.q).topic))];
   const pages = new Map();
   for (const topic of touched) {
@@ -1687,27 +1681,48 @@ function applyRound(root, covText, cov, round, pending) {
     const atTo = pend && sha256(text) === pend.to;
     const next = atTo ? text : flipPage(text, flips, lines, round.on);
     if (next === null || (pend && sha256(next) !== pend.to)) fail(`${topic}: topic page not writable`);
-    pages.set(topic, {
-      text, next, to: sha256(next), answers: mine.length,
-      confirmed: [...new Set(flips.map((x) => x.id))].sort(),
-    });
+    pages.set(topic, { text, next, to: sha256(next), mine, confirmed: [...new Set(flips.map((x) => x.id))].sort() });
   }
+  return { touched, pages };
+}
+
+/**
+ * Checks and writes one round, fresh or (`pending` set) the recovery of the persisted one: 1. coverage pending,
+ * 2. topic pages, 3. reference pages and index.md, 4. decisions.md, 5. docs/discovery.md, 6. PRD §13, 7. log.md,
+ * 8. coverage final. Every step after 1 skips by its marker, so a recovery repeats nothing.
+ */
+function applyRound(root, covText, cov, round, roundSha, pending) {
+  const resumed = pending !== null;
+  checkRound(round);
+  if (pending) checkTargets(root, round);
+  const discNow = readIf(root, 'docs/discovery.md') ?? '';
+  const res = resolveShown(cov, questionEntries(discNow), round);
+  if (pending) checkBindings(pending, round, res);
+  else checkOpen(discNow, round);
+  for (const a of round.answers) {
+    const r = res.get(a.q);
+    for (const id of a.confirms) {
+      if (!confirmable(r.topic, cov.topics[r.topic], a.q, r.ref, r.entry, id)) fail(`${a.q}: claim not confirmable`);
+    }
+  }
+  const { touched, pages } = planPages(root, cov, round, res, pending);
   if (!pending) checkTargets(root, round);
 
   const covAbs = safeTarget(root, COVERAGE);
   let cur = covText;
   const commitCov = () => { const n = coverageText(cov); commitFile(covAbs, cur, n); cur = n; };
-  const logs = touched.map((topic) => logLine(topic, round.on, pages.get(topic).answers, pages.get(topic).confirmed.length));
+  const logs = touched.map((topic) => logLine(topic, round.on, pages.get(topic).mine.length, pages.get(topic).confirmed.length));
   // 1. The whole validated round, so a resume needs no round file.
-  if (!pending) {
+  let rec = pending;
+  if (!rec) {
     const logNow = (readIf(root, WIKI_LOG) ?? '').split('\n');
-    pending = {
+    rec = {
       sha256: roundSha, round,
       bindings: Object.fromEntries([...res].map(([q, r]) => [q, { ref: r.ref, topic: r.topic, entry_sha256: sha256(r.entry.text) }])),
       pages: Object.fromEntries(touched.map((topic) => [topic, { from: sha256(pages.get(topic).text), to: pages.get(topic).to }])),
       log: Object.fromEntries(logs.map((l) => [l, logNow.filter((x) => x === l).length])),
     };
-    cov.pending_answer = pending;
+    cov.pending_answer = rec;
     for (const topic of touched) {
       const t = cov.topics[topic];
       cov.topics[topic] = { ...t, page: { ...t.page, pending_sha256: pages.get(topic).to, pending_op: 'answer' } };
@@ -1764,7 +1779,7 @@ function applyRound(root, covText, cov, round, pending) {
   for (const line of logs) {
     const now = readIf(root, WIKI_LOG);
     const count = (now ?? '').split('\n').filter((x) => x === line).length;
-    if (count === pending.log?.[line]) commitFile(safeTarget(root, WIKI_LOG), now, insertLog(now ?? '# Wiki Log\n\n---\n', line));
+    if (count === rec.log?.[line]) commitFile(safeTarget(root, WIKI_LOG), now, insertLog(now ?? '# Wiki Log\n\n---\n', line));
   }
   // 8. Coverage final.
   const shownTopics = [...new Set([...res.values()].map((r) => r.topic))];
@@ -1777,7 +1792,7 @@ function applyRound(root, covText, cov, round, pending) {
       const p = pages.get(topic);
       const { pending_sha256: _ps, pending_op: _po, ...pg } = t.page;
       measure.confirmed = confirmedCount(p.next, t.claims);
-      const add = round.answers.filter((a) => res.get(a.q).topic === topic).map((a) => ({
+      const add = p.mine.map((a) => ({
         q: a.q, ref: res.get(a.q).ref, session: round.session, on: round.on, respondent: a.respondent, route: a.route,
         subject: a.subject, answer: a.answer, confirms: a.confirms,
       }));
@@ -1820,21 +1835,21 @@ function answerOp(args) {
     try {
       const { text: covText, cov } = readCoverage(root);
       const pending = cov.pending_answer;
+      const roundSha = round && sha256(JSON.stringify(round));
       if (pending !== undefined) {
-        if (round && sha256(JSON.stringify(round)) !== pending?.sha256) fail('an earlier answer round is unfinished — run answer --resume');
+        if (round && roundSha !== pending?.sha256) fail('an earlier answer round is unfinished — run answer --resume');
         if (!pending || typeof pending !== 'object' || !roundShape(pending.round)
           || sha256(JSON.stringify(pending.round)) !== pending.sha256) {
           fail('the pending answer round is unreadable — restore the coverage record from git');
         }
-        return applyRound(root, covText, cov, pending.round, pending);
+        return applyRound(root, covText, cov, pending.round, pending.sha256, pending);
       }
       if (resume) fail('no unfinished answer round');
-      const roundSha = sha256(JSON.stringify(round));
       if (Array.isArray(cov.rounds) && cov.rounds.some((x) => x?.sha256 === roundSha)) {
         process.stdout.write(`${JSON.stringify({ round: roundSha.slice(0, 12), unchanged: true })}\n`);
         return 0;
       }
-      return applyRound(root, covText, cov, round, null);
+      return applyRound(root, covText, cov, round, roundSha, null);
     } finally { releaseDiscover(); }
   } finally { releaseWiki(); }
 }
