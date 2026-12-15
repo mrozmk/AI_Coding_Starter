@@ -313,9 +313,6 @@ def _main(argv):
         text, label = value(opts.get("--root") or repo_root(), opts["--path"], opts["--key"])
     except Refused as e:
         msg = " ".join(str(e).split("\n"))
-        head, sep, tail = msg.rpartition(" — run: ")
-        if sep:
-            msg = head + " — repair: " + tail
         if " — repair: " not in msg:
             msg += " — repair: git fetch origin"
         print(msg, file=sys.stderr)
