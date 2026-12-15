@@ -92,7 +92,8 @@ loc "$d" '{"pr_open":true}'
 run "$d"; refused || { ok=1; echo "  .claude symlink: $RC $ERR"; }
 d="$(mkrepo c3e '{"workflow":{}}')"
 for bad in '{' '[]' '{"pr_opne":true}' '{"pr_open":"true"}' '{"pr_open":true}{"pr_open":false}' \
-           '' '{"":true}' '{"pr_open":"false","pr_open":true}' '{"pr_open":true,"pr_open":true}' 'null'; do
+           '' '{"":true}' '{"pr_open":"false","pr_open":true}' '{"pr_open":true,"pr_open":true}' 'null' \
+           '{"pr_open":{"a":1},"pr_open":true}' '{"pr_open":[1],"pr_open":true}'; do
   printf '%s' "$bad" > "$d/.claude/pr.local.json"
   run "$d"
   refused || { ok=1; echo "  content [$bad]: $RC $OUT $ERR"; }

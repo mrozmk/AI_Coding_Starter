@@ -96,7 +96,7 @@ S7B_TXT=$(sect '### Step 7b — Solo merge handoff')
 for s in 'Re-run `bash .claude/lib/pr-delivery.sh`' '`Outcome: created <id> published`' '`path=open-merge`' \
          '`context=solo`' '**Create and merge after checks**' 'leave it open' '`.claude/commands/pr-merge.md`' \
          '`/pr-merge <id>`' '`existing`' '`recovered`' '`draft`' '`cancelled`' '`stopped`' \
-         'headRefOid' 'lastMergeSourceCommit.commitId' '`context=worker`' 'from the main checkout' \
+         'headRefOid' 'lastMergeSourceCommit.commitId' 'hex prefix of the' '`context=worker`' 'from the main checkout' \
          '`Handoff: invoked`' '`Handoff: none — open path`' '`Handoff: refused — <reason>`' \
          '`Handoff: left to the main checkout`'; do
   in_sect "Step 7b" "$S7B_TXT" "$s"

@@ -132,9 +132,8 @@ else
     done
   fi
   if [ "$CONTEXT" = solo ]; then
-    WD="$(git -C "$ROOT" rev-parse --git-path team-worker 2>/dev/null || true)"
-    case "$WD" in ''|/*) ;; *) WD="$ROOT/$WD" ;; esac
-    if [ -n "$WD" ] && [ -f "$WD/provisioned.json" ]; then CONTEXT=worker; REASON=worker-clone; fi
+    GD="$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null || true)"
+    if [ -n "$GD" ] && [ -f "$GD/team-worker/provisioned.json" ]; then CONTEXT=worker; REASON=worker-clone; fi
   fi
 fi
 
@@ -179,7 +178,11 @@ if [ -e "$L" ] || [ -L "$L" ]; then
   [ -z "$BADKEY" ] || die "$LOCAL_REL holds the unknown key $BADKEY (only pr_open and solo_merge)" "$LOCAL_REPAIR"
   BADVAL="$(jq -r '.[0] | to_entries | map(select(.value | type != "boolean")) | first // empty | .key' -s "$LSNAP")"
   [ -z "$BADVAL" ] || die "$LOCAL_REL: $BADVAL must be true or false" "$LOCAL_REPAIR"
-  # jq keeps the last of repeated members; the stream form still sees each one.
+  # jq keeps the last of repeated members; the stream form still sees each one. A nested value
+  # (an earlier repeated member holding an object or array) is refused before the count.
+  if [ -n "$(jq -c --stream 'select(length == 2 and (.[0] | length) > 1)' "$LSNAP" | head -n 1)" ]; then
+    die "$LOCAL_REL holds a nested value (only true or false)" "$LOCAL_REPAIR"
+  fi
   DUP="$(jq -c --stream 'select(length == 2 and (.[0] | length) == 1) | .[0][0]' "$LSNAP" | sort | uniq -d | head -n 1)"
   [ -z "$DUP" ] || die "$LOCAL_REL repeats the key $DUP" "$LOCAL_REPAIR"
   LOCAL_FILE=valid

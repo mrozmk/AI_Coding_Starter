@@ -388,7 +388,7 @@ line_between 'Azure preflight' "$S1" "$S3" > /dev/null || fail "Azure Step 1 doe
 echo "PASS azure preflight stops a team install without the evaluator before any write"; N=$((N + 1))
 
 has '`--auto` needs the team layer'
-for s in team-automerge-check.sh team-lead.sh batch-gate.sh 'team-merge-''policy.sh'; do
+for s in team-automerge-check.sh team-lead.sh batch-gate.sh team-merge-policy.sh; do
   bad=$(grep -F -- "$s" "$F" | grep -v '^allowed-tools:' | grep -vF 'only when present' || true)
   [ -z "$bad" ] || fail "a line names $s without its presence guard: $bad"
 done

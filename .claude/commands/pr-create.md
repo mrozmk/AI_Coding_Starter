@@ -182,7 +182,7 @@ In the user's communication language:
 
 **Opt-in:** `workflow.pr_open` resolved by `bash .claude/lib/pr-delivery.sh` (project value, a developer's `.claude/pr.local.json` wins per key; the Step 7 item 7 result) is not `true` → the command ends with Step 7: no host API call, no question.
 A resolver error → print its error line, then Step 7 only. Team mode
-(`.agents/team/session.json` exists) also ends there — the team PR path is not this step: team
+(the resolver's `context=team`) also ends there — the team PR path is not this step: team
 runs follow the provider-specific `.claude/team/pr/` blocks, and this command never opens a team PR.
 
 Otherwise — every exit of this step, a STOP included, prints one typed line
@@ -327,7 +327,8 @@ for the PR it has just created. It runs after Step 7a's report and hands off onl
    preview's pushed tip) and a published state: github `gh pr view <id> --repo <owner>/<repo> --json headRefName,baseRefName,headRefOid,isDraft`;
    azure-devops `az repos pr show --id <id> --org "$ORG_URL" --query "{source:sourceRefName,target:targetRefName,head:lastMergeSourceCommit.commitId,isDraft:isDraft}" -o json`;
    gitlab / bitbucket the helper's `find` output (the step 5 block: `target_branch`, `sha` / `hash`,
-   `draft`). Unavailable or a mismatch → no handoff;
+   `draft`; Bitbucket's `hash` is abbreviated, so it matches when it is a 7-40 hex prefix of the
+   pushed tip — the helper's head-pin rule). Unavailable or a mismatch → no handoff;
 5. `.claude/commands/pr-merge.md` exists.
 
 Then run the stage end marker below first (this command's end), and invoke `/pr-merge <id>` with
