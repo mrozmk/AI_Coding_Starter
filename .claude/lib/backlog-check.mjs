@@ -266,6 +266,8 @@ export function parseTables(md) {
 const findTable = (tables, ...needed) => tables.find((t) => needed.every((h) => t.header.includes(h)));
 /** The Task table is the one carrying these key columns — whatever else its header holds. */
 export const findTaskTable = (tables) => findTable(tables, 'ID', 'Epic', 'Size', 'Pts');
+/** The Epic map, located the same way. */
+export const findEpicTable = (tables) => findTable(tables, 'Epic', 'Title', 'Pts');
 
 // Every column the checker reads. A table located by its key columns must carry all of them — a
 // renamed `Depends on` would otherwise silently turn every dependency into an empty list.
@@ -1122,10 +1124,17 @@ export function skipReview(root, backlogPath, command) {
 
 export const readIfExists = (p) => (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null);
 
+const TMP_SUFFIX = '.tmp.';
+/** True when directory entry `name` is a temp file `writeAtomic(file, …)` left behind. */
+export const isAtomicTempOf = (file, name) => {
+  const prefix = `${path.basename(file)}${TMP_SUFFIX}`;
+  return name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length));
+};
+
 /** Write through a temp file + rename, creating the directory: a reader never sees a half-written file. */
 export function writeAtomic(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp.${process.pid}`;
+  const tmp = `${file}${TMP_SUFFIX}${process.pid}`;
   fs.writeFileSync(tmp, text);
   fs.renameSync(tmp, file);
 }
@@ -1719,7 +1728,7 @@ export function checkBacklog({ backlog, inventory, system, regression = { adopte
   // withdrawn row still owns its issue); create-only sync is idempotent by the row's cell
   const keyRow = new Map();
   for (const row of [...b.epics, ...b.tasks]) {
-    const key = JIRA_CELL_KEY.exec(row.jira ?? '')?.[1];
+    const key = jiraKeyOf(row);
     if (!key) continue;
     if (keyRow.has(key)) errors.push(`Jira key ${key} leads the Jira cells of ${keyRow.get(key)} and ${row.id} (one key, one row)`);
     else keyRow.set(key, row.id);
@@ -2362,7 +2371,6 @@ export function readAdoption(root, backlog, file = path.join(root, ADOPTION_FILE
   else {
     width(adopted, 3);
     const tasks = new Map(backlog.tasks.map((t) => [t.id, t]));
-    const cellKey = (t) => JIRA_CELL_KEY.exec(t?.jira ?? '')?.[1] ?? null;
     const seen = new Set();
     const keys = new Set();
     const issueKey = new RegExp(`^${JIRA_ISSUE_KEY_SOURCE}$`);
@@ -2371,12 +2379,12 @@ export function readAdoption(root, backlog, file = path.join(root, ADOPTION_FILE
       const id = cleanId(r.cells[0]);
       const key = cleanId(r.cells[1]);
       const task = tasks.get(id);
-      const other = backlog.tasks.find((t) => t.id !== id && cellKey(t) === key);
+      const other = backlog.tasks.find((t) => t.id !== id && jiraKeyOf(t) === key);
       if (!task) at(r.line, `Task ${id || '(empty)'} not in the Task table`);
       else if (!issueKey.test(key)) at(r.line, `${key || '(empty)'} is not a Jira key (KEY-n)`);
       else if (seen.has(id)) at(r.line, `Task ${id} adopted twice`);
       else if (keys.has(key)) at(r.line, `key ${key} adopted twice`);
-      else if (cellKey(task) !== key) at(r.line, `key ${key} is not the Jira cell of ${id} (${cellKey(task) ?? '—'})`);
+      else if (jiraKeyOf(task) !== key) at(r.line, `key ${key} is not the Jira cell of ${id} (${jiraKeyOf(task) ?? '—'})`);
       else if (other) at(r.line, `key ${key} also leads the Jira cell of ${other.id} (one key, one Task)`);
       else rows.set(id, { key, criteria: owners.criteria, description: owners.description, line: r.line });
       seen.add(id);
@@ -2384,6 +2392,21 @@ export function readAdoption(root, backlog, file = path.join(root, ADOPTION_FILE
     }
   }
   return { present: true, problems, rows: problems.length ? new Map() : rows, owners };
+}
+
+/**
+ * The `## Adopted rows` table of an adoption.md split into `lines`: `{ head, end }` — the index of
+ * its header line and the index right after its last row (where appended rows go) — or null with
+ * no such heading. The header is looked for up to the next `## ` heading.
+ */
+export function adoptedRowsSpan(lines) {
+  const heading = lines.findIndex((l) => ADOPTED_HEADING.test(l));
+  if (heading === -1) return null;
+  let head = heading + 1;
+  while (head < lines.length && !lines[head].trim().startsWith('|') && !/^##\s/.test(lines[head])) head += 1;
+  let end = head;
+  while (end < lines.length && lines[end].trim().startsWith('|')) end += 1;
+  return { head, end };
 }
 
 /**
@@ -2400,14 +2423,7 @@ export function adoptionCandidateProblems(root, dir) {
   const I = installed.split('\n');
   const C = candidate.split('\n');
   // k = the line count up to the installed table's last row: appended rows go right after it.
-  const heading = I.findIndex((l) => ADOPTED_HEADING.test(l));
-  let k = I.length;
-  if (heading !== -1) {
-    let i = heading + 1;
-    while (i < I.length && !I[i].trim().startsWith('|') && !/^##\s/.test(I[i])) i += 1;
-    while (i < I.length && I[i].trim().startsWith('|')) i += 1;
-    k = i;
-  }
+  const k = adoptedRowsSpan(I)?.end ?? I.length;
   const added = C.length - I.length;
   for (let i = 0; i < Math.max(C.length, I.length); i += 1) {
     if (added > 0 && i >= k && i < k + added) {
@@ -2554,13 +2570,21 @@ function nfrReservations(root, prdPath) {
   return out.filter((id) => NFR_ID.test(id));
 }
 
+/** The next free Epic id of a parsed backlog (`E<max + 1>`). */
+export const nextEpicId = (backlog) => `E${maxNum(backlog.epics.map((e) => e.id), /^E(\d+)$/) + 1}`;
+/** The next `count` free Task ids of Epic `epicId`, in order. */
+export function nextTaskIds(backlog, epicId, count) {
+  const n = maxNum(backlog.tasks.filter((t) => t.epic === epicId).map((t) => t.id), /^E\d+-(\d+)$/);
+  return Array.from({ length: count }, (_, i) => `${epicId}-${n + i + 1}`);
+}
+
 /** Next free register / decision / Epic / Task ids, and every Task's resolved AC. */
 export function nextIds(root, backlog, inventory) {
   const ids = [...inventory.ids.keys(), ...nfrReservations(root, inventory.prdPath)];
   const next = Object.fromEntries(['G', 'R', 'NFR', 'D'].map((p) => [p, `${p}-${maxNum(ids, new RegExp(`^${p}-(\\d+)$`)) + 1}`]));
-  next.epic = `E${maxNum(backlog.epics.map((e) => e.id), /^E(\d+)$/) + 1}`;
+  next.epic = nextEpicId(backlog);
   const taskNext = {};
-  for (const e of backlog.epics) taskNext[e.id] = `${e.id}-${maxNum(backlog.tasks.filter((t) => t.epic === e.id).map((t) => t.id), /^E\d+-(\d+)$/) + 1}`;
+  for (const e of backlog.epics) taskNext[e.id] = nextTaskIds(backlog, e.id, 1)[0];
   const tasks = Object.fromEntries(backlog.tasks.map((t) => [t.id, resolveTask(root, backlog, t)]));
   const { problems } = adoptionFor(root, backlog);
   return { next, taskNext, tasks, ...(problems.length ? { adoption: { problems } } : {}) };
@@ -2986,6 +3010,8 @@ function reviewGate(root, backlogPath, md, epicFiles, command, unchecked) {
 
 /** A Jira key leading a Task's `Jira` cell (`APP2-17`, `PAY_CORE-3 (unverified)`) — never a GitHub `#n`. */
 export const JIRA_CELL_KEY = new RegExp(`^(${JIRA_ISSUE_KEY_SOURCE})(?: \\(unverified\\))?`);
+/** The Jira key leading a row's `Jira` cell (Epic map or Task table), or null. */
+export const jiraKeyOf = (row) => JIRA_CELL_KEY.exec(row?.jira ?? '')?.[1] ?? null;
 
 // A tracker key in a Jira cell: KEY-n or #n, optionally " (unverified)" (github-sync.mjs CELL + the Jira form).
 const MAPPED = new RegExp(`^(?:${JIRA_ISSUE_KEY_SOURCE}|#\\d+)(?: \\(unverified\\))?$`);

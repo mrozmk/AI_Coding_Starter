@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { splitCells as cells } from '../backlog-check.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LIB = path.resolve(HERE, '..');
@@ -35,8 +36,7 @@ const sha = (f) => (fs.existsSync(f) ? crypto.createHash('sha256').update(fs.rea
 const P = (dir, rel) => path.join(dir, rel);
 const edit = (dir, rel, fn) => fs.writeFileSync(P(dir, rel), fn(read(P(dir, rel))));
 const FILLED = () => read(R('stage-filled.md'));
-const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim());
-const line = (md, id) => md.split('\n').find((l) => l.startsWith(`| ${id} |`));
+const line =(md, id) => md.split('\n').find((l) => l.startsWith(`| ${id} |`));
 const cell = (md, id, col) => {
   const lines = md.split('\n');
   const head = cells(lines.find((l) => l.startsWith('| ID | Epic | Task') || (/^E\d+$/.test(id) && l.startsWith('| Epic | Title'))));
@@ -74,13 +74,17 @@ const verify = (dir, batch = 'fresh/batch-1') => adopt('verify', '--root', dir, 
   '--batch', R(`${batch}-state.json`), '--page', R(`${batch}.json`), '--members', R('fresh/members-state.json'), '--page', R('fresh/members.json'),
   '--context', R('fresh/context-ops-state.json'), '--page', R('fresh/context-ops.json'), '--types', R('reads/types.json'),
   '--out', P(dir, `${PENDING_REL}/adoption-verified.json`));
-/** Phase 6: the backlog set and the candidate PRD copied into the pending directory. */
+/** Phase 6 as update-backlog.md words it: PRD.md, backlog.md and a full copy of every Epic file — no receipt, no adoption.md (build writes those). */
 function candidateSet(dir, prd = R('prd-candidate.md')) {
   const pend = P(dir, PENDING_REL);
   fs.copyFileSync(P(dir, BACKLOG), path.join(pend, 'backlog.md'));
-  fs.cpSync(P(dir, '.agents/backlog'), path.join(pend, 'backlog'), { recursive: true });
+  fs.mkdirSync(path.join(pend, 'backlog'), { recursive: true });
+  for (const n of fs.readdirSync(P(dir, '.agents/backlog')).filter((x) => /^E\d+-.+\.md$/.test(x))) fs.copyFileSync(P(dir, `.agents/backlog/${n}`), path.join(pend, 'backlog', n));
   fs.copyFileSync(prd, path.join(pend, 'PRD.md'));
 }
+/** The `stage` call on the saved reads. */
+const stage = (dir) => adopt('stage', '--root', dir, '--slice', R('reads/slice.json'), '--types', R('reads/types.json'), '--state', R('reads/children-state.json'),
+  '--page', R('reads/children-1.json'), '--on', '2026-12-15', '--out', P(dir, STAGE_REL));
 const build = (dir) => adopt('build', '--root', dir, '--stage', P(dir, STAGE_REL), '--verified', P(dir, `${PENDING_REL}/adoption-verified.json`),
   '--candidate', P(dir, PENDING_REL), '--on', '2026-12-15', '--dn', 'D-2');
 /** Phase 3: the closing audit and the last upkeep occurrences wait for the new sink E1-4; the Scope rev follows the PRD. */
@@ -93,8 +97,8 @@ function phase3(dir, rev = 'v1.2') {
   ok(checker(dir, '--candidate', PENDING_REL, '--adoption', '--write'));
 }
 const manifest = (dir, snap, ...extra) => install('manifest', '--root', dir, '--stage', P(dir, STAGE_REL), '--originals', snap, ...extra);
-/** A copy with a validated candidate set and its manifest: `{ dir, snap, m }`. */
-function pending({ text = FILLED(), prd, rev, before, afterBuild } = {}) {
+/** A copy with a validated candidate set, before its manifest: `{ dir, snap }`. */
+function prepared({ text = FILLED(), prd, rev, before } = {}) {
   const dir = copy();
   if (before) before(dir);
   staged(dir, text);
@@ -103,6 +107,11 @@ function pending({ text = FILLED(), prd, rev, before, afterBuild } = {}) {
   candidateSet(dir, prd);
   ok(build(dir));
   phase3(dir, rev);
+  return { dir, snap };
+}
+/** A copy with a validated candidate set and its manifest: `{ dir, snap, m }`. */
+function pending({ afterBuild, ...opts } = {}) {
+  const { dir, snap } = prepared(opts);
   if (afterBuild) afterBuild(dir);
   ok(manifest(dir, snap));
   return { dir, snap, m: JSON.parse(read(P(dir, MANIFEST_REL))) };
@@ -122,13 +131,7 @@ const writeManifest = (dir, fn) => edit(dir, MANIFEST_REL, (j) => JSON.stringify
 // ---------------------------------------------------------------------------------------------
 
 test('manifest: refuses an incomplete or ambiguous target set and discard keeps a touched candidate', () => {
-  const a = copy();
-  staged(a);
-  const snap = snapshot(a);
-  ok(verify(a));
-  candidateSet(a);
-  ok(build(a));
-  phase3(a);
+  const { dir: a, snap } = prepared();
   fs.rmSync(P(a, `${PENDING_REL}/backlog/adoption/PAY-7.md`));
   fails(manifest(a, snap), 1, 'missing target backlog/adoption/PAY-7.md');
   assert.ok(!fs.existsSync(P(a, MANIFEST_REL)));
@@ -152,24 +155,12 @@ test('manifest: refuses an incomplete or ambiguous target set and discard keeps 
 });
 
 test('manifest: originals come from the Phase 2 snapshot and only verified bindings pass', () => {
-  const changed = copy();
-  staged(changed);
-  const snap = snapshot(changed);
-  ok(verify(changed));
-  candidateSet(changed);
-  ok(build(changed));
-  phase3(changed);
+  const { dir: changed, snap } = prepared();
   edit(changed, BACKLOG, (md) => `${md}\n`);
   fails(manifest(changed, snap), 1, '.agents/backlog.md changed since Phase 2 — re-run /update-backlog');
 
   const bind = (fn, key) => {
-    const dir = copy();
-    staged(dir);
-    const s = snapshot(dir);
-    ok(verify(dir));
-    candidateSet(dir);
-    ok(build(dir));
-    phase3(dir);
+    const { dir, snap: s } = prepared();
     fn(dir);
     fails(manifest(dir, s), 1, `unverified binding change: ${key}`);
     assert.ok(!fs.existsSync(P(dir, MANIFEST_REL)));
@@ -179,6 +170,14 @@ test('manifest: originals come from the Phase 2 snapshot and only verified bindi
     edit(dir, `${PENDING_REL}/backlog/adoption.md`, (md) => md.replace('| E1-4 | PAY-10 | 2026-12-15 |', '| E1-4 | PAY-10 | 2026-12-15 |\n| E1-1 | PAY-99 | 2026-12-15 |'));
   }, 'PAY-99');
   bind((dir) => edit(dir, `${PENDING_REL}/backlog/adoption/PAY-7.md`, (md) => md.replace('| PAY-8 | 10008 | E1-3 | D-2 |', '| PAY-8 | 10008 | E1-9 | D-2 |')), 'PAY-8');
+  // A verified binding the candidate lost is named by its key, not by the Task it binds.
+  bind((dir) => edit(dir, `${PENDING_REL}/backlog.md`, (md) => setCell(md, 'E1-3', 'Jira', '—')), 'PAY-8');
+  // A verified Task whose cell, agreement row and receipt row are all gone keeps no binding to compare.
+  bind((dir) => {
+    edit(dir, `${PENDING_REL}/backlog.md`, (md) => setCell(md, 'E1-3', 'Jira', '—'));
+    edit(dir, `${PENDING_REL}/backlog/adoption.md`, (md) => md.replace('| E1-3 | PAY-8 | 2026-12-15 |\n', ''));
+    edit(dir, `${PENDING_REL}/backlog/adoption/PAY-7.md`, (md) => md.replace('| PAY-8 | 10008 | E1-3 | D-2 |\n', ''));
+  }, 'PAY-8');
 
   const after = path.join(scratch(), 'after.json');
   fs.writeFileSync(after, JSON.stringify([{ action: 'record', mode: 'structure' }]));
@@ -191,13 +190,7 @@ test('manifest: originals come from the Phase 2 snapshot and only verified bindi
   assert.deepEqual(m.adoption, { stage: STAGE_REL });
   assert.equal(m.targets.find((t) => t.from === 'backlog.md').original, JSON.parse(read(s2)).files[BACKLOG]);
 
-  const noPrd = copy();
-  staged(noPrd);
-  const s3 = snapshot(noPrd);
-  ok(verify(noPrd));
-  candidateSet(noPrd);
-  ok(build(noPrd));
-  phase3(noPrd);
+  const { dir: noPrd, snap: s3 } = prepared();
   fs.rmSync(P(noPrd, `${PENDING_REL}/PRD.md`));
   fails(manifest(noPrd, s3), 1, 'missing target PRD.md');
 
@@ -212,6 +205,14 @@ test('manifest: originals come from the Phase 2 snapshot and only verified bindi
   const r = install('snapshot', '--root', inside, '--stage', P(inside, STAGE_REL), '--out', P(inside, 'snap.json'));
   fails(r, 2, '--out must be outside the repository');
   assert.ok(!fs.existsSync(P(inside, 'snap.json')));
+});
+
+test("manifest: another slice's installed receipt is no binding change", () => {
+  const other = FILLED().replace('# Adoption stage: PAY-7', '# Adoption stage: OPS-1').replace('**Published:** —', '**Published:** D-1')
+    .replace('|-----|----|-----|-----|\n', '|-----|----|-----|-----|\n| OPS-2 | 30002 | E1-1 | D-1 |\n');
+  const { dir, m } = pending({ before: (d) => { fs.mkdirSync(P(d, '.agents/backlog/adoption'), { recursive: true }); fs.writeFileSync(P(d, '.agents/backlog/adoption/OPS-1.md'), other); } });
+  assert.ok(!fs.existsSync(P(dir, `${PENDING_REL}/backlog/adoption/OPS-1.md`)));
+  assert.ok(!m.targets.some((t) => t.path.endsWith('OPS-1.md')));
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -344,9 +345,7 @@ test('stage and build: a symlinked adoption directory is refused', () => {
   const dir = copy();
   const outside = scratch();
   fs.symlinkSync(outside, P(dir, '.agents/backlog/adoption'));
-  const r = adopt('stage', '--root', dir, '--slice', R('reads/slice.json'), '--types', R('reads/types.json'), '--state', R('reads/children-state.json'),
-    '--page', R('reads/children-1.json'), '--on', '2026-12-15', '--out', P(dir, STAGE_REL));
-  fails(r, 2, '.agents/backlog/adoption/PAY-7.md resolves outside the repo');
+  fails(stage(dir), 2, '.agents/backlog/adoption/PAY-7.md resolves outside the repo');
   assert.deepEqual(fs.readdirSync(outside), []);
 
   const b = copy();
@@ -354,7 +353,7 @@ test('stage and build: a symlinked adoption directory is refused', () => {
   ok(verify(b));
   candidateSet(b);
   const target = scratch();
-  fs.rmSync(P(b, `${PENDING_REL}/backlog/adoption`), { recursive: true });
+  fs.rmSync(P(b, `${PENDING_REL}/backlog/adoption`), { recursive: true, force: true });
   fs.symlinkSync(target, P(b, `${PENDING_REL}/backlog/adoption`));
   fails(build(b), 2, 'resolves outside the repo');
   assert.deepEqual(fs.readdirSync(target), []);
@@ -367,8 +366,7 @@ test('stage and build: a symlinked adoption directory is refused', () => {
 const AUTHOR = ['Disposition', 'Title', 'Epic', 'Type', 'Size', 'Scope', 'Depends on', 'Node', 'Traces', 'Reason'];
 /** `stage` from the saved reads, then the author's decisions of stage-filled.md typed in. */
 function stageAndFill(dir) {
-  ok(adopt('stage', '--root', dir, '--slice', R('reads/slice.json'), '--types', R('reads/types.json'), '--state', R('reads/children-state.json'),
-    '--page', R('reads/children-1.json'), '--on', '2026-12-15', '--out', P(dir, STAGE_REL)));
+  ok(stage(dir));
   const filled = FILLED().split('\n');
   const head = cells(filled.find((l) => l.startsWith('| Key | Id')));
   let text = read(P(dir, STAGE_REL)).replace('**Local Epic:** —', '**Local Epic:** E1')
@@ -451,8 +449,7 @@ test('pilot: replaying the publish adds no row, no key and no adoption.md row', 
   const bytes = [BACKLOG, ADOPTION].map((p) => read(P(dir, p)));
   assert.match(ok(verify(dir)).stdout, /nothing to adopt — every adopt row is published \(D-2\)/);
   fs.rmSync(P(dir, PENDING_REL), { recursive: true });
-  ok(adopt('stage', '--root', dir, '--slice', R('reads/slice.json'), '--types', R('reads/types.json'), '--state', R('reads/children-state.json'),
-    '--page', R('reads/children-1.json'), '--on', '2026-12-15', '--out', P(dir, STAGE_REL)));
+  ok(stage(dir));
   ok(adopt('check', '--root', dir, '--stage', P(dir, STAGE_REL)));
   ok(adopt('keys', '--root', dir, '--stage', P(dir, STAGE_REL)));
   assert.match(ok(verify(dir)).stdout, /nothing to adopt — every adopt row is published \(D-2\)/);

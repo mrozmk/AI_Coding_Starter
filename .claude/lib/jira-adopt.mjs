@@ -22,8 +22,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   parseBacklog, readBacklogFiles, readAdoption, pendingUpdate, parseTables, splitCells, cleanId, isNone, listCell,
-  headerLine, writeAtomic, sha256, JIRA_CELL_KEY, JIRA_ISSUE_KEY_SOURCE, SIZE_POINTS, epicFileName, epicOfFile,
-  auditGaps, byIdAsc, findTaskTable, relPosix, LEGACY_MESSAGE, PRE_SCOPE_MESSAGE, PRE_DETAIL_MESSAGE,
+  headerLine, writeAtomic, sha256, jiraKeyOf, JIRA_ISSUE_KEY_SOURCE, SIZE_POINTS, epicFileName, epicOfFile,
+  auditGaps, byIdAsc, findTaskTable, findEpicTable, nextEpicId, nextTaskIds, adoptedRowsSpan, relPosix, within,
+  ADOPTION_FILE, LEGACY_MESSAGE, PRE_SCOPE_MESSAGE, PRE_DETAIL_MESSAGE,
 } from './backlog-check.mjs';
 import { refuseUnlessLocal, overlapsInstalledBacklog } from './plan-owner.mjs';
 
@@ -34,7 +35,8 @@ const USAGE = `usage: jira-adopt.mjs stage --slice <f> --types <f> --state <f> -
        jira-adopt.mjs build --stage <f> --verified <f> --candidate .agents/.pending-update --on <YYYY-MM-DD> --dn <D-n> [--root <dir>]
        jira-adopt.mjs bound --json [--root <dir>]`;
 
-export const FIELDS = 'summary,issuetype,status,project,parent,issuelinks,resolution,updated';
+const FIELDS = 'summary,issuetype,status,project,parent,issuelinks,resolution,updated';
+const ALLOWED = { Type: ['story', 'tech'], Size: ['M', 'H', 'XH'], Scope: ['CORE', 'MUST'] };
 const COLUMNS = ['Key', 'Id', 'Jira type', 'Jira status', 'Updated', 'Rule', 'Disposition', 'Task', 'Title', 'Epic', 'Type', 'Size', 'Scope', 'Depends on', 'Node', 'Traces', 'Reason'];
 const AUTHOR = ['Disposition', 'Title', 'Epic', 'Type', 'Size', 'Scope', 'Depends on', 'Node', 'Traces', 'Reason'];
 const PUBLISHED_COLUMNS = ['Key', 'Id', 'Row', 'D-n'];
@@ -47,8 +49,10 @@ const ISSUE_KEY = new RegExp(`^${JIRA_ISSUE_KEY_SOURCE}$`);
 const EDGE_LINE = new RegExp(`^- \\[link ([^\\]]+)\\] (${JIRA_ISSUE_KEY_SOURCE}) (.+) (${JIRA_ISSUE_KEY_SOURCE}) \\((.*), (in the slice|outside the slice|unreadable)\\) — resolution: (.*)$`);
 const NEW_EPIC = /^(.+?) · Outcome: (.+?) · Key assumption: (.+)$/;
 const RESERVED_TITLE = /\(withdrawn\)|^\[(?:audit|upkeep|regression):/i;
-const TASK_ROW = /^E\d+-\d+$/;
-const EPIC_ROW = /^E\d+$/;
+const DUPLICATE_DISPOSITION = new RegExp(`^duplicate ${JIRA_ISSUE_KEY_SOURCE}$`);
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+export const TASK_ROW = /^E\d+-\d+$/;
+export const EPIC_ROW = /^E\d+$/;
 const DEFECT = new Set(['bug', 'defect']);
 const SUPPORT = new Set(['support', 'service request', 'incident', 'problem']);
 const PREFILL = {
@@ -59,9 +63,9 @@ const PREFILL = {
   duplicate: ['outside', 'duplicate'],
   'left the slice': ['outside', 'left the slice'],
 };
-const ADOPTION_DIR = '.agents/backlog/adoption';
-const PENDING = '.agents/.pending-update';
-const VERIFIED_REL = `${PENDING}/adoption-verified.json`;
+export const ADOPTION_DIR = '.agents/backlog/adoption';
+export const PENDING = '.agents/.pending-update';
+export const VERIFIED_REL = `${PENDING}/adoption-verified.json`;
 
 class Exit extends Error {
   constructor(code, lines) { super(lines[0]); this.code = code; this.lines = lines; }
@@ -97,9 +101,10 @@ function parseArgs(argv) {
 }
 const need = (a, flags) => { if (flags.some((f) => a[f] === undefined)) usage(); };
 
-function readText(file, what) {
-  try { return fs.readFileSync(path.resolve(file), 'utf8'); } catch { return usage(`${what} ${file} is not readable`); }
+function readBytes(file, what) {
+  try { return fs.readFileSync(path.resolve(file)); } catch { return usage(`${what} ${file} is not readable`); }
 }
+const readText = (file, what) => readBytes(file, what).toString('utf8');
 /** An MCP result as saved: a JSON value, a JSON string, or a `{ "result": "<json>" }` envelope. */
 function unwrap(x) {
   let v = x;
@@ -118,6 +123,24 @@ function readState(file) {
 }
 const issuesOf = (pages) => pages.flatMap((p) => (Array.isArray(p?.issues) ? p.issues : []));
 const sameSet = (a, b) => { const x = new Set(a); const y = new Set(b); return x.size === y.size && [...x].every((k) => y.has(k)); };
+/** Each key once: the pager accepts a page that partly repeats an earlier one. A key read with two ids is a problem. */
+function uniqueByKey(issues, problems) {
+  const byKey = new Map();
+  for (const i of issues) {
+    const k = String(i?.key ?? '');
+    const prev = byKey.get(k);
+    if (!prev) byKey.set(k, i);
+    else if (idOf(prev) !== idOf(i)) problems.push(`${k} read with two ids (${idOf(prev)}, ${idOf(i)})`);
+  }
+  return [...byKey.values()];
+}
+/** Why a saved read cannot be used (`<label> read <status> — nothing <verb>`, pages not the state's keys), or null. */
+function readProblem(state, issues, { label, verb, pron = 'its' }) {
+  const status = state.final?.status ?? 'in-progress';
+  if (status !== 'complete') return `${label} read ${status} — nothing ${verb}`;
+  if (!sameSet(issues.map((i) => String(i?.key ?? '')), state.keys)) return `${label} pages do not match ${pron} read state — nothing ${verb}`;
+  return null;
+}
 
 // Issue facts — mcp-atlassian 0.23.1 simplified shape, REST `fields` as a fallback.
 const fieldsOf = (i) => (i && typeof i.fields === 'object' && i.fields) || {};
@@ -160,11 +183,18 @@ function typeIndex(list) {
   return map;
 }
 
+/** The issue `issue` duplicates: its key from a Duplicate link, '' for a Duplicate resolution alone, else null. */
+function duplicateOf(issue) {
+  const dup = linksOf(issue).find((l) => /^duplicate$/i.test(String(l?.type?.name ?? '')) && l?.outward_issue?.key);
+  if (dup) return String(dup.outward_issue.key);
+  return /^duplicate$/i.test(resolutionOf(issue)) ? '' : null;
+}
+
 /** The rule that keeps an issue outside (spec §7), first match wins, else `—`. */
 function ruleOf(issue, types) {
-  const dup = linksOf(issue).find((l) => /^duplicate$/i.test(String(l?.type?.name ?? '')) && l?.outward_issue?.key);
-  if (dup) return `duplicate of ${dup.outward_issue.key}`;
-  if (/^duplicate$/i.test(resolutionOf(issue))) return 'duplicate';
+  const dup = duplicateOf(issue);
+  if (dup) return `duplicate of ${dup}`;
+  if (dup === '') return 'duplicate';
   const t = typeName(issue);
   if (types.get(t) === true) return 'subtask';
   if (DEFECT.has(t.toLowerCase())) return 'defect';
@@ -172,7 +202,8 @@ function ruleOf(issue, types) {
   if (isDone(statusOf(issue))) return 'done';
   return NONE;
 }
-const prefill = (rule) => (rule.startsWith('duplicate of ') ? [`duplicate ${rule.slice('duplicate of '.length)}`, 'duplicate'] : PREFILL[rule]);
+/** The Disposition and Reason a rule pre-fills: a Duplicate link names its target. */
+const prefill = (issue, rule) => { const dup = duplicateOf(issue); return dup ? [`duplicate ${dup}`, 'duplicate'] : PREFILL[rule]; };
 
 /** One link of `issue` as a directed edge `<src> <inward phrase> <tgt>` — both endpoint views of a link give the same edge. */
 function edgeOf(issue, link) {
@@ -298,14 +329,13 @@ export function contained(root, rel) {
   const abs = path.resolve(base, rel);
   const lexical = path.relative(base, abs);
   const bad = `${rel} resolves outside the repo`;
-  if (lexical.split(path.sep)[0] === '..' || path.isAbsolute(lexical)) return bad;
+  if (!within(base, abs)) return bad;
   let head = abs;
   while (!fs.existsSync(head) && path.dirname(head) !== head) head = path.dirname(head);
   let realBase;
   let realHead;
   try { realBase = fs.realpathSync.native(base); realHead = fs.realpathSync.native(head); } catch { return bad; }
-  const inside = path.relative(realBase, realHead);
-  if (inside.split(path.sep)[0] === '..' || path.isAbsolute(inside)) return bad;
+  if (!within(realBase, realHead)) return bad;
   let cur = base;
   let below = false;
   for (const part of lexical.split(path.sep)) {
@@ -341,21 +371,20 @@ function preflight(root, cmd, { pending = false } = {}) {
   return { problems: [], parsed, adoption };
 }
 
-const cellKey = (row) => JIRA_CELL_KEY.exec(row?.jira ?? '')?.[1] ?? null;
 /** Jira key → the row id whose `Jira` cell it leads (Epic map, Task table), then `adoption.md` rows. */
 function planKeys(parsed, adoption) {
   const plan = new Map();
-  for (const x of [...parsed.epics, ...parsed.tasks]) { const k = cellKey(x); if (k && !plan.has(k)) plan.set(k, x.id); }
+  for (const x of [...parsed.epics, ...parsed.tasks]) { const k = jiraKeyOf(x); if (k && !plan.has(k)) plan.set(k, x.id); }
   for (const [id, a] of adoption?.rows ?? []) if (!plan.has(a.key)) plan.set(a.key, id);
   return plan;
 }
 
-/** Every `.agents/backlog/adoption/*.md` of `root`, parsed: `[{ rel, stage }]` in name order. */
-function receipts(root) {
-  const dir = path.join(root, ADOPTION_DIR);
+/** Every `*.md` of `<root>/<relDir>` (the receipts), parsed: `[{ name, rel, stage }]` in name order. */
+export function receipts(root, relDir = ADOPTION_DIR) {
+  const dir = path.join(root, relDir);
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return [];
-  return fs.readdirSync(dir).filter((n) => n.endsWith('.md')).sort()
-    .map((n) => ({ rel: `${ADOPTION_DIR}/${n}`, stage: parseStage(fs.readFileSync(path.join(dir, n), 'utf8')) }));
+  return fs.readdirSync(dir).filter((n) => n.endsWith('.md') && fs.statSync(path.join(dir, n)).isFile()).sort()
+    .map((n) => ({ name: n, rel: `${relDir}/${n}`, stage: parseStage(fs.readFileSync(path.join(dir, n), 'utf8')) }));
 }
 const ownPublished = (stage) => new Map(stage.published.filter((p) => TASK_ROW.test(p.row)).map((p) => [p.key, p]));
 
@@ -366,7 +395,7 @@ const ownPublished = (stage) => new Map(stage.published.filter((p) => TASK_ROW.t
 function cmdStage(a, root) {
   need(a, ['slice', 'types', 'state', 'on', 'out']);
   if (!a.page.length || a.groups.length) usage();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(a.on)) usage('--on must be a date (YYYY-MM-DD)');
+  if (!DATE.test(a.on)) usage('--on must be a date (YYYY-MM-DD)');
   const epicField = a['epic-field'] ?? 'parent';
   if (epicField !== 'parent' && epicField !== 'epic-link') usage('--epic-field is parent or epic-link');
   const slice = readJson(a.slice, 'slice');
@@ -378,15 +407,15 @@ function cmdStage(a, root) {
   mustContain(root, outRel);
   const types = typeIndex(readJson(a.types, 'types'));
   const state = readState(a.state);
-  const issues = issuesOf(a.page.map((p) => readJson(p, 'page')));
+  const read = issuesOf(a.page.map((p) => readJson(p, 'page')));
   const linkStatus = new Map(a.link.map((p) => readJson(p, 'link')).map((l) => [String(l?.key ?? ''), statusOf(l)]));
   const pre = preflight(root, 'stage', { pending: true });
   if (pre.problems.length) refuse(pre.problems);
-  const status = state.final?.status ?? 'in-progress';
-  if (status !== 'complete') refuse([`children read ${status} — nothing staged`]);
-  if (!sameSet(issues.map((i) => String(i?.key ?? '')), state.keys)) refuse(['children pages do not match their read state — nothing staged']);
+  const unread = readProblem(state, read, { label: 'children', verb: 'staged', pron: 'their' });
+  if (unread) refuse([unread]);
   const project = projectOfKey(sliceKey);
   const problems = [];
+  const issues = uniqueByKey(read, problems);
   if (typeName(slice) !== 'Epic') problems.push(`slice root ${sliceKey} is not an Epic (${typeName(slice) || 'no type'})`);
   if (projectOf(slice) !== project) problems.push(`slice root ${sliceKey} is in project ${projectOf(slice) || '(none)'}, not ${project}`);
   for (const i of [slice, ...issues]) if (!idOf(i)) problems.push(`no immutable id — moved keys cannot be checked (${i?.key ?? '(no key)'})`);
@@ -399,6 +428,8 @@ function cmdStage(a, root) {
     if (old.problems.length) refuse([`${outRel} is unreadable — ${old.problems[0]}; repair it or remove it first`]);
   }
   const oldById = new Map((old?.rows ?? []).map((r) => [r.Id, r]));
+  // A published adopt row is an installed Task: its disposition stays `adopt` whatever the issue does next.
+  const publishedIds = new Set((old?.published ?? []).filter((p) => TASK_ROW.test(p.row)).map((p) => p.id));
   const oldMoved = old ? old.v('Moved since last stage') : NONE;
   const moved = isNone(oldMoved) ? [] : oldMoved.split(', ').filter(Boolean);
   const renames = new Map();
@@ -419,12 +450,13 @@ function cmdStage(a, root) {
       // A row the rules released (reopened, retyped) gets no stale rule disposition.
       if (rule === NONE && prev.Rule !== NONE) { r.Disposition = NONE; r.Reason = NONE; }
     }
-    if (rule !== NONE) [r.Disposition, r.Reason] = prefill(rule);
+    if (rule !== NONE && !publishedIds.has(id)) [r.Disposition, r.Reason] = prefill(i, rule);
     rows.push(r);
   }
   const live = new Set(issues.map(idOf));
   for (const prev of old?.rows ?? []) {
-    if (!live.has(prev.Id)) rows.push({ ...prev, Rule: 'left the slice', Disposition: 'outside', Reason: 'left the slice' });
+    if (live.has(prev.Id)) continue;
+    rows.push(publishedIds.has(prev.Id) ? { ...prev, Rule: 'left the slice' } : { ...prev, Rule: 'left the slice', Disposition: 'outside', Reason: 'left the slice' });
   }
   for (const r of rows) if (!isNone(r['Depends on'])) r['Depends on'] = listCell(r['Depends on']).map((d) => renames.get(d) ?? d).join(', ');
   rows.sort((x, y) => byIdAsc(x.Id, y.Id));
@@ -479,15 +511,16 @@ function checkStage(stage, parsed) {
   }
   const adopt = stage.rows.filter((r) => r.Disposition === 'adopt');
   const adoptKeys = new Set(adopt.map((r) => r.Key));
+  const published = ownPublished(stage);
   const liveTasks = new Set(parsed.tasks.filter((t) => !t.withdrawn).map((t) => t.id));
-  const ALLOWED = { Type: ['story', 'tech'], Size: ['M', 'H', 'XH'], Scope: ['CORE', 'MUST'] };
   for (const r of stage.rows) {
     const K = r.Key;
     const d = r.Disposition;
     if (isNone(d)) { problems.push(`${K}: no disposition — adopt, outside or duplicate <KEY>`); continue; }
     if (d === 'adopt') {
       counts.adopt += 1;
-      if (r.Rule !== NONE) { problems.push(`${K}: rule ${r.Rule} — cannot be adopted`); continue; }
+      // A rule that came after the publish (the issue closed, left the slice) is a fact, not a refusal.
+      if (r.Rule !== NONE && published.get(K)?.id !== r.Id) { problems.push(`${K}: rule ${r.Rule} — cannot be adopted`); continue; }
       for (const cell of ['Title', 'Epic', 'Type', 'Size', 'Scope']) {
         if (isNone(r[cell])) problems.push(`${K}: ${cell} missing`);
         else if (ALLOWED[cell] && !ALLOWED[cell].includes(r[cell])) problems.push(`${K}: ${cell} ${r[cell]} not in ${ALLOWED[cell].join('/')}`);
@@ -499,7 +532,7 @@ function checkStage(stage, parsed) {
     } else if (d === 'outside') {
       counts.outside += 1;
       if (isNone(r.Reason)) problems.push(`${K}: outside needs a reason`);
-    } else if (new RegExp(`^duplicate ${JIRA_ISSUE_KEY_SOURCE}$`).test(d)) counts.duplicate += 1;
+    } else if (DUPLICATE_DISPOSITION.test(d)) counts.duplicate += 1;
     else problems.push(`${K}: unknown disposition ${d} — adopt, outside or duplicate <KEY>`);
   }
   if (adopt.length) {
@@ -589,23 +622,16 @@ function cmdVerify(a, root) {
   const members = groups.filter((g) => g.kind === 'members');
   const contexts = groups.filter((g) => g.kind === 'context');
   if (!batches.length || members.length !== 1) usage();
-  const stageBytes = fs.readFileSync(path.resolve(a.stage));
-  const stage = parseStage(readText(a.stage, 'stage'));
+  const stageBytes = readBytes(a.stage, 'stage');
+  const stage = parseStage(stageBytes.toString('utf8'));
   const types = typeIndex(readJson(a.types, 'types'));
   const pre = preflight(root, 'verify', { pending: true });
   if (pre.problems.length) refuse(pre.problems);
   const checked = checkStage(stage, pre.parsed);
   if (checked.problems.length) refuse(checked.problems.map((p) => `run check first: ${p}`));
 
-  const unread = [];
-  const readOk = (g, label) => {
-    const s = g.st.final?.status ?? 'in-progress';
-    if (s !== 'complete') unread.push(`${label} read ${s} — nothing verified`);
-    else if (!sameSet(g.issues.map((i) => String(i?.key ?? '')), g.st.keys)) unread.push(`${label} pages do not match its read state — nothing verified`);
-  };
-  batches.forEach((g, n) => readOk(g, `batch ${n + 1}`));
-  readOk(members[0], 'slice');
-  contexts.forEach((g, n) => readOk(g, `context ${n + 1}`));
+  const labelled = [...batches.map((g, n) => [g, `batch ${n + 1}`]), [members[0], 'slice'], ...contexts.map((g, n) => [g, `context ${n + 1}`])];
+  const unread = labelled.map(([g, label]) => readProblem(g.st, g.issues, { label, verb: 'verified' })).filter(Boolean);
   const want = keysOf(stage, pre.parsed).context;
   const ctxKeys = new Set(contexts.flatMap((g) => g.st.keys));
   for (const k of Object.values(want).flat()) if (!ctxKeys.has(k)) unread.push(`context read misses ${k} — nothing verified`);
@@ -657,10 +683,10 @@ function cmdVerify(a, root) {
     if (!p) { pending.push(r); continue; }
     const missing = [];
     if (p.id !== r.Id) missing.push(`its Id ${p.id} is not the staged id ${r.Id}`);
-    if (cellKey(installed.get(p.row)) !== r.Key) missing.push(`${p.row} is not in the Task table with Jira ${r.Key}`);
+    if (jiraKeyOf(installed.get(p.row)) !== r.Key) missing.push(`${p.row} is not in the Task table with Jira ${r.Key}`);
     if (pre.adoption.rows.get(p.row)?.key !== r.Key) missing.push(`adoption.md does not bind ${p.row} to ${r.Key}`);
     const epic = epicBinding && pre.parsed.epics.find((e) => e.id === epicBinding.row);
-    if (!epic || cellKey(epic) !== stage.slice) missing.push(`the slice Epic binding of ${stage.slice} does not match the Epic map`);
+    if (!epic || jiraKeyOf(epic) !== stage.slice) missing.push(`the slice Epic binding of ${stage.slice} does not match the Epic map`);
     if (missing.length) refusals.push(`inconsistent receipt ${r.Key} — ${missing.join('; ')}; repair the receipt or the backlog first`);
     else { reported.push(`already adopted ${r.Key} (${p.row})`); settledBy.add(p.dn); }
   }
@@ -722,6 +748,8 @@ function cmdVerify(a, root) {
     for (const p of rc.stage.published) {
       const adoptKey = adoptById.get(p.id);
       if (adoptKey && adoptKey !== p.key) refusals.push(movedBinding(adoptKey, p.key, p.row));
+      // The slice Epic itself, published before under another key (it moved project).
+      else if (EPIC_ROW.test(p.row) && p.id === stage.rootId && p.key !== stage.slice) refusals.push(movedBinding(stage.slice, p.key, p.row));
     }
   }
 
@@ -773,13 +801,13 @@ function withCells(line, set) {
 function cmdBuild(a, root) {
   need(a, ['stage', 'verified', 'candidate', 'on', 'dn']);
   if (a.page.length || a.groups.length) usage();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(a.on)) usage('--on must be a date (YYYY-MM-DD)');
+  if (!DATE.test(a.on)) usage('--on must be a date (YYYY-MM-DD)');
   if (!/^D-\d+$/.test(a.dn)) usage('--dn must be a decision id (D-<n>)');
   const dir = path.resolve(a.candidate);
   if (dir !== path.join(root, PENDING)) usage(`--candidate must be ${PENDING}`);
   if (overlapsInstalledBacklog(root, dir)) usage('--candidate overlaps the installed backlog');
-  const stageBytes = fs.readFileSync(path.resolve(a.stage));
-  const stageText = readText(a.stage, 'stage');
+  const stageBytes = readBytes(a.stage, 'stage');
+  const stageText = stageBytes.toString('utf8');
   const stage = parseStage(stageText);
   if (!ISSUE_KEY.test(stage.slice)) usage(`stage ${a.stage} is no staging file (# Adoption stage: <KEY>)`);
   const K = stage.slice;
@@ -790,7 +818,7 @@ function cmdBuild(a, root) {
   const pre = preflight(root, 'build');
   if (pre.problems.length) refuse(pre.problems);
   if (stage.problems.length) refuse(stage.problems);
-  if (sha256(stageBytes) !== verified?.stage_sha256) refuse(['staging file changed since verify — run verify again']);
+  if (sha256(stageBytes) !== verified?.stage_sha256) refuse([`staging file changed since verify — run verify again (delete ${PENDING}/ first)`]);
   const diff = stageDiff(stage, verified);
   if (diff) refuse([`stage and verified result differ: ${diff}`]);
   const own = ownPublished(stage);
@@ -816,27 +844,33 @@ function cmdBuild(a, root) {
   if (EPIC_ROW.test(local)) {
     const e = cand.epics.find((x) => x.id === local);
     if (!e) refuse([`${local} is not in the candidate Epic map`]);
-    if (e.jira && cellKey(e) !== K) refuse([`${local} is bound to ${cellKey(e) ?? e.jira}, not ${K}`]);
+    if (e.jira && jiraKeyOf(e) !== K) refuse([`${local} is bound to ${jiraKeyOf(e) ?? e.jira}, not ${K}`]);
     epicId = local;
   } else if (local === 'new') {
     const m = NEW_EPIC.exec(stage.v('New Epic'));
     if (!m) refuse(['Epic: mixed or incomplete — run jira-adopt.mjs check']);
-    epicId = `E${Math.max(0, ...cand.epics.map((e) => Number(e.id.slice(1))).filter(Number.isFinite)) + 1}`;
-    declared = { title: m[1].trim(), outcome: m[2].trim(), assumption: m[3].trim() };
+    // A later batch of a slice whose first batch declared the Epic goes into that Epic.
+    const bound = stage.published.find((p) => EPIC_ROW.test(p.row) && p.key === K && cand.epics.some((e) => e.id === p.row && jiraKeyOf(e) === K));
+    if (bound) epicId = bound.row;
+    else {
+      epicId = nextEpicId(cand);
+      declared = { title: m[1].trim(), outcome: m[2].trim(), assumption: m[3].trim() };
+    }
   } else refuse(['Epic: mixed or incomplete — run jira-adopt.mjs check']);
-  const other = cand.epics.find((x) => x.id !== epicId && cellKey(x) === K);
+  const other = cand.epics.find((x) => x.id !== epicId && jiraKeyOf(x) === K);
   if (other) refuse([`${K} already binds ${other.id}`]);
 
-  let n = Math.max(0, ...cand.tasks.filter((t) => t.epic === epicId).map((t) => Number(t.id.split('-')[1])));
-  const taskOf = new Map(adopt.map((r) => [r.Key, `${epicId}-${(n += 1)}`]));
-  const ids = adopt.map((r) => taskOf.get(r.Key));
+  const ids = nextTaskIds(cand, epicId, adopt.length);
+  const taskOf = new Map(adopt.map((r, i) => [r.Key, ids[i]]));
+  // A dependency on an adopt row published by an earlier batch names that row's Task.
+  const depOf = (d) => taskOf.get(d) ?? own.get(d)?.row ?? d;
 
   // Task rows, in the candidate's own column order, after the Epic's last row.
   let lines = md.split('\n');
   const taskTable = findTaskTable(parseTables(md));
   const value = (r) => ({
     ID: taskOf.get(r.Key), Epic: epicId, Task: r.Title.replace(/\|/g, '\\|'), Type: r.Type, Size: r.Size, Pts: String(SIZE_POINTS[r.Size]),
-    'Depends on': listCell(r['Depends on']).map((d) => taskOf.get(d) ?? d).join(', ') || NONE,
+    'Depends on': listCell(r['Depends on']).map(depOf).join(', ') || NONE,
     Scope: r.Scope, Node: r.Node, Traces: r.Traces, Status: vAdopt.get(r.Key).local_status, Jira: r.Key, Ref: NONE,
   });
   const newRows = adopt.map((r) => { const v = value(r); return `| ${taskTable.header.map((h) => (isNone(v[h]) ? NONE : v[h])).join(' | ')} |`; });
@@ -845,7 +879,7 @@ function cmdBuild(a, root) {
   lines.splice(last ? last._line : taskTable.line + 1, 0, ...newRows);
 
   // The Epic map: a declared Epic before `Quality & upkeep` (it stays last); then the binding and Pts.
-  const epicTable = () => parseTables(lines.join('\n')).find((t) => ['Epic', 'Title', 'Pts', 'Jira'].every((h) => t.header.includes(h)));
+  const epicTable = () => findEpicTable(parseTables(lines.join('\n')));
   if (declared) {
     const t = epicTable();
     const v = { Epic: epicId, Title: declared.title, Outcome: declared.outcome, 'Key assumption': declared.assumption, Pts: '0', 'Depends on': NONE, Jira: K };
@@ -870,18 +904,14 @@ function cmdBuild(a, root) {
   const epicOut = `${epicBase}${blocks}`;
 
   // adoption.md: the installed record plus one row per adopted Task after its table's last row.
-  const adoptionLines = fs.readFileSync(path.join(root, '.agents', 'backlog', 'adoption.md'), 'utf8').split('\n');
-  const heading = adoptionLines.findIndex((l) => /^##\s+Adopted rows\s*$/i.test(l));
-  let at = heading + 1;
-  while (at < adoptionLines.length && !adoptionLines[at].trim().startsWith('|')) at += 1;
-  while (at < adoptionLines.length && adoptionLines[at].trim().startsWith('|')) at += 1;
-  adoptionLines.splice(at, 0, ...adopt.map((r) => `| ${taskOf.get(r.Key)} | ${r.Key} | ${a.on} |`));
+  const adoptionLines = fs.readFileSync(path.join(root, ADOPTION_FILE), 'utf8').split('\n');
+  adoptionLines.splice(adoptedRowsSpan(adoptionLines).end, 0, ...adopt.map((r) => `| ${taskOf.get(r.Key)} | ${r.Key} | ${a.on} |`));
   const adoptionOut = adoptionLines.join('\n');
 
   // The receipt: Task cells, the new bindings, `**Published:**`.
   const rl = stageText.split('\n');
   for (const r of adopt) rl[r._line] = renderRow(COLUMNS.map((c) => (c === 'Task' ? taskOf.get(r.Key) : r[c])));
-  const binding = [...adopt.map((r) => [r.Key, r.Id, taskOf.get(r.Key)])];
+  const binding = adopt.map((r) => [r.Key, r.Id, taskOf.get(r.Key)]);
   if (!stage.published.some((p) => p.key === K && p.row === epicId)) binding.push([K, stage.rootId, epicId]);
   rl.splice(stage.publishedEnd, 0, ...binding.map((b) => renderRow([...b, a.dn])));
   const pubLine = stage.header.get('Published');
@@ -890,7 +920,7 @@ function cmdBuild(a, root) {
 
   // Reconcile the rendered receipt with the verified result before anything is written.
   const back = parseStage(receiptOut);
-  const again = stageDiff({ ...back, rows: back.rows }, verified);
+  const again = stageDiff(back, verified);
   if (back.problems.length || again) refuse([`stage and verified result differ: ${again ?? back.problems[0]}`]);
   const fresh = back.published.filter((p) => p.dn === a.dn);
   const expected = binding.map(([key, id, r]) => `${key}|${id}|${r}`);

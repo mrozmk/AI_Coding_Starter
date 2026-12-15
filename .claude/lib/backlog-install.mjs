@@ -18,23 +18,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { sha256, parseBacklog, sourcePrdOf, writeAtomic, within, JIRA_CELL_KEY, splitCells, cleanId } from './backlog-check.mjs';
+import {
+  sha256, parseBacklog, sourcePrdOf, writeAtomic, isAtomicTempOf, within, relPosix, readIfExists, jiraKeyOf, splitCells,
+  cleanId, epicOfFile, adoptedRowsSpan, ADOPTION_FILE,
+} from './backlog-check.mjs';
 import { refuseUnlessLocal } from './plan-owner.mjs';
-import { contained, parseStage } from './jira-adopt.mjs';
+import { contained, receipts, PENDING, ADOPTION_DIR, VERIFIED_REL, TASK_ROW, EPIC_ROW } from './jira-adopt.mjs';
 
 const USAGE = `usage: backlog-install.mjs snapshot --stage <f> --out <file outside the repo> [--root <dir>]
        backlog-install.mjs manifest --stage <f> --originals <snapshot> [--after <json file>] [--root <dir>]
        backlog-install.mjs discard|install|recover [--root <dir>]`;
 
 const LIB = path.dirname(fileURLToPath(import.meta.url));
-const PENDING = '.agents/.pending-update';
 const MANIFEST = `${PENDING}/manifest.json`;
-const METADATA = new Set(['manifest.json', 'mockups.json', 'carry.json', 'adoption-verified.json']);
+const METADATA = new Set(['manifest.json', 'mockups.json', 'carry.json', path.posix.basename(VERIFIED_REL)]);
 const ABSENT = 'absent';
-const ADOPTION_FILE = '.agents/backlog/adoption.md';
-const RECEIPT_DIR = '.agents/backlog/adoption/';
-const EPIC_FROM = /^backlog\/E\d+-[^/]+\.md$/;
-const RECEIPT_FROM = /^backlog\/adoption\/[^/]+\.md$/;
+// Candidate-relative names under `backlog/` (the pending directory mirrors `.agents/`).
+const RECEIPT_FROM = `${path.posix.relative('.agents', ADOPTION_DIR)}/`;
+const ADOPTION_FROM = path.posix.relative('.agents', ADOPTION_FILE);
+/** True when `name` (relative to a backlog directory) is an Epic file directly in it. */
+const isEpicFile = (name) => !name.includes('/') && epicOfFile(name) !== null;
 
 class Exit extends Error {
   constructor(code, lines) { super(lines[0]); this.code = code; this.lines = lines; }
@@ -58,7 +61,6 @@ function parseArgs(argv) {
 
 const abs = (root, rel) => path.join(root, rel);
 const hashOf = (file) => (fs.existsSync(file) ? sha256(fs.readFileSync(file)) : ABSENT);
-const rel = (root, p) => path.relative(root, path.resolve(p)).split(path.sep).join('/');
 function readJsonFile(file, what) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return usage(`${what} ${file} is not readable JSON`); }
 }
@@ -74,23 +76,24 @@ function catalogDir(root) {
 }
 const filesUnder = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true }).map(String).filter((n) => fs.statSync(path.join(dir, n)).isFile()) : []);
 
+/**
+ * The target classes of a candidate file name, in install order: PRD → Epic files (installs, then
+ * removals) → catalog → backlog.md → adoption.md → receipts. `to` gives the installed path (null:
+ * no class); `adoption` marks a class only an adoption run may write.
+ */
+const CLASSES = [
+  { kind: 'prd', rank: 0, match: (f) => f === 'PRD.md', to: (root) => sourcePrd(root) },
+  { kind: 'epic', rank: 1, match: (f) => f.startsWith('backlog/') && isEpicFile(f.slice('backlog/'.length)), to: (root, f) => `.agents/${f}` },
+  { kind: 'catalog', rank: 3, match: (f) => f.startsWith('regression/'), to: (root, f) => { const c = catalogDir(root); return c ? `${c.replace(/\/$/, '')}/${f.slice('regression/'.length)}` : null; } },
+  { kind: 'backlog', rank: 4, match: (f) => f === 'backlog.md', to: () => '.agents/backlog.md' },
+  { kind: 'adoption', rank: 5, adoption: true, match: (f) => f === ADOPTION_FROM, to: () => ADOPTION_FILE },
+  { kind: 'receipt', rank: 6, adoption: true, match: (f) => f.startsWith(RECEIPT_FROM) && !f.slice(RECEIPT_FROM.length).includes('/') && f.endsWith('.md'), to: (root, f) => `.agents/${f}` },
+];
+const classOf = (from) => CLASSES.find((c) => c.match(from)) ?? null;
 /** The installed path a candidate file `from` stands for, or null when it has no class. */
-function pathOf(root, from) {
-  if (from === 'PRD.md') return sourcePrd(root);
-  if (from === 'backlog.md') return '.agents/backlog.md';
-  if (EPIC_FROM.test(from) || from === 'backlog/adoption.md' || RECEIPT_FROM.test(from)) return `.agents/${from}`;
-  if (from.startsWith('regression/')) { const c = catalogDir(root); return c ? `${c.replace(/\/$/, '')}/${from.slice('regression/'.length)}` : null; }
-  return null;
-}
-/** Install order: PRD → Epic files (installs, then removals) → catalog → backlog.md → adoption.md → receipts. */
-function rank(t) {
-  if (t.from === 'PRD.md') return 0;
-  if (EPIC_FROM.test(t.from)) return t.candidate === ABSENT ? 2 : 1;
-  if (t.from.startsWith('regression/')) return 3;
-  if (t.from === 'backlog.md') return 4;
-  if (t.from === 'backlog/adoption.md') return 5;
-  return 6;
-}
+const pathOf = (root, from) => classOf(from)?.to(root, from) ?? null;
+/** An Epic file the run removes installs after the Epic files it writes. */
+const rank = (t) => { const c = classOf(t.from); return c.kind === 'epic' && t.candidate === ABSENT ? 2 : c.rank; };
 const ordered = (targets) => [...targets].sort((x, y) => rank(x) - rank(y) || (x.from < y.from ? -1 : x.from > y.from ? 1 : 0));
 
 /** The shape problems of a manifest (exit 2 for an unknown class, exit 1 for an incomplete or ambiguous set). */
@@ -100,7 +103,7 @@ function checkShape(root, m) {
   for (const t of m.targets) {
     if (typeof t?.path !== 'string' || typeof t?.from !== 'string' || !hex(t.original) || !hex(t.candidate)) usage('manifest.json is malformed');
     if (pathOf(root, t.from) === null) usage(`unknown target ${t.from}`);
-    const adoptionTarget = t.path === ADOPTION_FILE || t.path.startsWith(RECEIPT_DIR);
+    const adoptionTarget = t.path === ADOPTION_FILE || t.path.startsWith(`${ADOPTION_DIR}/`) || classOf(t.from).adoption;
     if (adoptionTarget && !m.adoption) usage('adoption targets need an adoption run');
   }
   const problems = [];
@@ -113,8 +116,8 @@ function checkShape(root, m) {
   if (m.adoption) {
     if (typeof m.adoption.stage !== 'string') usage('manifest.json is malformed');
     const froms = new Set(m.targets.map((t) => t.from));
-    const receipt = `backlog/adoption/${path.basename(m.adoption.stage)}`;
-    for (const f of ['PRD.md', 'backlog.md', 'backlog/adoption.md', receipt]) if (!froms.has(f)) problems.push(`missing target ${f}`);
+    const receipt = `${RECEIPT_FROM}${path.basename(m.adoption.stage)}`;
+    for (const f of ['PRD.md', 'backlog.md', ADOPTION_FROM, receipt]) if (!froms.has(f)) problems.push(`missing target ${f}`);
     for (const t of m.targets) if (t.candidate === ABSENT) problems.push(`an adoption run removes no file: ${t.path}`);
   }
   if (problems.length) refuse(problems);
@@ -158,14 +161,15 @@ function checker(root) {
 
 /** Every installed path an adoption run may replace or read. */
 function runFiles(root, stageRel) {
-  const epics = filesUnder(abs(root, '.agents/backlog')).filter((n) => /^E\d+-[^/]+\.md$/.test(n)).map((n) => `.agents/backlog/${n}`);
+  const epics = filesUnder(abs(root, '.agents/backlog')).map((n) => n.split(path.sep).join('/')).filter(isEpicFile).map((n) => `.agents/backlog/${n}`);
   const c = catalogDir(root);
   const catalog = c ? filesUnder(abs(root, c)).map((n) => `${c.replace(/\/$/, '')}/${n.split(path.sep).join('/')}`) : [];
   return [sourcePrd(root), '.agents/backlog.md', ...epics.sort(), ADOPTION_FILE, stageRel, ...catalog, 'docs/architecture.md'];
 }
 const stageRelOf = (root, f) => {
-  const r = rel(root, f);
-  if (!/^\.agents\/backlog\/adoption\/[^/]+\.md$/.test(r)) usage('--stage must be a staging file under .agents/backlog/adoption/');
+  const r = relPosix(root, path.resolve(f));
+  const name = r.startsWith(`${ADOPTION_DIR}/`) ? r.slice(ADOPTION_DIR.length + 1) : '';
+  if (!/^[^/]+\.md$/.test(name)) usage(`--stage must be a staging file under ${ADOPTION_DIR}/`);
   return r;
 };
 
@@ -181,32 +185,27 @@ function cmdSnapshot(a, root) {
   console.log(`snapshot: ${Object.keys(files).length} file(s) → ${out}`);
 }
 
-/** The bindings of one tree: `[{ id, key }]` — Jira cells, adoption.md rows, every receipt's Published rows. */
-function bindings(md, adoptionMd, receipts) {
-  const out = [];
+/** The binding ids of each kind, built once so a refusal names the key and not the id. */
+const cellBinding = (row, key) => `cell ${row}=${key}`;
+const adoptionBinding = (row, key) => `adoption ${row}=${key}`;
+const publishedBinding = (name, p) => `published ${name} ${p.key}|${p.id}|${p.row}|${p.dn}`;
+
+/** The bindings of one tree: `Map<id, key>` — Jira cells, adoption.md rows, every receipt's Published rows. */
+function bindings(md, adoptionMd, receiptList) {
+  const out = new Map();
   if (md) {
     const b = parseBacklog(md);
-    for (const x of [...b.epics, ...b.tasks]) { const k = JIRA_CELL_KEY.exec(x.jira ?? '')?.[1]; if (k) out.push({ id: `cell ${x.id}=${k}`, key: k }); }
+    for (const x of [...b.epics, ...b.tasks]) { const k = jiraKeyOf(x); if (k) out.set(cellBinding(x.id, k), k); }
   }
-  if (adoptionMd) {
-    const lines = adoptionMd.split('\n');
-    const h = lines.findIndex((l) => /^##\s+Adopted rows\s*$/i.test(l));
-    if (h !== -1) {
-      let i = h + 1;
-      while (i < lines.length && !lines[i].trim().startsWith('|')) i += 1;
-      for (i += 2; i < lines.length && lines[i].trim().startsWith('|'); i += 1) {
-        const c = splitCells(lines[i]).map(cleanId);
-        out.push({ id: `adoption ${c[0]}=${c[1]}`, key: c[1] });
-      }
-    }
+  const lines = adoptionMd ? adoptionMd.split('\n') : [];
+  const span = adoptionMd ? adoptedRowsSpan(lines) : null;
+  for (let i = (span?.head ?? 0) + 2; span && i < span.end; i += 1) {
+    const c = splitCells(lines[i]).map(cleanId);
+    out.set(adoptionBinding(c[0], c[1]), c[1]);
   }
-  for (const [name, text] of receipts) {
-    for (const p of parseStage(text).published) out.push({ id: `published ${name} ${p.key}|${p.id}|${p.row}|${p.dn}`, key: p.key });
-  }
+  for (const { name, stage } of receiptList) for (const p of stage.published) out.set(publishedBinding(name, p), p.key);
   return out;
 }
-const readOr = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
-const receiptsIn = (dir) => filesUnder(dir).filter((n) => n.endsWith('.md') && !n.includes(path.sep)).sort().map((n) => [n, fs.readFileSync(path.join(dir, n), 'utf8')]);
 
 function cmdManifest(a, root) {
   if (!a.stage || !a.originals) usage();
@@ -217,7 +216,7 @@ function cmdManifest(a, root) {
   if (!Array.isArray(after)) usage('--after must hold a JSON array');
   const pend = abs(root, PENDING);
   if (!fs.existsSync(pend)) usage(`no ${PENDING}`);
-  const verified = readJsonFile(abs(root, `${PENDING}/adoption-verified.json`), 'verified result');
+  const verified = readJsonFile(abs(root, VERIFIED_REL), 'verified result');
   const froms = filesUnder(pend).map((n) => n.split(path.sep).join('/')).filter((n) => !METADATA.has(n)).sort();
   const problems = [];
   const targets = [];
@@ -231,7 +230,9 @@ function cmdManifest(a, root) {
   if (problems.length) refuse(problems);
   if ((snap.files[stageRel] ?? ABSENT) !== verified.stage_sha256) refuse(`${stageRel} changed since verify — re-run /update-backlog`);
   const listed = new Set(targets.map((t) => t.path));
-  for (const p of Object.keys(snap.files)) if (/^\.agents\/backlog\/E\d+-[^/]+\.md$/.test(p) && snap.files[p] !== ABSENT && !listed.has(p)) problems.push(`missing target ${p.slice('.agents/'.length)}`);
+  for (const p of Object.keys(snap.files)) {
+    if (p.startsWith('.agents/backlog/') && isEpicFile(p.slice('.agents/backlog/'.length)) && snap.files[p] !== ABSENT && !listed.has(p)) problems.push(`missing target ${p.slice('.agents/'.length)}`);
+  }
   const m = {
     v: 1, adoption: { stage: stageRel }, targets,
     inputs: 'docs/architecture.md' in snap.files ? [{ path: 'docs/architecture.md', sha256: snap.files['docs/architecture.md'] }] : [],
@@ -241,27 +242,34 @@ function cmdManifest(a, root) {
   checkShape(root, m);
 
   // Only the verified bindings may change: candidate − installed = expected, installed − candidate = ∅.
-  const installed = bindings(readOr(abs(root, '.agents/backlog.md')), readOr(abs(root, ADOPTION_FILE)), receiptsIn(abs(root, RECEIPT_DIR)));
-  const cand = bindings(readOr(path.join(pend, 'backlog.md')), readOr(path.join(pend, 'backlog/adoption.md')), receiptsIn(path.join(pend, 'backlog/adoption')));
+  // The candidate holds only this run's receipt (Phase 6 copies no receipt): every other installed
+  // receipt stands for itself on the candidate side.
+  const installedReceipts = receipts(root);
+  const candReceipts = receipts(root, `${PENDING}/${RECEIPT_FROM.slice(0, -1)}`);
+  const candNames = new Set(candReceipts.map((r) => r.name));
+  const installed = bindings(readIfExists(abs(root, '.agents/backlog.md')), readIfExists(abs(root, ADOPTION_FILE)), installedReceipts);
+  const cand = bindings(readIfExists(path.join(pend, 'backlog.md')), readIfExists(path.join(pend, ADOPTION_FROM)),
+    [...installedReceipts.filter((r) => !candNames.has(r.name)), ...candReceipts]);
   const name = path.basename(stageRel);
-  const receipt = parseStage(readOr(path.join(pend, 'backlog/adoption', name)) ?? '');
-  const expected = new Set();
+  const receipt = candReceipts.find((r) => r.name === name)?.stage ?? { published: [] };
+  const expected = new Map();
+  // Every verified key must reach the receipt: a binding the candidate dropped whole is a change too.
+  const lost = [];
   for (const v of verified.adopt ?? []) {
-    const p = receipt.published.find((x) => x.key === v.key && x.id === v.id && /^E\d+-\d+$/.test(x.row));
-    if (!p) continue;
-    expected.add(`cell ${p.row}=${v.key}`).add(`adoption ${p.row}=${v.key}`).add(`published ${name} ${p.key}|${p.id}|${p.row}|${p.dn}`);
+    const p = receipt.published.find((x) => x.key === v.key && x.id === v.id && TASK_ROW.test(x.row));
+    if (!p) { lost.push(['', v.key]); continue; }
+    for (const id of [cellBinding(p.row, v.key), adoptionBinding(p.row, v.key), publishedBinding(name, p)]) expected.set(id, v.key);
   }
   const root0 = verified.root ?? {};
-  const epic = receipt.published.find((x) => x.key === root0.key && x.id === root0.id && /^E\d+$/.test(x.row));
-  if (epic) expected.add(`cell ${epic.row}=${epic.key}`).add(`published ${name} ${epic.key}|${epic.id}|${epic.row}|${epic.dn}`);
-  const inst = new Set(installed.map((b) => b.id));
-  const candSet = new Set(cand.map((b) => b.id));
+  const epic = receipt.published.find((x) => x.key === root0.key && x.id === root0.id && EPIC_ROW.test(x.row));
+  if (epic) for (const id of [cellBinding(epic.row, epic.key), publishedBinding(name, epic)]) expected.set(id, epic.key);
+  else if ((verified.adopt ?? []).length) lost.push(['', root0.key]);
   const bad = [
-    ...cand.filter((b) => !inst.has(b.id) && !expected.has(b.id)),
-    ...installed.filter((b) => !candSet.has(b.id)),
-  ].map((b) => `unverified binding change: ${b.key}`);
-  const keyOf = (id) => /[ =]([A-Z][A-Z0-9_]*-\d+)/.exec(id.replace(/^published \S+ /, ' '))?.[1] ?? id;
-  for (const id of expected) if (!candSet.has(id)) bad.push(`unverified binding change: ${keyOf(id)}`);
+    ...lost,
+    ...[...cand].filter(([id]) => !installed.has(id) && !expected.has(id)),
+    ...[...installed].filter(([id]) => !cand.has(id)),
+    ...[...expected].filter(([id]) => !cand.has(id)),
+  ].map(([, key]) => `unverified binding change: ${key}`);
   if (bad.length) refuse(bad);
   writeAtomic(abs(root, MANIFEST), `${JSON.stringify(m, null, 2)}\n`);
   console.log(`manifest: ${targets.length} target(s)`);
@@ -300,8 +308,7 @@ function cmdRecover(root) {
     const file = abs(root, t.path);
     const dir = path.dirname(file);
     if (!fs.existsSync(dir)) continue;
-    const own = new RegExp(`^${path.basename(file).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.tmp\\.\\d+$`);
-    for (const n of fs.readdirSync(dir)) if (own.test(n)) fs.rmSync(path.join(dir, n));
+    for (const n of fs.readdirSync(dir)) if (isAtomicTempOf(file, n)) fs.rmSync(path.join(dir, n));
   }
   const state = m.targets.map((t) => {
     const h = hashOf(abs(root, t.path));

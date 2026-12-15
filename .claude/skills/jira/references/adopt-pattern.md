@@ -59,7 +59,9 @@ The script writes every child once — its immutable id, type, status, `updated`
 rows a rule keeps outside (`done`, `defect`, `support`, `subtask`, `duplicate of <KEY>`), plus every
 link of an adoptable child as one directed edge (a Done target `resolved — Done`). A rerun keeps the
 author's cells by id, follows a moved key (`**Moved since last stage:**`), marks a vanished id
-`left the slice`, and copies `## Published` byte for byte. Same reads → the same bytes.
+`left the slice`, and copies `## Published` byte for byte. Same reads → the same bytes. A published
+`adopt` row stays `adopt` when its issue later closes or leaves the slice: the fresh `Rule` cell records
+it, and `check` does not refuse it.
 
 On the first use in a project, confirm one `Blocks` link reads "is blocked by" on the dependent's
 side in the staged edges before trusting the rest.

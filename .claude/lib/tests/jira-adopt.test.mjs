@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { splitCells as cells } from '../backlog-check.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LIB = path.resolve(HERE, '..');
@@ -49,7 +50,6 @@ function stageArgs(dir, { state = R('reads/children-state.json'), page = R('read
 const stageWith = (dir, issues) => { const r = readOf(issues); return run(...stageArgs(dir, r)); };
 
 // The Candidates table of a staging file: Map key → { column: cell }.
-const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim());
 function rows(text) {
   const lines = text.split('\n');
   const h = lines.findIndex((l) => l.startsWith('| Key | Id | Jira type'));
@@ -119,6 +119,15 @@ test('stage: writes every child once with its id, type, status and rule', () => 
   const bad = run(...stageArgs(dir, { out: wrong }));
   assert.equal(bad.status, 2, both(bad));
   assert.ok(!fs.existsSync(wrong));
+  // Overlapping pages (the pager accepts a partly repeated page) stage each child once.
+  const twice = copy();
+  const r2 = run(...stageArgs(twice), '--page', R('reads/children-1.json'));
+  assert.equal(r2.status, 0, both(r2));
+  assert.deepEqual([...rows(read(path.join(twice, STAGE_REL))).keys()], ['PAY-8', 'PAY-9', 'PAY-10', 'PAY-11', 'PAY-12', 'PAY-13', 'PAY-14']);
+  const page2 = writeJson({ issues: children().filter((i) => i.key === 'PAY-8').map((i) => ({ ...i, id: '19999' })) });
+  const clash = run(...stageArgs(copy()), '--page', page2);
+  assert.equal(clash.status, 1, both(clash));
+  assert.ok(clash.stderr.includes('PAY-8 read with two ids (10008, 19999)'), both(clash));
 });
 
 test("stage: a rerun with the same reads writes the same bytes and keeps the author's cells", () => {
@@ -345,6 +354,10 @@ test('verify: refuses a key already in the plan and an id bound under another ke
     prepare: (d) => fs.writeFileSync(path.join(d, '.agents/backlog/adoption/PAY-50.md'),
       '# Adoption stage: PAY-50\n\n## Published\n| Key | Id | Row | D-n |\n|-----|----|-----|-----|\n| PAY-5 | 10010 | E1-9 | D-1 |\n'),
   }, 'PAY-10 is PAY-5, already bound to E1-9 — a moved key; rebinding is #470');
+  refusesVerify({
+    prepare: (d) => fs.writeFileSync(path.join(d, '.agents/backlog/adoption/OPS-50.md'),
+      '# Adoption stage: OPS-50\n\n## Published\n| Key | Id | Row | D-n |\n|-----|----|-----|-----|\n| OPS-50 | 10007 | E2 | D-1 |\n'),
+  }, 'PAY-7 is OPS-50, already bound to E2 — a moved key; rebinding is #470');
   const pay5 = { ...JSON.parse(JSON.stringify(batchIssues().find((i) => i.key === 'PAY-10'))), key: 'PAY-5' };
   refusesVerify({
     prepare: (d) => edit(d, BACKLOG, (md) => setJira(md, 'E1-1', 'PAY-5')),
@@ -416,12 +429,12 @@ test('verify: an edited issue is reported, not refused, and the result carries t
 // ---------------------------------------------------------------------------------------------
 
 const PENDING_REL = '.agents/.pending-update';
-/** The Phase 6 copy of the backlog set and the candidate PRD into `.agents/.pending-update/`. */
+/** The Phase 6 copy into `.agents/.pending-update/`: backlog.md, every Epic file and the candidate PRD (build writes adoption.md and the receipt). */
 function candidateSet(dir) {
   const pend = path.join(dir, PENDING_REL);
-  fs.mkdirSync(pend, { recursive: true });
+  fs.mkdirSync(path.join(pend, 'backlog'), { recursive: true });
   fs.copyFileSync(path.join(dir, BACKLOG), path.join(pend, 'backlog.md'));
-  fs.cpSync(path.join(dir, '.agents/backlog'), path.join(pend, 'backlog'), { recursive: true });
+  for (const n of fs.readdirSync(path.join(dir, '.agents/backlog')).filter((x) => /^E\d+-.+\.md$/.test(x))) fs.copyFileSync(path.join(dir, '.agents/backlog', n), path.join(pend, 'backlog', n));
   fs.copyFileSync(R('prd-candidate.md'), path.join(pend, 'PRD.md'));
   return pend;
 }
@@ -437,8 +450,8 @@ function built(text = FILLED(), { prepare } = {}) {
   return { dir, pend, r: build(dir) };
 }
 /** A built copy whose candidate backlog files are installed by hand and the pending directory gone. */
-function published() {
-  const { dir, pend, r } = built();
+function published(text = FILLED()) {
+  const { dir, pend, r } = built(text);
   assert.equal(r.status, 0, both(r));
   fs.copyFileSync(path.join(pend, 'backlog.md'), path.join(dir, BACKLOG));
   fs.cpSync(path.join(pend, 'backlog'), path.join(dir, '.agents/backlog'), { recursive: true });
@@ -541,8 +554,10 @@ test('build: a new Epic goes before Quality & upkeep', async () => {
 test('build: refuses a staging file changed since verify', () => {
   const { dir, pend, r } = built(FILLED(), { prepare: (d) => edit(d, STAGE_REL, (md) => md.replace('| unplanned |', '| unplanneD |')) });
   assert.equal(r.status, 1, both(r));
-  assert.ok(r.stderr.includes('staging file changed since verify — run verify again'), both(r));
+  assert.ok(r.stderr.includes('staging file changed since verify — run verify again (delete .agents/.pending-update/ first)'), both(r));
   assert.equal(read(path.join(pend, 'backlog.md')), read(path.join(dir, BACKLOG)));
+  fs.rmSync(pend, { recursive: true });
+  assert.equal(verify(dir).status, 0, 'the restart the refusal names works');
   const d2 = built(FILLED(), {
     prepare: (d) => edit(d, OUT_REL, (j) => { const o = JSON.parse(j); o.inventory = o.inventory.filter((x) => x.key !== 'PAY-12'); return JSON.stringify(o); }),
   });
@@ -550,6 +565,43 @@ test('build: refuses a staging file changed since verify', () => {
   assert.ok(d2.r.stderr.includes('stage and verified result differ: PAY-12'), both(d2.r));
   assert.equal(read(path.join(d2.pend, 'backlog.md')), read(path.join(d2.dir, BACKLOG)));
   assert.ok(!fs.existsSync(path.join(d2.pend, 'backlog/adoption/PAY-7.md')) || read(path.join(d2.pend, 'backlog/adoption/PAY-7.md')) === FILLED());
+});
+
+test('build: a second batch goes into the Epic the first batch declared and depends on its published rows', async () => {
+  const { parseBacklog } = await import('../backlog-check.mjs');
+  let text = FILLED().replace('**Local Epic:** E1', '**Local Epic:** new').replace('**New Epic:** —', '**New Epic:** Checkout · Outcome: shoppers finish a failed checkout · Key assumption: a retry recovers most failures');
+  text = setRow(setRow(text, 'PAY-8', { Epic: 'new' }), 'PAY-10', { Epic: 'new' });
+  const dir = published(text);
+  edit(dir, STAGE_REL, (t) => setRow(t, 'PAY-12', { Disposition: 'adopt', Title: 'Gift wrap', Epic: 'new', Type: 'story', Size: 'M', Scope: 'MUST', 'Depends on': 'PAY-8', Reason: '—' }));
+  const c = check(dir, path.join(dir, STAGE_REL));
+  assert.equal(c.status, 0, both(c));
+  const v = verify(dir, { batches: batchOf([...batchIssues(), ...memberIssues().filter((i) => i.key === 'PAY-12')]) });
+  assert.equal(v.status, 0, both(v));
+  const pend = candidateSet(dir);
+  const r = run('build', '--root', dir, '--stage', path.join(dir, STAGE_REL), '--verified', path.join(dir, OUT_REL),
+    '--candidate', pend, '--on', '2026-12-16', '--dn', 'D-3');
+  assert.equal(r.status, 0, both(r));
+  const b = parseBacklog(read(path.join(pend, 'backlog.md')));
+  assert.deepEqual(b.epics.map((e) => e.id), ['E1', 'E3', 'E2']);
+  assert.deepEqual(b.tasks.filter((t) => t.epic === 'E3').map((t) => [t.id, t.deps]), [['E3-1', []], ['E3-2', ['E3-1']], ['E3-3', ['E3-1']]]);
+});
+
+test('stage: a published adopt row stays adopted when its issue closes or leaves the slice', () => {
+  const dir = published();
+  const file = path.join(dir, STAGE_REL);
+  const closed = pick(children(), 'PAY-8', (i) => ({ ...i, status: STATUS.done }));
+  let r = stageWith(dir, closed);
+  assert.equal(r.status, 0, both(r));
+  let rs = rows(read(file));
+  assert.deepEqual([rs.get('PAY-8').Rule, rs.get('PAY-8').Disposition, rs.get('PAY-8').Task], ['done', 'adopt', 'E1-3']);
+  r = check(dir, file);
+  assert.equal(r.status, 0, both(r));
+  r = stageWith(dir, closed.filter((i) => i.key !== 'PAY-10'));
+  assert.equal(r.status, 0, both(r));
+  rs = rows(read(file));
+  assert.deepEqual([rs.get('PAY-10').Rule, rs.get('PAY-10').Disposition, rs.get('PAY-10').Task], ['left the slice', 'adopt', 'E1-4']);
+  r = check(dir, file);
+  assert.equal(r.status, 0, both(r));
 });
 
 test('build: refuses an Epic bound to another key and a slice key bound to another Epic', () => {

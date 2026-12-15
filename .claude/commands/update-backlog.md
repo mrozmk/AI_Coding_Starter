@@ -208,7 +208,9 @@ not run — no new R-n for an adopted Task; an adopted Task keeps its staged `Tr
 4. Phase 6 copy, then `node .claude/lib/jira-adopt.mjs build --stage <file> --verified .agents/.pending-update/adoption-verified.json --candidate .agents/.pending-update --on <today> --dn <next D>`
    — the Task rows, the Epic binding and recomputed `Pts`, the Epic-file headings, the appended
    `adoption.md` rows and the receipt. Its `note: closing audit` lines and the other Quality-Tasks
-   rules run as Phase 3 for `add` intents (a protected audit → the Phase 4 question).
+   rules run as Phase 3 for `add` intents (a protected audit → the Phase 4 question). Exit 1 →
+   show its lines, delete `.agents/.pending-update/`, stop (a `staging file changed since verify`
+   restarts from step 1).
 5. A pending discovery `D-n` (Reconcile mode) is reconciled jointly: an `R-n` an adopted Task
    traces gets that Task — no keyless `add` Task is built for it — and `**Current:**` bumps once.
    The adoption's own `D-n`: kind `scope`, `Sources:` the staging file and its hash, `Tasks:` the
@@ -464,7 +466,8 @@ of every Epic file** — changed or not; an Epic file the run removes is absent,
   blocks and criteria in the Epic files (above); AC ids from `nextAc` (never renumber).
 - `node .claude/lib/backlog-check.mjs --candidate .agents/.pending-update --write` — validates the
   set and, when it passes, renders the story map and the `>` meta lines inside the candidate
-  directory (the repo files are never touched). Errors → back to the preview with the errors; the
+  directory (the repo files are never touched). An adoption run runs step 6 of ### Adoption source
+  (`--adoption`) instead, on every validation and rebuild — never this plain call. Errors → back to the preview with the errors; the
   repo is unchanged.
 - **Mockups to update or confirm:** `node .claude/lib/backlog-check.mjs --mockups --candidate .agents/.pending-update`
   (read-only) → its `changed` rows (a mockup tied, in the repo or the candidate, to a Task this run
