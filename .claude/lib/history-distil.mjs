@@ -811,6 +811,7 @@ function render(args) {
     const open = openQuestions(disc);
     const slice = sliceOne(prd);
     const firstCite = (id) => alive.get(id).citations[0];
+    const prevKeys = (ref) => (t.questions ?? []).find((p) => p?.ref === ref && Array.isArray(p.keys))?.keys;
     const questions = [];
     const handoffs = [];
     for (const cand of cands.values()) {
@@ -828,12 +829,11 @@ function render(args) {
         basis = `history ${topic} ${date} — gap — ${cand.missing} ${at(cl[0])}`;
       }
       const ref = `hq-${sha256(`${topic}|${cand.cid}`).slice(0, 12)}`;
-      const keys = new Set(cl.flatMap((c) => c.citations.map((x) => x.key)));
-      const keysSorted = [...keys].sort();
-      const q = { ref, class: cand.class, claims: cand.claims, text, basis, blocks: 'no', routing: 'held', held: null, id: null, linked: null, settled_by: null, keys: keysSorted, _keys: keys.size };
+      const keys = [...new Set(cl.flatMap((c) => c.citations.map((x) => x.key)))].sort();
+      const q = { ref, class: cand.class, claims: cand.claims, text, basis, blocks: 'no', routing: 'held', held: null, id: null, linked: null, settled_by: null, keys };
       // [D-Q]: a ref first bound to other keys names other evidence — never reuse its Q-n.
-      const bound = t.question_keys?.[ref] ?? (t.questions ?? []).find((p) => p?.ref === ref && Array.isArray(p.keys))?.keys;
-      if (Array.isArray(bound) && bound.join('\n') !== keysSorted.join('\n')) q.held = 'question evidence changed';
+      const bound = t.question_keys?.[ref] ?? prevKeys(ref);
+      if (Array.isArray(bound) && bound.join('\n') !== keys.join('\n')) q.held = 'question evidence changed';
       else if (cand.quals.length > 1) q.held = 'question qualification ambiguous';
       else if (!cand.quals.length || !['business', 'technical'].includes(cand.quals[0].subject)) q.held = 'question unqualified';
       else {
@@ -855,10 +855,10 @@ function render(args) {
       }
       questions.push(q);
     }
-    questions.sort((a, b) => CLASS_RANK[a.class] - CLASS_RANK[b.class] || b._keys - a._keys || (a.claims[0] < b.claims[0] ? -1 : a.claims[0] > b.claims[0] ? 1 : 0));
+    questions.sort((a, b) => CLASS_RANK[a.class] - CLASS_RANK[b.class] || b.keys.length - a.keys.length || (a.claims[0] < b.claims[0] ? -1 : a.claims[0] > b.claims[0] ? 1 : 0));
     const seenRef = new Set();
     const ranked = questions.filter((q) => (seenRef.has(q.ref) ? false : seenRef.add(q.ref))).map((q, i) => {
-      const { _keys, held, ...rest } = q;
+      const { held, ...rest } = q;
       return { rank: i + 1, ...rest, ...(held ? { held } : {}) };
     });
 
@@ -897,7 +897,6 @@ function render(args) {
     writeReplace(logAbs, insertLog(log, `## [${date}] distil | ${topic} — ${page.claims} claims, ${refused.length} refused, ${ledgerBound} questions`));
     const { page: _old, invalidated: _inv, ...base } = t;
     const claims = survivors.map((c) => ({ id: c.id, kind: c.kind, cites: c.citations.map((x) => ({ key: x.key, version: x.version })) }));
-    const prevKeys = (ref) => (t.questions ?? []).find((p) => p?.ref === ref && Array.isArray(p.keys))?.keys;
     const newRefs = Object.fromEntries(ranked.filter((q) => !Object.hasOwn(t.question_keys ?? {}, q.ref))
       .map((q) => [q.ref, prevKeys(q.ref) ?? q.keys]));
     cov.topics[topic] = {
@@ -1060,7 +1059,7 @@ function validInvalidated(t) {
   return inv.claims.every((x) => x && typeof x === 'object' && ids.has(x.id) && ['changed', 'withdrawn'].includes(x.state) && citeKey(x.key));
 }
 
-/** The blocking note of a topic, NOTHING_SURVIVED (still classified), or null. Reads no store. */
+/** The blocking note of a topic, or null when its claims can be classified. Reads no store. */
 function topicNote(root, topic, t, { projects, siteFp, recover }) {
   if (t.status !== 'distilled' && t.status !== 'stale') return 'not distilled';
   if (typeof t.partition !== 'string' || !/^[0-9a-f]{16}$/.test(t.partition) || siteFp !== t.site_fp) return SITE_CHANGED;
@@ -1085,13 +1084,12 @@ function topicNote(root, topic, t, { projects, siteFp, recover }) {
   if (slot) return slot;
   if (t.claims_sha256 !== sha256(JSON.stringify(t.claims)) || !validInvalidated(t)) return MAP_UNREADABLE;
   if (readIf(root, pageRel(topic)) === null) return `page missing — rerun /setup:distil-history --resume ${topic}`;
-  if (t.status === 'stale' && t.invalidated?.redistil) return NOTHING_SURVIVED;
   return null;
 }
 
 /** One partition's manifest and the rows of its cited scopes, read after the containment preflight. */
 function readPartition(host, fp, scopes) {
-  const pf = storePreflight(host, fp, (m) => fail(m));
+  const pf = storePreflight(host, fp, fail);
   if (!pf.exists) return null;
   const mpath = path.join(pf.dir, 'manifest.json');
   const mtext = fs.readFileSync(mpath, 'utf8');
@@ -1158,9 +1156,10 @@ function check(root, { topic, date, recover = false }) {
   const topics = names.map((name, i) => {
     const t = cov.topics[name];
     const ok = TOPIC_RE.test(name) && t && typeof t === 'object' && !Array.isArray(t);
-    return { name, ordinal: i + 1, t: ok ? t : null, note: ok ? topicNote(root, name, t, ctx) : 'topic record unreadable' };
+    const note = ok ? topicNote(root, name, t, ctx) : 'topic record unreadable';
+    return { name, ordinal: i + 1, t: ok ? t : null, note, blocked: note !== null };
   });
-  const live = topics.filter((x) => x.note === null || x.note === NOTHING_SURVIVED);
+  const live = topics.filter((x) => !x.blocked);
   const jiraScopes = (t) => [...new Set(t.claims.flatMap((c) => c.cites).filter((x) => KEY_RE.test(x.key)).map((x) => `jira/${KEY_RE.exec(x.key)[1]}`))];
   const parts = new Map();
   for (const fp of [...new Set(live.map((x) => x.t.partition))].sort()) {
@@ -1170,7 +1169,7 @@ function check(root, { topic, date, recover = false }) {
   const scopeCites = new Map();
   for (const x of live) {
     const { part } = parts.get(x.t.partition);
-    if (!part) { x.note = SITE_CHANGED; continue; }
+    if (!part) { x.note = SITE_CHANGED; x.blocked = true; continue; }
     x.states = {};
     x.staleCites = [];
     for (const c of x.t.claims) {
@@ -1195,18 +1194,22 @@ function check(root, { topic, date, recover = false }) {
       if (sc) index.push(scopeLine(fp, scope, part, { distilledOn: sc.distilledOn, cites: sc.states, date }));
     }
   }
+  // `report` is the whole stdout projection of a topic; the issue keys and the entry stay beside it.
   return {
     covText, cov, index,
     topics: topics.map((x) => {
-      const classified = !!x.states;
+      const classified = !x.blocked;
       const states = classified ? x.states : {};
       const counts = Object.fromEntries(CLAIM_STATES.map((s) => [s, Object.values(states).filter((v) => v === s).length]));
+      const note = classified ? (x.t.status === 'stale' && x.t.invalidated?.redistil ? NOTHING_SURVIVED : null) : x.note;
       return {
-        topic: TOPIC_RE.test(x.name) ? x.name : null, ordinal: x.ordinal,
-        status: TOPIC_STATUS.includes(x.t?.status) ? x.t.status : 'unknown', note: x.note, claims: states, counts,
-        stale: classified ? x.staleCites.map((s) => s.id) : [],
-        invalidated: classified ? (x.t.invalidated?.claims ?? []).map((m) => m.id) : [],
-        staleCites: classified ? x.staleCites : [], name: x.name, entry: x.t,
+        report: {
+          topic: TOPIC_RE.test(x.name) ? x.name : null, ordinal: x.ordinal,
+          status: TOPIC_STATUS.includes(x.t?.status) ? x.t.status : 'unknown', note, claims: states, counts,
+          stale: classified ? x.staleCites.map((s) => s.id) : [],
+          invalidated: classified ? (x.t.invalidated?.claims ?? []).map((m) => m.id) : [],
+        },
+        blocked: x.blocked, staleCites: classified ? x.staleCites : [], name: x.name, entry: x.t,
       };
     }),
   };
@@ -1223,13 +1226,11 @@ function optionGrammar(args) {
   }
 }
 
-const publicTopic = ({ staleCites: _s, name: _n, entry: _e, ...rest }) => rest;
-
 function verifyOp(args) {
   optionGrammar(args);
   const date = dateArg(args);
   const { index, topics } = check(repoRoot(), { topic: flag(args, '--topic'), date });
-  process.stdout.write(`${JSON.stringify({ index, topics: topics.map(publicTopic) })}\n`);
+  process.stdout.write(`${JSON.stringify({ index, topics: topics.map((x) => x.report) })}\n`);
   return 0;
 }
 
@@ -1274,8 +1275,8 @@ function invalidateOp(args) {
   const out = { invalidated: [], skipped: [], unchanged: [] };
   const plan = [];
   for (const x of c.topics) {
-    const skip = (reason) => out.skipped.push({ topic: x.topic, reason });
-    if (x.note && x.note !== NOTHING_SURVIVED) { skip(x.note); continue; }
+    const skip = (reason) => out.skipped.push({ topic: x.report.topic, reason });
+    if (x.blocked) { skip(x.report.note); continue; }
     if (w) { skip(w); continue; }
     const t = x.entry;
     const text = readIf(root, pageRel(x.name));
