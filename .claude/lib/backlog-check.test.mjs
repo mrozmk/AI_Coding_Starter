@@ -3946,6 +3946,20 @@ test('adoption: each malformed adoption.md problem is an error naming the line',
   assert.match(out.adoption.problems[0], /resolves inside \.agents\/sources/);
 });
 
+test('adoption: an invalid adoption.md never asks for local text on a keyed Task', () => {
+  const dir = adoptionCopy('invalid');
+  // The keyless E1-2 loses its Goal and its criterion: it still gets today's lines.
+  rewrite(dir, PAY_EPIC_REL, (t) => t.replace('**Goal:** deliver refunds.\n', '').replace(/- \*\*E1-2\.AC1\*\*.*\n/, ''));
+  const r = run(dir);
+  assert.equal(r.code, 1, r.out);
+  const lines = r.out.split('\n');
+  assert.ok(errorLines(r.out).some((l) => /adoption\.md line \d+: /.test(l)), r.out);
+  assert.ok(!lines.some((l) => /Task E1-1: no acceptance criterion/.test(l)), r.out);
+  assert.ok(!lines.some((l) => /without Goal/.test(l) && l.includes('E1-1')), r.out);
+  assert.ok(lines.some((l) => /^error: Task E1-2: no acceptance criterion/.test(l)), r.out);
+  assert.ok(lines.some((l) => /^warning: .*without Goal \/ In scope \/ Out of scope \(E1-2\)/.test(l)), r.out);
+});
+
 test('adoption: a client-owned field written locally is an error and --write leaves the files unchanged', () => {
   const CRIT = /Task E1-1: criteria are client-owned \(adoption\.md, PAY_CORE-3\)/;
   const DESC = /Task E1-1: description is client-owned \(adoption\.md, PAY_CORE-3\)/;

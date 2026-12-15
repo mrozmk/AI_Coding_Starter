@@ -1763,9 +1763,11 @@ export function checkBacklog({ backlog, inventory, system, regression = { adopte
       const where = epicPath(t.epic);
       const d = details.get(t.id) ?? {};
       if (detail === 'structure' && n === 0 && !d.summary) errors.push(`Task ${t.id}: no **Summary:** line (${where})`);
-      // A client-owned description is read from the issue, never detailed here.
+      // A client-owned description is read from the issue, never detailed here; under an invalid
+      // record a keyed Task's description may be client-owned, so no local text is asked for.
       const clientDescription = adoption.rows.get(t.id)?.description === 'client';
-      if (detail === 'full' && !clientDescription && (!d.goal || !d.inScope || !d.outOfScope)) undetailed.push(t.id);
+      const blocked = adoption.problems.length > 0 && JIRA_CELL_KEY.test(t.jira ?? '');
+      if (detail === 'full' && !clientDescription && !blocked && (!d.goal || !d.inScope || !d.outOfScope)) undetailed.push(t.id);
     }
     if (t.size === 'XH' && t.type === 'story' && n > 5) warnings.push(`Task ${t.id}: XH story with ${n} criteria — split it (workflow steps, business-rule variations, …)`);
   }
@@ -2882,7 +2884,8 @@ export function checkAgainstRoot(root, parsed, inventory = loadInventory(root, p
     criteria.push(...adoptionGuard(root, parsed, adoption));
     if (parsed.detail === 'full') {
       for (const t of parsed.tasks) {
-        if (adoption.rows.get(t.id)?.criteria === 'client') continue;
+        // Client-owned criteria, or a keyed Task under an invalid record (adoptionBlock): never local text.
+        if (adoption.rows.get(t.id)?.criteria === 'client' || adoptionBlock(root, parsed, t)) continue;
         if (t.withdrawn || resolveTask(root, parsed, t).current.some((a) => !a.withdrawn)) continue;
         criteria.push(`Task ${t.id}: no acceptance criterion (expected - **${t.id}.AC1** — … in ${epicFilePath(parsed, t.epic)}, or an approved spec in Ref)`);
       }
