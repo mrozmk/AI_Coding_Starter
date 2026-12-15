@@ -123,6 +123,21 @@ def dialog_questions(sec, path):
     return questions
 
 
+def full_request(sec, questions, path):
+    """`**Wniosek (pełny):**` — every dialog question (else the ## Question) and every batch entry."""
+    texts = [q.get("question", "") for q in questions] if questions else [sec.get("Question", "")]
+    out = ["**Wniosek (pełny):**", ""] + [f"> {one_line(t)}" for t in texts if t.strip()]
+    batch = os.path.join(os.path.dirname(path), os.path.basename(path)[:-3] + ".batch.json")
+    try:
+        entries = json.loads(read_text(batch)).get("entries") or []
+    except (Unreadable, ValueError, AttributeError):
+        entries = []
+    for k, e in enumerate(entries, 1):
+        if isinstance(e, dict):
+            out.append(f"{k}. `{one_line(str(e.get('command', '')))}` — w `{e.get('cwd', '.')}`")
+    return out + [""]
+
+
 def render_decision(fm, sec, a, title):
     status = fm.get("status", "")
     if status != "pending":
@@ -160,6 +175,15 @@ def render_decision(fm, sec, a, title):
         out += rows + [""]
         fill += [f"option {i}: {o['label']}" for i, o in enumerate(opts, 1)]
         last = f"**Wpisz:** {a.team} {a.id} ‹odpowiedź dokładnie tak, jak przyjmuje ją okno TeamLeada›"
+    # #619: off the dialog route no dialog shows the request, so the visible card carries it whole.
+    if a.route == "relay":
+        out += full_request(sec, questions, a.file)
+        reply = re.sub(r"<([^<>]*)>", r"‹\1›", a.reply)
+        last = ("Okno TeamLeada nie przyjmie tej odpowiedzi — jeśli wisi tam pytanie, zamknij je bez "
+                f"odpowiedzi; odpowiedź wpisz tutaj.\n\n**Wpisz:** {reply}")
+    elif a.route != "dialog":
+        out += full_request(sec, questions, a.file)
+        last = f"**Czeka:** {a.reason or 'brak zaufanego kanału'} — odpowiedź wróci, gdy kanał będzie dostępny."
     out += [f"**Polecam {pick or '‹n›'}:** ‹jedna linia dlaczego›", "", last]
     fill += [f"ticket: {title or '?'}", f"source: {fm.get('source', '?')}"]
     return "\n".join(out + [""] + fill)
@@ -594,6 +618,7 @@ def due(a):
         names = sorted(n for n in os.listdir(a.inbox) if n.endswith(".md"))
     except OSError:
         names = []
+    seen = set()  # #619: a decision re-notified (a degraded variant) is still one card
     for n in names:
         try:
             fm, _ = frontmatter(read_text(os.path.join(a.inbox, n)))
@@ -604,6 +629,9 @@ def due(a):
         sender, ref = fm.get("from", "?"), os.path.basename(fm.get("ref", ""))
         if re.fullmatch(r"d-\d+\.md", ref) and re.fullmatch(r"[a-z0-9-]+", sender):
             d = ref[:-3]
+            if (sender, d) in seen:
+                continue
+            seen.add((sender, d))
             lines.append(f"card due: decision {sender} {d} — bash .claude/lib/team-card.sh decision {sender} {d}")
         else:
             lines.append(f"card due: decision {sender} — {n} (no decision id)")
@@ -626,8 +654,9 @@ def main():
     p = argparse.ArgumentParser(prog="team_card.py")
     sub = p.add_subparsers(dest="verb", required=True)
     d = sub.add_parser("decision")
-    for k in ("file", "team", "id", "ticket", "ticket-json", "mode", "stages", "running"):
+    for k in ("file", "team", "id", "ticket", "ticket-json", "mode", "stages", "running", "reason", "reply"):
         d.add_argument(f"--{k}", required=k in ("file", "team", "id"), default="")
+    d.add_argument("--route", choices=("dialog", "relay", "pending"), default="dialog")
     for v in ("start", "finish"):
         s = sub.add_parser(v)
         s.add_argument("--plan", required=True)

@@ -29,11 +29,15 @@
 #     (team-lead.sh preflight only) takes the plugin directories materialize will write (""); with
 #     <start rev> the clone's mods are judged as a switch to that commit leaves them (main's object
 #     store, plus the clone's ignored files), read through team_evidence_git
-#   team_evidence_fix <cause> → one line naming what makes that cause go away
-#   team_evidence_snapshot <ask hooks line> → {clean, digest, cause}: that line as a launch snapshot
+#     (TEAM_EVIDENCE_SAFE=1: a hook registration's command reads `<hook command>`)
+#   team_evidence_fix <cause> → one line naming who changes what makes that cause go away
+#   team_evidence_cause_safe <cause> → that cause on one line, cut at 200 characters
+#   team_evidence_snapshot <ask hooks line> → {clean, digest, cause, safe_cause}: that line as a
+#     launch snapshot (safe_cause: no hook command)
 #   team_evidence_anchor <main> <clone> → the main checkout's anchor of that clone (by physical path)
 #   team_evidence_provenance <main> <clone> <run> <session id> → "<config dir>" (rc 0) when that
-#     session's launch snapshot is clean and the registrations still match it, else the cause (rc 1)
+#     session's launch snapshot is clean and the registrations still match it, else the cause (rc 1),
+#     safe to quote (never a hook command)
 # Callers: team-lead-decision.sh d_evidence (the TeamLead window), the dialog and decision relay
 # (the Supervisor window), team-lineage.sh consent (the Supervisor window), team-ask-hook.sh
 # (re-verification), the runner (snapshot, reminder), session-host-lib.sh sh_send / sh_type (the
@@ -306,30 +310,22 @@ team_evidence_plugins() {
   printf '%s\n' "${out#$'\n'}"
 }
 
-# team_evidence_terminal <team> <decision file> <d-n> → the terminal command that answers that
-# decision, a line for the Operator to copy. An unbound decision takes its outcome from --outcome
-# on this route (only a dialog answer derives it from the label).
-team_evidence_terminal() {
-  local o=""
-  grep -q '^bind_ask: ' "$2" 2>/dev/null || o=' --outcome <the answer, when it is continue|close|more-revise|approve|relaunch>'
-  printf 'bash .claude/lib/team-lead.sh decision answer %s %s --text "%s <answer>"%s\n' "$1" "$3" "$3" "$o"
-}
-
-# team_evidence_fix <cause> → one line: what the Operator changes to make the registrations clean.
+# team_evidence_fix <cause> → one line: who changes what to make the registrations clean — the
+# Supervisor, never a command for the Operator (#619).
 team_evidence_fix() {
   case "$1" in
-    "plugin directory "*) echo "drop that directory from CLAUDE_CODE_PLUGIN_DIRS in the source the cause names (the environment of the runner and the lead, or the env key of that settings file), or remove the hook from that plugin" ;;
-    *CLAUDE_CODE_PLUGIN_CACHE_DIR*) echo "unset that variable in the source the cause names (the environment of the runner and the lead, or the env key of that settings file)" ;;
-    "account-synced plugin content"*) echo "switch the synced plugin off for this profile, or run the lead on a profile without it" ;;
-    "registrations changed since launch"|"no launch snapshot"*|"no anchor"*) echo "undo the change, or end and relaunch the lead (a launch takes a new snapshot)" ;;
-    *"enabled plugin"*) echo "disable that plugin for the lead's profile (/plugin, or enabledPlugins → false in the settings file that enables it), or remove its hook" ;;
-    "user mod "*) echo "remove that mod's hooks directory" ;;
-    "clone mod "*) echo "make the clone's mod equal to the main checkout's (restore it from the main checkout, or bring the run's branch up to the trunk)" ;;
-    "start tree mod "*) echo "the main checkout's mod differs from origin/<trunk>, the tree a new start runs on — bring the main checkout up to origin/<trunk> (pull it) or restore its mod" ;;
-    "start tree: "*) echo "check the main checkout's origin remote and the network" ;;
-    *guard-team-question*) echo "restore .claude/hooks/guard-team-question.sh from the main checkout" ;;
-    *team-status.sh*) echo "restore .claude/hooks/team-status.sh and its settings entry from the main checkout" ;;
-    *) echo "remove that hook registration from the named settings file" ;;
+    "plugin directory "*) echo "the Supervisor drops that directory from CLAUDE_CODE_PLUGIN_DIRS in the source the cause names (the environment of the runner and the lead, or the env key of that settings file), or removes the hook from that plugin" ;;
+    *CLAUDE_CODE_PLUGIN_CACHE_DIR*) echo "the Supervisor unsets that variable in the source the cause names (the environment of the runner and the lead, or the env key of that settings file)" ;;
+    "account-synced plugin content"*) echo "the Supervisor switches the synced plugin off for this profile, or runs the lead on a profile without it" ;;
+    "registrations changed since launch"|"no launch snapshot"*|"no anchor"*|"launch snapshot unclean"*) echo "the Supervisor undoes the change, or ends and relaunches the lead (a launch takes a new snapshot)" ;;
+    *"enabled plugin"*) echo "the Supervisor disables that plugin for the lead's profile (/plugin, or enabledPlugins → false in the settings file that enables it), or removes its hook" ;;
+    "user mod "*) echo "the Supervisor removes that mod's hooks directory" ;;
+    "clone mod "*) echo "the Supervisor makes the clone's mod equal to the main checkout's (restore it from the main checkout, or bring the run's branch up to the trunk)" ;;
+    "start tree mod "*) echo "the main checkout's mod differs from origin/<trunk>, the tree a new start runs on — the Supervisor brings the main checkout up to origin/<trunk> (pulls it) or restores its mod" ;;
+    "start tree: "*) echo "the Supervisor checks the main checkout's origin remote and the network" ;;
+    *guard-team-question*) echo "the Supervisor restores .claude/hooks/guard-team-question.sh from the main checkout" ;;
+    *team-status.sh*) echo "the Supervisor restores .claude/hooks/team-status.sh and its settings entry from the main checkout" ;;
+    *) echo "the Supervisor removes that hook registration from the named settings file" ;;
   esac
 }
 
@@ -519,7 +515,12 @@ team_evidence_ask_hooks_in() {
         and .cmds == [$c] and .extra == []' <<<"$e" >/dev/null 2>&1; then
       st=1; continue
     fi
-    echo "unclean $(jq -r '"\(.src): \(.event) \(if .matcher == "" then "(no matcher)" else .matcher end) \(.cmds | join(" ; "))"' <<<"$e")"
+    # TEAM_EVIDENCE_SAFE: the twin for the lead and the Operator — the command stays with the Supervisor.
+    if [ -n "${TEAM_EVIDENCE_SAFE:-}" ]; then
+      echo "unclean $(jq -r '"\(.src): \(.event) \(if .matcher == "" then "(no matcher)" else .matcher end) <hook command>"' <<<"$e")"
+    else
+      echo "unclean $(jq -r '"\(.src): \(.event) \(if .matcher == "" then "(no matcher)" else .matcher end) \(.cmds | join(" ; "))"' <<<"$e")"
+    fi
     return 1
   done <<<"$ents"
   # The value the host applies is the highest source's that sets the key: managed settings, then
@@ -620,8 +621,19 @@ team_evidence_ask_hooks_in() {
 }
 
 team_evidence_snapshot() {
-  jq -nc --arg h "$1" 'if ($h | startswith("clean ")) then {clean: true, digest: ($h | ltrimstr("clean ")), cause: ""}
-    else {clean: false, digest: "", cause: (if $h == "" then "no registration check" else ($h | ltrimstr("unclean ")) end)} end'
+  # safe_cause: a hook registration keeps its source and event only (its matcher and command stay
+  # in cause, for the Supervisor).
+  jq -nc --arg h "$1" 'if ($h | startswith("clean ")) then {clean: true, digest: ($h | ltrimstr("clean ")), cause: "", safe_cause: ""}
+    else (if $h == "" then "no registration check" else ($h | ltrimstr("unclean ")) end) as $c
+      | {clean: false, digest: "", cause: $c,
+         safe_cause: ((($c | capture("^(?<h>[^\n]*?: (PreToolUse|PostToolUse|PermissionRequest)) ") | .h + " <hook command>")
+           // $c) | gsub("[\r\n]+"; " ") | .[0:200])} end'
+}
+
+# team_evidence_cause_safe <cause> → the cause on one line, at most 200 characters: what a ring,
+# a refusal or a card may quote (a hook command reaches it only as `<hook command>`).
+team_evidence_cause_safe() {
+  jq -rn --arg c "$1" '$c | gsub("[\r\n]+"; " ") | .[0:200]'
 }
 
 team_evidence_anchor() {
@@ -639,10 +651,17 @@ team_evidence_provenance() {
   anc="$(team_evidence_anchor "$1" "$2")" || { echo "no anchor for this clone"; return 1; }
   snap="$(jq -c --arg s "$4" --arg r "$3" '.lead_ask_hooks[$s] // empty | select(.run == $r)' "$anc" 2>/dev/null)"
   [ -n "$snap" ] || { echo "no launch snapshot for this session"; return 1; }
-  [ "$(jq -r '.clean' <<<"$snap")" = true ] \
-    || { echo "launch snapshot unclean: $(jq -r '.cause // "unknown"' <<<"$snap")"; return 1; }
+  # The cause is quoted to the lead and the Operator: never a raw hook command (#619). A snapshot
+  # written before safe_cause existed is never quoted.
+  if [ "$(jq -r '.clean' <<<"$snap")" != true ]; then
+    if jq -e 'has("safe_cause")' <<<"$snap" >/dev/null 2>&1; then
+      echo "launch snapshot unclean: $(team_evidence_cause_safe "$(jq -r '.safe_cause' <<<"$snap")")"
+    else echo "launch snapshot unclean (cause recorded for the Supervisor)"; fi
+    return 1
+  fi
   cfg="$(jq -r '.config_dir // ""' <<<"$snap")"
-  now="$(team_evidence_ask_hooks "$1" "$2" "$cfg")" || { echo "${now#unclean }"; return 1; }
+  now="$(TEAM_EVIDENCE_SAFE=1 team_evidence_ask_hooks "$1" "$2" "$cfg")" \
+    || { team_evidence_cause_safe "${now#unclean }"; return 1; }
   [ "$now" = "clean $(jq -r '.digest // ""' <<<"$snap")" ] \
     || { echo "registrations changed since launch"; return 1; }
   echo "$cfg"

@@ -30,7 +30,11 @@ reg acme-alfa-lead '{"backend": "herdr", "handle": "t3k9", "name": "acme-alfa-le
 reg acme-beta-lead '{"backend": "tmux", "handle": "acme-beta-lead"}'
 reg Supervisor '{"backend": "herdr", "handle": "t7"}'
 n=0; fail=0
-ok() { n=$((n + 1)); if ! eval "$1"; then echo "FAIL [$2]"; printf '%s\n' "$OUT" | sed 's/^/    /'; fail=1; fi; }
+ok() {
+  n=$((n + 1))
+  if ! eval "$1"; then echo "FAIL [$2]"; printf '%s\n' "$OUT" | sed 's/^/    /'; fail=1
+  else case "$2" in "#619"*) echo "PASS [$2]" ;; esac; fi
+}
 nt() { OUT=$(bash "$N" "$@" 2>&1); RC=$?; }
 dec() {  # dec <decision> [answer] [project] — a human_decision of team alfa, run r1
   nt human_decision --project "${3:-acme}" --team alfa --ticket AB-1 --run r1 --decision "$1" \
@@ -140,6 +144,27 @@ ok '[ ! -e "$OB/state/acme_alfa_r2_r-1.resolved" ] && [ ! -e "$OB/state/acme_bet
 before=$(snap); nt resolve --team alfa --run r1 --all
 ok '[ "$RC" = 0 ] && ! grep -q "^resolved " <<<"$OUT" && [ "$(snap)" = "$before" ]' "a second --all writes nothing"
 nt resolve --team alfa --run r9 --all; ok '[ "$RC" = 0 ] && [ "$OUT" = unknown ]' "--all of a run with no event: unknown, exit 0"
+
+# ---- #619: the degraded variant answers at the Supervisor and resolves its base ----------------------
+dec d-9
+vdec() {
+  nt human_decision --project acme --team alfa --ticket AB-1 --run r1 --decision d-9 --variant degraded \
+    --answer Supervisor --summary 'W oknie Supervisora wpisz `alfa d-9 allow`' --main "$MH"
+}
+vdec
+ok '[ "$RC" = 0 ] && grep -q "^written acme:alfa:r1:d-9:degraded" <<<"$OUT" && [ -f "$OB/events/acme_alfa_r1_d-9_degraded.json" ] && [ -f "$OB/state/acme_alfa_r1_d-9.resolved" ] && [ ! -e "$OB/state/acme_alfa_r1_d-9_degraded.resolved" ] && [ "$(jq -r .decision "$OB/events/acme_alfa_r1_d-9_degraded.json")" = d-9 ]' \
+  "#619 a degraded variant resolves its base and keeps one live item"
+vdec; ok '[ "$RC" = 0 ] && grep -q "^duplicate acme:alfa:r1:d-9:degraded" <<<"$OUT" && [ ! -e "$OB/state/acme_alfa_r1_d-9_degraded.resolved" ]' \
+  "#619 a repeated variant is a duplicate"
+res d-9; ok '[ "$RC" = 0 ] && grep -qx "resolved acme:alfa:r1:d-9:degraded" <<<"$OUT" && grep -qx "already resolved acme:alfa:r1:d-9" <<<"$OUT"' \
+  "#619 resolve --decision resolves the variant too"
+nt unrepaired_failure --project acme --key k9 --variant degraded --summary s --answer Supervisor --main "$MH"; r1=$RC
+nt human_decision --project acme --team alfa --ticket AB-1 --run r1 --decision d-8 --variant other \
+  --summary s --answer Supervisor --main "$MH"
+ok '[ "$r1" = 2 ] && [ "$RC" = 2 ]' "#619 variant only on decision events"
+hints() { for f in "$OB"/events/*.json; do jq -r '.answer.hint // ""' "$f"; done; }
+ok '[ "$(jq -r .answer.hint "$OB/events/acme_alfa_r1_h-1.json")" = "herdr: acme-alfa-lead (lista agentów)" ] && [ "$(jq -r .answer.hint "$OB/events/acme_alfa_r1_h-2.json")" = "okno acme-beta-lead" ] && ! hints | grep -qE "tmux attach|hc attach|bash "' \
+  "#619 notification hints carry no command"
 
 # ---- prune: a marker no strip took goes after a day ---------------------------------------------------
 : > "$HN/zz-old.resolve" && touch -t 202601010000 "$HN/zz-old.resolve" && : > "$HN/zz-new.resolve" || die "markers"

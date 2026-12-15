@@ -53,7 +53,11 @@ dec 5 $'status: answered\nstage: coder\nattempt: 1\nnotify: decision' "Old?" "ap
 dec 6 "$PEND"$'\ndelegate: supervisor' "Delegated?" "approve" "$DG"
 dec 7 "$PEND"$'\nask_kind: permission' "May the coder run it?" "allow" "" $'- allow\n- deny'
 
-card() { bash "$LIB/team-card.sh" --main "$M" "$@"; }
+# Every card renders on the dialog route unless a case sets CSTUB (#619: the presentation-only seam,
+# the whole route line); rcard computes the route itself.
+card() { TEAM_DECISION_CHANNEL_STUB="${CSTUB:-dialog}" bash "$LIB/team-card.sh" --main "$M" "$@"; }
+rcard() { env -u TEAM_DECISION_CHANNEL_STUB bash "$LIB/team-card.sh" --main "$M" "$@"; }
+no_cmd() { ! grep -qE 'bash \.claude/|team-lead\.sh|session-host\.sh|tmux attach|hc attach' <<<"$1"; }
 before_card() { sed '/^-- fill from (not part of the card) --$/,$d' <<<"$1" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'; }
 snap() { (cd "$T" && find clone-theta clone-alfa main/.agents main/.claude -type f | LC_ALL=C sort | xargs shasum) | shasum; }
 
@@ -93,6 +97,58 @@ ok '[ "$ra" = 1 ] && [ "$rb" = 1 ]' "unknown team or decision exits 1"
 bash "$LIB/team-card.sh" --main "$M" >/dev/null 2>"$T/eu"; ru=$?
 card decision theta x-1 >/dev/null 2>&1; rx=$?
 ok '[ "$ru" = 2 ] && grep -q usage "$T/eu" && [ "$rx" = 2 ]' "no verb or a bad decision id is usage, exit 2"
+
+# ---- #619: the decision's route decides the card's ending ------------------------------------------
+OKNO="Okno TeamLeada nie przyjmie tej odpowiedzi — jeśli wisi tam pytanie, zamknij je bez odpowiedzi; odpowiedź wpisz tutaj."
+CAUSE="registrations changed since launch"
+dec 8 "$PEND"$'\nask_kind: permission' "May the coder push?" "deny" "" $'- allow\n- deny'
+r7=$(CSTUB=$'relay\t'"$CAUSE"$'\tallow\tallow | deny: <co zamiast>' card decision theta d-7 2>&1); b7=$(before_card "$r7")
+r3=$(CSTUB=$'relay\t'"$CAUSE"$'\tapprove\tapprove | revise | close' card decision theta d-3 2>&1); b3=$(before_card "$r3")
+r8=$(CSTUB=$'relay\t'"$CAUSE"$'\tdeny: <co zamiast>\tdeny: <co zamiast> | allow' card decision theta d-8 2>&1); b8=$(before_card "$r8")
+ok '[ "$(tail -n 1 <<<"$b7")" = "**Wpisz:** theta d-7 allow" ] && [ "$(tail -n 1 <<<"$b3")" = "**Wpisz:** theta d-3 approve" ] && [ "$(tail -n 1 <<<"$b8")" = "**Wpisz:** theta d-8 deny: ‹co zamiast›" ] && [ "$(tail -n 3 <<<"$b7" | head -n 1)" = "$OKNO" ] && grep -qxF "$OKNO" <<<"$b3" && ! grep -q "^\*\*Wybierz:\*\*" <<<"$b3"' \
+  "#619 a relay route ends with the Supervisor-window reply"
+p1=$(CSTUB=$'pending\tthe Supervisor session is not running\t'"$CAUSE" card decision theta d-1 2>&1); bp=$(before_card "$p1")
+ok '[[ "$(tail -n 1 <<<"$bp")" == "**Czeka:** the Supervisor session is not running"* ]] && ! grep -qF "$OKNO" <<<"$bp"' "#619 a pending route ends with Czeka"
+ok 'no_cmd "$r7" && no_cmd "$r3" && no_cmd "$r8" && no_cmd "$p1"' "#619 no card line carries a command"
+# The full request on the visible card: two permission requests that differ only after the 120th
+# character, and a batch of three entries — no dialog will show them on the relay route.
+LONG="ssh h.example.invalid -- cd /srv/app && git fetch origin && git log --oneline origin/main..HEAD && echo listing the remaining work now"
+dperm() { dec "$1" "$PEND"$'\nask_kind: permission' "May the coder run it?" "allow" \
+  "$(jq -nc --arg q "$2" '{questions: [{question: $q, header: "perm", multiSelect: false, options: [{label: "allow", description: "run it"}, {label: "deny", description: "do not"}]}]}')"; }
+dperm 10 "$LONG one"; dperm 12 "$LONG two"
+dec 11 "$PEND"$'\nask_kind: permission' "Run the batch?" "allow" "" $'- allow\n- deny'
+jq -n '{entries: [{command: "npm ci", cwd: ".", pins: [], outputs: []}, {command: "npm run build", cwd: "web", pins: [], outputs: []}, {command: "npm test -- --runInBand", cwd: "web", pins: [], outputs: []}]}' > "$R/d-11.batch.json"
+RS=$'relay\t'"$CAUSE"$'\tallow\tallow | deny: <co zamiast>'
+v10=$(before_card "$(CSTUB="$RS" card decision theta d-10 2>&1)"); v12=$(before_card "$(CSTUB="$RS" card decision theta d-12 2>&1)")
+v11=$(before_card "$(CSTUB="$RS" card decision theta d-11 2>&1)")
+ok '[ "${#LONG}" -gt 120 ] && grep -qxF "**Wniosek (pełny):**" <<<"$v10" && grep -qF "$LONG one" <<<"$v10" && grep -qF "$LONG two" <<<"$v12" && ! grep -qF "$LONG two" <<<"$v10" && grep -qF "npm ci" <<<"$v11" && grep -qF "npm run build" <<<"$v11" && grep -qF "npm test -- --runInBand" <<<"$v11"' \
+  "#619 a degraded permission card shows the full request"
+# Unstubbed: a real clone whose live lead id the anchor never recorded, a live Supervisor, and a
+# decision bound to a multi-question ask → the relay ending, keyed from the ask's payload.
+CT="$T/clone-theta"; cp "$C/session.json" "$T/sj.keep"
+echo '{"role":"coder","run":"theta-r1"}' > "$C/session.json"
+echo '{"team":"theta","run":"theta-r1","session_id":"lid-x"}' > "$C/teamlead.json"
+echo "- **Relayed by the Supervisor.** apply it" > "$C/runs/theta-r1/lead-1.prompt.md"
+mkdir -p "$M/.agents/team/anchors" "$M/.agents/team/registry" "$M/.claude/lib" "$T/cc" "$C/runs/theta-r1/asks" || die "#619 dirs"
+[ ! -f "$M/.agents/team/anchors/theta.json" ] || cp "$M/.agents/team/anchors/theta.json" "$T/anc.keep"
+jq -n --arg c "$(cd "$CT" && pwd -P)" '{team: "theta", ticket: "432", run: "theta-r1", clone: $c,
+  lead_sessions: {run: "theta-r1", ids: ["lid-1"], current_id: "lid-1"}}' > "$M/.agents/team/anchors/theta.json"
+printf '%s\n' "$T/cc" > "$M/.claude/claude-profile"
+jq -n --arg c "$M" '{address: "Supervisor", session_id: "sup-1", cwd: $c}' > "$M/.agents/team/registry/Supervisor.json"
+SUPT="$T/cc/projects/$(printf '%s' "$M" | sed 's/[^A-Za-z0-9]/-/g')/sup-1.jsonl"; mkdir -p "$(dirname "$SUPT")" && : > "$SUPT"
+printf '#!/bin/sh\n[ -e "%s/.sup-alive" ]\n' "$M" > "$M/.claude/lib/session-host.sh"; touch "$M/.sup-alive"
+QM='{"questions":[{"question":"Which storage?","header":"Storage","multiSelect":false,"options":[{"label":"Files","description":"plain"},{"label":"SQLite","description":"local"}]},{"question":"Which outputs?","header":"Outputs","multiSelect":true,"options":[{"label":"JSON","description":"j"},{"label":"Markdown","description":"m"}]}]}'
+jq -n --argjson q "$QM" '{id: "a-9", kind: "question", payload: {tool_name: "AskUserQuestion", tool_input: $q}}' > "$C/runs/theta-r1/asks/a-9.json"
+dec 9 "$PEND"$'\nask_kind: question\nbind_ask: a-9' "Which storage and outputs?" "SQLite" "$QM"
+u9=$(rcard decision theta d-9 2>"$T/e9"); b9=$(before_card "$u9")
+ok '[ "$(tail -n 1 <<<"$b9")" = "**Wpisz:** theta d-9 Storage: SQLite; Outputs: ‹etykieta›" ] && grep -qxF "$OKNO" <<<"$b9" && no_cmd "$u9"' \
+  "#619 the card computes the route itself ($(tail -n 1 <<<"$b9") $(cat "$T/e9"))"
+rm -f "$M/.sup-alive" "$M/.claude/lib/session-host.sh" "$M/.claude/claude-profile" "$M/.agents/team/registry/Supervisor.json" \
+  "$C/teamlead.json" "$R/d-8.md" "$R/d-9.md" "$R/d-10.md" "$R/d-11.md" "$R/d-11.batch.json" "$R/d-12.md"
+rm -f "$C/runs/theta-r1/asks/a-9.json" "$SUPT" "$C/runs/theta-r1/lead-1.prompt.md"
+rmdir "$C/runs/theta-r1/asks" "$(dirname "$SUPT")" "$T/cc/projects" "$T/cc" "$M/.agents/team/registry" "$M/.claude/lib" 2>/dev/null
+if [ -f "$T/anc.keep" ]; then mv "$T/anc.keep" "$M/.agents/team/anchors/theta.json"; else rm -f "$M/.agents/team/anchors/theta.json"; fi
+mv "$T/sj.keep" "$C/session.json"
 
 # ---- merge-policy card (#453): an enforced stop, read from the anchored run's record ---------------
 mkdir -p "$M/.agents/team/anchors" "$M/.agents/team/merge-policy" || die "merge-policy dirs"
@@ -343,6 +399,9 @@ mkdir -p "$I" && printf -- '---\nid: x\nfrom: theta\nto: Supervisor\nevent: deci
 out=$(card due 2>&1); rc=$?
 ok '[ "$rc" = 0 ] && grep -qxF "card due: decision theta d-1 — bash .claude/lib/team-card.sh decision theta d-1" <<<"$out"' \
   "due names a pending decision message"
+cp "$I/20261201T100000Z-theta-decision.md" "$I/20261201T110000Z-theta-decision.md"
+out=$(card due 2>&1); rm -f "$I/20261201T110000Z-theta-decision.md"
+ok '[ "$(grep -c "^card due: decision theta d-1 " <<<"$out")" = 1 ]' "#619 due lists a decision once"
 ok 'grep -qxF "card due: start b1 — bash .claude/lib/team-card.sh start b1" <<<"$out" && grep -qxF "card due: finish b1 — bash .claude/lib/team-card.sh finish b1" <<<"$out" && ! grep -q "b2\|b3" <<<"$out"' \
   "due names start and finish cards by the day plan"
 hk=$(echo '{}' | env CLAUDE_PROJECT_DIR="$M" HARNESS_ADDRESS=Supervisor HARNESS_MAIN="$M" bash "$HOOK" 2>&1)

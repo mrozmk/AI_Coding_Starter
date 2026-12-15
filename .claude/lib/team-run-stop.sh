@@ -7,7 +7,7 @@
 # (decision stalled-|rejected-[r<n>-]<role>-<attempt>), resolved (#97) once the run goes on.
 # Sourced by team-run.sh from the MAIN checkout, never executed; uses the runner's globals (TEAM, RUN,
 # TD, CLONE, root, REJECT_WHY set by team-validate.sh fail) and helpers (rec, ack_name, rp, sess_name,
-# sh_hint, team_json, team_lead_on, team_session_doorbell, team_tmux_alive, dialog_where). Bash 3.2.
+# sh_hint, team_json, team_lead_on, team_session_doorbell, team_tmux_alive, dialog_hint). Bash 3.2.
 # Contract: .agents/reference/team-pipeline.md §5, team-lead.md §1
 
 # stop_notify <decision> <summary> <address> — once per decision; runs/<run>/operator-<decision>
@@ -20,7 +20,7 @@ stop_notify() {
   p="${TEAM_CHANNEL_TMUX_PREFIX:-$(basename "$root" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9._\n-' '-')}"
   if bash "$root/.claude/lib/notify.sh" human_decision --project "$p" --team "$TEAM" \
     --ticket "$(team_json ticket)" --run "$RUN" --decision "$1" --summary "$2" \
-    --answer "$3" --hint "$(dialog_where "$3")" --source runner --main "$root" >/dev/null 2>&1; then
+    --answer "$3" --hint "$(dialog_hint "$3")" --source runner --main "$root" >/dev/null 2>&1; then
     mkdir -p "$TD/runs/$RUN"; printf '%s\n' "$1" > "$f"
   else
     echo "warn: notify.sh failed for $1 — the Operator was not told" >&2

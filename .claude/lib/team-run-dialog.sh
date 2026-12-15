@@ -23,8 +23,13 @@ dialog_screen() {
 }
 dialog_what() { if [ "$1" = trust ]; then echo "the folder trust dialog"; else echo "the MCP servers dialog"; fi; }
 dialog_how() { if [ "$1" = trust ]; then echo "pick 'Yes, I trust this folder' (Enter alone exits)"; else echo "answer it"; fi; }
-dialog_where() {  # dialog_where <address> → how to reach it; Herdr: also the team's tab
-  local h; h="$(sh_hint "$1" 2>/dev/null)" || h="bash .claude/lib/session-host.sh hint $1"
+dialog_where() {  # dialog_where <address> → how to reach it (the Supervisor's lines); Herdr: also the team's tab
+  local h; h="$(sh_hint "$1" 2>/dev/null)" || h="okno $1"
+  [ "$(sh_record_get "$root" "$1" backend)" != herdr ] || h="$h, tab $TEAM"
+  echo "$h"
+}
+dialog_hint() {  # dialog_hint <address> → the Operator's notification hint: the window, never a command (#619)
+  local h="okno $1"
   [ "$(sh_record_get "$root" "$1" backend)" != herdr ] || h="$h, tab $TEAM"
   echo "$h"
 }
@@ -72,7 +77,7 @@ dialog_tick() {
   rc=0; bash "$root/.claude/lib/notify.sh" human_decision --project "$p" --team "$TEAM" \
     --ticket "$(team_json ticket)" --run "$RUN" --decision "$3" \
     --summary "$TEAM $1 waits at $(dialog_what "$k") in $(basename "$CLONE") — $(dialog_how "$k")" \
-    --answer "$2" --hint "$(dialog_where "$2")" --source runner --main "$root" >/dev/null 2>&1 || rc=$?
+    --answer "$2" --hint "$(dialog_hint "$2")" --source runner --main "$root" >/dev/null 2>&1 || rc=$?
   if [ "$rc" = 0 ]; then printf '%s\n' "$3" > "$f"; return 0; fi
   DIALOG_FAILS="$DIALOG_FAILS$3 "
   n="$(printf '%s' "$DIALOG_FAILS" | tr ' ' '\n' | grep -cxF "$3")" || n=0
