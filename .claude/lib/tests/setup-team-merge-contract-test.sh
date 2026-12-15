@@ -591,6 +591,7 @@ check "$ok" "start: Q12 and Q13 asked from the setup op"
 ok=0
 RR="$(section "$START" '^## Re-run' '^## Report')" || ok=1
 printf '%s\n' "$RR" | grep -F 'Solo PR path' | grep -qF 'only a missing or invalid key is asked' || ok=1
+printf '%s\n' "$RR" | grep -F 'Solo PR path' | grep -qF 'even when it prints `keep` for that key' || ok=1
 check "$ok" "start: a rerun asks only a missing or invalid pr key"
 
 ok=0
