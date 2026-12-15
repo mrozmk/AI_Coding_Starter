@@ -288,7 +288,8 @@ refused, tokens, `client_minutes: null`). For the claim refresh (#466) `render` 
 | 4 | no wiki | `knowledge: history <state> · no wiki · next: /setup:createwikillm` |
 | 5 | no agreement | `… · next: record the client agreement (tracker-history.mjs consent)` |
 | 6 | no topic | `… · next: ! node .claude/lib/history-index.mjs sync, then /setup:distil-history` |
-| 7 | a topic selected | `… · <t> topics, <c> claims (inferred), <q> open questions · next: /setup:distil-history --resume <topic>` |
+| 6a | an answer round unfinished (`pending_answer`) | `… · next: ! node .claude/lib/history-distil.mjs answer --resume` |
+| 7 | a topic selected | `… · <t> topics, <c> claims (<inferred \| n inferred, m client-confirmed>), <q> open questions · next: /setup:distil-history --resume <topic>` |
 | 8 | a ledger question without an id | `… · next: /setup:distil-history --resume <topic> (ledger)` |
 | 9 | an open history `Q-n` never shown | `… · next: /discover --fault-lines` |
 | 9a | every open one shown, unanswered | `… · next: waiting for the client's answer (shown in /discover)` |
@@ -364,6 +365,100 @@ retiring it is a human decision.
 
 **Honest limit.** The index holds no Confluence versions: a Confluence citation is always
 `unverifiable`, never marked stale.
+
+## Answers
+
+`/discover --fault-lines` (#623) records the client's answers to history `Q-n` through one
+deterministic writer, offline: `node .claude/lib/history-distil.mjs answer --round <file>`, or
+`answer --resume` to finish an interrupted round from the coverage record alone. Exit codes as in
+Distillation (2 refusal, 3 lock or unsafe target, 4 changed during the write). stdout is one JSON
+line of ids and counts (`round`, `shown`, `answered`, `closed`, `parked`, `confirmed`, `routes`,
+`resumed` on a recovery; `{"round": <sha12>, "unchanged": true}` for a round already recorded) —
+never an answer, a subject or a respondent. A refusal is `<Q-n|topic|round|page>: <code>`.
+
+**The round file** (JSON, written by `/discover` into the session scratchpad):
+
+| Field | Holds |
+|---|---|
+| `session` | the `/discover` session date — the Clarifications block `### Session <session> (fault-lines)` |
+| `on` | the interview date, `YYYY-MM-DD` |
+| `respondent` | who answered (≤ 120 characters, one line) |
+| `minutes` | the client minutes of the round, an integer 0–1440 |
+| `shown` | every history `Q-n` the round showed, answered or not |
+| `answers[]` | `{q, route, subject, answer, confirms[], respondent?}` — `route` one of `vocabulary`, `rule`, `intent`, `decision`; `subject` ≤ 120 (empty only for `intent`); `answer` ≤ 500, one line; `confirms` the claim ids the answer confirms |
+
+**Reason codes**, checked in this order; the round writes nothing on any of them:
+
+| Code | When |
+|---|---|
+| `answer without date` | `on` or `session` is not a real `YYYY-MM-DD` date |
+| `answer without respondent` | no respondent for the round or an answer |
+| `minutes missing` | `minutes` absent, not an integer, or outside 0–1440 |
+| `not a history question` | a shown id is not a ledger `Q-n` whose ref one distilled topic binds in `question_keys` |
+| `question not open` | an answered `Q-n` is closed or parked |
+| `answer not shown` | an answered `Q-n` is not in `shown` |
+| `answered twice` | one `Q-n` answered twice in the round |
+| `unknown route` | a route outside the four |
+| `text missing` | an empty answer, or an empty subject outside `intent` |
+| `text too long` | over the length caps, or a line break or control character |
+| `secret pattern` | an id, a respondent, a subject or an answer matches the secret patterns |
+| `claim not confirmable` | a confirmed id is not a claim of that question (below) |
+| `topic page not writable` | the topic page fails the preflight (below) |
+| `reference page not written by history-answers` | the vocabulary or rules page exists without `generator: history-answers` |
+| `history pages need a developer-only wiki (Scenario A)` | the wiki takes no history pages (as in Distillation) |
+| `no decision log` | a `decision` answer and no `.agents/memory/decisions.md` |
+
+**Confirmable claims.** The `Q-n` resolves through its ledger line's own ref (outside quoted
+spans) to the one topic whose `question_keys` binds it. A claim id is confirmable when the topic
+is `distilled`, its current `questions` entry with that ref and `id` lists the claim, the ledger
+line still words that question, and the cited keys of the question's claims are the keys bound to
+the ref. A held question confirms nothing; a reworded one confirms nothing.
+
+**Page preflight.** The topic page is at its recorded sha, no write is pending on it, its claim
+map and invalidation record are consistent — as `verify` requires. A stale topic still takes an
+answer with `confirms: []`.
+
+**Routes and targets.**
+
+| Route | Writes |
+|---|---|
+| every answer | `- **Q-n** · <on> · "<who>" · <route> · confirms <ids \| none> — "<answer>"` under `## Client answers` on the topic page; each confirmed claim's `inferred` becomes `client-confirmed · confirmed <on> (Q-n)` |
+| `vocabulary` | `- **<subject>** — "<answer>" · client-confirmed <on> by "<who>" · Q-n · history <topic>` under `## Terms` of `.agents/wiki/reference/client-vocabulary.md`, and its `index.md` line under `## Reference` |
+| `rule` | the same line under `## Rules` of `.agents/wiki/reference/client-rules.md`, and its `index.md` line |
+| `decision` | one entry appended to `.agents/memory/decisions.md` (`## <on> — <subject>`, `**Decision:**`, `**Why:** "<answer>" — client answer to Q-n by "<who>", <on>`, `**Alternatives considered:**`, `**Impact:**`) |
+| `intent` | the `Q-n` stays open, parked ` · decided in session <on>: "<answer>" — a full /discover run writes it` |
+
+The reference pages carry `generator: history-answers` in their frontmatter; a page without it is
+never written. In `docs/discovery.md` an answered non-`intent` `Q-n` closes
+` → answered in session <on>` and leaves PRD §13; every shown `Q-n` gets one Clarifications row
+under `### Session <session> (fault-lines)` (`discovery-template.md` → Clarifications). One
+`## [<on>] answer | <topic> — <a> answers, <c> claims confirmed` line goes to `log.md` per topic.
+
+**Coverage fields.** Per topic: `answers[]` (each answer with its ref, session and route),
+`measure.client_minutes` (the sum over the rounds that showed one of its questions) and
+`measure.confirmed` (the count of claims whose page line carries `client-confirmed`); top-level:
+`rounds[]` (`session`, `on`, `respondent`, `minutes`, `shown`, `answered`, `sha256`) and, during
+a write, `pending_answer`. A re-render keeps `answers` and their page section byte for byte,
+renders every claim `inferred` again and resets `measure.confirmed` to 0; `invalidate` marks a
+`client-confirmed` claim like any other.
+
+**Write order and recovery.** Under the wiki lock, then the discover lock: 1. the coverage record
+with `pending_answer` (the whole validated round, the ledger bindings and the page shas) and each
+topic's `page.pending_op: answer`, 2. the topic pages, 3. the reference pages and `index.md`,
+4. `.agents/memory/decisions.md`, 5. `docs/discovery.md`, 6. PRD §13, 7. `log.md`, 8. the final
+record. Each step skips by its marker, so `answer --resume` repeats nothing; until it runs,
+`render`, `ledger` and `invalidate` refuse the topic with
+`interrupted answer — run node .claude/lib/history-distil.mjs answer --resume`, and `/discover`
+stops before any ledger write.
+
+**Write set** (the `/discover` hard-gate exception): the coverage record, `concepts/<topic>.md`,
+`reference/client-vocabulary.md`, `reference/client-rules.md`, the wiki `index.md` and `log.md`,
+`.agents/memory/decisions.md`, `docs/discovery.md` and PRD §13 — each through the symlink and
+containment check.
+
+**Readiness.** The counts line reads `<c> claims (inferred)` until a claim is confirmed, then
+`<c> claims (<n> inferred, <m> client-confirmed)`; a pending round is row 6a of the readiness
+table.
 
 ## Known limits
 

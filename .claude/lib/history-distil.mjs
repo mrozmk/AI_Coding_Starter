@@ -12,12 +12,17 @@
 //   node history-distil.mjs ledger --topic <name> [--date YYYY-MM-DD]
 //   node history-distil.mjs verify [--topic <name>] [--date YYYY-MM-DD]
 //   node history-distil.mjs invalidate [--topic <name>] [--date YYYY-MM-DD]
+//   node history-distil.mjs answer --round <file>
+//   node history-distil.mjs answer --resume
 //
 // No network. `select` and `args` write only a new file outside the repository; `approve`, `render` and
 // `ledger` write the coverage record, the topic page, the wiki index and log, docs/discovery.md and
 // PRD §13, each through a symlink and containment check. `verify` (#466) reads the private index
-// read-only and writes nothing; `invalidate` writes only the coverage record, the topic page and log.md. stdout carries counts, ids and reason codes —
-// never a statement, a quote, a summary or an issue key list.
+// read-only and writes nothing; `invalidate` writes only the coverage record, the topic page and log.md.
+// `answer` (#623) records one client round over history `Q-n` and writes the coverage record, the topic
+// pages, .agents/wiki/reference/client-vocabulary.md and client-rules.md, the wiki index and log,
+// .agents/memory/decisions.md, docs/discovery.md and PRD §13. stdout carries counts, ids and reason codes —
+// never a statement, a quote, a summary, a client answer, a respondent or an issue key list.
 // Exit 0 ok · 2 usage or refusal (nothing written) · 3 a lock held or a symlinked / non-regular target ·
 // 4 a file changed during the write.
 import fs from 'node:fs';
@@ -30,7 +35,9 @@ import {
   findPartitions, agreedJira, loadRows, redactText, keyCmp, nearestExisting, storePreflight, readRowsStrict,
 } from './history-index.mjs';
 import { writeReplace } from './coding-standards-render.mjs';
-import { questionEntries, openQuestions, parkedQuestions, nextQid, isClosed } from './discovery-ledger.mjs';
+import {
+  questionEntries, openQuestions, parkedQuestions, nextQid, isClosed, historyEntry,
+} from './discovery-ledger.mjs';
 import { loadInventory, sha256, within } from './backlog-check.mjs';
 
 export const KINDS = ['decision', 'rule', 'term', 'integration', 'defect'];
@@ -483,6 +490,7 @@ function wikiRefusal(root) {
 }
 
 const PENDING_INVALIDATE = 'interrupted invalidate — rerun /setup:distil-history --refresh';
+const PENDING_ANSWER = 'interrupted answer — run node .claude/lib/history-distil.mjs answer --resume';
 
 const oneLine = (s) => String(s).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
 /** An issue-derived span for a ledger line: one physical line, no `"` and no `→`, wrapped in quotes. */
@@ -599,6 +607,12 @@ function renderPage(topic, t, survivors, extra, date) {
     }
     L.push('');
   }
+  // The client's answers outlive a re-distil byte for byte; the fresh claims stay `inferred` [F1].
+  if (extra.answers.length) {
+    L.push('## Client answers', '');
+    for (const a of extra.answers) L.push(answerLine(a));
+    L.push('');
+  }
   if (extra.handoffs.length) {
     L.push('## Handoffs — technical', '');
     for (const h of extra.handoffs) L.push(`- ${h.claims.join(', ')} — ${h.note} — ${h.basis}`);
@@ -651,6 +665,7 @@ function render(args) {
     const t = topicEntry(cov, topic);
     // A render over a pending invalidate would replace its pending hash while the page sits at it.
     if (t.page?.pending_op === 'invalidate') fail(PENDING_INVALIDATE);
+    if (t.page?.pending_op === 'answer') fail(PENDING_ANSWER);
     const w = wikiRefusal(root);
     if (w) fail(w);
     let res;
@@ -873,7 +888,8 @@ function render(args) {
     });
     if (kws.length < 5) fail(`fewer than 5 keywords survive (${kws.length}) — nothing written`);
 
-    const page = renderPage(topic, t, survivors, { keywords: kws, handoffs, reads }, date);
+    const answers = Array.isArray(t.answers) ? t.answers : [];
+    const page = renderPage(topic, t, survivors, { keywords: kws, handoffs, reads, answers }, date);
     const pageSha = sha256(page.text);
     const ledgerBound = ranked.filter((q) => q.routing === 'ledger').length;
     const tokens = Number.isInteger(res.tokens) && res.tokens >= 0 ? res.tokens : null;
@@ -905,7 +921,7 @@ function render(args) {
       question_keys: { ...t.question_keys, ...newRefs }, reads, refused, handoffs,
       questions: ranked, deciding_sha256: decidingSha(root),
       measure: { items_read: reads.read, followed: nFollowed, claims: survivors.length, refused: refused.length, pages: 1,
-        questions: ranked.length, tokens, client_minutes: null },
+        questions: ranked.length, tokens, client_minutes: t.measure?.client_minutes ?? null, confirmed: 0 },
       distilled_on: date,
     };
     commitFile(covAbs, pending, coverageText(cov));
@@ -954,6 +970,8 @@ function ledger(args) {
       const { text: covText, cov } = readCoverage(root);
       const t = topicEntry(cov, topic);
       if (t.page?.pending_op === 'invalidate') fail(PENDING_INVALIDATE);
+      // A pending answer round still writes docs/discovery.md.
+      if (t.page?.pending_op === 'answer' || cov.pending_answer !== undefined) fail(PENDING_ANSWER);
       if (t.status !== 'distilled') fail(`topic not distilled — run render for ${topic} first`);
       const discAbs = safeTarget(root, 'docs/discovery.md');
       const prdAbs = safeTarget(root, 'docs/PRD.md');
@@ -963,7 +981,8 @@ function ledger(args) {
       const disc = discBefore ?? '';
       const questions = (t.questions ?? []).filter((q) => q.routing === 'ledger');
       const entries = questionEntries(disc);
-      const byRef = (ref) => entries.find((e) => e.text.includes(` · ref ${ref} · `));
+      // The entry's own ref, outside quotes: a parked answer may quote another entry's ref.
+      const byRef = (ref) => entries.find((e) => historyEntry(e.text)?.ref === ref);
       const stale = decidingSha(root) !== t.deciding_sha256;
       if (stale && !questions.some((q) => q.id || byRef(q.ref))) {
         fail(`deciding records changed since render — rerun /setup:distil-history --resume ${topic}`);
@@ -1074,6 +1093,7 @@ function topicNote(root, topic, t, { projects, siteFp, recover }) {
   if (t.claims === undefined) return 'claims not recorded — re-render';
   if (!validMap(t)) return MAP_UNREADABLE;
   const pg = t.page && typeof t.page === 'object' ? t.page : {};
+  if (pg.pending_op === 'answer') return PENDING_ANSWER;
   const pendingInvalidate = pg.pending_op === 'invalidate';
   if (pendingInvalidate && !recover) return PENDING_INVALIDATE;
   if ((!pendingInvalidate && pg.pending_sha256 !== undefined) || t.claims_page_sha256 !== pg.sha256
@@ -1242,14 +1262,15 @@ function markPage(text, marks, topic, date) {
   const lines = text.split('\n');
   const fmEnd = lines.indexOf('---', 1);
   if (lines[0] !== '---' || fmEnd < 0) return null;
-  const states = STATES.join('|');
+  // A client-confirmed claim keeps its state field; only its marker becomes `invalidated (…)`.
+  const states = `${STATES.join('|')}|client-confirmed`;
   for (const m of marks) {
-    const re = new RegExp(`^(- \\*\\*${m.id}\\*\\* · (?:${KINDS.join('|')}) · (?:${states}) · )(inferred|invalidated \\((?:changed|withdrawn) [0-9]{4}-[0-9]{2}-[0-9]{2}\\)) — `);
+    const re = new RegExp(`^(- \\*\\*${m.id}\\*\\* · (?:${KINDS.join('|')}) · (?:${states}) · )(inferred|confirmed [0-9]{4}-[0-9]{2}-[0-9]{2} \\(Q-[0-9]+\\)|invalidated \\((?:changed|withdrawn) [0-9]{4}-[0-9]{2}-[0-9]{2}\\)) — `);
     const hits = [];
     lines.forEach((l, i) => { if (i > fmEnd) { const x = re.exec(l); if (x) hits.push([i, x]); } });
     if (hits.length !== 1) return null;
     const [i, x] = hits[0];
-    if (x[2] === 'inferred') lines[i] = `${x[1]}invalidated (${m.state} ${date}) — ${lines[i].slice(x[0].length)}`;
+    if (!x[2].startsWith('invalidated')) lines[i] = `${x[1]}invalidated (${m.state} ${date}) — ${lines[i].slice(x[0].length)}`;
   }
   const st = lines.findIndex((l, i) => i > 0 && i < fmEnd && (l === 'status: inferred' || l === 'status: stale'));
   if (st < 0) return null;
@@ -1330,8 +1351,496 @@ function invalidateOp(args) {
   return 0;
 }
 
+// ---- answer (#623) --------------------------------------------------------------------------------
+// The closed refusal codes of an answer round, in the order of tracker-history.md → Answers.
+export const ANSWER_REASONS = [
+  'answer without date', 'answer without respondent', 'minutes missing', 'not a history question', 'question not open',
+  'answer not shown', 'answered twice', 'unknown route', 'text missing', 'text too long', 'secret pattern',
+  'claim not confirmable', 'topic page not writable', 'reference page not written by history-answers', WIKI_REFUSAL,
+  'no decision log',
+];
+const ROUTES = ['vocabulary', 'rule', 'intent', 'decision'];
+const ANSWER_USAGE = 'usage: history-distil.mjs answer --round <file> | answer --resume';
+const DECISIONS = '.agents/memory/decisions.md';
+const WIKI_INDEX = '.agents/wiki/index.md';
+const WIKI_LOG = '.agents/wiki/log.md';
+const QID_RE = /^Q-[0-9]+$/;
+const CONTROL = /[\u0000-\u001f\u007f]/;
+const REF_PAGES = {
+  vocabulary: {
+    rel: '.agents/wiki/reference/client-vocabulary.md', file: 'client-vocabulary.md', title: 'Client vocabulary', heading: '## Terms',
+    what: 'terms', keywords: ['client vocabulary', 'glossary', 'terms', 'client-confirmed', 'history answers'],
+  },
+  rule: {
+    rel: '.agents/wiki/reference/client-rules.md', file: 'client-rules.md', title: 'Client rules', heading: '## Rules',
+    what: 'rules', keywords: ['client rules', 'business rules', 'rules', 'client-confirmed', 'history answers'],
+  },
+};
+
+const qLabel = (q) => (QID_RE.test(q) ? q : 'round');
+// realDate throws a RangeError on an impossible month; a refusal code, never an internal error.
+const okDate = (s) => { try { return realDate(s); } catch { return false; } };
+const answerLine = (a) => `- **${a.q}** · ${a.on} · ${ledgerSpan(a.respondent)} · ${a.route} · confirms ${a.confirms.join(', ') || 'none'} — ${ledgerSpan(a.answer)}`;
+const answerSuffix = (a, on) => (a.route === 'intent'
+  ? ` · decided in session ${on}: ${ledgerSpan(a.answer)} — a full /discover run writes it`
+  : ` → answered in session ${on}`);
+const whyLine = (a, on) => `**Why:** ${ledgerSpan(a.answer)} — client answer to ${a.q} by ${ledgerSpan(a.respondent)}, ${on}`;
+const refLine = (a, on, topic) => `- **${oneLine(a.subject)}** — ${ledgerSpan(a.answer)} · client-confirmed ${on} by ${ledgerSpan(a.respondent)} · ${a.q} · history ${topic}`;
+const refOurs = (text) => frontmatter(text).split('\n').includes('generator: history-answers');
+const logLine = (topic, on, answers, confirmed) => `## [${on}] answer | ${topic} — ${answers} answers, ${confirmed} claims confirmed`;
+
+/** The round file holds the documented field types; a missing text field is refused later, by its code. */
+function roundShape(raw) {
+  const optStr = (v) => v === undefined || typeof v === 'string';
+  const strs = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  if (![raw.session, raw.on, raw.respondent].every(optStr)) return false;
+  if (!(raw.minutes === undefined || raw.minutes === null || typeof raw.minutes === 'number')) return false;
+  if (!strs(raw.shown) || !Array.isArray(raw.answers)) return false;
+  return raw.answers.every((a) => a && typeof a === 'object' && !Array.isArray(a)
+    && [a.q, a.route, a.subject, a.answer, a.respondent].every(optStr) && (a.confirms === undefined || strs(a.confirms)));
+}
+
+function normRound(raw) {
+  const s = (v) => (typeof v === 'string' ? v.trim() : '');
+  const respondent = s(raw.respondent);
+  return {
+    session: s(raw.session), on: s(raw.on), respondent, minutes: raw.minutes ?? null, shown: [...new Set(raw.shown.map(s))],
+    answers: raw.answers.map((a) => ({
+      q: s(a.q), route: s(a.route), subject: s(a.subject), answer: s(a.answer),
+      confirms: [...new Set((a.confirms ?? []).map(s))].sort(), respondent: s(a.respondent) || respondent,
+    })),
+  };
+}
+
+/** Checks 1–5: dates, respondent, minutes, the texts, the shown set. Pure. */
+function checkRound(round) {
+  const refuse = (who, code) => fail(`${who}: ${code}`);
+  if (!okDate(round.on) || !okDate(round.session)) refuse('round', 'answer without date');
+  if (!str(round.respondent) || round.answers.some((a) => !str(a.respondent))) refuse('round', 'answer without respondent');
+  if (!Number.isInteger(round.minutes) || round.minutes < 0 || round.minutes > 1440) refuse('round', 'minutes missing');
+  // Ids first: a refusal never echoes an id that is not a plain Q-n.
+  if (round.shown.some(secret) || round.answers.some((a) => secret(a.q))) refuse('round', 'secret pattern');
+  for (const a of round.answers) if (a.confirms.some(secret)) refuse(qLabel(a.q), 'secret pattern');
+  const long = (v, max) => v.length > max || CONTROL.test(v);
+  if (long(round.respondent, 120)) refuse('round', 'text too long');
+  if (secret(round.respondent)) refuse('round', 'secret pattern');
+  for (const a of round.answers) {
+    const who = qLabel(a.q);
+    if (!ROUTES.includes(a.route)) refuse(who, 'unknown route');
+    if (!a.answer || (a.route !== 'intent' && !a.subject)) refuse(who, 'text missing');
+    if (long(a.answer, 500) || long(a.subject, 120) || long(a.respondent, 120)) refuse(who, 'text too long');
+    if ([a.subject, a.answer, a.respondent].some(secret)) refuse(who, 'secret pattern');
+  }
+  const seen = new Set();
+  for (const a of round.answers) {
+    if (!round.shown.includes(a.q)) refuse(qLabel(a.q), 'answer not shown');
+    if (seen.has(a.q)) refuse(qLabel(a.q), 'answered twice');
+    seen.add(a.q);
+  }
+}
+
+/** Check 10: the wiki takes history pages, the reference pages are ours, a decision has its log. */
+function checkTargets(root, round) {
+  const w = wikiRefusal(root);
+  if (w) fail(`round: ${w}`);
+  for (const [route, p] of Object.entries(REF_PAGES)) {
+    if (!round.answers.some((a) => a.route === route)) continue;
+    const text = readIf(root, p.rel);
+    if (text !== null && !refOurs(text)) fail(`${p.rel}: reference page not written by history-answers`);
+  }
+  const dec = round.answers.find((a) => a.route === 'decision');
+  if (dec && readIf(root, DECISIONS) === null) fail(`${dec.q}: no decision log`);
+}
+
+/** Check 6: each shown id → its ledger entry, its history ref and the one topic whose question_keys binds it. */
+function resolveShown(cov, entries, round) {
+  const bound = (t, ref) => !!t && typeof t === 'object' && !!t.question_keys && typeof t.question_keys === 'object'
+    && Object.hasOwn(t.question_keys, ref);
+  const res = new Map();
+  for (const q of round.shown) {
+    const entry = QID_RE.test(q) ? entries.find((e) => e.id === q) : undefined;
+    const he = entry ? historyEntry(entry.text) : null;
+    const names = he ? Object.keys(cov.topics).filter((n) => TOPIC_RE.test(n) && bound(cov.topics[n], he.ref)) : [];
+    if (names.length !== 1) fail(`${qLabel(q)}: not a history question`);
+    res.set(q, { entry, he, ref: he.ref, topic: names[0] });
+  }
+  return res;
+}
+
+/**
+ * Check 8: claim `id` is confirmable through `q` — the current question of that ref and id lists it, the ledger
+ * line still words that question, and the question's claims are the set its ref and bound keys came from.
+ */
+function confirmable(topic, t, q, ref, entry, id) {
+  if (t.status !== 'distilled' || !Array.isArray(t.questions) || !Array.isArray(t.claims)) return false;
+  const tq = t.questions.find((x) => x && x.ref === ref && x.id === q);
+  if (!tq || !Array.isArray(tq.claims) || !tq.claims.includes(id) || typeof tq.text !== 'string') return false;
+  if (!entry.text.startsWith(`- **${q}** — ${tq.text} · basis: `)) return false;
+  const keys = new Set();
+  for (const cid of tq.claims) {
+    const c = t.claims.find((x) => x?.id === cid);
+    if (!c || !Array.isArray(c.cites)) return false;
+    for (const x of c.cites) keys.add(x?.key);
+  }
+  const bound = t.question_keys?.[ref];
+  if (!Array.isArray(bound) || [...keys].sort().join('\n') !== [...bound].sort().join('\n')) return false;
+  return tq.class === 'prd-conflict'
+    || ref === `hq-${sha256(`${topic}|${tq.class}|${[...tq.claims].sort().join(',')}|`).slice(0, 12)}`;
+}
+
+/**
+ * Check 9: the page text when the topic page passes verify's integrity checks, else null. `pend` ({from, to})
+ * accepts this round's own pending write, the page at either sha.
+ */
+function answerPage(root, topic, t, pend) {
+  const pg = t.page && typeof t.page === 'object' ? t.page : null;
+  const text = readIf(root, pageRel(topic));
+  if (!pg || text === null || pageSlot(root, topic, t) !== null || !HEX64.test(String(pg.sha256))) return null;
+  const sha = sha256(text);
+  if (pend) {
+    if (pg.pending_op !== 'answer' || pg.pending_sha256 !== pend.to || pg.sha256 !== pend.from || (sha !== pend.from && sha !== pend.to)) return null;
+  } else if (pg.pending_sha256 !== undefined || pg.pending_op !== undefined || sha !== pg.sha256) return null;
+  if (!validMap(t) || t.claims_sha256 !== sha256(JSON.stringify(t.claims)) || !validInvalidated(t) || t.claims_page_sha256 !== pg.sha256) return null;
+  return text;
+}
+
+/** The topic page with each `{id, q}` claim marked confirmed and the answer lines under `## Client answers`; null on a mismatch. */
+function flipPage(text, flips, add, on) {
+  const lines = text.split('\n');
+  const fmEnd = lines.indexOf('---', 1);
+  if (lines[0] !== '---' || fmEnd < 0) return null;
+  const kinds = KINDS.join('|');
+  const hits = (re) => lines.flatMap((l, i) => (i > fmEnd && re.test(l) ? [i] : []));
+  for (const { id, q } of flips) {
+    const done = new RegExp(`^- \\*\\*${id}\\*\\* · (?:${kinds}) · client-confirmed · confirmed [0-9]{4}-[0-9]{2}-[0-9]{2} \\(Q-[0-9]+\\) — `);
+    if (hits(done).length === 1) continue;
+    const re = new RegExp(`^(- \\*\\*${id}\\*\\* · (?:${kinds}) · )(?:${STATES.join('|')}) · inferred — `);
+    const at = hits(re);
+    if (at.length !== 1) return null;
+    const x = re.exec(lines[at[0]]);
+    lines[at[0]] = `${x[1]}client-confirmed · confirmed ${on} (${q}) — ${lines[at[0]].slice(x[0].length)}`;
+  }
+  const fresh = add.filter((l) => !lines.includes(l));
+  if (!fresh.length) return lines.join('\n');
+  const at = lines.findIndex((l, i) => i > fmEnd && l === '## Client answers');
+  if (at >= 0) {
+    let end = lines.findIndex((l, i) => i > at && l.startsWith('## '));
+    if (end < 0) end = lines.length;
+    let last = at;
+    for (let i = at + 1; i < end; i += 1) if (lines[i].trim()) last = i;
+    lines.splice(last + 1, 0, ...(last === at ? ['', ...fresh] : fresh));
+  } else {
+    let before = lines.findIndex((l, i) => i > fmEnd && l === '## Handoffs — technical');
+    if (before < 0) before = lines.findIndex((l, i) => i > fmEnd && l === '## Selection');
+    if (before < 0) return null;
+    lines.splice(before, 0, '## Client answers', '', ...fresh, '');
+  }
+  return lines.join('\n');
+}
+
+/** The count of claims of `claims` whose page line carries the `client-confirmed` state field. */
+const confirmedCount = (text, claims) => claims.filter((c) => new RegExp(`^- \\*\\*${c.id}\\*\\* · (?:${KINDS.join('|')}) · client-confirmed · `, 'm').test(text)).length;
+
+/** `rows` under `## Clarifications` → `### Session <session> (fault-lines)`; block and section created when absent. */
+function clarifySession(text, session, rows) {
+  const lines = text.replace(/\n+$/, '').split('\n');
+  const fresh = rows.filter((r) => !lines.includes(r));
+  if (!fresh.length) return text;
+  const head = `### Session ${session} (fault-lines)`;
+  const sec = lines.indexOf('## Clarifications');
+  if (sec < 0) {
+    const at = lines.indexOf('## Open questions');
+    if (at < 0) lines.push('', '## Clarifications', '', head, '', ...fresh);
+    else lines.splice(at, 0, '## Clarifications', '', head, '', ...fresh, '');
+    return `${lines.join('\n')}\n`;
+  }
+  let end = lines.findIndex((l, i) => i > sec && l.startsWith('## '));
+  if (end < 0) end = lines.length;
+  const blk = lines.findIndex((l, i) => i > sec && i < end && l === head);
+  const from = blk >= 0 ? blk : sec;
+  let stop = blk >= 0 ? lines.findIndex((l, i) => i > blk && i < end && l.startsWith('#')) : end;
+  if (stop < 0) stop = end;
+  let last = from;
+  for (let i = from + 1; i < stop; i += 1) if (lines[i].trim()) last = i;
+  const add = blk >= 0 ? (last === blk ? ['', ...fresh] : fresh) : ['', head, '', ...fresh];
+  if (last + 1 < lines.length && lines[last + 1].trim()) add.push('');
+  lines.splice(last + 1, 0, ...add);
+  return `${lines.join('\n')}\n`;
+}
+
+/** docs/discovery.md with the round's Clarifications rows and each answered entry closed or parked once. */
+function discoveryNext(disc, round, res) {
+  const rows = round.shown.map((q) => {
+    const { he } = res.get(q);
+    const a = round.answers.find((x) => x.q === q);
+    return a
+      ? `- Q: ${he.text} → A: ${ledgerSpan(a.answer)} · respondent ${ledgerSpan(a.respondent)} ${round.on} · route ${a.route} · basis: ${he.basis}`
+      : `- Q: ${he.text} → A: not answered — ${q} · basis: ${he.basis}`;
+  });
+  const text = clarifySession(disc, round.session, rows);
+  const lines = text.split('\n');
+  const entries = questionEntries(text);
+  for (const a of round.answers) {
+    const suffix = answerSuffix(a, round.on);
+    const e = entries.find((x) => x.id === a.q);
+    // The marker is the suffix on the raw entry: `unquoted` would strip the quoted answer of a parking.
+    if (!e || e.text.endsWith(suffix)) continue;
+    let i = e.line - 1;
+    while (i + 1 < lines.length && /^[ \t]+[^ \t]/.test(lines[i + 1])) i += 1;
+    lines[i] = `${lines[i]}${suffix}`;
+  }
+  return lines.join('\n');
+}
+
+function refPage(kind, on) {
+  const p = REF_PAGES[kind];
+  return ['---', `title: ${JSON.stringify(p.title)}`, `keywords: ${JSON.stringify(p.keywords)}`, 'sources: []', `updated: ${on}`,
+    'generator: history-answers', 'status: client-confirmed', '---', '', `# ${p.title}`, '',
+    '**Summary**: client-confirmed answers to history questions, one line each',
+    '**Sources**: /discover --fault-lines rounds, recorded by history-distil.mjs answer', `**Last updated**: ${on}`, '', '---', '',
+    p.heading, ''].join('\n');
+}
+
+function refNext(text, kind, add, on) {
+  const { heading } = REF_PAGES[kind];
+  return appendToSection(text, heading, add, [heading, ''])
+    .replace(/^updated: ([0-9]{4}-[0-9]{2}-[0-9]{2})$/m, (m, d) => (on > d ? `updated: ${on}` : m))
+    .replace(/^\*\*Last updated\*\*: ([0-9]{4}-[0-9]{2}-[0-9]{2})$/m, (m, d) => (on > d ? `**Last updated**: ${on}` : m));
+}
+
+/** index.md with the reference page's line under `## Reference` (a sole `(empty —` placeholder replaced). */
+function indexRef(index, kind) {
+  const p = REF_PAGES[kind];
+  const line = `- [${p.title}](reference/${p.file}) — client-confirmed ${p.what} from history answers`;
+  const lines = index.replace(/\n+$/, '').split('\n');
+  const at = lines.indexOf('## Reference');
+  if (at < 0) return `${[...lines, '', '## Reference', line].join('\n')}\n`;
+  let end = lines.findIndex((l, i) => i > at && l.startsWith('## '));
+  if (end < 0) end = lines.length;
+  const body = lines.slice(at + 1, end);
+  if (body.some((l) => l.includes(`](reference/${p.file})`))) return index;
+  const filled = body.map((l, i) => [l, at + 1 + i]).filter(([l]) => l.trim());
+  if (filled.length === 1 && filled[0][0].startsWith('(empty —')) lines[filled[0][1]] = line;
+  else lines.splice(filled.length ? filled[filled.length - 1][1] + 1 : at + 1, 0, line);
+  return `${lines.join('\n')}\n`;
+}
+
+/** A new file published whole: a same-directory temp file hard-linked into place (never overwriting). */
+function publishNew(abs, text) {
+  const tmp = path.join(path.dirname(abs), `.${path.basename(abs)}.${process.pid}.${crypto.randomBytes(4).toString('hex')}`);
+  fs.writeFileSync(tmp, text, { mode: 0o644, flag: 'wx' });
+  try {
+    fs.linkSync(tmp, abs);
+  } catch (e) {
+    if (e.code === 'EEXIST') fail(`${path.basename(abs)} appeared during the write — rerun`, 4);
+    throw e;
+  } finally { fs.unlinkSync(tmp); }
+}
+
+/**
+ * Checks and writes one round, fresh or (`pending` set) the recovery of the persisted one: 1. coverage pending,
+ * 2. topic pages, 3. reference pages and index.md, 4. decisions.md, 5. docs/discovery.md, 6. PRD §13, 7. log.md,
+ * 8. coverage final. Every step after 1 skips by its marker, so a recovery repeats nothing.
+ */
+function applyRound(root, covText, cov, round, pending) {
+  const resumed = pending !== null;
+  const roundSha = sha256(JSON.stringify(round));
+  checkRound(round);
+  if (pending) checkTargets(root, round);
+  const entries = questionEntries(readIf(root, 'docs/discovery.md') ?? '');
+  const res = resolveShown(cov, entries, round);
+  if (pending) {
+    for (const q of round.shown) {
+      const b = pending.bindings?.[q];
+      const r = res.get(q);
+      if (!b || b.ref !== r.ref || b.topic !== r.topic) fail(`${qLabel(q)}: not a history question`);
+      const a = round.answers.find((x) => x.q === q);
+      const suffix = a ? answerSuffix(a, round.on) : null;
+      const text = r.entry.text;
+      const ours = sha256(text) === b.entry_sha256
+        || (suffix !== null && text.endsWith(suffix) && sha256(text.slice(0, -suffix.length)) === b.entry_sha256);
+      if (!ours) fail(`${q}: question not open`);
+    }
+  } else {
+    const disc = readIf(root, 'docs/discovery.md') ?? '';
+    const open = openQuestions(disc);
+    const parked = parkedQuestions(disc);
+    for (const a of round.answers) if (!open.has(a.q) || parked.has(a.q)) fail(`${a.q}: question not open`);
+  }
+  for (const a of round.answers) {
+    const r = res.get(a.q);
+    for (const id of a.confirms) {
+      if (!confirmable(r.topic, cov.topics[r.topic], a.q, r.ref, r.entry, id)) fail(`${a.q}: claim not confirmable`);
+    }
+  }
+  const touched = [...new Set(round.answers.map((a) => res.get(a.q).topic))];
+  const pages = new Map();
+  for (const topic of touched) {
+    const pend = pending ? pending.pages?.[topic] : undefined;
+    if (pending && !pend) fail(`${topic}: topic page not writable`);
+    const text = answerPage(root, topic, cov.topics[topic], pend);
+    if (text === null) fail(`${topic}: topic page not writable`);
+    const mine = round.answers.filter((a) => res.get(a.q).topic === topic);
+    const flips = mine.flatMap((a) => a.confirms.map((id) => ({ id, q: a.q })));
+    const lines = mine.map((a) => answerLine({ ...a, on: round.on }));
+    const atTo = pend && sha256(text) === pend.to;
+    const next = atTo ? text : flipPage(text, flips, lines, round.on);
+    if (next === null || (pend && sha256(next) !== pend.to)) fail(`${topic}: topic page not writable`);
+    pages.set(topic, {
+      text, next, to: sha256(next), answers: mine.length,
+      confirmed: [...new Set(flips.map((x) => x.id))].sort(),
+    });
+  }
+  if (!pending) checkTargets(root, round);
+
+  const covAbs = safeTarget(root, COVERAGE);
+  let cur = covText;
+  const commitCov = () => { const n = coverageText(cov); commitFile(covAbs, cur, n); cur = n; };
+  const logs = touched.map((topic) => logLine(topic, round.on, pages.get(topic).answers, pages.get(topic).confirmed.length));
+  // 1. The whole validated round, so a resume needs no round file.
+  if (!pending) {
+    const logNow = (readIf(root, WIKI_LOG) ?? '').split('\n');
+    pending = {
+      sha256: roundSha, round,
+      bindings: Object.fromEntries([...res].map(([q, r]) => [q, { ref: r.ref, topic: r.topic, entry_sha256: sha256(r.entry.text) }])),
+      pages: Object.fromEntries(touched.map((topic) => [topic, { from: sha256(pages.get(topic).text), to: pages.get(topic).to }])),
+      log: Object.fromEntries(logs.map((l) => [l, logNow.filter((x) => x === l).length])),
+    };
+    cov.pending_answer = pending;
+    for (const topic of touched) {
+      const t = cov.topics[topic];
+      cov.topics[topic] = { ...t, page: { ...t.page, pending_sha256: pages.get(topic).to, pending_op: 'answer' } };
+    }
+    commitCov();
+  }
+  // 2. Topic pages.
+  for (const topic of touched) {
+    const p = pages.get(topic);
+    if (p.next !== p.text) commitFile(safeTarget(root, pageRel(topic)), p.text, p.next);
+  }
+  // 3. Reference pages, then their index.md lines (reconciled on every run that routes there).
+  for (const kind of Object.keys(REF_PAGES)) {
+    const items = round.answers.filter((a) => a.route === kind);
+    if (!items.length) continue;
+    const { rel } = REF_PAGES[kind];
+    const abs = safeTarget(root, rel);
+    const add = items.map((a) => refLine(a, round.on, res.get(a.q).topic));
+    const now = readIf(root, rel);
+    if (now === null) publishNew(abs, refNext(refPage(kind, round.on), kind, add, round.on));
+    else {
+      if (!refOurs(now)) fail(`${rel}: reference page not written by history-answers`);
+      const have = now.split('\n');
+      const fresh = add.filter((l) => !have.includes(l));
+      if (fresh.length) commitFile(abs, now, refNext(now, kind, fresh, round.on));
+    }
+    const index = readIf(root, WIKI_INDEX);
+    if (index !== null) commitFile(safeTarget(root, WIKI_INDEX), index, indexRef(index, kind));
+  }
+  // 4. decisions.md — the marker is the whole `**Why:**` line, never a substring of a quoted answer.
+  const decs = round.answers.filter((a) => a.route === 'decision');
+  if (decs.length) {
+    const abs = safeTarget(root, DECISIONS);
+    const now = readIf(root, DECISIONS);
+    if (now === null) fail(`${decs[0].q}: no decision log`);
+    const have = now.split('\n');
+    const add = decs.filter((a) => !have.includes(whyLine(a, round.on))).map((a) => {
+      const subject = oneLine(a.subject);
+      return `\n## ${round.on} — ${subject}\n\n**Decision:** ${subject}\n${whyLine(a, round.on)}\n**Alternatives considered:** not recorded — see ${a.q}\n`
+        + `**Impact:** history topic ${res.get(a.q).topic} — .agents/wiki/concepts/${res.get(a.q).topic}.md (claims ${a.confirms.join(', ') || 'none'})\n`;
+    });
+    if (add.length) commitFile(abs, now, `${now.replace(/\n*$/, '\n')}${add.join('')}`);
+  }
+  // 5. docs/discovery.md; 6. PRD §13 — a closed Q-n leaves it, a parked one stays.
+  const discAbs = safeTarget(root, 'docs/discovery.md');
+  const disc = readIf(root, 'docs/discovery.md');
+  if (disc !== null) commitFile(discAbs, disc, discoveryNext(disc, round, res));
+  const closed = round.answers.filter((a) => a.route !== 'intent').map((a) => a.q);
+  const prd = readIf(root, 'docs/PRD.md');
+  if (prd !== null && closed.length) {
+    commitFile(safeTarget(root, 'docs/PRD.md'), prd, prd.split('\n').filter((l) => !closed.some((q) => l.startsWith(`- \`${q}\` — `))).join('\n'));
+  }
+  // 7. log.md — one line per topic while its count is still the one recorded before the round.
+  for (const line of logs) {
+    const now = readIf(root, WIKI_LOG);
+    const count = (now ?? '').split('\n').filter((x) => x === line).length;
+    if (count === pending.log?.[line]) commitFile(safeTarget(root, WIKI_LOG), now, insertLog(now ?? '# Wiki Log\n\n---\n', line));
+  }
+  // 8. Coverage final.
+  const shownTopics = [...new Set([...res.values()].map((r) => r.topic))];
+  for (const topic of shownTopics) {
+    const t = cov.topics[topic];
+    const prior = Number.isInteger(t.measure?.client_minutes) ? t.measure.client_minutes : 0;
+    const measure = { ...(t.measure ?? {}), client_minutes: prior + round.minutes };
+    const next = { ...t, measure };
+    if (pages.has(topic)) {
+      const p = pages.get(topic);
+      const { pending_sha256: _ps, pending_op: _po, ...pg } = t.page;
+      measure.confirmed = confirmedCount(p.next, t.claims);
+      const add = round.answers.filter((a) => res.get(a.q).topic === topic).map((a) => ({
+        q: a.q, ref: res.get(a.q).ref, session: round.session, on: round.on, respondent: a.respondent, route: a.route,
+        subject: a.subject, answer: a.answer, confirms: a.confirms,
+      }));
+      Object.assign(next, { answers: [...(Array.isArray(t.answers) ? t.answers : []), ...add], page: { ...pg, sha256: p.to }, claims_page_sha256: p.to });
+    }
+    cov.topics[topic] = next;
+  }
+  const answered = round.answers.map((a) => a.q);
+  cov.rounds = [...(Array.isArray(cov.rounds) ? cov.rounds : []), {
+    session: round.session, on: round.on, respondent: round.respondent, minutes: round.minutes, shown: round.shown, answered, sha256: roundSha,
+  }];
+  delete cov.pending_answer;
+  commitCov();
+  const routes = Object.fromEntries(ROUTES.map((r) => [r, round.answers.filter((a) => a.route === r).length]));
+  process.stdout.write(`${JSON.stringify({
+    round: roundSha.slice(0, 12), shown: round.shown, answered, closed,
+    parked: round.answers.filter((a) => a.route === 'intent').map((a) => a.q),
+    confirmed: Object.fromEntries(touched.map((topic) => [topic, pages.get(topic).confirmed])), routes,
+    ...(resumed ? { resumed: true } : {}),
+  })}\n`);
+  return 0;
+}
+
+function answerOp(args) {
+  const resume = args.length === 1 && args[0] === '--resume';
+  const file = args.length === 2 && args[0] === '--round' ? args[1] : undefined;
+  if (!resume && !file) fail(ANSWER_USAGE);
+  const root = repoRoot();
+  let round = null;
+  if (file) {
+    let raw;
+    try { raw = JSON.parse(fs.readFileSync(path.resolve(file), 'utf8')); } catch { fail('--round is not a readable round file'); }
+    if (!roundShape(raw)) fail('--round is not a round object');
+    round = normRound(raw);
+  }
+  if (readCoverage(root).text === null) fail('no coverage record — run /setup:distil-history first');
+  const releaseWiki = lock(root, WIKI_LOCK, 'history-distil write');
+  try {
+    const releaseDiscover = lock(root, DISCOVER_LOCK, '/discover or history-distil answer');
+    try {
+      const { text: covText, cov } = readCoverage(root);
+      const pending = cov.pending_answer;
+      if (pending !== undefined) {
+        if (round && sha256(JSON.stringify(round)) !== pending?.sha256) fail('an earlier answer round is unfinished — run answer --resume');
+        if (!pending || typeof pending !== 'object' || !roundShape(pending.round)
+          || sha256(JSON.stringify(pending.round)) !== pending.sha256) {
+          fail('the pending answer round is unreadable — restore the coverage record from git');
+        }
+        return applyRound(root, covText, cov, pending.round, pending);
+      }
+      if (resume) fail('no unfinished answer round');
+      const roundSha = sha256(JSON.stringify(round));
+      if (Array.isArray(cov.rounds) && cov.rounds.some((x) => x?.sha256 === roundSha)) {
+        process.stdout.write(`${JSON.stringify({ round: roundSha.slice(0, 12), unchanged: true })}\n`);
+        return 0;
+      }
+      return applyRound(root, covText, cov, round, null);
+    } finally { releaseDiscover(); }
+  } finally { releaseWiki(); }
+}
+
 // ---- main -----------------------------------------------------------------------------------------
-const USAGE = 'usage: history-distil.mjs select|approve|args|render|ledger|verify|invalidate … (see the header)';
+const USAGE = 'usage: history-distil.mjs select|approve|args|render|ledger|verify|invalidate|answer … (see the header)';
 export function main(argv) {
   const [cmd, ...args] = argv;
   try {
@@ -1342,6 +1851,7 @@ export function main(argv) {
     if (cmd === 'ledger') return ledger(args);
     if (cmd === 'verify') return verifyOp(args);
     if (cmd === 'invalidate') return invalidateOp(args);
+    if (cmd === 'answer') return answerOp(args);
     return fail(USAGE);
   } catch (e) {
     if (e instanceof Exit) { process.stderr.write(`history-distil: ${e.message}\n`); return e.code; }

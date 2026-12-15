@@ -73,6 +73,12 @@ question and no new derivation writes no session block. A conversation location 
 `Derived:` line is written the first time an answer is derived or when it changes. A line the critic
 found answered by the material carries ` · source states it: <cite>` (`prd-rubric.md` C1).
 
+A history `Q-n` (written by `/setup:distil-history`, its line carries `ref hq-…`) is logged by
+`node .claude/lib/history-distil.mjs answer`, in the fault-lines block, in two shapes:
+
+- Q: <question text> → A: "<answer>" · respondent "<who>" <on> · route <route> · basis: <the entry's basis>
+- Q: <question text> → A: not answered — Q-n · basis: <the entry's basis>
+
 ## Designs
 
 | Design | sha12 | Status | Screen | Serves | States seen |
@@ -200,7 +206,8 @@ Source of truth per entity:
 
 A question answered in a `--fault-lines` session whose answer would change a section that mode
 does not write stays open with ` · decided in session YYYY-MM-DD: <answer> — a full /discover run
-writes it` appended (`coverage.md` §5).
+writes it` appended (`coverage.md` §5). A parked history answer quotes the client:
+` · decided in session <on>: "<answer>" — a full /discover run writes it`.
 
 This file owns every `Q-n`'s text and state. Closing a question appends ` → D-n` (the scope
 decision in `docs/PRD.md` → `## Change log`) or ` → answered in session YYYY-MM-DD` to its line —
