@@ -1,0 +1,44 @@
+{
+  "key": "PAY_CORE-3",
+  "updated": "2026-12-01T10:00:00.000+0000",
+  "summary": "Pay by card",
+  "description": {
+    "type": "doc",
+    "version": 1,
+    "content": [
+      { "type": "paragraph", "content": [{ "type": "text", "text": "Card payments for the shop." }] },
+      { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Acceptance Criteria" }] },
+      {
+        "type": "bulletList",
+        "content": [
+          {
+            "type": "listItem",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  { "type": "text", "text": "A card payment of " },
+                  { "type": "text", "text": "20 units", "marks": [{ "type": "strong" }] },
+                  { "type": "text", "text": " succeeds." }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "listItem",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  { "type": "text", "text": "A declined card shows" },
+                  { "type": "hardBreak" },
+                  { "type": "text", "text": "the decline reason." }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

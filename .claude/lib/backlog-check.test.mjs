@@ -3787,3 +3787,243 @@ test('carry: no baseline is reported, not an error', () => {
   assert.equal(r.code, 1, r.out);
   assert.ok(r.out.includes('Review: not carried — no review baseline'), r.out);
 });
+
+// ---------------------------------------------------------------------------------------------
+// Adoption — Jira work adopted into a local backlog (#468, .agents/reference/jira-adoption.md)
+// ---------------------------------------------------------------------------------------------
+
+const ADOPTION_FIX = path.join(path.dirname(SCRIPT), 'tests', 'fixtures', 'adoption');
+const ADOPTION_REL = '.agents/backlog/adoption.md';
+const PAY_EPIC_REL = '.agents/backlog/E1-pay.md';
+/** A scratch copy of fixtures/adoption/<name> (its real path, outside every git tree). */
+function adoptionCopy(name) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'adoption-')));
+  fs.cpSync(path.join(ADOPTION_FIX, name), dir, { recursive: true });
+  return dir;
+}
+function rewrite468(dir, rel, fn) {
+  const p = path.join(dir, rel);
+  const before = fs.readFileSync(p, 'utf8');
+  const after = fn(before);
+  assert.notEqual(after, before, `${rel}: the edit changed nothing`);
+  fs.writeFileSync(p, after);
+}
+const setOwner = (dir, owner) => fs.writeFileSync(path.join(dir, '.claude', 'project-profile.json'), JSON.stringify({ workflow: { backlog_source: owner } }));
+
+test('adoption: --next-ids resolves client criteria to the Jira source', () => {
+  const out = runJson(adoptionCopy('client'), '--next-ids', 'E1-1', 'E1-2');
+  const t = out.tasks['E1-1'];
+  assert.deepEqual(t.adopted, { key: 'PAY_CORE-3', criteria: 'client', description: 'client' });
+  assert.deepEqual(t.current, []);
+  assert.equal(t.source, 'jira:PAY_CORE-3');
+  for (const k of ['criteria', 'goal', 'inScope', 'outOfScope']) assert.ok(!t.missing.includes(k), `${k} in ${t.missing}`);
+  assert.equal('adopted' in out.tasks['E1-2'], false);
+  assert.equal('adoption' in out, false);
+});
+
+test('adoption: --next-ids keeps local criteria and marks them adopted', () => {
+  const t = runJson(adoptionCopy('local'), '--next-ids', 'E1-1').tasks['E1-1'];
+  assert.equal(t.current[0].id, 'E1-1.AC1');
+  assert.equal(t.source, PAY_EPIC_REL);
+  assert.deepEqual(t.adopted, { key: 'PAY_CORE-3', criteria: 'local', description: 'client' });
+  assert.deepEqual(t.missing, []);
+});
+
+test('adoption: without adoption.md the output has no adoption fields', () => {
+  const dir = adoptionCopy('client');
+  fs.rmSync(path.join(dir, ADOPTION_REL));
+  const out = runJson(dir, '--next-ids', 'E1-1');
+  const t = out.tasks['E1-1'];
+  assert.equal('adopted' in t, false);
+  assert.equal('adoption' in out, false);
+  assert.equal(t.source, PAY_EPIC_REL);
+  assert.ok(t.missing.includes('criteria'), t.missing.join(', '));
+});
+
+test('adoption: an invalid adoption.md yields problems and no adopted Task', () => {
+  const out = runJson(adoptionCopy('invalid'), '--next-ids');
+  assert.equal(out.adoption.problems.length, 1, JSON.stringify(out.adoption));
+  assert.match(out.adoption.problems[0], /adoption\.md line \d+: .*order/);
+  for (const [id, t] of Object.entries(out.tasks)) assert.equal('adopted' in t, false, id);
+});
+
+test('adoption: a non-local plan owner never reads adoption.md', () => {
+  for (const name of ['invalid', 'client']) {
+    const dir = adoptionCopy(name);
+    setOwner(dir, 'tracker');
+    const out = runJson(dir, '--next-ids', 'E1-1');
+    assert.equal('adoption' in out, false, name);
+    assert.equal('adopted' in out.tasks['E1-1'], false, name);
+  }
+});
+
+test('adoption: a withdrawn adopted Task keeps its history and gets the adopted field', () => {
+  const dir = adoptionCopy('local');
+  rewrite468(dir, '.agents/backlog.md', (t) => t.replace('| Pay by card |', '| Pay by card (withdrawn) |'));
+  rewrite468(dir, PAY_EPIC_REL, (t) => t.replace('— Given a card,', '— (withdrawn) Given a card,'));
+  const t = runJson(dir, '--next-ids', 'E1-1').tasks['E1-1'];
+  assert.equal(t.current[0].withdrawn, true);
+  assert.equal(t.source, PAY_EPIC_REL);
+  assert.ok(t.adopted, JSON.stringify(t));
+});
+
+/** A `.agents/.pending-update` candidate of `dir`'s installed set (as /update-backlog builds it), with an optional edit. */
+function adoptionCandidate(dir, { epic = (t) => t, adoption = null } = {}) {
+  const cand = path.join(dir, '.agents', '.pending-update');
+  fs.mkdirSync(path.join(cand, 'backlog'), { recursive: true });
+  fs.writeFileSync(path.join(cand, 'PRD.md'), '# PRD\n');
+  fs.copyFileSync(path.join(dir, '.agents', 'backlog.md'), path.join(cand, 'backlog.md'));
+  fs.writeFileSync(path.join(cand, 'backlog', 'E1-pay.md'), epic(fs.readFileSync(path.join(dir, PAY_EPIC_REL), 'utf8')));
+  if (adoption !== null) fs.writeFileSync(path.join(cand, 'backlog', 'adoption.md'), adoption);
+  return cand;
+}
+const bytesOf = (...files) => files.map((f) => fs.readFileSync(f, 'utf8'));
+const errorLines = (out) => out.split('\n').filter((l) => l.startsWith('error: '));
+const E1_1_CRITERION = '### Acceptance criteria\n- **E1-1.AC1** — Given a card, when it is charged, then the payment succeeds.\n';
+const underE11 = (text) => (t) => t.replace('**Summary:** Pay by card.\n', `**Summary:** Pay by card.\n${text}`);
+
+test('adoption: a mixed full backlog passes the default check, --candidate and both write modes', () => {
+  const dir = adoptionCopy('client');
+  const r = run(dir);
+  assert.equal(r.code, 0, r.out);
+  assert.ok(!r.out.split('\n').some((l) => (l.startsWith('error: ') || /without Goal/.test(l)) && l.includes('E1-1')), r.out);
+  assert.equal(run(dir, '--write').code, 0);
+  const cand = adoptionCandidate(dir);
+  const c = run(dir, '--candidate', cand);
+  assert.equal(c.code, 0, c.out);
+  const cw = run(dir, '--candidate', cand, '--write');
+  assert.equal(cw.code, 0, cw.out);
+});
+
+test('adoption: the candidate is judged against the installed adoption.md', () => {
+  const dir = adoptionCopy('client');
+  const local = fs.readFileSync(path.join(dir, ADOPTION_REL), 'utf8').replace('| criteria | client |', '| criteria | local |');
+  const cand = adoptionCandidate(dir, { epic: underE11(E1_1_CRITERION), adoption: local });
+  const r = run(dir, '--candidate', cand);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /Task E1-1: criteria are client-owned \(adoption\.md, PAY_CORE-3\)/);
+});
+
+test('adoption: a local-owned Task with no criterion still errors', () => {
+  const dir = adoptionCopy('local');
+  rewrite468(dir, PAY_EPIC_REL, (t) => t.replace(/- \*\*E1-1\.AC1\*\*.*\n/, ''));
+  const r = run(dir);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /Task E1-1: no acceptance criterion/);
+});
+
+test('adoption: each malformed adoption.md problem is an error naming the line', () => {
+  const ROW = '| E1-1 | PAY_CORE-3 | 2026-12-01 |';
+  const cases = [
+    ['no order author', (t) => t.replace('**Order author:** Dev Lead\n', ''), /no \*\*Order author:\*\* line/],
+    ['agreed on not a date', (t) => t.replace('**Agreed on:** 2026-12-01', '**Agreed on:** soon'), /\*\*Agreed on:\*\* soon is not a date/],
+    ['description row removed', (t) => t.replace('| description | client |\n', ''), /no description row in ## Ownership/],
+    ['extra field', (t) => t.replace('| status | jira |\n', '| status | jira |\n| labels | local |\n'), /unknown field labels/],
+    ['criteria twice', (t) => t.replace('| criteria | client |\n', '| criteria | client |\n| criteria | local |\n'), /field criteria twice/],
+    ['description owner jira', (t) => t.replace('| description | client |', '| description | jira |'), /description owner jira \(client, local\)/],
+    ['status owner local', (t) => t.replace('| status | jira |', '| status | local |'), /status owner local \(jira\)/],
+    ['adopted rows removed', (t) => t.slice(0, t.indexOf('## Adopted rows')), /no ## Adopted rows table/],
+    ['unknown Task', (t) => t.replace(ROW, '| E9-9 | PAY_CORE-3 | 2026-12-01 |'), /Task E9-9 not in the Task table/],
+    ['key not the cell', (t) => t.replace(ROW, '| E1-1 | PAY_CORE-4 | 2026-12-01 |'), /key PAY_CORE-4 is not the Jira cell of E1-1 \(PAY_CORE-3\)/],
+    ['key grammar', (t) => t.replace(ROW, '| E1-1 | pay-3 | 2026-12-01 |'), /pay-3 is not a Jira key/],
+    ['Task twice', (t) => t.replace(ROW, `${ROW}\n${ROW}`), /Task E1-1 adopted twice/],
+    ['key twice', (t) => t.replace(ROW, `${ROW}\n| E1-2 | PAY_CORE-3 | 2026-12-01 |`), /key PAY_CORE-3 adopted twice/],
+    ['orphan row', (t) => t.replace(`|------------|\n${ROW}`, `|------------|\n\n${ROW}`), /table row outside a table/],
+    ['two cells', (t) => t.replace(ROW, '| E1-1 | PAY_CORE-3 |'), /row has 2 cell\(s\) \(expected 3\)/],
+  ];
+  const expectOne = (dir, re, label) => {
+    const r = run(dir);
+    assert.equal(r.code, 1, `${label}: ${r.out}`);
+    const hits = errorLines(r.out).filter((l) => /adoption\.md line \d+: /.test(l));
+    assert.equal(hits.length, 1, `${label}: ${r.out}`);
+    assert.match(hits[0], re, label);
+  };
+  for (const [label, fn, re] of cases) {
+    const dir = adoptionCopy('client');
+    rewrite468(dir, ADOPTION_REL, fn);
+    expectOne(dir, re, label);
+  }
+  // The key leading another Task's Jira cell.
+  const other = adoptionCopy('client');
+  rewrite468(other, '.agents/backlog.md', (t) => t.replace('| TODO | — | — |', '| TODO | PAY_CORE-3 | — |'));
+  expectOne(other, /key PAY_CORE-3 also leads the Jira cell of E1-2/, 'key leads another cell');
+  // A record that resolves inside .agents/sources is never read.
+  const src = adoptionCopy('client');
+  fs.mkdirSync(path.join(src, '.agents', 'sources'));
+  fs.renameSync(path.join(src, ADOPTION_REL), path.join(src, '.agents', 'sources', 'adoption.md'));
+  fs.symlinkSync(path.join(src, '.agents', 'sources', 'adoption.md'), path.join(src, ADOPTION_REL));
+  expectOne(src, /resolves inside \.agents\/sources/, 'symlink into sources');
+  const out = runJson(src, '--next-ids', 'E1-1');
+  assert.match(out.adoption.problems[0], /resolves inside \.agents\/sources/);
+});
+
+test('adoption: a client-owned field written locally is an error and --write leaves the files unchanged', () => {
+  const CRIT = /Task E1-1: criteria are client-owned \(adoption\.md, PAY_CORE-3\)/;
+  const DESC = /Task E1-1: description is client-owned \(adoption\.md, PAY_CORE-3\)/;
+  const variants = [
+    ['local criterion', E1_1_CRITERION, CRIT],
+    ['goal line', '**Goal:** pay.\n', DESC],
+    ['blank in scope label', '**In scope:**\n', DESC],
+    ['unnumbered bullet', '### Acceptance criteria\n- A card payment succeeds.\n', CRIT],
+  ];
+  for (const [label, text, re] of variants) {
+    const dir = adoptionCopy('client');
+    rewrite468(dir, PAY_EPIC_REL, underE11(text));
+    const r = run(dir);
+    assert.equal(r.code, 1, `${label}: ${r.out}`);
+    assert.match(r.out, re, label);
+    const installed = [path.join(dir, '.agents', 'backlog.md'), path.join(dir, PAY_EPIC_REL)];
+    const before = bytesOf(...installed);
+    assert.equal(run(dir, '--write').code, 1, label);
+    assert.deepEqual(bytesOf(...installed), before, label);
+    const cand = adoptionCandidate(dir);
+    const candFiles = [path.join(cand, 'backlog.md'), path.join(cand, 'backlog', 'E1-pay.md')];
+    const candBefore = bytesOf(...candFiles);
+    assert.equal(run(dir, '--candidate', cand, '--write').code, 1, label);
+    assert.deepEqual(bytesOf(...candFiles), candBefore, label);
+  }
+  const history = adoptionCopy('client');
+  rewrite468(history, PAY_EPIC_REL, underE11('### Acceptance criteria\n- **E1-1.AC1** — (withdrawn) Given a card, when it is charged, then the payment succeeds.\n'));
+  const h = run(history);
+  assert.equal(h.code, 0, h.out);
+});
+
+test('adoption: a client-owned criterion in an approved Ref spec is an error', () => {
+  const dir = adoptionCopy('client');
+  const spec = '.agents/specs/2026-12-02-pay.md';
+  fs.mkdirSync(path.join(dir, '.agents', 'specs'), { recursive: true });
+  fs.writeFileSync(path.join(dir, spec), '# Design: pay\n\n**Status:** Approved\n\n## Acceptance Criteria\n\n- **E1-1.AC1** — Given a card, when it is charged, then the payment succeeds.\n');
+  rewrite468(dir, '.agents/backlog.md', (t) => t.replace('| TODO | PAY_CORE-3 (unverified) | — |', `| TODO | PAY_CORE-3 (unverified) | ${spec} |`));
+  const r = run(dir);
+  assert.equal(r.code, 1, r.out);
+  assert.ok(errorLines(r.out).some((l) => /Task E1-1: criteria are client-owned \(adoption\.md, PAY_CORE-3\)/.test(l) && l.includes(spec)), r.out);
+  const installed = [path.join(dir, '.agents', 'backlog.md'), path.join(dir, PAY_EPIC_REL)];
+  const before = bytesOf(...installed);
+  assert.equal(run(dir, '--write').code, 1);
+  assert.deepEqual(bytesOf(...installed), before);
+});
+
+test('adoption: a critical flow carried only by client criteria warns, a local P0 holder clears it', () => {
+  const discovery = DISCOVERY.replace('## Business rules', '### FL-3 — Pay\n\n**Critical:** yes\n\n- **FL-3.A1** — Pay the order\n\n## Business rules');
+  const e21 = '| E2-1 | E2 | Report view | story | H | 8 | E1-2 | MUST | reporting | FL-2.A1, FL-3.A1, BR-1 | TODO | PAY-9 | — |';
+  const noE21 = ACS.split('\n').filter((l) => !l.startsWith('- **E2-1.AC')).join('\n');
+  const tagged = (e11) => regAcs({ ...(e11 ? { 'E1-1.AC1': lead('[reg P0]') } : {}), 'E1-2.AC1': lead('[reg P0]') }).split('\n').filter((l) => !l.startsWith('- **E2-1.AC')).join('\n');
+  assert.notEqual(noE21, ACS);
+  const adopt = (dir) => {
+    fs.writeFileSync(path.join(dir, ADOPTION_REL), fs.readFileSync(path.join(ADOPTION_FIX, 'client', ADOPTION_REL), 'utf8')
+      .replace('| description | client |', '| description | local |').replace('| E1-1 | PAY_CORE-3 | 2026-12-01 |', '| E2-1 | PAY-9 | 2026-12-01 |'));
+    fs.writeFileSync(path.join(dir, '.claude', 'project-profile.json'), JSON.stringify({ workflow: { backlog_source: 'local' } }));
+    return dir;
+  };
+  const WARN = 'regression tag: FL-3 carried by client-owned criteria of PAY-9 — not checked locally';
+  const only = check(adopt(regProject({ discovery, rows: withRow('E2-1', e21), acs: tagged(true) })));
+  assert.deepEqual(regErrors(only), [], only.errors.join('\n'));
+  assert.ok(only.warnings.includes(WARN), only.warnings.join('\n'));
+  const e11 = '| E1-1 | E1 | Sign in | story | M | 4 | E0-2 | MUST | authn | R-1, FL-1.A1, FL-3.A1 | TODO | — | — |';
+  const rows = withRow('E2-1', e21).map((r) => (r.startsWith('| E1-1 |') ? e11 : r));
+  const held = check(adopt(regProject({ discovery, rows, acs: tagged(true) })));
+  assert.deepEqual(regErrors(held), [], held.errors.join('\n'));
+  assert.ok(!held.warnings.includes(WARN), held.warnings.join('\n'));
+  const untagged = check(adopt(regProject({ discovery, rows, acs: tagged(false) })));
+  assert.deepEqual(regErrors(untagged), ['regression tag: FL-3 (critical flow): no [reg P0] criterion on the Tasks that trace it (E1-1, E2-1)']);
+});

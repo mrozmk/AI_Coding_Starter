@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { catalogFiles, parseCatalog, validateCatalog, sourceTokens, extractFingerprintBlock, fingerprint, isDropped, posix, BACKLOG, CRITERION_BARE } from './catalog.mjs';
 import { CONFIG_PATH, PRIORITIES, catalogSettings, isRepoRelative } from './config.mjs';
-import { readBacklogFiles, parseBacklog, resolveTask, regressionTag, loadInventory, AC_DEFINITION, AC_SECTION_HEADING, criterionText, JIRA_ISSUE_KEY_SOURCE } from '../backlog-check.mjs';
+import { readBacklogFiles, parseBacklog, resolveTask, adoptionBlock, regressionTag, loadInventory, AC_DEFINITION, AC_SECTION_HEADING, criterionText, JIRA_ISSUE_KEY_SOURCE } from '../backlog-check.mjs';
 import { backlogIsPlan, planOwner } from '../plan-owner.mjs';
 
 const PLAN_DIRS = ['.agents/plans/active', '.agents/plans/done'];
@@ -484,9 +484,10 @@ export function deltaCheck(root, settings, opts = {}) {
 // ---------------------------------------------------------------------------------------------
 
 /** State lookups of criterion and flow tokens against one backlog and the discovery inventory. */
-function stateLookup(root, backlog, block) {
+function stateLookup(root, backlog, block, blocked = new Map()) {
   const resolved = new Map();
-  const current = (task) => { if (!resolved.has(task.id)) resolved.set(task.id, resolveTask(root, backlog, task).current); return resolved.get(task.id); };
+  // A Task blocked by an invalid adoption record (`blocked`) has no knowable criteria.
+  const current = (task) => { if (!resolved.has(task.id)) resolved.set(task.id, blocked.has(task.id) ? [] : resolveTask(root, backlog, task).current); return resolved.get(task.id); };
   const hasDiscovery = fs.existsSync(path.join(root, 'docs', 'discovery.md'));
   const ids = hasDiscovery ? loadInventory(root).ids : new Map();
   const criterion = (t) => {
@@ -549,9 +550,16 @@ export function backlogCheck(root, settings, { candidate } = {}) {
   const parsed = md === null ? null : parseBacklog(md, { epicFiles });
   const backlog = !parsed || parsed.legacy || parsed.preScope || parsed.preDetail ? null : parsed;
   const fp = extractFingerprintBlock(root);
-  const stateOf = backlog ? stateLookup(root, backlog, fp.error ? null : fp.block) : null;
+  // A keyed Task under an invalid adoption record (.agents/reference/jira-adoption.md): reported once, its criteria unknown.
+  const blocked = new Map();
+  for (const t of backlog?.tasks ?? []) {
+    const why = t.withdrawn ? null : adoptionBlock(root, backlog, t);
+    if (why) blocked.set(t.id, why);
+  }
+  const stateOf = backlog ? stateLookup(root, backlog, fp.error ? null : fp.block, blocked) : null;
   if (candidate) candidateGuards(res, side, stateOf);
   if (!backlog) { res.lines.push(`backlog cross-check: n/a — no current-format ${BACKLOG}`); return res; }
+  for (const [id, why] of blocked) err(res, BACKLOG, null, `${id}: ${why}`);
   let skippedFlows = false;
   for (const b of side.blocks) {
     if (isDropped(b)) continue;
@@ -568,7 +576,7 @@ export function backlogCheck(root, settings, { candidate } = {}) {
   const live = side.blocks.filter((b) => !isDropped(b));
   for (const task of backlog.tasks) {
     if (task.status !== 'DONE' || task.withdrawn) continue;
-    for (const c of resolveTask(root, backlog, task).current) {
+    for (const c of blocked.has(task.id) ? [] : resolveTask(root, backlog, task).current) {
       if (c.withdrawn || !regressionTag(c.text).priority) continue;
       if (!live.some((b) => tokensOf(b).some((t) => t.kind === 'criterion' && t.id === c.id))) {
         err(res, BACKLOG, null, `${task.id}: DONE with tagged criterion ${c.id} and no scenario`);

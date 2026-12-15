@@ -1,0 +1,3 @@
+{
+  "result": "{\"key\": \"PAY_CORE-3\", \"updated\": \"2026-12-01T10:00:00.000+0000\", \"summary\": \"Pay by card\", \"description\": \"Card payments for the shop.\\n\\n## Acceptance Criteria\\n- A card payment of **20 units** succeeds.\\n- A declined card shows\\n  the decline reason.\\n\"}"
+}

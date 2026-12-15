@@ -61,7 +61,11 @@ refreshes only the current-view file, never the snapshot.
 spec in `Ref`, else its Epic file `.agents/backlog/E<n>-<slug>.md`) to
 `$SCRATCH/check-backlog-current.md` (`$SCRATCH` = the session scratchpad, never `/tmp`, never the
 repo); a Task with no criteria yet is listed with `criteria: none yet`. These are the criteria the
-critic grades — they may come from an approved spec, not the Epic file.
+critic grades — they may come from an approved spec, not the Epic file. A Task adopted with
+client-owned criteria (`source` `jira:<KEY>`, `.agents/backlog/adoption.md`) is listed with
+`criteria: client-owned (<KEY>)`: the critic brief says its criteria live in the client's Jira and
+are not graded locally — no "no criteria" or negative-criterion finding, no spec-edit fix — while
+its local fields (Summary, Traces, size, order, Mockups) are graded as usual.
 
 ## 2a. Design set
 
@@ -172,6 +176,7 @@ answers become **intents** in `/update-backlog`'s model:
 | rewrite a criterion — **backlog-owned** (the current view's `source` starts with `.agents/backlog` — an Epic file) | withdraw the AC id + a new id |
 | rewrite or retag a criterion — **spec-owned** (`source` is anything else — an approved spec) | no backlog intent: report "revise `<spec>` — `/brainstorm <Task id>` (new AC id in the spec; a tag is written in the spec too)"; a backlog rewrite would not change the criteria QA verifies |
 | tie a mockup to a Task | `link` — the Task's `**Mockups:**` line, also on a protected Task |
+| any criterion or description fix — **client-owned** (`source` `jira:<KEY>`, or `adoption.md` records the description `client`) | no backlog intent: listed as `not applied — client-owned (adoption.md, <KEY>)`; the client changes it in Jira |
 
 A split or merge whose dependent is protected, or whose redirect is ambiguous, becomes a question —
 never a silent rewire. A kept K8 finding is report-only and stays out of the `/update-backlog`

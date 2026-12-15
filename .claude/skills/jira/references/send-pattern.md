@@ -57,6 +57,12 @@ op) — an update with only `fields` wipes them.
   refusal (`draft-pattern.md` step 2). An Epic draft, a keyed draft, `--ops-only` and a `sent/`
   snapshot repair keep the checks above — `/jira draft` skips keyed rows, so a re-draft could never
   satisfy them.
+- **Adopted rows — before the AC comparison** (`--ops-only` runs it too): resolve each keyed
+  Task with `node .claude/lib/backlog-check.mjs --next-ids <id>`. `adoption.problems` present →
+  stop before any AC check: "adoption.md is invalid — <first problem>; repair it first
+  (.agents/reference/jira-adoption.md)". A Task adopted with criteria `client` (client-owned,
+  `.agents/backlog/adoption.md`) is exempt from the AC comparison below — its other file checks
+  stay — so a links, comment or transition operation on it proceeds.
 - **AC vs the resolver** (`node .claude/lib/backlog-check.mjs --next-ids` → `tasks.<row>.current`,
   each criterion's `id` + `outText` — never `text`, or a published criterion with a private span
   reads as drift; the draft's criterion is compared with its own `[internal]` spans cut per source
@@ -85,6 +91,14 @@ first) — and reconcile every recovered or re-verified key with its draft by `b
 backlog `Jira` cell and the file's `jira_key` must carry the same key and verification state. Then,
 for every file with a `jira_key`, re-verify each `pending` op against Jira and mark it `done` or
 keep it `pending`.
+
+**Client-owned guard — every mode** (this step, Step 10 and `--ops-only`): before any
+description-changing operation (an AC rewrite, `ac_repair`, an attachment / description rewrite,
+`epic_scope_links` on an adopted key) resolve the key with `--next-ids`; `adoption.problems` →
+refuse with "adoption.md is invalid — <first problem>; repair it first
+(.agents/reference/jira-adoption.md)"; a client-owned field (`adopted.criteria` or
+`adopted.description` `client`) → refuse that operation, Jira untouched, naming the conflicting
+local file. Status, comments and links proceed.
 
 **Recovery results are staged in memory**, shown in the Step 6 confirm, and written (backlog cells,
 frontmatter) only after `y` — `n` leaves every file unchanged (the staged recovery changes only — the review gate's skip field stays); the next run recovers the same facts
@@ -137,6 +151,8 @@ continue. **Never `jira_batch_create_issues`.**
 **Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), run again after step 6's `y` and before each sequential write-back of a key into the backlog (R6): write only under `local` or `legacy`; any other owner → stop, write nothing more (no further create, no cell), report `Backlog: plan owner <owner> — no backlog write` and list every issue already created in this run (key + row id) for recovery.
 
 ### 10. Post-create operations — in this order
+
+The Step 3 **client-owned guard** runs before each description-changing operation below.
 
 - **`epic_scope_links`** — fetch the live Epic description and components; locate `## Epic Scope`;
   change only the `Jira link` cells of rows whose Task ids this run resolved
@@ -194,7 +210,9 @@ printed, `0` included.
 Steps 1–3 (Step 2's review gate included), the **capture and sanitising half of Step 4** (open-question bullets re-captured from
 the draft, `[internal]` spans stripped from anything that will be sent), and Steps 10–13: nothing is
 created; each pending op is previewed (an open-questions comment shows its reconstructed text) before
-it runs; the files are moved when their ops finish.
+it runs; the files are moved when their ops finish. Step 1's adopted-row check and Step 3's
+client-owned guard apply here too: `adoption.md is invalid —` stops, a client-owned field's
+description-changing op is refused.
 
 ## Invariants
 

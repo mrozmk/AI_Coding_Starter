@@ -20,7 +20,7 @@ critic judges your file after you; you never judge it yourself.
 | `FILE` | `.agents/backlog/E<n>-<slug>.md` — the only file you write |
 | `SOURCES` | the run's PRD (the path the caller resolved), `docs/discovery.md`, `docs/architecture.md`, `docs/map/system.yaml` — the ones that exist |
 | `BACKLOG` | `.agents/backlog.md` — the Epic map and the Task table (Scope, Size, Depends on, Traces, Ref) you read, never write |
-| `TASKS` | per Task id to detail: `missing` (a subset of `goal`, `inScope`, `outOfScope`, `criteria`, `tags`, `mockups`, `cite`), `source` (its Epic file, or the approved spec that owns its criteria), `nextAc` (the first free criterion id), for a protected Task `protected: true`, for criteria a regression scenario cites `cited: [<ids>]`, and `cite: [<ids>]` — the ids the Task's criteria must cite (from `backlog-coverage.mjs`) |
+| `TASKS` | per Task id to detail: `missing` (a subset of `goal`, `inScope`, `outOfScope`, `criteria`, `tags`, `mockups`, `cite`), `source` (its Epic file, or the approved spec that owns its criteria), `nextAc` (the first free criterion id), for a protected Task `protected: true`, for criteria a regression scenario cites `cited: [<ids>]`, `cite: [<ids>]` — the ids the Task's criteria must cite (from `backlog-coverage.mjs`), and for an adopted Task `client-owned: [criteria, description]` (the fields its client's Jira issue owns) |
 | `REGRESSION` | `on` when `.claude/regression.json` exists, else `off` |
 | `DESIGNS` | `docs/discovery.md` when it has a `## Designs` section — the screen map you write `**Mockups:**` lines from; absent → write no `**Mockups:**` line |
 
@@ -32,6 +32,12 @@ Two marks decide what a Task gets:
 - **spec-owned** — its `source` is an approved spec, not `FILE`. The spec owns its criteria.
 - **protected** — `protected: true` in `TASKS`. The caller decides it by `/update-backlog`'s
   **Protection** rule (Phase 3); you never decide it. Its acceptance contract is frozen.
+
+A Task with `client-owned: [...]` in `TASKS` is **client-owned** for those fields — it is adopted
+from a client's Jira issue (`.agents/backlog/adoption.md`), which owns them. `criteria` → never
+write a criterion, tag or cite for it; `description` → never write its Goal, In scope or Out of
+scope line. Its local fields (Mockups) are written as usual; a client-owned field that looks wrong
+is reported in your final message, never written.
 
 A criterion listed under `cited` is **cited — tags only**, handled exactly like a protected
 criterion's tags: a regression scenario points at its id, so a retag in place is allowed and any

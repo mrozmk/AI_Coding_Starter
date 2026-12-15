@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readBacklogFiles, parseBacklog, resolveTask, JIRA_ISSUE_KEY_SOURCE } from '../backlog-check.mjs';
+import { readBacklogFiles, parseBacklog, resolveTask, adoptionBlock, JIRA_ISSUE_KEY_SOURCE } from '../backlog-check.mjs';
 import { backlogIsPlan, planOwner } from '../plan-owner.mjs';
 import { CONFIG_PATH, PRIORITIES, NEED_KEY, loadConfig, catalogSettings } from './config.mjs';
 
@@ -309,6 +309,8 @@ export function currentFingerprint(root, id, ctx = {}) {
     const task = backlog.tasks.find((t) => t.id === taskId);
     if (!task) return { error: `criterion ${id} no longer found — Task ${taskId} absent` };
     if (task.withdrawn) return { error: `criterion ${id} withdrawn — Task ${taskId} withdrawn` };
+    const block = adoptionBlock(root, backlog, task);
+    if (block) return { error: `criterion ${id} not resolvable — ${block}` };
     const c = resolveTask(root, backlog, task).current.find((a) => a.id === id);
     if (!c) return { error: `criterion ${id} no longer found` };
     if (c.withdrawn) return { error: `criterion ${id} withdrawn` };
@@ -407,6 +409,8 @@ export function scenarioRow(root, b, ctx) {
 function plannedCoverage(root, ctx) {
   const backlog = backlogOf(root, ctx);
   if (!backlog) return null;
+  // A keyed Task under an invalid adoption record has no knowable criteria: coverage unknown.
+  if (backlog.tasks.some((t) => !t.withdrawn && adoptionBlock(root, backlog, t))) return null;
   const planned = Object.fromEntries(PRIORITIES.map((p) => [p, 0]));
   for (const task of backlog.tasks) {
     if (task.withdrawn) continue;

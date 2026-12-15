@@ -5,6 +5,8 @@
 // criterion citing their ids; no live Task may be unsupported. Prints the gaps and the `cite` map
 // (the ids each Task's criteria must cite). Reads the PRD, docs/discovery.md, docs/architecture.md
 // and the backlog only; never `.agents/sources/` (a path resolving there exits 2 before any read).
+// With an adoption record (.agents/backlog/adoption.md, #468) an obligation carried only by Tasks
+// adopted with client-owned criteria is a warning, not a gap, and such a Task leaves the cite map.
 //
 //   node .claude/lib/backlog-coverage.mjs [--root <dir>] [--prd <path>] [--criteria | --cut] [--json]
 //
@@ -15,7 +17,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  readBacklogFiles, parseBacklog, mockupSet, loadInventory, resolveTask, requirementEdges, covers, qualityMarker,
+  readBacklogFiles, parseBacklog, mockupSet, loadInventory, resolveTask, adoptionFor, adoptionBlock, requirementEdges, covers, qualityMarker,
   parseTables, cleanId, isNone, fenceMask, realPath, within, readIfExists, byIdAsc,
   LEGACY_MESSAGE, PRE_SCOPE_MESSAGE, PRE_DETAIL_MESSAGE,
 } from './backlog-check.mjs';
@@ -25,11 +27,11 @@ const USAGE = `usage: backlog-coverage.mjs [--root <dir>] [--prd <path>] [--crit
   --prd       PRD path (default: the backlog header's **Source PRD:**, else docs/PRD.md)
   --criteria  check criterion cites whatever the **Detail:** header says
   --cut       check carriers only, whatever the header says (refused with --criteria)
-  --json      print { gaps, cite, excluded, skipped } instead of text
+  --json      print { gaps, cite, excluded, skipped } instead of text (plus warnings when .agents/backlog/adoption.md is present)
 exit 0 = no gap · 1 = gaps · 2 = usage / missing input / a path under .agents/sources / legacy backlog`;
 const BOOL_FLAGS = new Set(['criteria', 'cut', 'json', 'help']);
 const VALUE_FLAGS = new Set(['root', 'prd']);
-const KIND_ORDER = ['rule', 'non-goal', 'screen', 'exception', 'criterion', 'unsupported', 'exclusion'];
+const KIND_ORDER = ['adoption', 'rule', 'non-goal', 'screen', 'exception', 'criterion', 'unsupported', 'exclusion'];
 const SUPPORT = /^(R|G|FL|BR|AD|NFR)-\d+(\.A\d+)?$/;
 const OUT_OF_SCOPE = /^##\s+Consciously out of scope\b/i;
 const NON_GOAL_PREFIX = '- non-goal (PRD §4: ';
@@ -172,7 +174,8 @@ export function coverage(root, { prd = null, criteria = false, cut = false } = {
   const epicDir = path.join(root, '.agents', 'backlog');
   // Read boundary, fixed inputs — before any read.
   for (const [abs, label] of [[backlogPath, '.agents/backlog.md'], [epicDir, '.agents/backlog'],
-    [path.join(root, 'docs', 'discovery.md'), 'docs/discovery.md'], [path.join(root, 'docs', 'architecture.md'), 'docs/architecture.md']]) {
+    [path.join(root, 'docs', 'discovery.md'), 'docs/discovery.md'], [path.join(root, 'docs', 'architecture.md'), 'docs/architecture.md'],
+    [path.join(root, '.agents', 'backlog', 'adoption.md'), '.agents/backlog/adoption.md']]) {
     if (realPath(abs)) refuseSources(src, abs, label);
   }
   const { md, epicFiles } = readBacklogFiles(backlogPath, epicDir);
@@ -202,11 +205,23 @@ export function coverage(root, { prd = null, criteria = false, cut = false } = {
     || holder.traces.some((r) => { const e = edges.get(r); return e?.active && e.targets.some((t) => covers(id, t)); });
   const eligible = live.filter((t) => t.scope === 'CORE' || t.scope === 'MUST');
   const checkCites = criteria || (parsed.detail === 'full' && !cut);
+  // A keyed Task under an invalid adoption record: a gap of its own, and its local criteria cite nothing.
+  const blocked = new Map(live.flatMap((t) => { const why = adoptionBlock(root, parsed, t); return why ? [[t.id, why]] : []; }));
   const resolved = new Map(live.map((t) => [t.id, resolveTask(root, parsed, t)]));
-  const cites = (t, ids) => resolved.get(t.id).current.some((c) => !c.withdrawn && ids.some((id) => citeRe(id).test(c.text)));
+  const cites = (t, ids) => !blocked.has(t.id) && resolved.get(t.id).current.some((c) => !c.withdrawn && ids.some((id) => citeRe(id).test(c.text)));
+  // Eligible Tasks adopted with client-owned criteria (→ key): their criteria live in Jira, never cited here.
+  const adoption = adoptionFor(root, parsed);
+  const client = new Map(eligible.flatMap((t) => (adoption.rows.get(t.id)?.criteria === 'client' ? [[t.id, adoption.rows.get(t.id).key]] : [])));
+  const warnings = [];
+  const clientOnly = (x, holders) => {
+    if (!holders.every((t) => client.has(t.id))) return false;
+    warnings.push(`${x} carried by client-owned criteria of ${holders.map((t) => client.get(t.id)).join(', ')} — not checked locally`);
+    return true;
+  };
 
   const gaps = [];
   const gap = (kind, key, need) => gaps.push({ kind, key, need });
+  for (const [id, why] of blocked) gap('adoption', id, why);
   const skipped = disc === null
     ? ['rule', 'screen', 'exception', 'discovery obligations'].map((what) => ({ what, reason: 'no docs/discovery.md' }))
     : [];
@@ -295,7 +310,7 @@ export function coverage(root, { prd = null, criteria = false, cut = false } = {
   for (const x of [...idObligations].sort(byIdAsc)) {
     const holders = eligible.filter((t) => carries(t, x));
     if (!holders.length) gap('criterion', x, 'a CORE/MUST Task that carries it');
-    else if (checkCites && !holders.some((t) => cites(t, [x]))) gap('criterion', x, `a criterion citing it on one of ${holders.map((t) => t.id).join(', ')}`);
+    else if (checkCites && !holders.some((t) => cites(t, [x])) && !clientOnly(x, holders)) gap('criterion', x, `a criterion citing it on one of ${holders.map((t) => t.id).join(', ')}`);
   }
   // An activity's cite set on one holder: the active R-n it traces that deliver the activity, plus the activity.
   const deliverers = (t, a) => t.traces.filter((r) => edges.get(r)?.active && edges.get(r).targets.some((tt) => covers(a, tt)));
@@ -303,13 +318,14 @@ export function coverage(root, { prd = null, criteria = false, cut = false } = {
     // Direct traces only: a whole-flow R-n must not make every Task tracing it a holder of every activity.
     const holders = eligible.filter((t) => t.traces.includes(a));
     if (!holders.length) { gap('criterion', a, 'a CORE/MUST Task that traces it'); continue; }
-    if (checkCites && !holders.some((t) => cites(t, [...deliverers(t, a), a]))) {
+    if (checkCites && !holders.some((t) => cites(t, [...deliverers(t, a), a])) && !clientOnly(a, holders)) {
       const ids = uniqSorted(holders.flatMap((t) => [...deliverers(t, a), a]));
       gap('criterion', a, `a criterion on one of ${holders.map((t) => t.id).join(', ')} citing one of ${ids.join(', ')}`);
     }
   }
   const cite = {};
   for (const t of eligible) {
+    if (client.has(t.id)) continue;
     const ids = [...idObligations].filter((x) => carries(t, x));
     for (const { id: a } of activities) {
       if (!t.traces.includes(a)) continue;
@@ -326,7 +342,7 @@ export function coverage(root, { prd = null, criteria = false, cut = false } = {
   }
 
   gaps.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || byIdAsc(a.key, b.key));
-  return { gaps, cite, excluded, skipped };
+  return { gaps, cite, excluded, skipped, ...(adoption.present ? { warnings } : {}) };
 }
 
 export function main(argv = process.argv.slice(2)) {
@@ -346,6 +362,7 @@ export function main(argv = process.argv.slice(2)) {
     for (const g of result.gaps) console.log(`gap: ${g.kind} ${g.key} — ${g.need}`);
     for (const s of result.skipped) console.log(`skipped: ${s.what} — ${s.reason}`);
     for (const [id, ids] of Object.entries(result.cite)) console.log(`cite: ${id} ${ids.join(', ')}`);
+    for (const w of result.warnings ?? []) console.log(`warning: ${w}`);
     console.log(`backlog-coverage: ${result.gaps.length} gap(s)`);
   }
   return result.gaps.length ? 1 : 0;

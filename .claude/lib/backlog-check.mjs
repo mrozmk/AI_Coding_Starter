@@ -11,6 +11,8 @@
 // `--review-snapshot` the inputs it is checked against; `--carry-capture` / `--carry-review` keep a
 // fresh review fresh across a light write (a Status / Ref sync, a retag, a link — #531).
 // `--mockups` prints the design set /check-backlog K13 reviews (the mockup dir + `**Mockups:**` ties).
+// `.agents/backlog/adoption.md` records Jira work adopted into the backlog: each adopted row takes its
+// criteria and description from their owner (contract: .agents/reference/jira-adoption.md, #468).
 // Node builtins only — ships to every downstream (umbrella D4).
 //
 //   node .claude/lib/backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--candidate <dir>] [--fingerprint] [--review-gate <command> [--unchecked]] [--mockups [--dir <path>]] [--mapped]
@@ -26,7 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml } from './yaml-subset.mjs';
-import { insideInstalledBacklog, overlapsInstalledBacklog, refuseUnlessLocal } from './plan-owner.mjs';
+import { backlogIsPlan, insideInstalledBacklog, overlapsInstalledBacklog, planOwner, refuseUnlessLocal } from './plan-owner.mjs';
 
 export const SIZE_POINTS = { M: 4, H: 8, XH: 16 };
 const TASK_TYPES = new Set(['story', 'tech']);
@@ -374,6 +376,9 @@ function parseEpicFile({ name, text }) {
       block = {
         id: t[1], title: t[2].replace(/^\s*[—-]\s*/, '').trim(), summary: '', goal: '', inScope: '', outOfScope: '', mockups: '', touches: null,
         outbound: { summary: '', goal: '', inScope: '', outOfScope: '', mockups: '', touches: null },
+        // Every label written (a blank one too) and every unnumbered list item under the criteria
+        // heading — what the adoption write guard reads for a client-owned field.
+        labels: new Set(), looseCriteria: 0,
       };
       from = idx;
       tasks.push(block);
@@ -397,9 +402,11 @@ function parseEpicFile({ name, text }) {
     }
     if (continues(line) && !/^\s*[-*]\s+\*\*/.test(line)) { extend(line); return; }
     last = null;
+    if (block && inCriteria && /^\s*(?:[-*+]|\d+[.)])\s+/.test(line)) { block.looseCriteria += 1; label = null; return; }
     const l = LABEL_LINE.exec(line);
     if (l && block) {
       label = LABEL_KEY[l[1]];
+      block.labels.add(label);
       // A second Touches line is a fault, never an overwrite: the plan would read only one of them.
       if (label === 'touches' && block.touches !== null) problems.push(`Epic file ${name}: Task ${block.id} has a second **Touches:** line (line ${idx + 1})`);
       block[label] = l[2].trim(); block.outbound[label] = stripInternal(l[2]).trim();
@@ -494,7 +501,7 @@ export function parseBacklog(md, { epicFiles = [] } = {}) {
       if (details.has(t.id) && !own) continue;
       // `outbound`: the same lines with every `[internal]` span cut per source line — what a tracker body may carry.
       const outbound = { ...t.outbound, mockups: mockupPaths(t.outbound.mockups) };
-      details.set(t.id, { file: f.name, summary: t.summary, goal: t.goal, inScope: t.inScope, outOfScope: t.outOfScope, mockups: mockupPaths(t.mockups), touches: t.touches, text: t.text, outbound });
+      details.set(t.id, { file: f.name, summary: t.summary, goal: t.goal, inScope: t.inScope, outOfScope: t.outOfScope, mockups: mockupPaths(t.mockups), touches: t.touches, text: t.text, outbound, labels: t.labels, looseCriteria: t.looseCriteria });
     }
   }
   const files = parsedFiles.map((f, i) => ({ name: f.name, epic: f.epic, taskIds: f.tasks.map((t) => t.id), text: epicFiles[i].text }));
@@ -1607,7 +1614,7 @@ function epicFilePath(b, epic) {
  * (`readRegressionState`) switches the regression marker rules on; absent → not adopted, surface
  * `unknown`, so none of them fires.
  */
-export function checkBacklog({ backlog, inventory, system, regression = { adopted: false, surface: 'unknown' } }) {
+export function checkBacklog({ backlog, inventory, system, regression = { adopted: false, surface: 'unknown' }, adoption = { rows: new Map() } }) {
   const b = typeof backlog === 'string' ? parseBacklog(backlog) : backlog;
   if (b.legacy) return { errors: [], warnings: [], legacy: true };
   if (b.preScope) return { errors: [PRE_SCOPE_MESSAGE], warnings: [], legacy: false, preScope: true };
@@ -1756,7 +1763,9 @@ export function checkBacklog({ backlog, inventory, system, regression = { adopte
       const where = epicPath(t.epic);
       const d = details.get(t.id) ?? {};
       if (detail === 'structure' && n === 0 && !d.summary) errors.push(`Task ${t.id}: no **Summary:** line (${where})`);
-      if (detail === 'full' && (!d.goal || !d.inScope || !d.outOfScope)) undetailed.push(t.id);
+      // A client-owned description is read from the issue, never detailed here.
+      const clientDescription = adoption.rows.get(t.id)?.description === 'client';
+      if (detail === 'full' && !clientDescription && (!d.goal || !d.inScope || !d.outOfScope)) undetailed.push(t.id);
     }
     if (t.size === 'XH' && t.type === 'story' && n > 5) warnings.push(`Task ${t.id}: XH story with ${n} criteria — split it (workflow steps, business-rule variations, …)`);
   }
@@ -1990,10 +1999,15 @@ export function regressionTagChecks(root, parsed, inventory, regression) {
   }
   if (parsed.detail !== 'full') return { errors, warnings };
   if (valid === 0) warnings.push('regression adopted (.claude/regression.json) but no criterion carries a [reg P0|P1|P2] tag — /setup:create-backlog tags them');
+  const { rows } = adoptionFor(root, parsed);
   for (const f of (inventory?.flows ?? []).filter((x) => x.critical && !x.withdrawn)) {
     const ids = new Set([f.id, ...f.activities.filter((a) => !a.withdrawn).map((a) => a.id)]);
     const tracing = live.filter((t) => t.traces.some((id) => ids.has(id))).map((t) => t.id).sort(byIdAsc);
-    if (tracing.length && !tracing.some((id) => p0.has(id))) errors.push(`${REGRESSION_TAG_PREFIX} ${f.id} (critical flow): no [reg P0] criterion on the Tasks that trace it (${tracing.join(', ')})`);
+    if (!tracing.length || tracing.some((id) => p0.has(id))) continue;
+    // Client-owned criteria are tagged in Jira, if at all: not checkable here.
+    const keys = tracing.map((id) => (rows.get(id)?.criteria === 'client' ? rows.get(id).key : null));
+    if (keys.every(Boolean)) warnings.push(`${REGRESSION_TAG_PREFIX} ${f.id} carried by client-owned criteria of ${keys.join(', ')} — not checked locally`);
+    else errors.push(`${REGRESSION_TAG_PREFIX} ${f.id} (critical flow): no [reg P0] criterion on the Tasks that trace it (${tracing.join(', ')})`);
   }
   return { errors, warnings };
 }
@@ -2247,6 +2261,165 @@ function approvedSpecs(specs) {
     .sort((a, b) => (day(a) < day(b) ? -1 : day(a) > day(b) ? 1 : 0));
 }
 
+/** A criterion text that records a withdrawal — history, never a live criterion. */
+export const isWithdrawnText = (text) => /^\(withdrawn\)/i.test(text);
+
+// ---------------------------------------------------------------------------------------------
+// Adoption — Jira work adopted into a local backlog (.agents/reference/jira-adoption.md, #468)
+// ---------------------------------------------------------------------------------------------
+
+export const ADOPTION_FILE = '.agents/backlog/adoption.md';
+const ADOPTION_HEADER_FIELDS = ['Agreed with', 'Agreed on', 'Order author', 'Record'];
+const ADOPTION_HEADER_LINE = /^\*\*(Agreed with|Agreed on|Order author|Record):\*\*[ \t]*(.*)$/;
+const OWNERSHIP_FIELDS = { criteria: ['client', 'local'], description: ['client', 'local'], order: ['local'], status: ['jira'] };
+const OWNERSHIP_HEADING = /^##\s+Ownership\s*$/i;
+const ADOPTED_HEADING = /^##\s+Adopted rows\s*$/i;
+const NO_ADOPTION = Object.freeze({ present: false, problems: [], rows: new Map() });
+
+/**
+ * `.agents/backlog/adoption.md` of `root`, validated against `backlog`'s Task table:
+ * `{ present, problems, rows }` — `rows` a Map of Task id → `{ key, criteria, description, line }`,
+ * empty whenever there is a problem. Read only under plan owner `local` / `legacy`; a record that
+ * resolves inside `.agents/sources` is a problem, never read. Validated line by line, so a row cut
+ * off its table (a blank line before it) is a problem, not a silently dropped row.
+ */
+export function readAdoption(root, backlog) {
+  const file = path.join(root, ADOPTION_FILE);
+  if (!fs.existsSync(file) || !backlogIsPlan(planOwner(root).owner)) return NO_ADOPTION;
+  const realRoot = realPath(root) ?? path.resolve(root);
+  if (inSources(sourcesRoot(realRoot), realPath(file))) {
+    return { present: true, problems: ['adoption.md line 0: resolves inside .agents/sources — the backlog never reads the sources'], rows: new Map() };
+  }
+  const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+  const problems = [];
+  const at = (i, what) => problems.push(`adoption.md line ${i}: ${what}`);
+  const header = new Map();
+  const tables = { ownership: null, adopted: null };
+  let section = null;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const h = ADOPTION_HEADER_LINE.exec(line);
+    if (h) {
+      if (header.has(h[1])) at(i + 1, `second **${h[1]}:** line`);
+      else header.set(h[1], { value: h[2].trim(), line: i + 1 });
+      continue;
+    }
+    if (/^##\s/.test(line)) { section = OWNERSHIP_HEADING.test(line) ? 'ownership' : ADOPTED_HEADING.test(line) ? 'adopted' : 'other'; continue; }
+    if (!line.trim().startsWith('|')) continue;
+    if (!isSeparator(lines[i + 1] ?? '')) { at(i + 1, 'table row outside a table (rows sit right under their table\'s header and separator)'); continue; }
+    // A table: its header, separator and the contiguous rows after them.
+    const cells = splitCells(line).map(cleanId);
+    const rows = [];
+    let j = i + 2;
+    for (; j < lines.length && lines[j].trim().startsWith('|'); j += 1) rows.push({ cells: splitCells(lines[j]), line: j + 1 });
+    if (section !== 'ownership' && section !== 'adopted') at(i + 1, 'a table outside ## Ownership and ## Adopted rows');
+    else if (tables[section]) at(i + 1, `a second table under ## ${section === 'ownership' ? 'Ownership' : 'Adopted rows'}`);
+    else tables[section] = { cells, rows, line: i + 1 };
+    i = j - 1;
+  }
+  for (const f of ADOPTION_HEADER_FIELDS) {
+    const h = header.get(f);
+    if (!h) at(0, `no **${f}:** line (${ADOPTION_HEADER_FIELDS.map((x) => `**${x}:**`).join(', ')})`);
+    else if (h.value === '') at(h.line, `empty **${f}:** line`);
+    else if (f === 'Agreed on' && !/^\d{4}-\d{2}-\d{2}$/.test(h.value)) at(h.line, `**Agreed on:** ${h.value} is not a date (YYYY-MM-DD)`);
+  }
+  const width = (t, n) => t.rows.filter((r) => r.cells.length !== n).forEach((r) => at(r.line, `row has ${r.cells.length} cell(s) (expected ${n})`));
+  const own = tables.ownership;
+  const owners = {};
+  if (!own) at(0, 'no ## Ownership table (| Field | Owner |)');
+  else if (own.cells.join('|') !== 'Field|Owner') at(own.line, '## Ownership header must be | Field | Owner |');
+  else {
+    width(own, 2);
+    for (const r of own.rows.filter((x) => x.cells.length === 2)) {
+      const field = cleanId(r.cells[0]).toLowerCase();
+      const owner = cleanId(r.cells[1]).toLowerCase();
+      const allowed = OWNERSHIP_FIELDS[field];
+      if (!allowed) at(r.line, `unknown field ${field || '(empty)'} (${Object.keys(OWNERSHIP_FIELDS).join(', ')})`);
+      else if (field in owners) at(r.line, `field ${field} twice`);
+      else if (!allowed.includes(owner)) at(r.line, `${field} owner ${owner || '(empty)'} (${allowed.join(', ')})`);
+      if (allowed && !(field in owners)) owners[field] = owner;
+    }
+    for (const f of Object.keys(OWNERSHIP_FIELDS)) if (!(f in owners)) at(0, `no ${f} row in ## Ownership (${Object.keys(OWNERSHIP_FIELDS).join(', ')})`);
+  }
+  const rows = new Map();
+  const adopted = tables.adopted;
+  if (!adopted) at(0, 'no ## Adopted rows table (| Task | Jira | Adopted on |)');
+  else if (adopted.cells.join('|') !== 'Task|Jira|Adopted on') at(adopted.line, '## Adopted rows header must be | Task | Jira | Adopted on |');
+  else {
+    width(adopted, 3);
+    const tasks = new Map(backlog.tasks.map((t) => [t.id, t]));
+    const cellKey = (t) => JIRA_CELL_KEY.exec(t?.jira ?? '')?.[1] ?? null;
+    const seen = new Set();
+    const keys = new Set();
+    const issueKey = new RegExp(`^${JIRA_ISSUE_KEY_SOURCE}$`);
+    // One problem per row: the first rule it breaks.
+    for (const r of adopted.rows.filter((x) => x.cells.length === 3)) {
+      const id = cleanId(r.cells[0]);
+      const key = cleanId(r.cells[1]);
+      const task = tasks.get(id);
+      const other = backlog.tasks.find((t) => t.id !== id && cellKey(t) === key);
+      if (!task) at(r.line, `Task ${id || '(empty)'} not in the Task table`);
+      else if (!issueKey.test(key)) at(r.line, `${key || '(empty)'} is not a Jira key (KEY-n)`);
+      else if (seen.has(id)) at(r.line, `Task ${id} adopted twice`);
+      else if (keys.has(key)) at(r.line, `key ${key} adopted twice`);
+      else if (cellKey(task) !== key) at(r.line, `key ${key} is not the Jira cell of ${id} (${cellKey(task) ?? '—'})`);
+      else if (other) at(r.line, `key ${key} also leads the Jira cell of ${other.id} (one key, one Task)`);
+      else rows.set(id, { key, criteria: owners.criteria, description: owners.description, line: r.line });
+      seen.add(id);
+      keys.add(key);
+    }
+  }
+  return { present: true, problems, rows: problems.length ? new Map() : rows };
+}
+
+const adoptionMemo = new WeakMap();
+/** `readAdoption(root, backlog)`, read once per parsed backlog and root. */
+export function adoptionFor(root, backlog) {
+  const key = path.resolve(root);
+  let byRoot = adoptionMemo.get(backlog);
+  if (!byRoot) { byRoot = new Map(); adoptionMemo.set(backlog, byRoot); }
+  if (!byRoot.has(key)) byRoot.set(key, readAdoption(key, backlog));
+  return byRoot.get(key);
+}
+
+/**
+ * The failure contract for a direct `resolveTask` consumer: `adoption.md is invalid — <first
+ * problem>` when the record is invalid and `task`'s Jira cell leads with a key (its criteria may be
+ * client-owned, so its local ones are no answer), else null — a keyless Task proceeds.
+ */
+export function adoptionBlock(root, backlog, task) {
+  const { problems } = adoptionFor(root, backlog);
+  if (!problems.length || !JIRA_CELL_KEY.test(task.jira ?? '')) return null;
+  return `adoption.md is invalid — ${problems[0]}`;
+}
+
+/**
+ * The write guard: a client-owned field of a live adopted Task written locally is an error — a live
+ * criterion (numbered or a loose bullet) in its Epic block or in an approved spec in its Ref, a
+ * Goal / In scope / Out of scope line (a blank one too). A withdrawn criterion is history.
+ */
+function adoptionGuard(root, parsed, adoption) {
+  const errors = [];
+  for (const t of parsed.tasks) {
+    const a = adoption.rows.get(t.id);
+    if (!a || t.withdrawn) continue;
+    const epic = epicFilePath(parsed, t.epic);
+    const d = parsed.details?.get(t.id);
+    if (a.criteria === 'client') {
+      const owned = (where) => `Task ${t.id}: criteria are client-owned (adoption.md, ${a.key}) — remove the live criteria in ${where}, or record criteria local`;
+      const local = parsed.acs.some((x) => x.task === t.id && x.block === t.id && !isWithdrawnText(x.text));
+      if (local || (d?.looseCriteria ?? 0) > 0) errors.push(owned(epic));
+      for (const s of approvedSpecs(refSpecs(root, t))) {
+        if (specCriteria(s.md, t.id).some((x) => !isWithdrawnText(x.text))) errors.push(owned(s.path));
+      }
+    }
+    if (a.description === 'client' && ['goal', 'inScope', 'outOfScope'].some((k) => d?.labels?.has(k))) {
+      errors.push(`Task ${t.id}: description is client-owned (adoption.md, ${a.key}) — remove the Goal / In scope / Out of scope lines in ${epic}, or record description local`);
+    }
+  }
+  return errors;
+}
+
 /**
  * The AC resolver `brainstorm.md` Step 5 and `qa-verify.md` define, made mechanical: `current` =
  * the Task-filtered `## Acceptance Criteria` of the approved spec in `Ref` with the newest
@@ -2270,17 +2443,23 @@ export function resolveTask(root, backlog, task, specs = refSpecs(root, task)) {
   const stray = (backlog.strayAcs ?? []).filter((a) => a.task === task.id);
   const all = [...fromBacklog, ...stray, ...specs.flatMap((s) => specCriteria(s.md, task.id))].map((a) => a.id);
   const k = maxNum(all, /\.AC(\d+)$/);
-  const current = currentList.map((a) => ({ ...a, withdrawn: /^\(withdrawn\)/i.test(a.text) }));
-  const missing = ['goal', 'inScope', 'outOfScope'].filter((key) => !block?.[key]);
-  if (!current.some((a) => !a.withdrawn)) missing.push('criteria');
+  let current = currentList.map((a) => ({ ...a, withdrawn: isWithdrawnText(a.text) }));
+  let source = owner && fromSpec.length ? owner.path : epicFilePath(backlog, task.epic);
+  // An adopted row takes each field from its owner; a withdrawn one keeps its local history.
+  const a = adoptionFor(root, backlog).rows.get(task.id);
+  const clientCriteria = a && !task.withdrawn && a.criteria === 'client';
+  if (clientCriteria) { current = []; source = `jira:${a.key}`; }
+  const missing = a?.description === 'client' ? [] : ['goal', 'inScope', 'outOfScope'].filter((key) => !block?.[key]);
+  if (!clientCriteria && !current.some((x) => !x.withdrawn)) missing.push('criteria');
   return {
     current,
-    source: owner && fromSpec.length ? owner.path : epicFilePath(backlog, task.epic),
+    source,
     nextAc: `${task.id}.AC${k + 1}`,
     summary: block?.summary ?? '',
     missing,
     mockups: block?.mockups ?? [],
     publicMockups: publicTies(root, block?.outbound?.mockups),
+    ...(a ? { adopted: { key: a.key, criteria: a.criteria, description: a.description } } : {}),
   };
 }
 
@@ -2326,7 +2505,8 @@ export function nextIds(root, backlog, inventory) {
   const taskNext = {};
   for (const e of backlog.epics) taskNext[e.id] = `${e.id}-${maxNum(backlog.tasks.filter((t) => t.epic === e.id).map((t) => t.id), /^E\d+-(\d+)$/) + 1}`;
   const tasks = Object.fromEntries(backlog.tasks.map((t) => [t.id, resolveTask(root, backlog, t)]));
-  return { next, taskNext, tasks };
+  const { problems } = adoptionFor(root, backlog);
+  return { next, taskNext, tasks, ...(problems.length ? { adoption: { problems } } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2660,6 +2840,7 @@ const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] 
   --carry-capture  write the pre-write state of a light write (baseline hash, mockup dir, the backlog set's texts, units, review state, every Task's criteria) as JSON to --out <file>, then exit 0
   --carry-review   after a light write (a Status / Ref sync, a leading criterion tag, a **Mockups:** line) of the named Tasks, keep a fresh detail review fresh: checks the baseline against the capture, the byte delta, the review inputs and (kind ref) the effective criteria, then stores the new units with baseline.maintained; prints "Review: carried (light: …)" (exit 0) or "Review: not carried — <reason>" (exit 1, nothing written); refused while an /update-backlog is pending
   --mapped       print { epics, tasks, reason } as JSON — the Epic-map and Task rows of .agents/backlog.md whose Jira cell holds a key (KEY, #n, either with " (unverified)"); reads backlog.md only, never the Epic files; null + reason when the backlog is legacy, pre-Scope, pre-detail or has no table with a Jira column; takes only --root (read-only)
+.agents/backlog/adoption.md (plan owner local / legacy only) binds adopted Jira rows: --next-ids adds "adopted" { key, criteria, description } to such a Task (client criteria → current [], source jira:<KEY>) and "adoption" { problems } for an invalid record; the check refuses a client-owned field written locally (.agents/reference/jira-adoption.md)
 a pre-Scope backlog (Wave / Slice columns) or one with criteria still in .agents/backlog.md exits 1 in every mode until it is migrated (backlog-migrate.mjs)
 Scope is CORE or MUST; a live COULD Task is an error (retired — /update-backlog migrates it), a withdrawn COULD row is history; --next-ids, --impact and --mockups still answer
 exit 0 = no errors · 1 = errors · 2 = usage / missing input`;
@@ -2687,16 +2868,21 @@ export function checkAgainstRoot(root, parsed, inventory = loadInventory(root, p
   let system = null;
   try { system = loadSystem(root); } catch (err) { errors.push(err.message); }
   const regression = readRegressionState(root);
-  const res = checkBacklog({ backlog: parsed, inventory, system, regression });
+  const wellFormed = !parsed.legacy && !parsed.preScope && !parsed.preDetail && !(parsed.problems ?? []).length;
+  // The installed record judges a candidate too: a candidate never brings its own agreement.
+  const adoption = wellFormed ? adoptionFor(root, parsed) : NO_ADOPTION;
+  const res = checkBacklog({ backlog: parsed, inventory, system, regression, adoption });
   // Under `full` every live Task resolves to ≥ 1 active criterion — from its Epic file or from the
   // approved spec in its Ref (a missing, Draft or criterion-less spec exempts nothing).
-  const criteria = [];
+  const criteria = [...adoption.problems];
   const tags = { errors: [], warnings: [] };
   const places = { errors: [], warnings: [] };
   const mockups = [];
-  if (!parsed.legacy && !parsed.preScope && !parsed.preDetail && !(parsed.problems ?? []).length) {
+  if (wellFormed) {
+    criteria.push(...adoptionGuard(root, parsed, adoption));
     if (parsed.detail === 'full') {
       for (const t of parsed.tasks) {
+        if (adoption.rows.get(t.id)?.criteria === 'client') continue;
         if (t.withdrawn || resolveTask(root, parsed, t).current.some((a) => !a.withdrawn)) continue;
         criteria.push(`Task ${t.id}: no acceptance criterion (expected - **${t.id}.AC1** — … in ${epicFilePath(parsed, t.epic)}, or an approved spec in Ref)`);
       }
