@@ -1703,6 +1703,8 @@ TL decision channel beta "$DB"; V2="$(cat "$T/tl.out")"; V2RC=$TLRC; cp "$T/tl.o
 TL decision channel beta "$DU"; V3="$(cat "$T/tl.out")"; cp "$T/tl.out" "$T/v3.out"
 ok '[ "$V1RC" = 0 ] && [[ "$V1" == "relay — "* ]] && [ "$V2RC" = 0 ] && [ "$V2" = "route: relay — $EXB" ] && [[ "$V3" == "route: pending — the reply cannot be typed in one line" ]] && no_cmd "$T/v1.out" && no_cmd "$T/v2.out" && no_cmd "$T/v3.out"' \
   "#619 decision channel verb prints the route ($V1 / $V2 / $V3)"
+TL decision channel beta d-999
+ok '[ "$TLRC" = 4 ] && ! grep -q "^route:" "$T/tl.out"' "#619 decision channel refuses an unknown decision ($TLRC $(cat "$T/tl.out"))"
 TL decision open beta --source qa-1-1.json --question "retry it?" --options "continue|close" --recommend continue; DO6="$(did)"
 ok '[ "$TLRC" = 0 ] && [ "$(sed -n 2p "$T/tl.out")" = "route: relay — $WO ${BT}beta $DO6 continue${BT} (odpowiedzi: continue | close)" ]' \
   "#619 decision open prints the route ($(cat "$T/tl.out"))"

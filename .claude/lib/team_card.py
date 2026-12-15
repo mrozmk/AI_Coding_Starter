@@ -123,10 +123,21 @@ def dialog_questions(sec, path):
     return questions
 
 
+def verbatim(text):
+    """A fenced block that keeps the text's line breaks and spaces — the request is what is decided."""
+    fence = "```"
+    while fence in text:
+        fence += "`"
+    return [fence + "text", text.rstrip("\n"), fence]
+
+
 def full_request(sec, questions, path):
     """`**Wniosek (pełny):**` — every dialog question (else the ## Question) and every batch entry."""
     texts = [q.get("question", "") for q in questions] if questions else [sec.get("Question", "")]
-    out = ["**Wniosek (pełny):**", ""] + [f"> {one_line(t)}" for t in texts if t.strip()]
+    out = ["**Wniosek (pełny):**", ""]
+    for t in texts:
+        if t.strip():
+            out += verbatim(t) + [""]
     batch = os.path.join(os.path.dirname(path), os.path.basename(path)[:-3] + ".batch.json")
     try:
         entries = json.loads(read_text(batch)).get("entries") or []
@@ -134,8 +145,8 @@ def full_request(sec, questions, path):
         entries = []
     for k, e in enumerate(entries, 1):
         if isinstance(e, dict):
-            out.append(f"{k}. `{one_line(str(e.get('command', '')))}` — w `{e.get('cwd', '.')}`")
-    return out + [""]
+            out += [f"{k}. w `{e.get('cwd', '.')}`:"] + verbatim(str(e.get("command", ""))) + [""]
+    return out
 
 
 def render_decision(fm, sec, a, title):
@@ -178,7 +189,9 @@ def render_decision(fm, sec, a, title):
     # #619: off the dialog route no dialog shows the request, so the visible card carries it whole.
     if a.route == "relay":
         out += full_request(sec, questions, a.file)
-        reply = re.sub(r"<([^<>]*)>", r"‹\1›", a.reply)
+        reply = a.reply  # only the reply builder's own blanks turn into ‹…›; a label's <…> stays as typed
+        for blank in ("<etykieta>", "<co zamiast>", "<odpowiedź>"):
+            reply = reply.replace(blank, "‹" + blank[1:-1] + "›")
         last = ("Okno TeamLeada nie przyjmie tej odpowiedzi — jeśli wisi tam pytanie, zamknij je bez "
                 f"odpowiedzi; odpowiedź wpisz tutaj.\n\n**Wpisz:** {reply}")
     elif a.route != "dialog":

@@ -137,8 +137,8 @@ d_route_text() {
 # decision_channel [d-<n>] — the run's channel (dialog | relay — <cause> | pending — <reason>), or
 # that decision's route; read before every dialog, re-raise or relay line (the open output can be stale).
 decision_channel() {
-  local ch
-  if [ $# -ge 1 ]; then d_route_line "$(d_file "$1")" "$1"; return 0; fi
+  local ch f
+  if [ $# -ge 1 ]; then f="$(d_file "$1")" || return; d_route_line "$f" "$1"; return 0; fi
   ch="$(team_decision_channel "$MAIN" "${TD%/.agents/team}" "$RUN")"
   case "${ch%%$'\t'*}" in
     dialog) echo dialog ;;

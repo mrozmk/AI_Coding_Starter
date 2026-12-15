@@ -123,6 +123,13 @@ v10=$(before_card "$(CSTUB="$RS" card decision theta d-10 2>&1)"); v12=$(before_
 v11=$(before_card "$(CSTUB="$RS" card decision theta d-11 2>&1)")
 ok '[ "${#LONG}" -gt 120 ] && grep -qxF "**Wniosek (pełny):**" <<<"$v10" && grep -qF "$LONG one" <<<"$v10" && grep -qF "$LONG two" <<<"$v12" && ! grep -qF "$LONG two" <<<"$v10" && grep -qF "npm ci" <<<"$v11" && grep -qF "npm run build" <<<"$v11" && grep -qF "npm test -- --runInBand" <<<"$v11"' \
   "#619 a degraded permission card shows the full request"
+# The request is shown as typed: a multi-line command keeps its lines and its double spaces.
+dperm 13 $'cat <<EOF > notes.txt\necho  "two  spaces"\nEOF'
+v13=$(before_card "$(CSTUB="$RS" card decision theta d-13 2>&1)")
+ok 'grep -qxF "cat <<EOF > notes.txt" <<<"$v13" && grep -qxF "echo  \"two  spaces\"" <<<"$v13" && grep -qxF "EOF" <<<"$v13"' \
+  "#619 the full request keeps its lines and spaces"
+r14=$(CSTUB=$'relay\t'"$CAUSE"$'\tUse <cache>\tUse <cache> | revise' card decision theta d-3 2>&1)
+ok '[ "$(tail -n 1 <<<"$(before_card "$r14")")" = "**Wpisz:** theta d-3 Use <cache>" ]' "#619 a label's angle brackets stay in the reply"
 # Unstubbed: a real clone whose live lead id the anchor never recorded, a live Supervisor, and a
 # decision bound to a multi-question ask → the relay ending, keyed from the ask's payload.
 CT="$T/clone-theta"; cp "$C/session.json" "$T/sj.keep"
@@ -144,7 +151,7 @@ u9=$(rcard decision theta d-9 2>"$T/e9"); b9=$(before_card "$u9")
 ok '[ "$(tail -n 1 <<<"$b9")" = "**Wpisz:** theta d-9 Storage: SQLite; Outputs: ‹etykieta›" ] && grep -qxF "$OKNO" <<<"$b9" && no_cmd "$u9"' \
   "#619 the card computes the route itself ($(tail -n 1 <<<"$b9") $(cat "$T/e9"))"
 rm -f "$M/.sup-alive" "$M/.claude/lib/session-host.sh" "$M/.claude/claude-profile" "$M/.agents/team/registry/Supervisor.json" \
-  "$C/teamlead.json" "$R/d-8.md" "$R/d-9.md" "$R/d-10.md" "$R/d-11.md" "$R/d-11.batch.json" "$R/d-12.md"
+  "$C/teamlead.json" "$R/d-8.md" "$R/d-9.md" "$R/d-10.md" "$R/d-11.md" "$R/d-11.batch.json" "$R/d-12.md" "$R/d-13.md"
 rm -f "$C/runs/theta-r1/asks/a-9.json" "$SUPT" "$C/runs/theta-r1/lead-1.prompt.md"
 rmdir "$C/runs/theta-r1/asks" "$(dirname "$SUPT")" "$T/cc/projects" "$T/cc" "$M/.agents/team/registry" "$M/.claude/lib" 2>/dev/null
 if [ -f "$T/anc.keep" ]; then mv "$T/anc.keep" "$M/.agents/team/anchors/theta.json"; else rm -f "$M/.agents/team/anchors/theta.json"; fi
