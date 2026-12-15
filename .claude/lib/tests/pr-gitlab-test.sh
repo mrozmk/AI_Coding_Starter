@@ -622,6 +622,8 @@ for l in $MARKS; do [ "$l" -gt "${OPT:-999999}" ] || ok=1; done
 NOC="$(first_line "$W/prc.body" 'Create → no create call.' "${OPT:-0}")"
 CRE="$(exact_line "$W/prc.body" '# gitlab-mr:create')"
 [ -n "$NOC" ] && [ -n "$CRE" ] && [ "$CRE" -gt "$NOC" ] || ok=1
+UNA="$(first_line "$W/prc.body" 'create_question=skip' "${OPT:-0}")"
+[ -n "$UNA" ] && [ "$UNA" -gt "$OPT" ] && [ "$UNA" -lt "$CRE" ] || ok=1
 TOOLS="$(front_tools "$PRC")"
 for t in 'Bash(bash .claude/lib/gitlab-mr.sh coords:*)' 'Bash(bash .claude/lib/gitlab-mr.sh identity:*)' 'Bash(bash .claude/lib/gitlab-mr.sh find:*)'; do
   case "$TOOLS" in *"$t"*) ;; *) ok=1 ;; esac

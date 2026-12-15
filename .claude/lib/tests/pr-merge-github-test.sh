@@ -412,7 +412,9 @@ for l in 'Next: /pr-create — on "Create and merge after checks" it hands the P
          'Next: /pr-create, open the PR from its link, then /pr-merge <id>.' \
          'Next: /pr-create here, then /pr-merge <id> from the main checkout.' \
          'bash .claude/lib/pr-delivery.sh' '`context=team`' '`context=worker`' '`path=open-merge`' \
-         '`path=merge-deferred`'; do
+         '`path=merge-deferred`' 'create_question=skip' \
+         'Next: /pr-create — it opens the PR without a question and hands it to /pr-merge.' \
+         'Next: /pr-create (it opens the PR without a question), then /pr-merge <id> when you decide.'; do
   grep -qF -- "$l" "$P" || fail "push.md lacks: $l"
 done
 PTOOLS=$(awk 'NR == 1 && /^---$/ { f = 1; next } f && /^---$/ { exit } f' "$P" | sed -n 's/^allowed-tools: //p')

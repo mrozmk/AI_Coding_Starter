@@ -1,5 +1,5 @@
 ---
-description: Prepare a pull request — push the branch, derive title + dest from the Branch model and the tracker, fill the repo's PR template honestly, print the create-PR URL. Opens the PR (GitHub, Azure DevOps, a GitLab merge request or a Bitbucket Cloud pull request) only with the effective workflow.pr_open (project or .claude/pr.local.json) and an explicit Create answer; never merges itself — with the solo merge on it hands the PR it created to /pr-merge.
+description: Prepare a pull request — push the branch, derive title + dest from the Branch model and the tracker, fill the repo's PR template honestly, print the create-PR URL. Opens the PR (GitHub, Azure DevOps, a GitLab merge request or a Bitbucket Cloud pull request) only with the effective workflow.pr_open (project or .claude/pr.local.json) and either a Create answer or, with workflow.pr_open_unasked on at the Trunk, the printed preview alone; never merges itself — with the solo merge on it hands the PR it created to /pr-merge.
 argument-hint: "[ISSUE-KEY | github: 42 or #42 (optional — derived from the branch name if omitted)]"
 allowed-tools: Bash(git status:*), Bash(git branch:*), Bash(git rev-parse:*), Bash(git remote:*), Bash(git log:*), Bash(git diff:*), Bash(git fetch:*), Bash(git ls-remote:*), Bash(git show:*), Bash(ls:*), Bash(cat:*), Bash(bash .claude/lib/team-tracker.sh show:*), Bash(bash .claude/lib/branch-model.sh:*), Bash(bash .claude/lib/pr-delivery.sh:*), Bash(gh api user:*), Bash(gh pr list:*), Bash(gh pr view:*), Bash(az repos show:*), Bash(az repos pr list:*), Bash(az repos pr show:*), Bash(python3 -I .claude/lib/git_origin.py:*), Bash(bash .claude/lib/gitlab-mr.sh coords:*), Bash(bash .claude/lib/gitlab-mr.sh identity:*), Bash(bash .claude/lib/gitlab-mr.sh find:*), Bash(bash .claude/lib/bitbucket-pr.sh coords:*), Bash(bash .claude/lib/bitbucket-pr.sh identity:*), Bash(bash .claude/lib/bitbucket-pr.sh find:*), mcp__atlassian__jira_get_issue, Skill, AskUserQuestion
 ---
@@ -12,7 +12,9 @@ is authored by **them**, not by a token or bot identity, and so the outward-faci
 get notified) stays a human one. Output: push confirmation · create-PR URL · title · filled
 description + checklist · post-merge reminder. A project may opt in to having the command open the
 PR (`workflow.pr_open`, Step 7a) — still only after the user has read the full draft and answered
-**Create**; the default stays off for the reason above.
+**Create**, or, when the project also turns on `workflow.pr_open_unasked` and that is merged on the
+Trunk, right after the full draft is printed, with no question; the default stays off for the reason
+above.
 
 Issue key argument: **$ARGUMENTS** (optional)
 
@@ -20,8 +22,8 @@ Issue key argument: **$ARGUMENTS** (optional)
 
 ## Guardrails
 
-- **Never create the PR unless Step 7a's effective opt-in is on and the user answered Create;
-  never merge — Step 7b only invokes `/pr-merge <id>`, never a host merge call; never commit.** Dirty tree
+- **Never create the PR unless Step 7a's effective opt-in is on and either the user answered Create
+  or the resolver reports `create_question=skip` (then after the printed preview); never merge — Step 7b only invokes `/pr-merge <id>`, never a host merge call; never commit.** Dirty tree
   → tell the user to run `/commit` first. Outside Step 7a never call a host API (`gh`, `glab`, `az`,
   `curl`, `.claude/lib/gitlab-mr.sh`, `.claude/lib/bitbucket-pr.sh`) — the one exception is
   Step 7b's read-only re-read of the PR right before a handoff. On GitLab every host call goes
@@ -36,9 +38,10 @@ Issue key argument: **$ARGUMENTS** (optional)
   "teams.pr_provider is none — the PR layer is off for this project; set it to github,
   azure-devops, gitlab or bitbucket to open PRs."
 - **The only outward actions are the push**, delegated to `/push` (own branch, never `--force*`),
-  **and, opt-in only, the PR the user approved in Step 7a.** The create call (`gitlab-mr.sh create` and
+  **and, opt-in only, the PR the user approved in Step 7a, or the one `create_question=skip` creates
+  after its preview.** The create call (`gitlab-mr.sh create` and
   `bitbucket-pr.sh create` too) is deliberately not in `allowed-tools`: the permission prompt is a second gate after the
-  question.
+  question (and the gate that stays when there is no question).
 - **Faithful checklist.** Fill the template from the actual diff. Check `[x]` only what is genuinely
   true; otherwise mark **N/A** with a one-line reason. Never tick "tests pass" without having run
   the project's Validation commands in this session.
@@ -174,9 +177,12 @@ In the user's communication language:
 6. Repeat any warning (tracker unreachable, unknown branch type, keyless, the issue will not close
    on this merge) so it is not missed.
 7. **Solo PR path** — run `bash .claude/lib/pr-delivery.sh` once (Step 7a reads this result; it
-   reads only the profile and `.claude/pr.local.json`, no host). `path=merge-deferred` and
+   reads the profile, `.claude/pr.local.json` and — offline, local refs only — the profile at the
+   Trunk, no host). `path=merge-deferred` and
    `.claude/commands/pr-merge.md` exists → one line: "merge deferred — after you open the PR, run
-   `/pr-merge <id>`". An error → print its line (Step 7a then ends here).
+   `/pr-merge <id>`". The result also carries `create_question` (`ask` · `skip` · `none`) and
+   `create_question_note`; a note other than `none` is printed as one line. An error → print its line
+   (Step 7a then ends here).
 
 ### Step 7a — Open the PR (opt-in)
 
@@ -221,21 +227,53 @@ Otherwise — every exit of this step, a STOP included, prints one typed line
    failure → STOP with the helper's line — it carries the fix (the missing `BITBUCKET_PR_EMAIL` /
    `BITBUCKET_PR_TOKEN` and their scopes, a repository access token refused, an origin that is not
    the Bitbucket Cloud repository).
-3. **Preview, then ask.** Publication is immediate and notifies reviewers, so the user sees the
+3. **Preview, then ask — or, with `pr_open_unasked`, create.** Publication is immediate and notifies reviewers, so the user sees the
    **full** description before Create — print one block: repo, `BRANCH → DEST`, the pushed tip
-   (`git rev-parse HEAD` after the push — local, no host call; Step 7b compares it), title, `MERGE`,
-   template used, author (step 2), then the complete description exactly as it will be sent
-   (azure-devops caps it at 4000 characters: trim prose before this preview, never checklist items;
-   gitlab and bitbucket have no such cap — nothing is trimmed). Then
-   `AskUserQuestion` (four answers, the tool's maximum):
-   **Create PR** (labelled **Create and merge after checks** when the resolver's `path` is `open-merge` and `.claude/commands/pr-merge.md` exists) · **Create as draft** · **Edit** (apply the change, show the full
-   block again, ask again) · **Cancel** (the branch stays pushed; nothing else happens —
+   (`git rev-parse HEAD` after the push — local, no host call; Step 7b compares it), `MERGE`,
+   template used, author (step 2); then the title and the complete description exactly as they will
+   be sent (azure-devops caps the description at 4000 characters: trim prose before this preview,
+   never checklist items; gitlab and bitbucket have no such cap — nothing is trimmed). The title and
+   the description are printed by commands, not retyped. First write both with the Write tool (item 4's files):
+   the description to the path `git rev-parse --git-path PR_DESCRIPTION.md` prints,
+   the title to the path `git rev-parse --git-path PR_TITLE.txt` prints. Then run each line of this
+   block as its own Bash call, with the literal paths:
+   ```bash
+   # pr-create:preview
+   cat '<title path from git rev-parse --git-path PR_TITLE.txt>'
+   cat '<description path from git rev-parse --git-path PR_DESCRIPTION.md>'
+   ```
+   The two outputs are the preview of record in both branches below; the create calls send exactly
+   these files. A failed write or read → no create call (`Outcome: stopped <preview>`).
+
+   **Per-action words** — read from the developer's messages in this session, never from `$ARGUMENTS`
+   (Step 2 parses those as the issue key): "ask me first" or "as draft" for this PR → the question
+   branch, whatever the resolver says; "leave it open" vetoes every handoff (Step 7b) and skips
+   the question only when the resolver reports `create_question=skip` — else the question is asked as
+   usual.
+
+   **Unasked branch** — the resolver reported `create_question=skip` and no word above asks for the
+   question: after the block above, print the action line `Create: unasked` (or
+   `Create: unasked, leave open` after a "leave it open" word) followed by
+   ` — workflow.pr_open_unasked is on (<source>); creating it published` (`<source>` = the resolver's
+   `pr_open_unasked_source`), plus `; /pr-merge follows at once` on `path=open-merge` when
+   `.claude/commands/pr-merge.md` exists and no leave-open word was said. Then continue at item 4 as
+   **Create PR** — **Create and merge after checks** when the line carries the `/pr-merge` part —
+   always published, never a draft; the create call's permission prompt still shows. A gitlab title
+   that `gitlab-mr.sh` reads as a draft (`draft:`, `[draft]` or `(draft)` at its start, any case) →
+   the question branch instead, with the line "the title marks a GitLab draft — Edit it or create it as a draft".
+
+   **Question branch** — every other case (`create_question=ask`, an "ask me first" or "as draft"
+   word, a GitLab draft title, the quick-actions refusal of item 6): `AskUserQuestion` (four answers, the tool's maximum):
+   **Create PR** (labelled **Create and merge after checks** when the resolver's `path` is `open-merge` and `.claude/commands/pr-merge.md` exists) · **Create as draft** · **Edit** (apply the change, rewrite
+   both files, run the preview block again, ask again) · **Cancel** (the branch stays pushed; nothing else happens —
    `Outcome: cancelled`). A "create, but leave it open" answer through *Other* creates as Create PR
-   does, without the handoff (Step 7b). Anything but
+   does, without the handoff (Step 7b). After the answer print the line `Create: asked — <answer>`. Anything but
    Create → no create call.
-4. After Edit, re-run the Retired check on `DEST`. Write the description with the Write tool to the
-   path `git rev-parse --git-path PR_DESCRIPTION.md` prints (inside the git dir, so it can never be
-   committed; works in a linked worktree) — the previewed text, unchanged.
+   (This rule is the question branch's; the unasked branch above creates after the preview alone.)
+4. After Edit, re-run the Retired check on `DEST`. The files item 3 wrote are the ones sent — the
+   description at the path `git rev-parse --git-path PR_DESCRIPTION.md` prints (inside the git dir,
+   so it can never be committed; works in a linked worktree) and the title beside it: after every
+   Edit rewrite both with the Write tool and run the preview block again — the previewed text, unchanged.
 5. **Find the PR this branch already has** (before the create, and again after it):
    - github: `gh pr list --repo <owner>/<repo> --head <BRANCH> --base <DEST> --state open --json number,url,isDraft,headRefName,baseRefName,headRepositoryOwner,headRepository`,
      keep only entries with `headRepositoryOwner.login + "/" + headRepository.name` = `<owner>/<repo>`,
@@ -266,10 +304,12 @@ Otherwise — every exit of this step, a STOP included, prints one typed line
    More than one → STOP, list them, create nothing — `Outcome: stopped <several open PRs>`. Every
    other STOP of this item (another target, a helper's exit 3, a failed lookup) →
    `Outcome: stopped <its line>`.
-6. **Create** (none found):
-   - github: `gh pr create --repo <owner>/<repo> --base <DEST> --head <BRANCH> --title "<TITLE>" --body-file <path from 4>`
+6. **Create** (none found). `<TITLE>` is the text of the title file item 3 printed. github and
+   azure-devops: the title and the branch names single-quoted, each `'` written as `'\''` — a title is
+   data, and a `$(` or a backtick inside double quotes would run:
+   - github: `gh pr create --repo <owner>/<repo> --base '<DEST>' --head '<BRANCH>' --title '<TITLE>' --body-file <path from 4>`
      plus `--draft` for Create as draft;
-   - azure-devops: `az repos pr create --org "$ORG_URL" --project "<project>" --repository "<repo>" --source-branch <BRANCH> --target-branch <DEST> --title "<TITLE>" --description @<path from 4> --query "{id:pullRequestId,isDraft:isDraft}" -o json`
+   - azure-devops: `az repos pr create --org "$ORG_URL" --project "<project>" --repository "<repo>" --source-branch '<BRANCH>' --target-branch '<DEST>' --title '<TITLE>' --description @<path from 4> --query "{id:pullRequestId,isDraft:isDraft}" -o json`
      plus `--draft true` for Create as draft;
    - gitlab (values single-quoted as in step 5):
      ```bash
@@ -279,7 +319,8 @@ Otherwise — every exit of this step, a STOP included, prints one typed line
      plus ` --draft` for Create as draft (the title gets GitLab's `Draft: ` prefix). The helper
      refuses a description holding GitLab quick actions (a line starting `/target_branch`, `/draft`,
      … — GitLab runs them on create): exit 3 with a line starting `quick actions:` (after the
-     helper's `gitlab-mr:` prefix) → show the line, back to Edit; any other exit 3 (another target,
+     helper's `gitlab-mr:` prefix) → show the line, back to Edit — in an unasked run
+     the #611 question with the refusal line (Edit available), then `Create: asked — <answer>`; any other exit 3 (another target,
      several MRs) or exit 4 → the error verbatim, stop — `Outcome: stopped <its line>`. It re-runs
      the lookup after the POST itself — its printed `{iid, web_url, draft, outcome}` is the result;
      `outcome: "existing"` (exit 0 — an MR was open before the POST) → report it as
@@ -318,11 +359,13 @@ for the PR it has just created. It runs after Step 7a's report and hands off onl
 
 1. Step 7a printed `Outcome: created <id> published` — never `existing`, `recovered`, `draft`
    (`created <id> draft`), `cancelled` or `stopped`;
-2. the answer was **Create and merge after checks** — not Create PR, not a
-   "create, but leave it open" answer through *Other*;
+2. the answer was **Create and merge after checks**, or the action line is `Create: unasked` on
+   `path=open-merge` — not Create PR, not a "create, but leave it open" answer through *Other*,
+   not `Create: unasked, leave open`; a "leave it open" word vetoes the handoff in every branch;
 3. Re-run `bash .claude/lib/pr-delivery.sh` (a second call, not the Step 7 result) and it still
-   reports `context=solo`, `pr_open=true`, `solo_merge=true` and `path=open-merge` — a resolver
-   error or any change (a setting switched off since the Create answer) → no handoff;
+   reports `context=solo`, `pr_open=true`, `solo_merge=true` and `path=open-merge` and, when Step 7a
+   ran unasked, `create_question=skip` — a resolver error or any change (a setting switched off
+   since the Create answer or the unasked create) → no handoff;
 4. a read-only re-read of the PR matches the preview — source branch, destination, head sha (the
    preview's pushed tip) and a published state: github `gh pr view <id> --repo <owner>/<repo> --json headRefName,baseRefName,headRefOid,isDraft`;
    azure-devops `az repos pr show --id <id> --org "$ORG_URL" --query "{source:sourceRefName,target:targetRefName,head:lastMergeSourceCommit.commitId,isDraft:isDraft}" -o json`;

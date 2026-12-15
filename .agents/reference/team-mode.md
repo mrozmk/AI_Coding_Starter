@@ -479,7 +479,7 @@ top-level `github.repo` when `teams.github` is absent — and `origin` matching 
 - Integration contract: after a successful push the base equals the tested M. This is weaker than a CAS T -> M (the window between the last `ls-remote` and the push), and consciously accepted.
 - Branch protection that rejects the push -> rc 4, stop. There is no `gh pr merge` fallback and no admin override; the Operator decides.
 - The ticket's merged status (tracker jira) is set by the tracker step after the `integrated:` line — [tracker-merged.md](tracker-merged.md), team-pipeline.md §6 step 6.
-- **Solo PR settings do not reach a team run.** `workflow.pr_open`, `workflow.solo_merge` and a developer's `.claude/pr.local.json` govern only the solo path (`/pr-create`, `/pr-merge`, `/push`, `/hot-fix`); `bash .claude/lib/pr-delivery.sh` reports `context=team` in a role session, a team clone and on an anchored branch, and no team script reads them. The team PR and its merge stay the pipeline's.
+- **Solo PR settings do not reach a team run.** `workflow.pr_open`, `workflow.solo_merge`, `workflow.pr_open_unasked` and a developer's `.claude/pr.local.json` govern only the solo path (`/pr-create`, `/pr-merge`, `/push`, `/hot-fix`); `bash .claude/lib/pr-delivery.sh` reports `context=team` in a role session, a team clone and on an anchored branch — the resolver reports the key off and `create_question=none` there — and no team script reads them. The team PR and its merge stay the pipeline's.
 
 ## 9. Never in team mode
 

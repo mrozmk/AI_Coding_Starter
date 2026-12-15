@@ -623,4 +623,59 @@ start "$d" '{"workflow":{"preset":"feature-branch","pr_required":true,"pr_open":
 [ "$SRC" -eq 0 ] && prof "$d" | jq -e '.workflow.pr_open == false and .workflow.solo_merge == true' > /dev/null || ok=1
 check "$ok" "start: a fresh write saves pr_open and solo_merge"
 
+# ---- cases 41-44: the unasked create of #612 (Q14, workflow.pr_open_unasked) ----
+ok=0
+printf '%s\n' "$OWN" | jq -e 'index("pr_open_unasked") != null' > /dev/null || ok=1
+check "$ok" "start: A.3 owns pr_open_unasked"
+
+ok=0
+for s in '--pr-open <Q12 outcome> --solo-merge <Q13 outcome>' \
+         '**Czy agent ma otwierać PR bez pytania Create?** / **Should the agent open solo PRs without the Create question?**' \
+         'Nie — pokaż szkic i zapytaj (Recommended)' 'Yes — show the draft and open at once' 'it changes no permission'; do
+  has "$START" "$s" || { ok=1; echo "  start.md lacks: $s"; }
+done
+L13="$(grep -nF '13. **Kto scala gotowy PR w pracy solo?**' "$ROOT/$START" | head -n 1 | cut -d: -f1)"
+L14="$(grep -nF '14. **Czy agent ma otwierać PR bez pytania Create?**' "$ROOT/$START" | head -n 1 | cut -d: -f1)"
+[ -n "$L13" ] && [ -n "$L14" ] && [ "$L14" -gt "$L13" ] || { ok=1; echo "  Q14 ($L14) not after Q13 ($L13)"; }
+check "$ok" "start: Q14 asked from the op after Q12 and Q13"
+
+ok=0
+P612='{"schema":1,"workflow":{"preset":"feature-branch","pr_required":true,"pr_open":true,"solo_merge":true,"pr_open_unasked":true}}'
+AA='{"workflow":{"preset":"feature-branch","pr_required":true,"pr_open":true,"solo_merge":true},"commands":{"pr":true}}'
+d="$(fx c43a "$P612")"
+prepare "$d" "$AA"
+[ "$PRC" -eq 0 ] && jq -e '.workflow | has("pr_open_unasked") | not' "$d/$PDIR/candidate.json" > /dev/null || ok=1
+d="$(fx c43b "$P612")"
+prepare "$d" "$(printf '%s\n' "$AA" | jq -c '.workflow.pr_open_unasked = true')"
+[ "$PRC" -eq 0 ] && jq -e '.workflow.pr_open_unasked == true' "$d/$PDIR/candidate.json" > /dev/null || ok=1
+d="$(fx c43c "$P612")"
+start "$d" '{"workflow":{"preset":"feature-branch","pr_required":true,"pr_open":true,"solo_merge":false},"commands":{"pr":true}}'
+[ "$SRC" -eq 0 ] && prof "$d" | jq -e '.workflow | has("pr_open_unasked") | not' > /dev/null || ok=1
+check "$ok" "start: a dormant derivation drops pr_open_unasked"
+
+ok=0
+S3="$(grep -F '**Screen 3 — Podsumowanie / Summary**' "$ROOT/$START")"
+for s in 're-runs the first `setup` op call' '`applies=no` there is final for all three keys' \
+         'runs only with two resolved booleans' 'discards any Q14 answer and any kept Q14 value of this interview' \
+         'Q14 is **asked** (the recorded value shown as the current answer), never silently kept' ', no question'; do
+  printf '%s\n' "$S3" | grep -qF -- "$s" || { ok=1; echo "  Screen 3 lacks: $s"; }
+done
+RR="$(section "$START" '^## Re-run' '^## Report')" || ok=1
+RRow="$(printf '%s\n' "$RR" | grep -F 'Solo PR path')"
+printf '%s\n' "$RRow" | grep -qF 'pr_open_unasked' && printf '%s\n' "$RRow" | grep -qF 'then Q14 whenever the second call prints' \
+  || { ok=1; echo "  Re-run row lacks pr_open_unasked or the Q14 rule"; }
+d="$(fx c44a "$P612")"
+start "$d" '{"workflow":{"preset":"feature-branch","pr_required":true,"pr_open":true,"solo_merge":false},"commands":{"pr":true}}'
+[ "$SRC" -eq 0 ] && prof "$d" | jq -e '.workflow | has("pr_open_unasked") | not' > /dev/null || { ok=1; echo "  Q13 Developer kept the key"; }
+start "$d" "$(printf '%s\n' "$AA" | jq -c '.workflow.pr_open_unasked = false')"
+[ "$SRC" -eq 0 ] && prof "$d" | jq -e '.workflow.pr_open_unasked == false' > /dev/null || { ok=1; echo "  re-asked Q14 No not written"; }
+d="$(fx c44b "$P612")"
+start "$d" '{"workflow":{"preset":"trunk","pr_required":false},"commands":{"pr":true}}'
+[ "$SRC" -eq 0 ] && prof "$d" | jq -e '.workflow | (has("pr_open") or has("solo_merge") or has("pr_open_unasked")) | not' > /dev/null \
+  || { ok=1; echo "  direct push kept a solo PR key"; }
+start "$d" "$(printf '%s\n' "$AA" | jq -c '.workflow.pr_open_unasked = true')"
+[ "$SRC" -eq 0 ] && prof "$d" | jq -e '.workflow.pr_open == true and .workflow.solo_merge == true and .workflow.pr_open_unasked == true' > /dev/null \
+  || { ok=1; echo "  back to Agent/Agent not written"; }
+check "$ok" "start: Q12 or Q13 change re-runs the op and may re-ask Q14"
+
 finish
