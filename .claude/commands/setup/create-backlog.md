@@ -273,7 +273,7 @@ Carriers only, whatever the header says: every active `BR-n`, every PRD non-goal
 
 - A gap that needs a structural change — a new Task, a split, a new dependency, a points change — is never written here: on a resumed run a structural repair goes to /update-backlog. The gap is listed with that way and the run stops before S2.1; `/update-backlog` owns the table after creation (impact, protected audits, candidate validation), and the next `/setup:create-backlog` reruns the gate.
 - When the Phase 7 gate runs or reruns on a resumed run, a `regression tag:` error the resumed backlog already carried before any repair is no stop — S2.1–S2.3 own it. Any new error still blocks.
-- No live Task has a criterion yet (every `--next-ids` `missing` list holds `criteria`) → Stage 2 never started: the previous run stopped at Phase 7.1 or earlier, so a resumed run whose Stage 2 never started runs Phase 7a and 7b after Phase 7.1 (green), then S2.1 — its 7a is the resume width step, and 7b's step 5 keeps its order.
+- No live Task has a criterion yet (every `--next-ids` `missing` list holds `criteria`, counting only Tasks not adopted with criteria `client` — an adopted Task's criteria are client-owned and never in `missing` — and at least one such Task exists; when every live Task's criteria are client-owned, Stage 2 has no criteria to write and this rule does not apply) → Stage 2 never started: the previous run stopped at Phase 7.1 or earlier, so a resumed run whose Stage 2 never started runs Phase 7a and 7b after Phase 7.1 (green), then S2.1 — its 7a is the resume width step, and 7b's step 5 keeps its order.
 - It repairs no `PROTECTED` Task (the set above: the **Protection** rule of `.claude/commands/update-backlog.md` Phase 3, or Stage 2 detail). A gap only a protected Task could carry — an item the author defers as `needs /update-backlog:` — is listed with its way, `/update-backlog`, and the run stops before S2.1; it is never resent (step 1) or asked (step 2).
 
 Script missing (a workflow older than this command) → the report line `Discovery coverage: not checked — backlog-coverage.mjs missing`, and the run stops before Stage 2.
@@ -318,6 +318,8 @@ backlog header:
   Goal, In scope or Out of scope line counts exactly like a missing criterion.
 - `full` (complete the detail, Phase 0 item 3) → detail the Epics whose Tasks have the gap.
 
+**Adopted Tasks** (`.agents/backlog/adoption.md`, [jira-adoption.md](../../../.agents/reference/jira-adoption.md)): the `--next-ids` JSON carries `adoption.problems` → stop before any author spawn: "adoption.md is invalid — <first problem>; repair it first (.agents/reference/jira-adoption.md)". A Task with `adopted.criteria` `client` gets no `criteria`, `tags` or `cite` gap — its criteria are client-owned and live in Jira — and goes to its author as `client-owned: [criteria]`; `adopted.description` `client` → no `goal` / `inScope` / `outOfScope` gap, `client-owned: [description]` (both → `client-owned: [criteria, description]`). Its Summary, Traces and Mockups stay local. The coverage warnings `… carried by client-owned criteria of <KEY> — not checked locally` are listed in the Stage 2 report, never sent to an author.
+
 With `DESIGNS` (S2.2), a live Task the design postcondition (S2.4) names and that has no
 `**Mockups:**` line gets `mockups` in its `missing` list.
 
@@ -354,7 +356,7 @@ EPIC:    E<n>
 FILE:    .agents/backlog/E<n>-<slug>.md
 SOURCES: <the run's PRD path> docs/discovery.md docs/architecture.md docs/map/system.yaml (those that exist)
 BACKLOG: .agents/backlog.md
-TASKS:   per Task id to detail — missing: [...], source: <path>, nextAc: <id>[, protected: true][, cited: [<ids>]][, cite: [<ids>]]
+TASKS:   per Task id to detail — missing: [...], source: <path>, nextAc: <id>[, protected: true][, cited: [<ids>]][, cite: [<ids>]][, client-owned: [criteria, description]]
          (missing may hold "tags" — the Task's criteria need their regression tags — "mockups" and "cite" — the ids its criteria must cite)
 REGRESSION: on | off   (on when .claude/regression.json exists)
 DESIGNS: docs/discovery.md   (only when it has a ## Designs section; else omit the line)
@@ -435,7 +437,7 @@ path stands for `docs/PRD.md` in every critic `SOURCES`, the Codex prompt and ev
 - **step 2** — the snapshot (`node .claude/lib/backlog-check.mjs --review-snapshot [--dir <path>] --out $SCRATCH/review-snapshot.json`, once per run, with the run's `--dir`) and the current view.
 - **step 2a** — the design set; its `external` locators are reported, never read.
 - **step 3** — the critic calls in `MODE: detail`, `SCOPE: all`, `ROUND: 1`, `PRIOR` = the checker warnings, the width warnings and `width` and the S2.5 list (K12 under step 3's condition — it grades product criteria); plus the design call K13 when the set is non-empty.
-- **step 4** — judge. A K13 `tie to` proposal for a mockup whose `## Designs` row is not feeding (`variant`, `outdated`, `provisional`, `unreachable`) is dropped — reason `not a feeding design`; a mockup with no `## Designs` row is judged by content as in `/check-backlog`.
+- **step 4** — judge. A Task whose `source` is `jira:<KEY>` (criteria client-owned, `adoption.md`) is exempt from the criterion grading — no "no criteria" or criterion finding is kept on it (`backlog-rubric.md`); its local fields are judged as usual. A K13 `tie to` proposal for a mockup whose `## Designs` row is not feeding (`variant`, `outdated`, `provisional`, `unreachable`) is dropped — reason `not a feeding design`; a mockup with no `## Designs` row is judged by content as in `/check-backlog`.
 - **step 5a** (upkeep) is skipped at creation: the backlog was just planned with its upkeep.
 
 **The creation routing** — the kept findings of round 1, of step 7 and of the Codex pass (step 8,
@@ -445,7 +447,10 @@ in place of its "through `/update-backlog` only"):
   regression scenario cites — Goal, scope lines, criteria, the `**Mockups:**` line, a K13
   `tie to <Task id>` → `@backlog-epic-fixer` per Epic, all in one message, in place, no question
   (`FILE`, `FINDINGS` verbatim, `SOURCES` as in step 3, `FROZEN` = the Epic's spec-owned,
-  protected and cited marks). After every fixer batch run
+  protected and cited marks, plus per adopted Task its `client-owned: [criteria, description]`
+  fields). A finding on a client-owned field is filtered out before dispatch and listed as
+  `not applied — client-owned (adoption.md, <KEY>)`; its mockup and `**Touches:**` findings still
+  go. The main-session fallback applies the same filter. After every fixer batch run
   `node .claude/lib/backlog-check.mjs` and, with `.claude/regression.json`,
   `node .claude/lib/regression/catalog.mjs --backlog`; an error goes back to that fixer once, then
   the finding stays open. A fixer that cannot be spawned → the main session applies the findings

@@ -66,6 +66,18 @@ Questions and the preview in the project's communication language; every artifac
      installed = candidate bytes only (the checker's coverage against the new architecture would
      block the recovery it must allow), the transaction closes, and the run continues straight
      into the architecture reconcile of the new version before any review or `record`.
+   - **Adoption agreement.** The manifest's read-only `.agents/backlog/adoption.md` input is
+     re-checked the same way. Untouched transaction + a changed agreement → stop and keep the dir,
+     "the adoption agreement changed during the run — discard and re-run `/update-backlog`". A
+     partly installed transaction + a changed agreement: before rolling forward, rerun
+     `node .claude/lib/backlog-check.mjs --candidate .agents/.pending-update` against the current
+     `adoption.md`; an error (a pending target writes a now client-owned field) → stop, keep the
+     manifest and the dir, and name the conflicting targets: "the adoption agreement changed during
+     an interrupted write — <targets> carry client-owned fields; resolve by hand
+     (.agents/reference/jira-adoption.md)". No error, or a fully installed transaction → rolled
+     forward by the rule above (never discarded), the transaction closes, and the run then stops
+     before any review or new write: "the adoption agreement changed during an interrupted write —
+     re-run `/update-backlog` against the new agreement".
    **Completion journal.** After `.pending-update`, `.agents/.update-after.json` exists → an earlier
    run installed its write and did not finish its after-actions: resume the ones not in `done`, in
    order carry → `record` → review (a carry that finds the baseline already maintained reports
@@ -234,6 +246,7 @@ Read the sources, `docs/PRD.md`, `.agents/backlog.md` and every Epic file in `.a
 `node .claude/lib/backlog-check.mjs --next-ids` and keep the JSON (next free ids; per Task the
 current AC, its source and `nextAc`).
 When `.claude/regression.json` exists, also record the sha256 of every catalog file of `catalog.path` (regression.md §16.5).
+Record the sha256 of `.agents/backlog/adoption.md` (or `absent`) with the other original hashes — the adoption agreement the Ownership rule (Phase 3) read.
 When the architecture is a source (reconcile mode, Drift mode), record its digest from the
 `digest` field of `arch --json`. When the run's intents may all be light (`retag`, `link`, a Status /
 `Ref` sync), run `node .claude/lib/backlog-check.mjs --carry-capture --out .agents/.pending-update/carry.json`
@@ -306,6 +319,8 @@ history, so it is never protected); a withdrawn `R-n` → a question whether the
 exists), or its `Jira` key's live status is not in the project's backlog / waiting set — read
 read-only with the refresh `brainstorm.md` Step 0 a′ uses; tracker unreachable → every keyed Task
 counts as protected (say so once). A protected Task is never edited in place — `retag` and `link` are the in-place edits a protected Task takes (neither changes a criterion or a trace; quality-tasks.md → Regression: a retag keeps the fingerprint).
+
+**Ownership.** A Task adopted from a client's Jira issue (`.agents/backlog/adoption.md`, [jira-adoption.md](../../.agents/reference/jira-adoption.md); `--next-ids` → `adopted`) has client-owned fields: `criteria` `client` → its criteria; `description` `client` → its Goal, In scope and Out of scope lines. An intent that writes a client-owned field is refused with `<Task>: <field> is client-owned (adoption.md, <KEY>)` — the client changes it in Jira; the Task's local fields (Summary, Traces, size, order, Mockups) take intents as usual. An invalid record (`adoption.problems`) stops the run before Phase 3 with `adoption.md is invalid — <first problem>; repair it first (.agents/reference/jira-adoption.md)`.
 
 **Quality Tasks** (`.claude/skills/backlog/quality-tasks.md`). A change that adds a live `CORE` /
 `MUST` product Task that is a new sink adds it to the `Depends on` of the open closing audit
@@ -397,7 +412,8 @@ of every Epic file** — changed or not; an Epic file the run removes is absent,
   from Phase 2 or `absent`, and the sha256 of the rendered candidate file or `absent`. The candidate
   hashes are the final hashes: nothing is generated after the install. When the architecture is a
   source, `docs/architecture.md` is listed as a **read-only input** (original = candidate = the
-  Phase 2 digest). `after: [...]` lists the post-install actions with their inputs — the review
+  Phase 2 digest). `.agents/backlog/adoption.md` is always listed as a **read-only input**
+  (original = candidate = its Phase 2 sha256, or `absent`). `after: [...]` lists the post-install actions with their inputs — the review
   carry (the saved capture, its kinds and Task ids), each root's `record` (`--code-root`, `--rev`),
   the review to start (Phase 8 step 7).
 
@@ -421,6 +437,9 @@ then rename it over the target.
    A read-only `docs/architecture.md` input is re-checked against its digest before anything is
    installed — changed → stop and keep the dir: "the architecture changed during the run — discard
    and re-run `/update-backlog`".
+   The read-only `.agents/backlog/adoption.md` input is re-checked against its Phase 2 sha256 (or
+   absence) before anything is installed — changed → stop and keep the dir:
+   "the adoption agreement changed during the run — discard and re-run `/update-backlog`".
 2. Install the PRD.
 3. Install the Epic files — the new and the changed ones, then remove the ones the candidate
    dropped.
