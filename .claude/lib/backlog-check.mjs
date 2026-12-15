@@ -1766,7 +1766,7 @@ export function checkBacklog({ backlog, inventory, system, regression = { adopte
       // A client-owned description is read from the issue, never detailed here; under an invalid
       // record a keyed Task's description may be client-owned, so no local text is asked for.
       const clientDescription = adoption.rows.get(t.id)?.description === 'client';
-      const blocked = adoption.problems.length > 0 && JIRA_CELL_KEY.test(t.jira ?? '');
+      const blocked = blockedByRecord(adoption, t);
       if (detail === 'full' && !clientDescription && !blocked && (!d.goal || !d.inScope || !d.outOfScope)) undetailed.push(t.id);
     }
     if (t.size === 'XH' && t.type === 'story' && n > 5) warnings.push(`Task ${t.id}: XH story with ${n} criteria — split it (workflow steps, business-rule variations, …)`);
@@ -2384,15 +2384,19 @@ export function adoptionFor(root, backlog) {
   return byRoot.get(key);
 }
 
+/** True when the record is invalid and `task`'s Jira cell leads with a key. */
+function blockedByRecord(adoption, task) {
+  return adoption.problems.length > 0 && JIRA_CELL_KEY.test(task.jira ?? '');
+}
+
 /**
  * The failure contract for a direct `resolveTask` consumer: `adoption.md is invalid — <first
  * problem>` when the record is invalid and `task`'s Jira cell leads with a key (its criteria may be
  * client-owned, so its local ones are no answer), else null — a keyless Task proceeds.
  */
 export function adoptionBlock(root, backlog, task) {
-  const { problems } = adoptionFor(root, backlog);
-  if (!problems.length || !JIRA_CELL_KEY.test(task.jira ?? '')) return null;
-  return `adoption.md is invalid — ${problems[0]}`;
+  const adoption = adoptionFor(root, backlog);
+  return blockedByRecord(adoption, task) ? `adoption.md is invalid — ${adoption.problems[0]}` : null;
 }
 
 /**
@@ -2884,8 +2888,8 @@ export function checkAgainstRoot(root, parsed, inventory = loadInventory(root, p
     criteria.push(...adoptionGuard(root, parsed, adoption));
     if (parsed.detail === 'full') {
       for (const t of parsed.tasks) {
-        // Client-owned criteria, or a keyed Task under an invalid record (adoptionBlock): never local text.
-        if (adoption.rows.get(t.id)?.criteria === 'client' || adoptionBlock(root, parsed, t)) continue;
+        // Client-owned criteria, or a keyed Task under an invalid record: never local text.
+        if (adoption.rows.get(t.id)?.criteria === 'client' || blockedByRecord(adoption, t)) continue;
         if (t.withdrawn || resolveTask(root, parsed, t).current.some((a) => !a.withdrawn)) continue;
         criteria.push(`Task ${t.id}: no acceptance criterion (expected - **${t.id}.AC1** — … in ${epicFilePath(parsed, t.epic)}, or an approved spec in Ref)`);
       }

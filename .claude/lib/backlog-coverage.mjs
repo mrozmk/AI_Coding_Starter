@@ -17,7 +17,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  readBacklogFiles, parseBacklog, mockupSet, loadInventory, resolveTask, adoptionFor, adoptionBlock, requirementEdges, covers, qualityMarker,
+  readBacklogFiles, parseBacklog, mockupSet, loadInventory, resolveTask, adoptionFor, adoptionBlock, ADOPTION_FILE, requirementEdges, covers, qualityMarker,
   parseTables, cleanId, isNone, fenceMask, realPath, within, readIfExists, byIdAsc,
   LEGACY_MESSAGE, PRE_SCOPE_MESSAGE, PRE_DETAIL_MESSAGE,
 } from './backlog-check.mjs';
@@ -175,7 +175,7 @@ export function coverage(root, { prd = null, criteria = false, cut = false } = {
   // Read boundary, fixed inputs — before any read.
   for (const [abs, label] of [[backlogPath, '.agents/backlog.md'], [epicDir, '.agents/backlog'],
     [path.join(root, 'docs', 'discovery.md'), 'docs/discovery.md'], [path.join(root, 'docs', 'architecture.md'), 'docs/architecture.md'],
-    [path.join(root, '.agents', 'backlog', 'adoption.md'), '.agents/backlog/adoption.md']]) {
+    [path.join(root, ADOPTION_FILE), ADOPTION_FILE]]) {
     if (realPath(abs)) refuseSources(src, abs, label);
   }
   const { md, epicFiles } = readBacklogFiles(backlogPath, epicDir);
