@@ -400,6 +400,7 @@ function renderDelegation(cache, now) {
     case 'expired':
       return expired();
     case 'paused':
+      if (ended()) return expired();
       return `${ORANGE}grant paused${RESET}`;
     case 'revoked':
       return `${DIM}grant revoked${RESET}`;

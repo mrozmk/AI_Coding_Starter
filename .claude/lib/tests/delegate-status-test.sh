@@ -317,6 +317,7 @@ EOF
   rr "$(mkst previous-session "$(gt +3600)" '{"confirmed": false, "detail": "x"}')" "⚠ grant of an earlier Supervisor session is off here — type it again if wanted"
   rr "$(mkst expired "$(gt -600)" '{"detail": "the grant'"'"'s term ended"}')" "grant expired [0-9]{2}:[0-9]{2}"
   rr "$(mkst paused "$(gt +3600)" '{"detail": "not recorded"}')" "grant paused"
+  rr "$(mkst paused "$(gt -60)" '{"detail": "not recorded"}')" "grant expired [0-9]{2}:[0-9]{2}" "paused"
   rr "$(mkst revoked null '{"detail": "revoke delegation"}')" "grant revoked"
   rr "$(mkst unknown null '{"detail": "the Supervisor session'"'"'s history cannot be read whole"}')" "grant \? history unreadable"
   rr "$(mkst unknown null '{"detail": "the Supervisor session changed during the read"}')" "grant \? session changed"
