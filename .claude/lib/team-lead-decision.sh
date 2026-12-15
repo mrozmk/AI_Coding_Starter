@@ -75,8 +75,9 @@
 # anchor records, a clean registration snapshot) and records answered_via `teamlead-ask <uuid>`.
 # open writes the file (status pending), then the escalate verdict with --notify, so the runner
 # notifies the Operator once. answer asks for a human: from the TeamLead window, where the lead's
-# own transcript must hold a typed Operator message (not a doorbell, after created_at) containing
-# the answer text, or on a TTY (the id typed to confirm) — a maintainer route, never
+# own transcript must hold a row typed by a person (not a doorbell, at or after created_at) whose
+# whole text equals the answer, in a recorded lead session with a clean launch snapshot (#620),
+# or on a TTY (the id typed to confirm) — a maintainer route, never
 # offered to the Operator: a refusal names the decision's route instead (#619, d_route_text). Both
 # raise the bar; neither is proof (team-lead.md §7, "Limit of the human binding"). A decision bound to an ask (bind_ask)
 # is answered by a fixed reply the Operator types — `d-<n> allow` | `d-<n> deny: <what instead>`

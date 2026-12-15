@@ -110,10 +110,11 @@ st() { jq -r .state "$AD/$1.json"; }
 j() { jq -r "$2" "$1" 2>/dev/null; }
 LT="$T/cc/projects/$(printf '%s' "$CLONE" | sed 's/[^A-Za-z0-9]/-/g')/lid-1.jsonl"
 mkdir -p "$(dirname "$LT")"
-say_op() {  # say_op <uuid> <text> — an Operator message typed in the lead's window
-  jq -nc --arg u "$1" --arg t "$2" --arg ts "2099-01-01T00:00:00Z" \
-    '{type: "user", uuid: $u, timestamp: $ts, origin: {kind: "human"}, promptSource: "typed", message: {role: "user", content: $t}}' >> "$LT"
+say_row() {  # say_row <file> <uuid> <jq object merged last> <text> — a human typed row, then the fragment
+  jq -nc --arg u "$2" --arg t "$4" "{type: \"user\", uuid: \$u, timestamp: \"2099-01-01T00:00:00Z\", origin: {kind: \"human\"},
+    promptSource: \"typed\", message: {role: \"user\", content: \$t}} + ($3)" >> "$1"
 }
+say_op() { say_row "$LT" "$1" '{}' "$2"; }  # say_op <uuid> <text> — an Operator message typed in the lead's window
 chk() {  # chk <tool> <tool_input json> <cwd> → the checker's two lines (tier, retry)
   jq -n --arg t "$1" --argjson i "$2" --arg c "$3" '{tool_name: $t, tool_input: $i, cwd: $c}' > "$T/in.json"
   python3 -I "$MAIN/.claude/lib/team_prompt_check.py" "$CLONE" --input-json "$T/in.json" --main "$MAIN"
@@ -454,13 +455,13 @@ printf -- '---\nid: d-1\nstatus: answered\nbind_ask: a-1\nask_kind: permission\n
 L a-1 --deny "fetch from the mirror" --authority operator --decision "$RD/decisions/d-1.md" --why w; wait "$HP"
 ok 'grep -q "Operator approval could not be verified for a-1" "$T/p3.out"' "a hand-edited decision whose message says other words → the hook denies"
 newrun prs4; mkdir -p "$RD/decisions"; pl perm-ssh; HB p4; wf "$AD/a-1.json"
-jq -nc '{type: "user", uuid: "uH", timestamp: "2000-06-01T00:00:00Z", origin: {kind: "human"}, promptSource: "typed", message: {role: "user", content: "d-1 allow"}}' >> "$LT"
+say_row "$LT" uH '{timestamp: "2000-06-01T00:00:00Z"}' "d-1 allow"
 printf -- '---\nid: d-1\nstatus: answered\nbind_ask: a-1\nask_kind: permission\nanswer_outcome: allow\nanswered_via: teamlead-window uH\nanswered_session: lid-1\ncreated_at: 2001-01-01T00:00:00Z\n---\n## Question\nq\n' > "$RD/decisions/d-1.md"
 L a-1 --allow --authority operator --decision "$RD/decisions/d-1.md" --why w; wait "$HP"
 ok 'grep -q "Operator approval could not be verified for a-1" "$T/p4.out"' "a message typed before the decision opened → the hook denies"
 # the run's lead sessions (the anchor's lead_sessions): relaunch, forgery, config dir, /clear, legacy
 LTD="$(dirname "$LT")"
-sayx() { jq -nc --arg u "$2" --arg t "$3" '{type: "user", uuid: $u, timestamp: "2099-01-01T00:00:00Z", origin: {kind: "human"}, promptSource: "typed", message: {role: "user", content: $t}}' >> "$1"; }
+sayx() { say_row "$1" "$2" '{}' "$3"; }
 anc() { jq "$1" "$ANC" > "$T/anc" && mv "$T/anc" "$ANC"; }
 tlj() { jq "$1" "$TD/teamlead.json" > "$T/tlj" && mv "$T/tlj" "$TD/teamlead.json"; }
 opask() { perm "ssh h.example.invalid /$1"; TO=40 HB "$1"; wf "$AD/a-$2.json"; TL decision open beta --ask "a-$2" --options "allow|deny"; }
@@ -495,12 +496,12 @@ anc '.lead_sessions.run = "beta-other"'
 relay 6; ok 'grep -q "could not be verified for a-6" "$T/r6.out"' "#620 an anchor of another run (a legacy session) → the hook denies the typed window"
 # a doorbell is never the Operator's words
 . "$MAIN/.claude/lib/team-evidence.sh"
-jq -nc '{type: "user", uuid: "bell", timestamp: "2099-01-01T00:00:01Z", origin: {kind: "human"}, promptSource: "typed", message: {role: "user", content: "ask coder a-9: d-7 allow"}}' >> "$LT"
-jq -nc '{type: "user", uuid: "bell2", timestamp: "2099-01-01T00:00:02Z", origin: {kind: "human"}, promptSource: "typed", message: {role: "user", content: "attention coder: d-7 allow"}}' >> "$LT"
+say_row "$LT" bell '{timestamp: "2099-01-01T00:00:01Z"}' "ask coder a-9: d-7 allow"
+say_row "$LT" bell2 '{timestamp: "2099-01-01T00:00:02Z"}' "attention coder: d-7 allow"
 ok '[ -z "$(team_evidence_match "$LT" "d-7 allow" 2000-01-01T00:00:00Z d-7 "")" ]' "an ask or attention doorbell never matches team_evidence_match"
-jq -nc '{type: "user", uuid: "peer1", timestamp: "2099-01-01T00:00:03Z", origin: {kind: "human"}, promptSource: "typed", message: {role: "user", content: "[peer] d-7 allow"}}' >> "$LT"
+say_row "$LT" peer1 '{timestamp: "2099-01-01T00:00:03Z"}' "[peer] d-7 allow"
 ok '[ -z "$(team_evidence_match "$LT" "d-7 allow" 2000-01-01T00:00:00Z d-7 "")" ]' "a [peer] line never matches team_evidence_match"
-jq -nc '{type: "user", uuid: "bell3", timestamp: "2099-01-01T00:00:03Z", origin: {kind: "human"}, promptSource: "typed", message: {role: "user", content: "unasked d-7: d-7 allow"}}' >> "$LT"
+say_row "$LT" bell3 '{timestamp: "2099-01-01T00:00:03Z"}' "unasked d-7: d-7 allow"
 ok '[ -z "$(team_evidence_match "$LT" "d-7 allow" 2000-01-01T00:00:00Z d-7 "")" ]' "an unasked reminder never matches team_evidence_match"
 
 # ================================================================================================
@@ -1512,8 +1513,7 @@ jq -n --arg c "$MAIN" '{address: "Supervisor", session_id: "sup-1", cwd: $c}' > 
 RLY="$MAIN/.agents/team/relays"
 SR() { (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor bash "$MAIN/.claude/lib/team-lead.sh" decision relay "$@") > "$T/sr.out" 2>&1; SRRC=$?; }
 say_sup() {  # say_sup <uuid> <text> [timestamp] — the Operator typed it in the Supervisor window
-  jq -nc --arg u "$1" --arg t "$2" --arg ts "${3:-2099-01-01T00:00:00Z}" \
-    '{type: "user", uuid: $u, timestamp: $ts, origin: {kind: "human"}, promptSource: "typed", message: {role: "user", content: $t}}' >> "$SUPT"
+  say_row "$SUPT" "$1" "{timestamp: \"${3:-2099-01-01T00:00:00Z}\"}" "$2"
 }
 srun() { newrun "$1"; mkdir -p "$RD/decisions"; echo "- **Relayed by the Supervisor.** apply it" > "$RD/lead-1.prompt.md"; : > "$SUPT"; }
 sopask() {  # sopask <name> <n> — a waiting operator-tier permission ask a-<n> and its decision; HP<n>
@@ -1809,10 +1809,6 @@ rm -f "$T/cc620.keep"
 if [ -f "$T/cc/settings.json" ]; then
   cp "$T/cc/settings.json" "$T/cc620.keep"; jq '.enabledPlugins = {}' "$T/cc620.keep" > "$T/cc/settings.json"
 fi
-say_row() {  # say_row <file> <uuid> <jq object merged last> <text> — a human typed row, then the fragment
-  jq -nc --arg u "$2" --arg t "$4" "{type: \"user\", uuid: \$u, timestamp: \"2099-01-01T00:00:00Z\", origin: {kind: \"human\"},
-    promptSource: \"typed\", message: {role: \"user\", content: \$t}} + ($3)" >> "$1"
-}
 rerow() {  # rerow <file> <uuid> <jq filter, $d = $DN> — that row rewritten in place (`.` keeps it)
   jq -c --arg u "$2" --arg d "${DN:-}" "if .uuid == \$u then $3 else . end" "$1" > "$T/rr" && mv "$T/rr" "$1"
 }
@@ -1826,15 +1822,13 @@ r620() {  # r620 <fragment> <text, @ = the id> → SRRC: a relay whose only Supe
 }
 hwin() {  # hwin <name> <filter> [cmd] — ask, decision, the typed `d-n allow` through the writer (HW_RC), that row
   : > "$LT"   # rewritten by <filter>, <cmd> evaluated, then the relay: the hook's output in $T/<name>.out
-  perm "ssh h.example.invalid /$1"; TO=40 HB "$1"; wf "$AD/a-$((NA + 1)).json"; NA=$((NA + 1))
-  TL decision open beta --ask "a-$NA" --options "allow|deny"; DN="$(did)"
+  NA=$((NA + 1)); opask "$1" "$NA"; DN="$(did)"
   say_op "uh-$1" "$DN allow"; TL decision answer beta "$DN" --text "$DN allow" --tuning none --why w; HW_RC=$TLRC
   rerow "$LT" "uh-$1" "$2"; eval "${3:-:}"
   L "a-$NA" --allow --authority operator --decision "$RD/decisions/$DN.md" --why w; wait "$HP"
 }
 hrel() {  # hrel <name> <filter> — the same through the Supervisor relay (HR_RC), on an srun run
-  : > "$SUPT"; perm "ssh h.example.invalid /$1"; TO=40 HB "$1"; wf "$AD/a-$((NA + 1)).json"; NA=$((NA + 1))
-  TL decision open beta --ask "a-$NA" --options "allow|deny"; DN="$(did)"
+  : > "$SUPT"; NA=$((NA + 1)); opask "$1" "$NA"; DN="$(did)"
   say_sup "ur-$1" "beta $DN allow"; SR beta "$DN" --text "beta $DN allow"; HR_RC=$SRRC
   rerow "$SUPT" "ur-$1" "$2"
   L "a-$NA" --allow --authority operator --decision "$RD/decisions/$DN.md" --why w; wait "$HP"
@@ -2019,8 +2013,7 @@ ok '[ -z "$SUBF" ]' "#620 every origin and flag clause refuses on its own$SUBF"
 # the relay: a newer non-human row addressed to the decision does not hide the Operator's reply
 r20 t620p16; T16=0
 for fr in '{origin: {kind: "peer"}, isMeta: true}' '{origin: {kind: "plugin", name: "x"}}' "$SUM"; do
-  T16=$((T16 + 1)); : > "$SUPT"; perm "ssh h.example.invalid /t620p16$T16"; TO=40 HB "t620p16$T16"; NA=$((NA + 1)); wf "$AD/a-$NA.json"
-  TL decision open beta --ask "a-$NA" --options "allow|deny"; DN="$(did)"
+  T16=$((T16 + 1)); : > "$SUPT"; NA=$((NA + 1)); opask "t620p16$T16" "$NA"; DN="$(did)"
   say_sup "up16a$T16" "beta $DN allow" 2099-01-01T00:00:01Z; say_row "$SUPT" "up16b$T16" "$fr + {timestamp: \"2099-01-01T00:00:02Z\"}" "beta $DN deny"
   SR beta "$DN" --text "beta $DN allow"; R1=$SRRC
   L "a-$NA" --allow --authority operator --decision "$RD/decisions/$DN.md" --why w; wait "$HP"
@@ -2032,8 +2025,7 @@ ok '[ -z "$SUBF" ]' "#620 relay: a newer non-human row does not hide the Operato
 r20 t620s17
 hwin t620s17a '.timestamp = "2099-01-01T00:00:00.500Z"' "sed 's/^created_at: .*/created_at: 2099-01-01T00:00:00Z/' \"\$RD/decisions/\$DN.md\" > \"\$T/dd\" && mv \"\$T/dd\" \"\$RD/decisions/\$DN.md\""
 sub 'hok t620s17a' "hook: .500Z in the creation second"
-: > "$LT"; perm "ssh h.example.invalid /t620s17b"; TO=40 HB t620s17b; NA=$((NA + 1)); wf "$AD/a-$NA.json"
-TL decision open beta --ask "a-$NA" --options "allow|deny"; DN="$(did)"
+: > "$LT"; NA=$((NA + 1)); opask t620s17b "$NA"; DN="$(did)"
 sed 's/^created_at: .*/created_at: 2099-01-01T00:00:00Z/' "$RD/decisions/$DN.md" > "$T/dd" && mv "$T/dd" "$RD/decisions/$DN.md"
 say_row "$LT" us17b '{timestamp: "2098-12-31T23:59:59.900Z"}' "$DN allow"; TL decision answer beta "$DN" --text "$DN allow" --tuning none --why w; R1=$TLRC
 say_row "$LT" us17c '{timestamp: "2099-01-01T00:00:00.500Z"}' "$DN allow"; TL decision answer beta "$DN" --text "$DN allow" --tuning none --why w; R2=$TLRC
@@ -2044,8 +2036,7 @@ sub 'hno t620s17c' "hook: the second before is denied"
 ok '[ -z "$SUBF" ]' "#620 a reply in the decision's creation second is accepted$SUBF"
 
 # the relay: a tab after the team name, at the writer and the hook
-r20 t620tab18; : > "$SUPT"; perm "ssh h.example.invalid /t620tab18"; TO=40 HB t620tab18; NA=$((NA + 1)); wf "$AD/a-$NA.json"
-TL decision open beta --ask "a-$NA" --options "allow|deny"; DN="$(did)"
+r20 t620tab18; : > "$SUPT"; NA=$((NA + 1)); opask t620tab18 "$NA"; DN="$(did)"
 say_sup ut18 "$(printf 'beta\t%s allow' "$DN")"; SR beta "$DN" --text "$(printf 'beta\t%s allow' "$DN")"; R1=$SRRC
 L "a-$NA" --allow --authority operator --decision "$RD/decisions/$DN.md" --why w; wait "$HP"
 ok '[ "$R1" = 0 ] && hok t620tab18' "#620 relay: a tab after the team name is accepted at the writer and the hook ($R1; $(cat "$T/sr.out"))"
