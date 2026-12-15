@@ -2272,7 +2272,7 @@ export const isWithdrawnText = (text) => /^\(withdrawn\)/i.test(text);
 
 export const ADOPTION_FILE = '.agents/backlog/adoption.md';
 const ADOPTION_HEADER_FIELDS = ['Agreed with', 'Agreed on', 'Order author', 'Record'];
-const ADOPTION_HEADER_LINE = /^\*\*(Agreed with|Agreed on|Order author|Record):\*\*[ \t]*(.*)$/;
+const ADOPTION_HEADER_LINE = new RegExp(`^\\*\\*(${ADOPTION_HEADER_FIELDS.join('|')}):\\*\\*[ \\t]*(.*)$`);
 const OWNERSHIP_FIELDS = { criteria: ['client', 'local'], description: ['client', 'local'], order: ['local'], status: ['jira'] };
 const OWNERSHIP_HEADING = /^##\s+Ownership\s*$/i;
 const ADOPTED_HEADING = /^##\s+Adopted rows\s*$/i;

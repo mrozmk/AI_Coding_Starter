@@ -213,10 +213,9 @@ export function coverage(root, { prd = null, criteria = false, cut = false } = {
   const adoption = adoptionFor(root, parsed);
   const client = new Map(eligible.flatMap((t) => (adoption.rows.get(t.id)?.criteria === 'client' ? [[t.id, adoption.rows.get(t.id).key]] : [])));
   const warnings = [];
-  const clientOnly = (x, holders) => {
-    if (!holders.every((t) => client.has(t.id))) return false;
+  const allClient = (holders) => holders.every((t) => client.has(t.id));
+  const warnClient = (x, holders) => {
     warnings.push(`${x} carried by client-owned criteria of ${holders.map((t) => client.get(t.id)).join(', ')} — not checked locally`);
-    return true;
   };
 
   const gaps = [];
@@ -310,7 +309,10 @@ export function coverage(root, { prd = null, criteria = false, cut = false } = {
   for (const x of [...idObligations].sort(byIdAsc)) {
     const holders = eligible.filter((t) => carries(t, x));
     if (!holders.length) gap('criterion', x, 'a CORE/MUST Task that carries it');
-    else if (checkCites && !holders.some((t) => cites(t, [x])) && !clientOnly(x, holders)) gap('criterion', x, `a criterion citing it on one of ${holders.map((t) => t.id).join(', ')}`);
+    else if (checkCites && !holders.some((t) => cites(t, [x]))) {
+      if (allClient(holders)) warnClient(x, holders);
+      else gap('criterion', x, `a criterion citing it on one of ${holders.map((t) => t.id).join(', ')}`);
+    }
   }
   // An activity's cite set on one holder: the active R-n it traces that deliver the activity, plus the activity.
   const deliverers = (t, a) => t.traces.filter((r) => edges.get(r)?.active && edges.get(r).targets.some((tt) => covers(a, tt)));
@@ -318,7 +320,8 @@ export function coverage(root, { prd = null, criteria = false, cut = false } = {
     // Direct traces only: a whole-flow R-n must not make every Task tracing it a holder of every activity.
     const holders = eligible.filter((t) => t.traces.includes(a));
     if (!holders.length) { gap('criterion', a, 'a CORE/MUST Task that traces it'); continue; }
-    if (checkCites && !holders.some((t) => cites(t, [...deliverers(t, a), a])) && !clientOnly(a, holders)) {
+    if (checkCites && !holders.some((t) => cites(t, [...deliverers(t, a), a]))) {
+      if (allClient(holders)) { warnClient(a, holders); continue; }
       const ids = uniqSorted(holders.flatMap((t) => [...deliverers(t, a), a]));
       gap('criterion', a, `a criterion on one of ${holders.map((t) => t.id).join(', ')} citing one of ${ids.join(', ')}`);
     }

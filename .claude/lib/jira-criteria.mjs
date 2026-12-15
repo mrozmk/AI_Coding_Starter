@@ -123,9 +123,10 @@ function normalise(text) {
     .replace(/^\[[ xX]\]\s+/, '')
     .replace(/`([^`]*)`/g, (_, c) => `\u0000${code.push(c) - 1}\u0000`)
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    // Asterisk emphasis only between flanking delimiters: `*.pdf and *.png`, `2**10` stay literal.
+    .replace(/(^|[^\w*])\*\*(?=\S)([^*]*?\S)\*\*(?![\w*])/g, '$1$2')
     .replace(/__([^_]+)__/g, '$1')
-    .replace(/\*([^*\s][^*]*)\*/g, '$1')
+    .replace(/(^|[^\w*])\*(?=\S)([^*]*?\S)\*(?![\w*])/g, '$1$2')
     .replace(/(^|[^\w])_([^_\s][^_]*)_(?![\w])/g, '$1$2')
     .replace(/\u0000(\d+)\u0000/g, (_, i) => code[Number(i)])
     .replace(/\s+/g, ' ')

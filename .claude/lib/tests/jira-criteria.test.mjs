@@ -166,6 +166,17 @@ test('a code span keeps its emphasis characters and its own sha', () => {
   assert.notEqual(star.sha, withCode('abc').sha);
 });
 
+test('a literal asterisk outside emphasis stays in the criterion', () => {
+  const withText = (text) => {
+    const issue = mdIssue();
+    issue.description = issue.description.replace('the decline reason.', text);
+    return ok(read(write(issue))).criteria[1];
+  };
+  assert.equal(withText('*.pdf and *.png files.'), 'A declined card shows *.pdf and *.png files.');
+  assert.equal(withText('2**10 and 3**2 items.'), 'A declined card shows 2**10 and 3**2 items.');
+  assert.equal(withText('the *decline* reason.'), 'A declined card shows the decline reason.');
+});
+
 test('an ADF ordered list reads like a bullet list', () => {
   const ordered = adfIssue();
   const list = ordered.description.content.find((n) => n.type === 'bulletList');
