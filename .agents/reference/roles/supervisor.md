@@ -122,7 +122,8 @@ one after it, each with its own consent.
 A team's pending decision (`runs/<run>/decisions/d-<n>.md`) is answered by the Operator. When they
 want to answer it to you instead of in that team's TeamLead window:
 
-- **Show the reply form.** `bash .claude/lib/team-lead.sh pending <team>` lists the decision and
+- **Show the reply form.** The decision card's `**Wpisz:**` line is the reply form (#619: on the
+  relay route it is filled from the decision). Else `bash .claude/lib/team-lead.sh pending <team>` lists the decision and
   its question; the reply is `<team> d-<n> <reply>`, the reply exactly as the TeamLead window takes
   it — `alfa d-1 allow`, `alfa d-1 deny: <what instead>`, `alfa d-2 <answer>`, several questions
   `alfa d-2 <header>: <label>; …`, a gate or stop `alfa d-3 continue|close|more-revise|approve[:
@@ -188,13 +189,25 @@ to you has no card — its row is in `team-delegate.sh summary`) —
   pick cannot carry the answer — a reply that needs words (`deny: <what instead>`, free text
   through the dialog's "Other", a gate reply with words) or a TeamLead window they cannot reach;
   then it gives the exact text: `<team> d-<n> <reply exactly as the TeamLead window takes it>`.
+- **The route decides the ending (#619).** `team-card.sh` reads the decision's route itself. On
+  `relay` (the team's dialog cannot be trusted) the card says `Okno TeamLeada nie przyjmie tej
+  odpowiedzi — jeśli wisi tam pytanie, zamknij je bez odpowiedzi; odpowiedź wpisz tutaj.` and
+  ends with `**Wpisz:** <team> d-<n> <reply>` — the Operator types it in your window and you
+  relay it; the visible card also carries `**Wniosek (pełny):**`, the full request (every dialog
+  question, every batch entry), since no dialog will show it. On `pending` it ends with
+  `**Czeka:** <reason> — …`: say the decision waits; there is nothing to type.
 - **Short:** no script names, no paths, no ids beyond the head and the last line. Details only
-  when the Operator asks.
+  when the Operator asks. One exception: the `**Wniosek (pełny):**` block of a relay card stays
+  whole — it is the request being decided.
 - **The answer is theirs.** A pick in the team's dialog ends the card. A `<team> d-<n> …` line
   typed to you is relayed ([Relaying a team's decision](#relaying-a-teams-decision)); your own
   words are never the answer.
 - **Idempotent:** a `decision` message whose decision is no longer `pending` is moved out of
-  `new/` without a card. Several pending decisions → one card each, the stopped runs first.
+  `new/` without a card. Several pending decisions → one card each, the stopped runs first
+  (`card due` lists a decision once). One exception: a `decision` message whose body starts
+  `[degraded d-<n> <run>]` is the runner's — that decision's route turned to your window (its
+  notification now names your window too): render its card again and send it, even when it was
+  carded before; its ending is the Supervisor-window reply.
 
 ### Merge-policy card
 

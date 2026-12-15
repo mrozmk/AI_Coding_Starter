@@ -59,9 +59,22 @@ case "$VERB" in
     MODE="$(team_mode "$TD/team.json")" || exit 1
     STAGES="$(team_mode_roles "$MODE" "${TD%/.agents/team}")"
     RUNNING="$(jq -r '.role // empty' "$TD/session.json" 2>/dev/null || true)"
+    # #619: where the Operator answers decides the card's ending. TEAM_DECISION_CHANNEL_STUB is a
+    # presentation-only test seam (a whole route line); it never touches evidence. A route the
+    # check cannot compute is pending, never dialog.
+    if [ -n "${TEAM_DECISION_CHANNEL_STUB:-}" ]; then RT="$TEAM_DECISION_CHANNEL_STUB"
+    elif . "$HERE/team-lead-lib.sh" 2>/dev/null && command -v team_decision_route >/dev/null 2>&1; then
+      RT="$(team_decision_route "$MAIN" "${TD%/.agents/team}" "$RUN" "$TD/runs/$RUN/decisions/$id.md" 2>/dev/null)" \
+        || RT=$'pending\tthe route could not be computed'
+      [ -n "$RT" ] || RT=$'pending\tthe route could not be computed'
+    else RT=$'pending\tthe route reader is missing (team-lead-lib.sh)'; fi
+    ROUTE="${RT%%$'\t'*}"; REASON="$(cut -f2 <<<"$RT")"; REPLY=""
+    [ "$ROUTE" != relay ] || REPLY="$team $id $(cut -f3 <<<"$RT")"
+    [ "$ROUTE" != dialog ] || REASON=""
     exec python3 -I "$PY" decision --file "$TD/runs/$RUN/decisions/$id.md" --team "$team" --id "$id" \
       --ticket "$(jq -r '.ticket // ""' "$TD/team.json")" --ticket-json "$TD/ticket.json" \
-      --mode "$MODE" --stages "$STAGES" --running "$RUNNING" ;;
+      --mode "$MODE" --stages "$STAGES" --running "$RUNNING" \
+      --route "$ROUTE" --reason "$REASON" --reply "$REPLY" ;;
   merge-policy)
     [ $# -eq 1 ] || usage
     team="$1"

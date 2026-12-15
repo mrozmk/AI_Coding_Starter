@@ -123,8 +123,9 @@ stated in full in one place:
 - an Operator answer is the lead's `AskUserQuestion` dialog — a lead starts only when nothing
   else can answer that dialog: the settings' hooks and every enabled plugin's hooks are inventoried
   before the start (`/start-team`, the runner), and unclean or unknown refuses the start with the
-  cause and the fix. The lead never asks for a typed reply; a terminal stays the documented route
-  (`team-lead.sh decision answer`), and words typed in the lead's window on the Operator's own are
+  cause and the fix. The lead never asks for a typed reply; where the dialog cannot be trusted
+  after the start, the Operator answers in the Supervisor window through its relay (never with a
+  shell command), and words typed in the lead's window on the Operator's own are
   still recorded. None of these bindings is proof that a human answered —
   [team-lead.md](team-lead.md) §7, "Provenance guard", "Plugin inventory" and "Limit of the human
   binding";
@@ -176,7 +177,9 @@ appended once per run to the main checkout's `.agents/team/teamlead-log.md` at m
 **Per-run TeamLead:** the Operator receives exactly four event types, all through
 `.claude/lib/notify.sh`. The runner sends two — `human_decision` (a pending decision) and
 `abandon_decision` (the lead recommends abandoning a run past its rework budget), each once per
-verdict, answered in the `<team>-lead` window or with `team-lead.sh decision answer` from a terminal.
+verdict, answered in the lead's dialog or, through the Supervisor's relay, in the Supervisor window.
+Where the dialog turns unreliable the decision's event becomes a degraded variant addressed to the
+Supervisor window (`--variant degraded`), which resolves the lead-addressed one.
 The Supervisor's `operator-record.sh` sends `unrepaired_failure` and `release`. Everything else stays between the
 stage, the lead and the Supervisor's inbox.
 

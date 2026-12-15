@@ -726,7 +726,7 @@ printf 'alfa-lead\nalfa-coder\n' > "$WORK/alive"; rm -f "$WORK/hs.n" "$TD/cancel
 STUB_HC_ADDR=t5l STUB_ON_HAS_SESSION=". '$WORK/hs.sh'" CANCEL_AT=14 run "$MAIN" $TR alfa; expect 6 "" "(m) herdr hint: the runner lives"
 cp "$WORK/notify.sh.keep" "$MAIN/.claude/lib/notify.sh"
 if [ -f "$WORK/lr.keep" ]; then cp "$WORK/lr.keep" "$LR"; else rm -f "$LR"; fi
-grep -A1 -x -- "--hint" "$WORK/nargs.log" 2>/dev/null | grep -q "^hc attach t5l · herdr: smk-alfa-lead" \
+grep -A1 -x -- "--hint" "$WORK/nargs.log" 2>/dev/null | grep -qx "okno alfa-lead" \
   || { cp "$WORK/nargs.log" "$WORK/out" 2>/dev/null || true; fail "(m) herdr hint: notify.sh did not get the herdr hint"; }
 cp "$WORK/stub.keep" "$STUB_LOG"
 rm -f "$WORK/hs.n" "$TD/cancel"
@@ -735,7 +735,7 @@ STUB_ON_HAS_SESSION=". '$WORK/hs.sh'" CANCEL_AT=8 run "$MAIN" $TR alfa
 # notify.sh (#38): one write-once event in the fixture HOME's outbox, no .notified; channels off.
 [ "$(nev d-2)" = 1 ] || { ls -la "$OB/events" > "$WORK/out" 2>&1 || true; fail "(m) a restarted runner wrote a second event"; }
 jq -e '.event == "human_decision" and .team == "alfa" and .decision == "d-2" and .summary == null
-  and .answer.hint == "tmux attach -t smk-alfa-lead" and .answer.address == "alfa-lead"' "$OB/events/"*"_alfa_${RUN_ID}_d-2.json" >/dev/null \
+  and .answer.hint == "okno alfa-lead" and .answer.address == "alfa-lead"' "$OB/events/"*"_alfa_${RUN_ID}_d-2.json" >/dev/null \
   || fail "(m) event file"
 [ ! -e "$TD/runs/$RUN_ID/.notified" ] || fail "(m) .notified still written"
 run "$CLONE" bash .claude/lib/team-lead.sh pending alfa
@@ -807,6 +807,7 @@ runner_attention() {  # runner_attention <label> [<line>] — one attention line
   cp "$WORK/out" "$WORK/runner.out"
 }
 rang() { grep -qF -- "$1" "$TD/send-lead.log" "$STUB_LOG" 2>/dev/null; }
+no_cmd() { ! grep -qE 'bash \.claude/|team-lead\.sh|session-host\.sh|tmux attach|hc attach' "$1"; }  # #619
 win() {  # win <fn> [args…] → one runner function in the runner's shell; doorbells to $WORK/bells
   set +e; (cd "$CREAL" && TEAM=alfa RUN="$RUN_ID" CLONE="$CREAL" root="$MAIN" MODE=normal
     . "$MAIN/.claude/lib/team-lib.sh"; TD="$(team_dir)"; . "$MAIN/.claude/lib/team-lead-lib.sh"
@@ -894,7 +895,7 @@ printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" -- >> "%s/nargs.log"\n' "$WORK
 win nohost_notify; cp "$WORK/notify.sh.nohost" "$MAIN/.claude/lib/notify.sh"
 [ "$RC" = 0 ] || fail "(m) no host: lead_notify failed"
 grep -A1 -x -- "--hint" "$WORK/nargs.log" 2>/dev/null | tail -n 1 \
-  | grep -qx "no alfa-lead session found — bash .claude/lib/session-host.sh status alfa-lead" \
+  | grep -qx "no alfa-lead session found — the Supervisor restores it" && no_cmd "$WORK/nargs.log" \
   || { cp "$WORK/nargs.log" "$WORK/out" 2>/dev/null || true; fail "(m) no host: the fallback hint"; }
 grep -A1 -x -- "--decision" "$WORK/nargs.log" | grep -qx "$DN" || fail "(m) no host: the pending $DN was not notified"
 ! grep -A1 -x -- "--decision" "$WORK/nargs.log" | grep -qx d-3 || fail "(m) a decision that left pending is not notified (d-3 was sent)"
@@ -946,7 +947,20 @@ DR="$(sed -n 's/^\[\(d-[0-9]*\)\].*/\1/p' "$WORK/out" | head -n 1)"; [ -n "$DR" 
 grep -qx '## Dialog' "$DLD/$DR.md" || fail "(m) timing: $DR has no ## Dialog"
 unasked() { win eval 'sess_name() { team_tmux_name alfa "$1"; }; lead_unasked_decisions'; cp "$WORK/out" "$WORK/uq.out"; }
 nb() { grep -c "^unasked $DR: " "$WORK/bells" 2>/dev/null || true; }
-fresh() { rm -f "$DLD/.unasked-$DR" "$DLD/.unclean-warned-$DR"; : > "$WORK/bells"; }
+fresh() { rm -f "$DLD/.unasked-$DR" "$DLD/.unclean-warned-$DR" "$DLD/.pending-warned-$DR" "$DLD/.degraded-notified-$DR" \
+  "$DLD/.degraded-carded-$DR" "$DLD/.degraded-sending-$DR"; : > "$WORK/bells"; }
+# #619: the Supervisor window a relay needs — its registry, transcript, a live session, and the
+# newest lead prompt carrying the relay rule.
+SREG22="$MAIN/.agents/team/registry/Supervisor.json"
+SUPT22="$HOME/.claude/projects/$(printf '%s' "$MAIN" | sed 's/[^A-Za-z0-9]/-/g')/sup-1.jsonl"
+SIN="$MAIN/.agents/team/inbox/Supervisor"
+sup_on() {
+  mkdir -p "$(dirname "$SREG22")" "$(dirname "$SUPT22")"; touch "$SUPT22"
+  jq -n --arg c "$MAIN" '{address: "Supervisor", backend: "tmux", name: "smk-Supervisor", session_id: "sup-1", cwd: $c}' > "$SREG22"
+  grep -qx Supervisor "$WORK/alive" 2>/dev/null || echo Supervisor >> "$WORK/alive"
+  echo "- **Relayed by the Supervisor.** apply it" > "$RD/lead-99.prompt.md"
+}
+sup_off() { rm -f "$SREG22" "$RD/lead-99.prompt.md"; }
 fresh; TEAM_UNASKED_GRACE_SECS=3600 unasked
 [ "$(nb)" = 0 ] || fail "(m) a reminder inside the grace: $(cat "$WORK/bells")"
 fresh; TEAM_UNASKED_GRACE_SECS=0 TEAM_ASK_RERING_SECS=3600 unasked
@@ -966,9 +980,12 @@ echo "team-smoke-22: (m) no reminder once the dialog is raised OK"
 SLJ="$CREAL/.claude/settings.local.json"; rm -f "$WORK/slj.keep"; [ ! -f "$SLJ" ] || cp "$SLJ" "$WORK/slj.keep"
 { cat "$SLJ" 2>/dev/null || echo '{}'; } | jq '.hooks.PreToolUse = ((.hooks.PreToolUse // []) + [{matcher: "*", hooks: [{type: "command", command: "echo x"}]}])' > "$WORK/slj"
 mv "$WORK/slj" "$SLJ"
+sup_on; bash "$MAIN/.claude/lib/session-host.sh" alive Supervisor --main "$MAIN" >/dev/null 2>&1 \
+  || fail "(m) fixture: the Supervisor session is not alive"
 fresh; TEAM_UNASKED_GRACE_SECS=0 TEAM_ASK_RERING_SECS=0 unasked
 [ "$(nb)" = 1 ] && grep -q "^unasked $DR: the dialog is unreliable here (" "$WORK/bells" \
-  && grep -q "^warn: $DR waits in .*alfa-lead — dialog unreliable (" "$WORK/uq.out" \
+  && grep -qF "W oknie Supervisora wpisz \`alfa $DR " "$WORK/bells" && no_cmd "$WORK/bells" \
+  && grep -q "^warn: $DR waits for the Operator's reply in the Supervisor window — dialog unreliable (" "$WORK/uq.out" \
   || fail "(m) a registration change after launch: $(cat "$WORK/bells") $(cat "$WORK/uq.out")"
 if [ -f "$WORK/slj.keep" ]; then cp "$WORK/slj.keep" "$SLJ"; else rm -f "$SLJ"; fi
 echo "team-smoke-22: (m) a registration change after launch degrades the reminder OK"
@@ -976,8 +993,9 @@ jq '.lead_ask_hooks["sid-lead"].clean = false | .lead_ask_hooks["sid-lead"].caus
 cp "$MAIN/.claude/lib/notify.sh" "$WORK/notify.sh.keep2"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$MAIN/.claude/lib/notify.sh"
 fresh; TEAM_UNASKED_GRACE_SECS=0 TEAM_ASK_RERING_SECS=0 unasked
-[ "$(nb)" = 1 ] && grep -q "^unasked $DR: the dialog is unreliable here (launch snapshot unclean: user profile: .\* matcher) — ask for no typed reply; print $DR and this line for the Operator to copy into a terminal: bash .claude/lib/team-lead.sh decision answer alfa $DR --text" "$WORK/bells" \
-  && [ "$(grep -c "^warn: $DR waits in .*alfa-lead — dialog unreliable" "$WORK/uq.out")" = 1 ] \
+[ "$(nb)" = 1 ] && grep -q "^unasked $DR: the dialog is unreliable here (" "$WORK/bells" \
+  && grep -qF "W oknie Supervisora wpisz \`alfa $DR " "$WORK/bells" && ! grep -q "bash " "$WORK/bells" \
+  && [ "$(grep -c "^warn: $DR waits for the Operator's reply in the Supervisor window" "$WORK/uq.out")" = 1 ] \
   || fail "(m) an unclean environment: $(cat "$WORK/bells") $(cat "$WORK/uq.out")"
 TEAM_UNASKED_GRACE_SECS=0 TEAM_ASK_RERING_SECS=0 unasked
 [ "$(nb)" = 2 ] && ! grep -q "^warn: $DR" "$WORK/uq.out" || fail "(m) an unclean environment: a second warn or no second ring"
@@ -991,5 +1009,147 @@ fresh; TEAM_UNASKED_GRACE_SECS=0 TEAM_ASK_RERING_SECS=0 unasked
 [ "$(nb)" = 0 ] || fail "(m) a reminder for an older lead: $(cat "$WORK/bells")"
 jq '.ask_operator = true' "$TD/teamlead.json" > "$WORK/tlj" && mv "$WORK/tlj" "$TD/teamlead.json"
 echo "team-smoke-22: (m) no reminder for an older lead OK"
+
+# ---- #619 the degraded transition: a variant to the Supervisor window, one card, no command -------
+case_mark "#619 the degraded transition"
+ldec withdraw alfa "$DR" --why "fixture: the timing cases are done"
+cat > "$WORK/poll619.sh" <<'EOF'
+. "$root/.claude/lib/team-channel.sh"
+sess_name() { team_tmux_name alfa "$1"; }
+rec() { jq -r --arg f "$2" '.[$f] // empty' "$1"; }
+LEAD_NOTIFIED=" "
+if [ -n "${UONLY:-}" ]; then lead_unasked_decisions; else lead_degraded_recover; lead_notify; lead_unasked_decisions; fi
+EOF
+poll() { : > "$WORK/bells"; win eval ". '$WORK/poll619.sh'"; cp "$WORK/out" "$WORK/p619.out"; }
+SLJ0="$WORK/slj619.keep"; rm -f "$SLJ0"; [ ! -f "$SLJ" ] || cp "$SLJ" "$SLJ0"
+degrade22() { { cat "$SLJ0" 2>/dev/null || echo '{}'; } | jq '.hooks.PreToolUse = ((.hooks.PreToolUse // []) + [{matcher: "*", hooks: [{type: "command", command: "echo x"}]}])' > "$WORK/slj" && mv "$WORK/slj" "$SLJ"; }
+clean22() { if [ -f "$SLJ0" ]; then cp "$SLJ0" "$SLJ"; else rm -f "$SLJ"; fi; }
+NREAL="$WORK/notify.sh.619"; cp "$MAIN/.claude/lib/notify.sh" "$NREAL"
+nstub() {  # nstub [exit code] — a notify.sh that logs its arguments
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/n619.log"\nexit %s\n' "$WORK" "${1:-0}" > "$MAIN/.claude/lib/notify.sh"
+}
+nreal() { cp "$NREAL" "$MAIN/.claude/lib/notify.sh"; }
+dopen() {  # dopen <question> [open args…] → D, a pending decision of the lead
+  ldec open alfa --source coder-1-1.json --question "$@"
+  D="$(sed -n 's/^\[\(d-[0-9]*\)\].*/\1/p' "$WORK/out" | head -n 1)"; [ -n "$D" ] || fail "#619 fixture: no decision id: $(cat "$WORK/out")"
+}
+nl() { grep -c -- "--decision $1 " "$WORK/n619.log" 2>/dev/null || true; }
+cards() { grep -l -F -- "[degraded $1 $RUN_ID]" "$SIN/${2:-new}"/*.md 2>/dev/null | grep -c . || true; }
+vfile() { local e; for e in "$OB/events"/*.json; do case "$(jq -r '.id // ""' "$e" 2>/dev/null)" in *":$RUN_ID:$1:degraded") echo "$e" ;; esac; done; }
+bfile() { { ls "$OB/events" 2>/dev/null || true; } | { grep "_alfa_${RUN_ID}_$1\.json$" || true; } | sed "s|^|$OB/events/|"; }
+resolved() { [ -e "$OB/state/$(basename "$1" .json).resolved" ]; }
+st619() { sed -n 's/^status: //p' "$DLD/$1.md" | head -n 1; }
+export TEAM_UNASKED_GRACE_SECS=0 TEAM_ASK_RERING_SECS=0
+sup_on
+
+# a decision degraded from the start: one variant to the Supervisor window, no lead-addressed event
+degrade22; nstub; : > "$WORK/n619.log"; dopen "Degraded from the start?" --options "yes|no" --recommend yes; D1="$D"
+poll; L1="$(grep -- "--decision $D1 " "$WORK/n619.log" || true)"
+[ "$(nl "$D1")" = 1 ] && [[ "$L1" == "human_decision "* ]] && [[ "$L1" == *"--variant degraded"* ]] && [[ "$L1" == *"--answer Supervisor"* ]] \
+  && [[ "$L1" == *"--summary W oknie Supervisora wpisz"* ]] && no_cmd "$WORK/n619.log" \
+  || fail "#619 the transition's notification: $(cat "$WORK/n619.log")"
+poll; [ "$(nl "$D1")" = 1 ] || fail "#619 a second poll notified again: $(cat "$WORK/n619.log")"
+echo "PASS #619 degraded transition notifies once, resolving the base"
+! grep -- "--decision $D1 " "$WORK/n619.log" | grep -v -q -- "--variant degraded" || fail "#619 a lead-addressed event for $D1"
+echo "PASS #619 a decision degraded from the start notifies only the Supervisor"
+[ "$(cards "$D1")" = 1 ] && grep -l -F -- "[degraded $D1 $RUN_ID]" "$SIN/new"/*.md | xargs grep -q "^ref: .*/$D1\.md$" \
+  || fail "#619 no Supervisor card for $D1: $(ls "$SIN/new")"
+poll; [ "$(cards "$D1")" = 1 ] || fail "#619 a second card for $D1"
+CF="$(grep -l -F -- "[degraded $D1 $RUN_ID]" "$SIN/new"/*.md || true)"; mkdir -p "$SIN/done"; mv "$CF" "$SIN/done/"; rm -f "$DLD/.degraded-carded-$D1"
+poll; [ "$(cards "$D1")" = 0 ] && [ "$(cards "$D1" done)" = 1 ] && [ -e "$DLD/.degraded-carded-$D1" ] || fail "#619 a card already in done/ was filed again"
+echo "PASS #619 degraded transition files one Supervisor card"
+dopen "Switch the exporter to degraded mode?" --options "yes|no" --recommend yes; D4="$D"; poll
+[ "$(cards "$D4")" = 1 ] || fail "#619 a question mentioning degraded got no card"
+echo "PASS #619 an ordinary question mentioning degraded is no card"
+
+# a restart after a clean notification: the base went out, the variant still follows and resolves it
+clean22; nreal; dopen "Clean first?" --options "yes|no" --recommend yes; D2="$D"; poll
+B2="$(bfile "$D2")"; [ -n "$B2" ] && [ -z "$(vfile "$D2")" ] || fail "#619 the clean base event of $D2: $(ls "$OB/events")"
+degrade22; poll; V2="$(vfile "$D2")"
+[ -n "$V2" ] && resolved "$B2" && ! resolved "$V2" || fail "#619 the restart's variant of $D2: $V2 $(ls "$OB/state" 2>/dev/null)"
+echo "PASS #619 a restart after a clean notification still publishes the variant"
+
+# inside the ring interval: the transition goes on, the ring waits
+nstub; : > "$WORK/n619.log"; dopen "Inside the interval?" --options "yes|no" --recommend yes; D5="$D"
+date +%s > "$DLD/.unasked-$D5"; TEAM_ASK_RERING_SECS=300 poll
+[ "$(nl "$D5")" = 1 ] && [ "$(cards "$D5")" = 1 ] && ! grep -q "^unasked $D5:" "$WORK/bells" || fail "#619 inside the interval: $(cat "$WORK/bells")"
+echo "PASS #619 the transition runs inside the ring interval"
+nstub 1; : > "$WORK/n619.log"; dopen "Notify fails?" --options "yes|no" --recommend yes; D6="$D"
+date +%s > "$DLD/.unasked-$D6"; TEAM_ASK_RERING_SECS=300 poll
+[ "$(nl "$D6")" -ge 1 ] && [ "$(cards "$D6")" = 1 ] && [ ! -e "$DLD/.degraded-notified-$D6" ] || fail "#619 a failing notify: $(cat "$WORK/n619.log")"
+nstub; : > "$WORK/n619.log"; TEAM_ASK_RERING_SECS=300 poll
+[ "$(nl "$D6")" -ge 1 ] && [ -e "$DLD/.degraded-notified-$D6" ] && ! grep -q "^unasked $D6:" "$WORK/bells" || fail "#619 the notify was not retried"
+echo "PASS #619 a failing notify does not stop the card"
+# a variant that never went out, then a dialog route — one runner process: the base event goes out
+nstub 1; : > "$WORK/n619.log"; dopen "Notify fails, then clean?" --options "yes|no" --recommend yes; D15="$D"
+win eval ". '$WORK/poll619.sh'; lead_degraded_recover; lead_notify; lead_unasked_decisions; clean22; nstub; lead_degraded_recover; lead_notify"
+grep -- "--decision $D15 " "$WORK/n619.log" | grep -v -q -- "--variant" && [ ! -e "$DLD/.degraded-sending-$D15" ] \
+  || fail "#619 a failed variant, then a dialog route: no base event: $(cat "$WORK/n619.log")"
+ldec withdraw alfa "$D15" --why "fixture"; degrade22
+echo "PASS #619 a failed variant leaves the base event to a later route"
+dopen "Answered meanwhile (degraded)?" --options "yes|no" --recommend yes; D7="$D"; : > "$WORK/n619.log"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/n619.log"\ncase "$*" in *"--variant degraded"*"--decision %s "*|*"--decision %s "*"--variant degraded"*) sed -i.bak "s/^status: pending$/status: answered/" "%s/%s.md" ;; esac\nexit 0\n' \
+  "$WORK" "$D7" "$D7" "$DLD" "$D7" > "$MAIN/.claude/lib/notify.sh"
+poll; grep -q "^resolve .*--decision $D7\$" "$WORK/n619.log" || fail "#619 the answer during the publish: $(cat "$WORK/n619.log")"
+echo "PASS #619 an answer during the variant publish leaves nothing unresolved"
+
+# a delegated decision: the transition owes it nothing
+nstub; : > "$WORK/n619.log"; dopen "Delegated?" --options "yes|no" --recommend yes; D8="$D"
+awk 'n < 2 && /^---$/ { n++; if (n == 2) print "delegate: supervisor" } { print }' "$DLD/$D8.md" > "$WORK/d8" && mv "$WORK/d8" "$DLD/$D8.md"
+UONLY=1 poll
+[ "$(nl "$D8")" = 0 ] && [ "$(cards "$D8")" = 0 ] && ! grep -q "^unasked $D8:" "$WORK/bells" || fail "#619 a delegated decision: $(cat "$WORK/bells") $(cat "$WORK/n619.log")"
+ldec withdraw alfa "$D8" --why "fixture"
+echo "PASS #619 a delegated decision gets nothing"
+
+# no trusted channel: the ring says the decision waits, nothing else
+sup_off; : > "$WORK/n619.log"; dopen "No channel?" --options "yes|no" --recommend yes; D9="$D"; poll
+grep -q "^unasked $D9: .*no trusted channel is open" "$WORK/bells" && ! grep -q "W oknie" "$WORK/bells" && ! grep -q "bash " "$WORK/bells" \
+  && ! grep -- "--decision $D9 " "$WORK/n619.log" | grep -q -- "--variant" && [ "$(cards "$D9")" = 0 ] \
+  || fail "#619 no trusted channel: $(cat "$WORK/bells") $(cat "$WORK/n619.log")"
+sup_on
+echo "PASS #619 no trusted channel: no relay line, no command"
+
+# /clear: a live lead id the anchor never recorded, its old id's snapshot clean → the relay
+clean22; jq '.session_id = "sid-cleared"' "$TD/teamlead.json" > "$WORK/tlj" && mv "$WORK/tlj" "$TD/teamlead.json"
+dopen "After a clear?" --options "yes|no" --recommend yes; D10="$D"; poll
+jq '.session_id = "sid-lead"' "$TD/teamlead.json" > "$WORK/tlj" && mv "$WORK/tlj" "$TD/teamlead.json"
+grep -qF "W oknie Supervisora wpisz \`alfa $D10 " "$WORK/bells" && no_cmd "$WORK/bells" || fail "#619 /clear: $(cat "$WORK/bells")"
+echo "PASS #619 /clear: the poller routes an unrecorded live id"
+
+# a variant once sent keeps the lead's event away — route dialog or pending later, a fresh runner each time
+nreal; degrade22; dopen "Variant kept?" --options "yes|no" --recommend yes; D12="$D"; poll
+[ -n "$(vfile "$D12")" ] && [ -z "$(bfile "$D12")" ] || fail "#619 the variant of $D12"
+clean22; poll; [ -z "$(bfile "$D12")" ] && ! resolved "$(vfile "$D12")" || fail "#619 a dialog route sent $D12's base event"
+sup_off; poll; sup_on; [ -z "$(bfile "$D12")" ] || fail "#619 a pending route sent $D12's base event"
+degrade22; dopen "Crashed after the publish?" --options "yes|no" --recommend yes; D13="$D"; poll
+rm -f "$DLD/.degraded-notified-$D13"; clean22; poll
+[ -z "$(bfile "$D13")" ] && [ -e "$DLD/.degraded-notified-$D13" ] || fail "#619 a crash after the publish sent $D13's base event"
+echo "PASS #619 a variant once sent keeps the lead's event away"
+
+# a refused open leaves a decision file and no verdict: nothing
+degrade22; nstub; : > "$WORK/n619.log"
+ldec open alfa --source nothere.json --question "Refused?" --options "yes|no" --recommend yes; expect 1 "verdict was refused" "#619 a refused open"
+DX="d-$(ls "$DLD" | sed -n 's/^d-\([0-9]*\)\.md$/\1/p' | sort -n | tail -n 1)"; poll
+[ "$(nl "$DX")" = 0 ] && [ "$(cards "$DX")" = 0 ] && ! grep -q "^unasked $DX:" "$WORK/bells" && ! grep -q "warn: $DX " "$WORK/p619.out" \
+  || fail "#619 a refused open got something: $(cat "$WORK/bells") $(cat "$WORK/n619.log")"
+rm -f "$DLD/$DX.md"
+echo "PASS #619 a refused open gets nothing"
+dopen "Abandon the run?" --notify abandon_decision --recommend close; D14="$D"; : > "$WORK/n619.log"; poll
+grep -- "--decision $D14 " "$WORK/n619.log" | grep -q "^abandon_decision .*--variant degraded" || fail "#619 the abandon variant: $(cat "$WORK/n619.log")"
+echo "PASS #619 an abandon decision keeps its event type"
+
+# an interrupted publication (a .degraded-sending marker left without the notified one)
+nreal; dopen "Interrupted a?" --options "yes|no" --recommend yes; Da="$D"; poll; Va="$(vfile "$Da")"
+rm -f "$DLD/.degraded-notified-$Da"; sed -i.bak 's/^status: pending$/status: answered/' "$DLD/$Da.md"; poll
+[ -n "$Va" ] && resolved "$Va" && [ -e "$DLD/.degraded-notified-$Da" ] || fail "#619 recovery (a): $Va"
+dopen "Interrupted b?" --options "yes|no" --recommend yes; Db="$D"; poll
+rm -f "$DLD/.degraded-notified-$Db"; poll
+[ "$(vfile "$Db" | grep -c .)" = 1 ] && [ -e "$DLD/.degraded-notified-$Db" ] || fail "#619 recovery (b)"
+clean22; dopen "Interrupted c?" --options "yes|no" --recommend yes; Dc="$D"; : > "$DLD/.degraded-sending-$Dc"; poll
+[ -n "$(bfile "$Dc")" ] && [ ! -e "$DLD/.degraded-sending-$Dc" ] && [ -z "$(vfile "$Dc")" ] || fail "#619 recovery (c)"
+dopen "Interrupted d?" --options "yes|no" --recommend yes; Dd="$D"; : > "$DLD/.degraded-sending-$Dd"; degrade22; poll
+[ "$(vfile "$Dd" | grep -c .)" = 1 ] && [ -e "$DLD/.degraded-notified-$Dd" ] && [ -z "$(bfile "$Dd")" ] || fail "#619 recovery (d)"
+echo "PASS #619 an interrupted publication is recovered"
+clean22; sup_off; nreal; unset TEAM_UNASKED_GRACE_SECS TEAM_ASK_RERING_SECS
 
 echo "team-smoke-22: OK"

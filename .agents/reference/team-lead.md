@@ -154,7 +154,7 @@ Pick the lightest mode whose **When** holds; unsure between two → the heavier.
 | `stage-hooks.settings.json` | runner, at every stage launch of a lead run (from `<main>/.claude/team/stage-hooks.json`) | the stage's `--settings` layer: the ask hooks and the asks write guard, every command an absolute path into the main checkout |
 | `runs/<run>/answers.md` | `team-answer.sh` and the class-tier hook (every ask answer); the runner re-derives a missing line from an answer file | `- <utc> [<role> <attempt>] ask a-<n> <one line> → <form>: <value> — <why> [authority <a>] [decision <id>]`; the value is never cut (a tracker reconciliation's `id@sha256` tokens are read back) |
 | `runs/<run>/decisions/d-<n>.md` | `team-lead.sh decision`; the runner withdraws one whose ask is withdrawn | a human decision, §7; opened by an `ask_operator` lead it ends with `## Dialog` and the one-line `AskUserQuestion` input |
-| `runs/<run>/decisions/.unasked-<id>`, `.unclean-warned-<id>` | runner (`lead_unasked_decisions`) | the epoch of the last `unasked` ring of a decision; the marker of its one `dialog unreliable` warn (§7 → Notify) |
+| `runs/<run>/decisions/.unasked-<id>`, `.unclean-warned-<id>`, `.pending-warned-<id>`, `.degraded-sending-<id>`, `.degraded-notified-<id>`, `.degraded-carded-<id>` | runner (`lead_unasked_decisions`, `lead_degraded_recover`) | the epoch of the last `unasked` ring of a decision; the markers of its one `dialog unreliable` / `no trusted channel` warn, of the degraded variant's publication (before and after the call) and of its Supervisor card (§7 → Degraded environment) |
 | `runs/<run>/operator-touches` | `team-lead.sh decision answer` (a human answer), the runner's dialog watch (a startup dialog, first sight) | `<utc> decision d-<n>` / `<utc> dialog <who>:<kind>` — append-only, §10 |
 | `closing`, `runs/<run>/close-refused` | runner (`lead_close`, §4) | the close fence (the sender and the hook refuse every answer while it exists); a refused close after the stage was ended (nothing is relaunched) |
 | `runs/<run>/digest.md` | the lead (its digest sub-agent's answer, verbatim) | `scope: <paths>`, `made_at: <UTC>`, then the cited constraints — §5 |
@@ -703,9 +703,11 @@ decision in plain text and the Operator types the reply.
 - **Notify:** the runner sends each verdict with `notify` set through `.claude/lib/notify.sh
   <event>` (an extra channel to the Operator; the dialog is the primary one). The event id
   `<project>:<team>:<run>:<d-n>` is written once into `~/.agent-comms/outbox/events/` — that file
-  is the dedup across ticks and runner restarts. The hint is the driver's for the answering session
-  (`session-host.sh hint <team>-lead`); with no session found it reads
-  `no <team>-lead session found — bash .claude/lib/session-host.sh status <team>-lead`. A failed call (exit ≠ 0) is retried on the next tick, three
+  is the dedup across ticks and runner restarts. The hint names the window, never a command (#619):
+  `okno <team>-lead` while the driver finds the session; with no session found it reads
+  `no <team>-lead session found — the Supervisor restores it`. A decision on the `relay` route
+  gets no lead-addressed event: its one event is the degraded variant (Degraded environment, §7),
+  and a decision whose variant was sent never gets the base event again. A failed call (exit ≠ 0) is retried on the next tick, three
   tries per verdict, then one `warn: notify.sh failed 3× for <verdict> — the decision waits in
   <window>`; the decision stays pending and shows in `/tasks-status` either way.
   **The unasked reminder** never depends on `notify.sh`: while an `ask_operator` lead has a pending
@@ -729,7 +731,8 @@ decision in plain text and the Operator types the reply.
   outcome is read from it; anything else, e.g. "do not allow", refuses with 7) or the answer
   (question, stop: `answer_value`; several questions `d-<n> <header>: <label>; …` stored as the
   canonical `answer_map`). A given `--outcome` must equal the derived one (7). It asks for a human: from a **terminal** (stdin is a TTY and the id
-  is typed to confirm — `answered_via: terminal`), or from the **lead window**, where the lead's own
+  is typed to confirm — `answered_via: terminal`; a maintainer route, never offered to the
+  Operator: a refusal names the decision's route instead), or from the **lead window**, where the lead's own
   transcript must hold a typed user message after `created_at`, not a doorbell or `[team-run]` line,
   that contains the answer text — for an ask decision, equals the reply — (`answered_via:
   teamlead-window <message uuid>`, plus `answered_session: <lead session id>`); else exit 7. The
@@ -740,8 +743,8 @@ decision in plain text and the Operator types the reply.
   and the anchor's config dir — never from the clone's `teamlead.json` or `lead-<n>.session`. After
   a relaunch the previous lead's answer still verifies (`answered_session` names it; a decision
   without one uses `current_id`). A lead id refreshed by `/clear` is not listed: `decision answer`
-  refuses it up front ("the TeamLead session is not one the runner recorded — answer from a
-  terminal"), the decision stays pending. A run launched by a runner from before `lead_sessions`
+  refuses it up front ("the TeamLead session is not one the runner recorded — <the decision's
+  route>"), the decision stays pending. A run launched by a runner from before `lead_sessions`
   (no anchor for the clone, or the anchor names another run) keeps the old evidence from
   `teamlead.json` and writes no `answered_session`. One
   message is evidence for one decision, unless it names the other decision's id too
@@ -769,8 +772,9 @@ decision in plain text and the Operator types the reply.
   refuses with 7 and the decision stays pending; `revise` on the plan menu sets no outcome (the
   lead runs `plan revise` within the limit). Recorded as `answered_via: teamlead-ask <uuid>` with
   `answered_session`; the touch log, `operator-touches`, `## Answer` and the tuning line as for a
-  typed answer. The lead never asks for a typed reply; words the Operator types in the window on
-  their own are still recorded with `--text`.
+  typed answer. The lead never asks for a typed reply (the one exception: an `AskUserQuestion`
+  tool error while `decision channel` prints `dialog` — `teamlead.md`, the fallback order); words
+  the Operator types in the window on their own are still recorded with `--text`.
 - **Provenance guard.** A dialog answer counts only when nothing else can answer the lead
   session's `AskUserQuestion` dialog or replace its result. `team_evidence_ask_hooks <main>
   <clone> <config dir>` (`team-evidence.sh`) reads five settings sources — the managed settings
@@ -858,10 +862,24 @@ decision in plain text and the Operator types the reply.
   session's own snapshot to be clean and the current registrations to give the same digest —
   Claude Code may snapshot hooks at session start, so both semantics are covered, and the script
   bytes are re-checked each time. Uncertain provenance (no snapshot, unclean, changed) → exit 7
-  naming the cause, the fix (`team_evidence_fix`) and the terminal command; so does a session not
-  in the anchor (e.g. after `/clear`). The lead prints that command as a line to copy and asks for
-  no typed reply: the terminal (`decision answer` on a TTY) is the one route left for that
-  decision, until the cause is fixed and the lead relaunched.
+  naming the safe cause (`team_evidence_cause_safe`: a hook's command reads `<hook command>`), the
+  fix — the Supervisor's (`team_evidence_fix`) — and the decision's route (`d_route_text`); so
+  does a session not in the anchor (e.g. after `/clear`). The route is the Supervisor window
+  (`W oknie Supervisora wpisz `<team> d-<n> <reply>``, the relay below) while the relay's
+  prerequisites hold, else the decision stays pending until a trusted channel is back. The lead
+  shows the decision card and that line, never a command, and asks for no typed reply. The TTY
+  `decision answer` stays in the script for maintainers; it is never offered to the Operator.
+- **The channel check** (#619, `team-lead-lib.sh`). `team_decision_channel <main> <clone> <run>`
+  → `dialog` (the live lead id in `teamlead.json` for this run is one the anchor records, not
+  legacy, and its provenance is clean) | `relay<TAB><safe cause>` (else, when `decision relay`
+  can work: the team's session is on the run, a Supervisor session is recorded with its
+  transcript, `session-host.sh alive Supervisor`, the anchor holds the team on the run, and the
+  newest `lead-<n>.prompt.md` carries the relay rule) | `pending<TAB><reason><TAB><cause>`.
+  `team_decision_route … <decision file>` adds the reply on `relay` — built from the ask
+  (`allow`/`deny: <co zamiast>`, the recommended label, `<key>: <label>; …` for several
+  questions) and checked with the ask's own parser; a reply it would refuse makes the route
+  `pending`. `decision channel <team> [d-<n>]` prints either; `decision open` prints the route
+  after its `[d-<n>]` line. It only routes: every writer keeps its own evidence checks.
 - **The hook's re-verification** of a `teamlead-ask <uuid>` decision (`verify_operator`, main
   checkout) requires `answered_session` (a recorded, non-legacy session), that session's clean
   snapshot and an unchanged digest now, the transcript under the snapshot's own `config_dir` (never
@@ -875,19 +893,30 @@ decision in plain text and the Operator types the reply.
 - **Degraded environment** (TeamLead decision "Degrade + warn"). No lead is launched unclean (§1),
   so this is the case of registrations that changed after launch (or a snapshot an older runner
   recorded unclean): the dialog may be answered by a hook with no menu shown, so a raised dialog is
-  no attention and its answer is no evidence. AC2/AC3 then hold only as the runner's `warn:` line
-  and `notify.sh`: the reminder keeps ringing every interval as `unasked d-<n>: the dialog is
-  unreliable here (<cause>) — ask for no typed reply; print d-<n> and this line for the Operator
-  to copy into a terminal: bash .claude/lib/team-lead.sh decision answer <team> d-<n> --text
-  "d-<n> <answer>" [--outcome …] — …` (`team_evidence_terminal`: an unbound decision's line
-  carries `--outcome`, which only a dialog answer derives from the label), and once per decision (`decisions/.unclean-warned-<id>`) the runner
-  prints `warn: <id> waits in <lead window> — dialog unreliable (<cause>)`. This is a narrowing,
-  stated plainly.
+  no attention and its answer is no evidence. The runner routes each pending dialog decision
+  (`lead_unasked_decisions`, the channel check above). On `relay`, once the open's escalation is
+  confirmed (a `teamlead-*` verdict with `notify` names the decision — a refused open gets
+  nothing), on every poll and outside the ring interval, the **transition**: once per decision
+  `warn: <id> waits for the Operator's reply in the Supervisor window — dialog unreliable
+  (<cause>)` (`decisions/.unclean-warned-<id>`, holding the safe cause); one notification
+  **variant** — `notify.sh <the decision's notify event> … --variant degraded --answer Supervisor`,
+  id `<project>:<team>:<run>:<d-n>:degraded`, which resolves the lead-addressed base event and
+  stays the decision's one live item (`.degraded-sending-<id>` before the call,
+  `.degraded-notified-<id>` after rc 0; a poll first recovers a sending marker left alone); one
+  Supervisor card — a `decision` message whose body starts `[degraded <d-n> <run>]`
+  (`.degraded-carded-<id>`; one already in `new/` or `done/` → the marker only). Then, every
+  interval, the ring `unasked d-<n>: the dialog is unreliable here (<cause>) — show the Operator
+  the decision card (…) and this line, verbatim, no command: W oknie Supervisora wpisz `<team>
+  d-<n> <reply>` …`. On `pending` the ring says only that `d-<n>` waits (`warn: <id> waits — no
+  trusted channel (<reason>)` once, `.pending-warned-<id>`), no notification, no card. No ring,
+  warn or notification carries a shell command for the Operator. This is a narrowing, stated
+  plainly.
 - **Blocking.** While a dialog is open the lead answers nothing else. A lead-tier ask re-asks at its
   hook deadline. An operator-tier permission ask that cannot be pinned is withdrawn and its caller
   stops (a coder/QA `blocked` record, a finder `STATUS: failed`); that stop reaches the lead as an
   ask once the dialog closes. Accepted (spec → Assumptions). No hook deadline changes.
-- **Relay from the Supervisor.** The Operator may answer in the Supervisor window instead: they
+- **Relay from the Supervisor.** The Operator may answer in the Supervisor window instead (the
+  degraded card and the variant point here): they
   type `<team> d-<n> <reply>` there (the reply exactly as in the lead window), and the Supervisor
   runs, from the main checkout, `team-lead.sh decision relay <team> d-<n> --text "<that exact
   message>"` (role env `Supervisor`, refused with 3 elsewhere). It refuses with 7 unless the newest

@@ -170,7 +170,7 @@ grep -qx 'status: open' "$R1" && grep -qx 'team: alfa' "$R1" || fail "(i) frontm
   || fail "(i) summary not one 200-char line"
 EV="$(ls "$OB/events" | grep "_failure_$ID1\.json$")" || fail "(i) no failure event"
 jq -e --arg k "$ID1" '.event == "unrepaired_failure" and (.id | endswith(":failure:" + $k)) and .team == "alfa"
-  and .source == "operator-record" and .answer.address == "Supervisor" and .answer.hint == "tmux attach -t smk-supervisor"' \
+  and .source == "operator-record" and .answer.address == "Supervisor" and .answer.hint == "okno Supervisor"' \
   "$OB/events/$EV" >/dev/null || fail "(i) event fields"
 orr failure --team alfa --summary "$(printf 'alfa-lead will not restart\n%s' "$(printf 'y%.0s' $(seq 300))")"
 expect 0 "open $ID1 (coalesced)" "(i) an open repeat"
@@ -188,7 +188,7 @@ RG="$MAIN/.agents/team/registry"; mkdir -p "$RG"; [ ! -f "$RG/Supervisor.json" ]
 echo '{"backend": "bogus"}' > "$RG/Supervisor.json"
 orr failure --summary "the hint has no host"; expect 0 "recorded " "(i) no session host"
 ID2="$(sed -n 's/^recorded //p' "$WORK/out")"; EV="$(ls "$OB/events" | grep "_failure_$ID2\.json$")" || fail "(i) no event without a host"
-jq -e '.answer.hint == "no Supervisor session found — bash .claude/lib/roles.sh status"' "$OB/events/$EV" >/dev/null \
+jq -e '.answer.hint == "no Supervisor session found — the Supervisor role needs a restart"' "$OB/events/$EV" >/dev/null \
   || { cp "$OB/events/$EV" "$WORK/out"; fail "(i) the no-host hint"; }
 rm "$RG/Supervisor.json"; [ ! -f "$WORK/sup.json" ] || mv "$WORK/sup.json" "$RG/Supervisor.json"
 CL="$WORK/clone"; mkdir -p "$CL/.agents/team"; git -C "$CL" init --quiet; echo '{"team":"alfa"}' > "$CL/.agents/team/team.json"
@@ -224,11 +224,11 @@ HN="$OB/herdr/new"
 hdec h-1 acme-alfa-lead; expect 0 "written acme:alfa:r2:h-1" "(k) a herdr answer"
 [ "$(st acme_alfa_r2_h-1 herdr)" = "spooled -" ] || fail "(k) herdr not spooled"
 jq -e '.answer == {address: "acme-alfa-lead", backend: "herdr", handle: "t3k9",
-  hint: "hc attach t3k9 · herdr: acme-alfa-lead (in the agent list once placed)"}' "$OB/events/acme_alfa_r2_h-1.json" >/dev/null \
+  hint: "herdr: acme-alfa-lead (lista agentów)"}' "$OB/events/acme_alfa_r2_h-1.json" >/dev/null \
   || fail "(k) the event's answer is not the registry's"
 jq -e '(keys == ["action","body","created_at","id","title"]) and .id == "acme_alfa_r2_h-1"
   and .title == "[acme] decision"
-  and .body == "alfa AB-1 h-1 — Restart the app? — answer: hc attach t3k9 · herdr: acme-alfa-lead (in the agent list once placed)"
+  and .body == "alfa AB-1 h-1 — Restart the app? — answer: herdr: acme-alfa-lead (lista agentów)"
   and .action == {name: "agent.focus", args: {terminal: "t3k9"}}' "$HN/acme_alfa_r2_h-1.json" >/dev/null \
   || { cp "$HN/acme_alfa_r2_h-1.json" "$WORK/out"; fail "(k) the spool entry"; }
 [ "$(perm "$HN/acme_alfa_r2_h-1.json")" = 600 ] || fail "(k) spool entry mode"
@@ -241,16 +241,16 @@ rm -rf "$OB/.flush.lock"; nt flush
 nt flush; [ ! -e "$HN/acme_alfa_r2_h-1.json" ] || fail "(k) an entry the mod moved was spooled again"
 hdec h-3 acme-beta-lead; [ "$(st acme_alfa_r2_h-3 herdr)" = "skipped-tmux -" ] && [ ! -e "$HN/acme_alfa_r2_h-3.json" ] \
   || fail "(k) a tmux record was spooled"
-jq -e '.answer.hint == "tmux attach -t acme-beta-lead" and .answer.backend == "tmux"' "$OB/events/acme_alfa_r2_h-3.json" >/dev/null \
+jq -e '.answer.hint == "okno acme-beta-lead" and .answer.backend == "tmux"' "$OB/events/acme_alfa_r2_h-3.json" >/dev/null \
   || fail "(k) the tmux hint"
 hdec h-4 acme-gamma-lead; [ "$(st acme_alfa_r2_h-4 herdr)" = "skipped-tmux -" ] || fail "(k) a malformed handle was spooled"
 nt human_decision --project acme --team alfa --run r2 --decision h-7 --summary "Q?" --answer acme-alfa-lead \
   --hint "tmux attach -t acme-alfa-lead" --main "$MH"   # the callers' tmux fallback hint
-jq -e '.answer.hint | startswith("hc attach t3k9 · herdr: acme-alfa-lead")' "$OB/events/acme_alfa_r2_h-7.json" >/dev/null \
+jq -e '.answer.hint == "herdr: acme-alfa-lead (lista agentów)"' "$OB/events/acme_alfa_r2_h-7.json" >/dev/null \
   || fail "(k) a caller's tmux hint replaced the herdr hint"
 hdec h-5 acme-delta-lead; [ "$(st acme_alfa_r2_h-5 herdr)" = "skipped-tmux -" ] || fail "(k) no record was spooled"
 nt release --project acme --summary "Approve the release?" --answer Supervisor --key rel-1 --main "$MH"
-jq -e '.title == "[acme] release" and (.body | startswith("Approve the release? — answer: hc attach vps/t7 · herdr: Supervisor"))
+jq -e '.title == "[acme] release" and (.body | . == "Approve the release? — answer: herdr: Supervisor (lista agentów)")
   and .action.args.terminal == "vps/t7"' "$HN/acme_release_rel-1.json" >/dev/null || fail "(k) a Supervisor entry (no team words, a remote handle)"
 nt --check; expect 0 "herdr on — mod not seen (no layout" "(k) no heartbeat"
 touch "$OB/herdr/.mod-alive"; nt --check; expect 0 "herdr on — mod seen " "(k) a fresh heartbeat"
@@ -351,7 +351,7 @@ dec d-7 "Allow the coder to restart the app?"; expect 0 "written acme:alfa:r1:d-
 [ "$(cat "$WORK/osa.last")" = "[acme] decision: alfa AB-1 d-7 — Allow the coder to restart the app? — answer: tmux attach -t acme-alfa-lead" ] \
   || fail "(l) message text: $(cat "$WORK/osa.last")"
 ! grep -qF "$WORK/d.md" "$WORK/osa.texts" || fail "(l) the ref path left the machine"
-rel r1; [ "$(cat "$WORK/osa.last")" = "[acme] release — step r1 waits — answer: tmux attach -t Supervisor" ] \
+rel r1; [ "$(cat "$WORK/osa.last")" = "[acme] release — step r1 waits — answer: okno Supervisor" ] \
   || fail "(l) a Supervisor event's text: $(cat "$WORK/osa.last")"
 # A pre-send failure (its stderr echoes the recipient): failed, retried at the next calls, 3 attempts.
 echo "execution error: Messages got an error: Can't send to $RCP. (-1743)" > "$WORK/osa.err"; echo 1 > "$WORK/osa.rc"
@@ -380,8 +380,8 @@ nt human_decision --project acme --team beta --ticket AB-2 --run r1 --decision d
 NOTIFY_NOW="$LATE" nt --check; expect 0 "(quiet now), 3 held" "(l) --check in quiet hours"
 nt flush --now "$((END - 60))"; [ "$(calls)" = "$c0" ] || fail "(l) a flush at 06:59 sent"
 nt flush --now "$END"; [ "$(calls)" = $((c0 + 1)) ] || fail "(l) the flush at quiet.end did not send once"
-printf '%s\n' "[harness] 3 held overnight" "[acme] release — first at night — answer: tmux attach -t Supervisor" \
-  "[acme] release — second after midnight — answer: tmux attach -t Supervisor" \
+printf '%s\n' "[harness] 3 held overnight" "[acme] release — first at night — answer: okno Supervisor" \
+  "[acme] release — second after midnight — answer: okno Supervisor" \
   "[acme] decision: beta AB-2 d-1 — third — answer: tmux attach -t acme-beta-lead" | cmp -s - <(cat "$WORK/osa.last"; echo) \
   || fail "(l) the batch text: $(cat "$WORK/osa.last")"
 for i in q1 q2; do [ "$(st acme_release_$i imessage)" = "submitted -" ] || fail "(l) $i not submitted"; done

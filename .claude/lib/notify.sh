@@ -3,7 +3,10 @@
 # Usage:
 #   notify.sh <event> --project <p> --summary "<line>" --answer <address> [--hint "<line>"]
 #             [--team <t>] [--ticket <k>] [--run <r>] [--decision <d-n>] [--ref <abs path>]
-#             [--key <k>] [--source <who>] [--main <root>] [--now <epoch>] → written <id> | duplicate <id>
+#             [--key <k>] [--source <who>] [--main <root>] [--now <epoch>] [--variant degraded]
+#                          → written <id> | duplicate <id>
+#             --variant degraded (decision events only): id <p>:<team>:<run>:<d-n>:degraded, the same
+#                          decision re-sent to another address; publishing it resolves the base event
 #   notify.sh flush [--now <epoch>]   resume pending deliveries (an interrupted send becomes
 #                          outcome_unknown, never re-sent); send held iMessage events after quiet hours
 #   notify.sh list [--since <days>]   one line per event: id, event, each channel's state, resolved
@@ -49,7 +52,7 @@ JOB="$HOME/Library/LaunchAgents/harness.notify-flush.plist"   # written by the n
 LABELS='{human_decision: "decision", abandon_decision: "abandon?", unrepaired_failure: "failure", release: "release"}'
 NOW=""   # --now, else NOTIFY_NOW, else the clock
 
-usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
 utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 crash() { [ "${NOTIFY_CRASH_AT:-}" != "$1" ] || exit 137; }   # tests: kill the process at a boundary
@@ -284,6 +287,22 @@ prune() {
   fi
 }
 
+# resolve_file <event file> → resolved <id> | already resolved <id>: the write-once state marker, and
+# for a herdr event the strip's resolve marker.
+resolve_file() {
+  local f="$1" n id
+  n="$(basename "$f" .json)"; id="$(jq -r .id "$f")"
+  utc > "$OUT/state/.$n.resolved.$$"
+  if ln "$OUT/state/.$n.resolved.$$" "$OUT/state/$n.resolved" 2>/dev/null; then
+    if [ "$(jq -r '.answer.backend // ""' "$f")" = herdr ] && [ ! -e "$OUT/herdr/done/$n.resolve" ]; then
+      : > "$OUT/herdr/new/.tmp.$$" && ln "$OUT/herdr/new/.tmp.$$" "$OUT/herdr/new/$n.resolve" 2>/dev/null || true
+      rm -f "$OUT/herdr/new/.tmp.$$"
+    fi
+    echo "resolved $id"
+  else echo "already resolved $id"; fi
+  rm -f "$OUT/state/.$n.resolved.$$"
+}
+
 # ---- commands ----------------------------------------------------------------------------------------
 [ $# -ge 1 ] || usage
 CMD="$1"; shift
@@ -366,29 +385,21 @@ case "$CMD" in
       jq -e --arg t "$T" --arg r "$R" --arg d "$D" --arg k "$K" --arg p "$PR" --arg a "$A" '($p == "" or .project == $p)
         and (if $k != "" then (.event == "release" or .event == "unrepaired_failure") and (.id | endswith(":" + $k))
              else .team == $t and .run == $r and ($a != "" or .decision == $d) end)' "$f" >/dev/null 2>&1 || continue
-      n="$(basename "$f" .json)"; id="$(jq -r .id "$f")"; hit=1
-      utc > "$OUT/state/.$n.resolved.$$"
-      if ln "$OUT/state/.$n.resolved.$$" "$OUT/state/$n.resolved" 2>/dev/null; then
-        if [ "$(jq -r '.answer.backend // ""' "$f")" = herdr ] && [ ! -e "$OUT/herdr/done/$n.resolve" ]; then
-          : > "$OUT/herdr/new/.tmp.$$" && ln "$OUT/herdr/new/.tmp.$$" "$OUT/herdr/new/$n.resolve" 2>/dev/null || true
-          rm -f "$OUT/herdr/new/.tmp.$$"
-        fi
-        echo "resolved $id"
-      else echo "already resolved $id"; fi
-      rm -f "$OUT/state/.$n.resolved.$$"
+      hit=1; resolve_file "$f"
     done
     [ -n "$hit" ] || echo unknown
     exit 0 ;;
 esac
 
 # ---- an event --------------------------------------------------------------------------------------
-P=""; SUMMARY=""; ANSWER=""; HINT=""; TEAM=""; TICKET=""; RUNID=""; DEC=""; REF=""; KEY=""; SRC=""; MAIN=""
+P=""; SUMMARY=""; ANSWER=""; HINT=""; TEAM=""; TICKET=""; RUNID=""; DEC=""; REF=""; KEY=""; SRC=""; MAIN=""; VARIANT=""
 while [ $# -gt 0 ]; do
   [ $# -ge 2 ] || usage
   case "$1" in
     --project) P="$2" ;; --summary) SUMMARY="$2" ;; --answer) ANSWER="$2" ;; --hint) HINT="$2" ;;
     --team) TEAM="$2" ;; --ticket) TICKET="$2" ;; --run) RUNID="$2" ;; --decision) DEC="$2" ;;
     --ref) REF="$2" ;; --key) KEY="$2" ;; --source) SRC="$2" ;; --main) MAIN="$2" ;;
+    --variant) part --variant "$2"; [ "$2" = degraded ] || die 2 "--variant takes only degraded"; VARIANT="$2" ;;
     --now) [[ "$2" =~ ^[0-9]+$ ]] || usage; NOW="$2" ;;
     *) usage ;;
   esac
@@ -396,9 +407,11 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$P" ] && [ -n "$SUMMARY" ] && [ -n "$ANSWER" ] || die 2 "$CMD needs --project, --summary and --answer"
 part --project "$P"
+case "$CMD" in human_decision|abandon_decision) ;;
+  *) [ -z "$VARIANT" ] || die 2 "--variant is for human_decision and abandon_decision only" ;; esac
 case "$CMD" in
   human_decision|abandon_decision)
-    part --team "$TEAM"; part --run "$RUNID"; part --decision "$DEC"; ID="$P:$TEAM:$RUNID:$DEC" ;;
+    part --team "$TEAM"; part --run "$RUNID"; part --decision "$DEC"; ID="$P:$TEAM:$RUNID:$DEC${VARIANT:+:$VARIANT}" ;;
   unrepaired_failure) part --key "$KEY"; ID="$P:failure:$KEY" ;;
   release) part --key "$KEY"; ID="$P:release:$KEY" ;;
 esac
@@ -416,10 +429,10 @@ if [ -n "$MAIN" ] && [[ "$ANSWER" =~ ^[A-Za-z0-9:_-]+$ ]] && [ -f "$rec" ] \
     BACKEND=herdr; HANDLE="$h"; RNAME="$(jq -r '.name // "" | strings' "$rec" 2>/dev/null | tr -d '[:cntrl:]')"
   fi
 fi
-# A herdr session's hint is always built here, from the record alone, in sh_hint's herdr form: a
-# caller's hint may be a tmux fallback (lead_notify's `|| h="tmux attach …"`).
-if [ "$BACKEND" = herdr ]; then HINT="hc attach $HANDLE · herdr: ${RNAME:-$ANSWER} (in the agent list once placed)"
-elif [ -z "$HINT" ]; then HINT="tmux attach -t $ANSWER"; fi
+# A herdr session's hint is always built here, from the record alone: a caller's hint may name a
+# window by its tmux address. The hint says where to look, never a command to run (#619).
+if [ "$BACKEND" = herdr ]; then HINT="herdr: ${RNAME:-$ANSWER} (lista agentów)"
+elif [ -z "$HINT" ]; then HINT="okno $ANSWER"; fi
 sw_warn; outbox
 
 # No channel on → no question text on disk for nobody.
@@ -445,6 +458,11 @@ else
   rm -f "$tmp"
   [ -f "$OUT/events/$FID.json" ] || die 1 "cannot publish the event file"
   res="duplicate $ID"
+fi
+# A variant answers the same decision elsewhere: its base event stops delivering (a repeat too).
+if [ -n "$VARIANT" ]; then
+  f="$OUT/events/$(printf '%s' "$P:$TEAM:$RUNID:$DEC" | tr ':/' '__').json"  # the base id's file, as FID
+  [ ! -f "$f" ] || [ "$(jq -r .id "$f" 2>/dev/null)" != "$P:$TEAM:$RUNID:$DEC" ] || resolve_file "$f" >/dev/null
 fi
 # The event is on disk whatever happens now. A busy lock (a flush sending) defers delivery to the
 # next call or the flush job; a flush that sees this event claims it under the lock (dispatching).
