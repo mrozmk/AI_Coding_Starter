@@ -297,7 +297,7 @@ for lit in "**Które projekty Jira trzymają historię klienta?** / **Which Jira
   'node .claude/lib/tracker-history.mjs record --limit 50 --project <KEY>=<state file>' 'record --failed scope-not-confirmed' \
   'record --failed mcp-not-connected' 'skipped(node not on PATH — the count needs the reader)' \
   'Q11 is asked right after Screen 2 even when every screen is kept' 'A Q1 or Q4 change on Screen 3 recomputes brownfield with Jira' \
-  '! node .claude/lib/history-index.mjs sync'; do
+  '! node .claude/lib/history-index.mjs sync' 'then /setup:distil-history'; do
   fhas "$START" "$lit" "$L"
 done
 # why a fresh state directory per count: the reader replays an existing state's result
@@ -322,6 +322,7 @@ starts_with() { N=$((N + 1)); case "$1" in "$2"*) ;; *) fail "$L: expected '$2�
 starts_with "$(line yes "$WORK/l1.json")" 'tracker history: required (612 exact, 2026-12-12)'
 starts_with "$(line yes "$WORK/l1.json")" 'tracker history: required (612 exact, 2026-12-12) — after the map-codebase cascade: agree the client'
 starts_with "$(line yes "$WORK/l2.json")" 'tracker history: optional ('
+N=$((N + 1)); case "$(line yes "$WORK/l1.json")" in *'! node .claude/lib/history-index.mjs sync, then /setup:distil-history'*) ;; *) fail "$L: required line does not name /setup:distil-history after the sync" ;; esac
 [ "$(line yes "$WORK/l3.json")" = 'tracker history: count unknown — not run — mcp-not-connected; never treat it as small — rerun /setup:start once the reason is fixed' ] || fail "$L: count unknown line '$(line yes "$WORK/l3.json")'"
 [ "$(line no "$WORK/l2.json")" = 'tracker history: count unknown — node not on PATH; the recorded optional of 2026-12-12 was not re-evaluated' ] || fail "$L: no-node line '$(line no "$WORK/l2.json")'"
 N=$((N + 2))

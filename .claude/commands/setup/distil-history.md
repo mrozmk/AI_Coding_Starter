@@ -1,0 +1,127 @@
+---
+description: Distil one approved area of the client's tracker history into a cited, inferred wiki topic page and owned open questions in the /discover ledger
+argument-hint: "[<area>] | --resume <topic>"
+allowed-tools: Bash(node .claude/lib/history-distil.mjs:*), Bash(node .claude/lib/history-readiness.mjs:*)
+---
+
+# /setup:distil-history — Tracker history → cited wiki claims
+
+Turn one area of the client's tracker history (the Jira issues `/setup:start` counted and
+`history-index.mjs sync` indexed) into a wiki topic page whose every claim cites an issue at the
+version a reader saw and a code path at a commit, plus owned `Q-n` for what the history leaves
+undecided. Every claim stays `inferred` until the client answers it.
+
+The split mirrors `/setup:map-codebase`: **this command owns interaction (one checkpoint) and
+sequencing**; the parallel reading runs inside the `Workflow` script
+[`.claude/workflows/distil-history.js`](../../workflows/distil-history.js); every check and every
+write is deterministic, in `node .claude/lib/history-distil.mjs` (rules:
+[tracker-history.md → Distillation](../../../.agents/reference/tracker-history.md#distillation)).
+
+> Running this command is itself the explicit opt-in to multi-agent orchestration — it is allowed
+> to invoke the `Workflow` tool.
+
+**Arguments:** an area name (optional — Phase 0 proposes one), or
+`/setup:distil-history --resume <topic>` to continue a topic the coverage record already holds.
+
+## Preconditions
+
+Stop with the text named when one fails:
+
+1. `docs/PRD.md` exists — else: "no PRD — run /setup:map-codebase first".
+2. `.agents/tracker-history.json` reads `required` or `optional` — else: "tracker history count
+   not settled — rerun /setup:start".
+3. The record holds the client agreement — else: "no client agreement — record it with
+   ! node .claude/lib/tracker-history.mjs consent …".
+4. `.agents/wiki/SCHEMA.md` and `.agents/wiki/index.md` exist — else: "no wiki — run
+   /setup:createwikillm (Scenario A) first".
+5. The wiki is developer-only — `render` refuses a product wiki with
+   `history pages need a developer-only wiki (Scenario A)`; say that text and stop [D9].
+
+`select` and `args` recheck 2–3 and the index partition themselves; their refusal text is the stop.
+
+## Phase 0 — Areas and the proposal (deterministic)
+
+1. `node .claude/lib/history-distil.mjs select --list-components --out <scratchpad>/distil/components.json`
+   — a new path every run (the script refuses an existing file and any path inside the
+   repository). Read that file: component names and their row counts.
+2. Propose areas from those component names and counts, with module roots from
+   `.agents/memory/architecture.md`. Component names are shown at the checkpoint; issue text never
+   is. The pilot default is **one area, cap 100**.
+3. `node .claude/lib/history-distil.mjs select --area <name>=<component>[,<component>…] --module <dir> [--module <dir>…] [--cap <n>] [--follow-cap <n>] --out <scratchpad>/distil-<topic>/proposal.json`
+   — keep its stdout count lines (`read=`, `excluded <k>=`, `unread=`, `components without area=`,
+   `predicates unavailable=`, `index gaps=`, `estimate …`).
+
+## 🛑 Checkpoint — two-party approval
+
+`AskUserQuestion`, one screen:
+
+- `select`'s count lines verbatim, the predicates and their rules
+  (tracker-history.md → Distillation), `reopened` unavailable, the follow cap and the estimate
+  (a heuristic);
+- the honest limit: the Jira MCP the readers use must run under the same `.env` account as the
+  sync, or the live versions will not match the approved read set;
+- ask for the developer's name and the client's name who approve this read set.
+
+Then `node .claude/lib/history-distil.mjs approve --selection <proposal> --approved-by <who> --client <who> --on <today>`
+records the approval, bound to the read set (`read_sha256`). Refused → show its message and stop.
+
+## Workflow
+
+1. `node .claude/lib/history-distil.mjs args --topic <topic> --out <scratchpad>/distil-<topic>/args-<n>.json`
+   — a new `<n>` every run; it rechecks the agreement, the site, the partition, the approved read
+   set and the page slot.
+2. Read that file and call the `Workflow` tool with `scriptPath: '.claude/workflows/distil-history.js'`
+   and the file's content as `args` — a real JSON value, not a string.
+3. Write the returned object to `<scratchpad>/distil-<topic>/result.json` with the Write tool.
+   Never write it into the repository and never print its text.
+
+## Render
+
+`node .claude/lib/history-distil.mjs render --topic <topic> --result <scratchpad>/distil-<topic>/result.json`
+— it checks every claim against the claim contract, writes the topic page, `index.md`, `log.md`
+and the coverage record, and prints a summary of counts and reason codes only. Show the counts and
+every refused code **loudly**. Exit 2 → report its message; nothing was written.
+`notWritten: "nothing survived"` → report "not written — nothing survived".
+
+## Ledger
+
+`node .claude/lib/history-distil.mjs ledger --topic <topic>` — appends the ranked business
+questions as `Q-n` to `docs/discovery.md` `## Open questions` and mirrors each into PRD §13. It
+creates `docs/discovery.md` itself, under the discovery lock, when absent. Settled, linked and
+technical items get no `Q-n`; technical ones are the page's handoffs.
+
+## `--resume <topic>`
+
+Read the topic's state from `node .claude/lib/history-readiness.mjs` and the coverage record:
+
+- `selected` → `args`, then the Workflow, render and ledger as above — from the committed
+  approval; the scratchpad proposal may be gone;
+- `distilled` with a ledger question without an id → `ledger`. On `deciding records changed
+  since render`, rerun `render` from the kept `result.json` (a new Workflow run when it is gone),
+  then `ledger`.
+
+## Final report
+
+```
+## /setup:distil-history — <topic>
+
+**Page:** .agents/wiki/concepts/<topic>.md — <claims> claims (inferred)
+**Refused:** <code: n, …> | none
+**Handoffs (technical):** <n>
+**Questions:** written <Q-n…> · reused <Q-n…> · linked <Q-n…>
+**Measure:** items read <n> · followed <n> · tokens <n | unknown> · client_minutes: null — measured when the client answers
+
+**Next:** <the line of node .claude/lib/history-readiness.mjs> — usually /discover --fault-lines to put the questions to the client.
+```
+
+## Critical rules
+
+- **Never print a statement or a quote** — the summary, the report and every message carry
+  counts, ids and reason codes only.
+- **Never write the Workflow result into the repository** — the scratchpad only.
+- **Never edit a `generator: history-distil` page by hand** — `render` refuses to overwrite a page
+  it did not write or that changed since; a hand edit blocks the next run of that topic.
+- **The checkpoint is two-party** — no approval without the developer's and the client's names.
+- **Checkpoint 2 of `/setup:map-codebase` does not wait for this command** [D5] — the knowledge
+  pass runs after the client agreement and the sync, whenever they happen.
+- **`today` is injected through `args`** — the Workflow cannot call `new Date()`.

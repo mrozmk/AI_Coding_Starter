@@ -401,7 +401,7 @@ Print one numbered list. Run nothing. State that the listed commands continue in
    (.counted_at // "" | .[0:10]) as $d
    | if $node == "no" then "tracker history: count unknown — node not on PATH; the recorded \(.state) of \($d) was not re-evaluated"
      elif .state == "required" or .state == "optional" then
-       "tracker history: \(.state) (\(.count) \(.bound), \($d)) — after the map-codebase cascade: agree the client's permission, scope and readers, then ! node .claude/lib/tracker-history.mjs consent …, ! node .claude/lib/history-index.mjs sync" + (if .state == "optional" then " (optional)" else "" end)
+       "tracker history: \(.state) (\(.count) \(.bound), \($d)) — after the map-codebase cascade: agree the client's permission, scope and readers, then ! node .claude/lib/tracker-history.mjs consent …, ! node .claude/lib/history-index.mjs sync, then /setup:distil-history" + (if .state == "optional" then " (optional)" else "" end)
      else "tracker history: count unknown — \(.method); never treat it as small — rerun /setup:start once the reason is fixed" end
    ```
 3. `/discover --import <your requirements>` — when discovery exists outside the repo
