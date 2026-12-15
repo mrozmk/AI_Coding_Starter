@@ -75,7 +75,7 @@ const COVERAGE = '.agents/wiki/meta/history-coverage.json';
 const WIKI_LOCK = '.agents/wiki/meta/.history-distil.lock';
 const DISCOVER_LOCK = 'docs/.discover-runs.lock';
 const DECIDING = ['docs/PRD.md', 'docs/discovery.md', '.agents/memory/decisions.md'];
-const TOPIC_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+export const TOPIC_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const KEY_RE = /^([A-Z][A-Z0-9_]*)-[0-9]+$/;
 const CONF_RE = /^conf:(~?[A-Za-z0-9_]+)\/([0-9]+)$/;
 const ID_RE = /^[a-z][a-z0-9_-]{0,31}$/;
@@ -83,7 +83,7 @@ const ID_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 const VERSION_RE = /^[0-9A-Za-z:.+-]{1,40}$/;
 const SELF = fileURLToPath(import.meta.url);
 
-class Exit extends Error {
+export class Exit extends Error {
   constructor(code, msg) { super(msg); this.code = code; }
 }
 const fail = (msg, code = 2) => { throw new Exit(code, msg); };
@@ -104,10 +104,10 @@ function git(root, args) {
   } catch { return null; }
 }
 
-const repoRoot = () => git(process.cwd(), ['rev-parse', '--show-toplevel'])?.trim() ?? fail('not inside a git work tree');
+export const repoRoot = () => git(process.cwd(), ['rev-parse', '--show-toplevel'])?.trim() ?? fail('not inside a git work tree');
 
 /** A scratch output: outside the repository (resolved on both sides) and new (`wx`). */
-function writeOutside(root, file, text) {
+export function writeOutside(root, file, text) {
   if (!file) fail('--out <file> is required');
   const abs = path.resolve(file);
   if (within(fs.realpathSync.native(root), fs.realpathSync.native(nearestExisting(abs)))) fail('--out must be outside the repository');
@@ -167,9 +167,9 @@ function commitFile(abs, snapshot, next) {
   fs.renameSync(tmp, abs);
 }
 
-const readIf = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return null; } };
+export const readIf = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return null; } };
 
-function readCoverage(root) {
+export function readCoverage(root) {
   const text = readIf(root, COVERAGE);
   if (text === null) return { text: null, cov: { schema: 1, topics: {} } };
   let cov;
@@ -188,7 +188,7 @@ const readSha = ({ keys, modules, allowlist, follow_cap: fc }) => sha256(JSON.st
 const entrySha = (t) => readSha({ keys: t.read.map((x) => x.key), modules: t.area.modules, allowlist: t.allowlist, follow_cap: t.follow_cap });
 
 const pageRel = (topic) => `.agents/wiki/concepts/${topic}.md`;
-const frontmatter = (text) => {
+export const frontmatter = (text) => {
   const m = /^---\n([\s\S]*?)\n---\n/.exec(text);
   return m ? m[1] : '';
 };
@@ -385,7 +385,7 @@ function select(args) {
 }
 
 // ---- approve --------------------------------------------------------------------------------------
-function confSiteFp(agreed) {
+export function confSiteFp(agreed) {
   const url = agreed.env.CONFLUENCE_URL;
   if (!url) return null;
   try { return siteFingerprint('confluence', url); } catch { return null; }
@@ -1050,7 +1050,7 @@ export const CLAIM_STATES = ['unverifiable', 'withdrawn', 'absent', 'changed', '
 export const SWEEP_DAYS = 30;
 // A claim takes the first of these among its citations; withdrawn and changed make it stale.
 const CLAIM_RANK = ['withdrawn', 'changed', 'unverifiable', 'absent', 'behind', 'current'];
-const GAP_KINDS = ['run incomplete', 'not swept', 'unindexed after sweep', 'epic unresolved', 'source unsupported'];
+export const GAP_KINDS = ['run incomplete', 'not swept', 'unindexed after sweep', 'epic unresolved', 'source unsupported'];
 const TOPIC_STATUS = ['selected', 'approved', 'distilled', 'stale'];
 const HEX64 = /^[0-9a-f]{64}$/;
 const SITE_CHANGED = 'unverifiable — site changed';
@@ -1095,7 +1095,7 @@ function validInvalidated(t) {
 }
 
 /** The blocking note of a topic, or null when its claims can be classified. Reads no store. */
-function topicNote(root, topic, t, { projects, siteFp, recover }) {
+export function topicNote(root, topic, t, { projects, siteFp, recover }) {
   if (t.status !== 'distilled' && t.status !== 'stale') return 'not distilled';
   if (typeof t.partition !== 'string' || !/^[0-9a-f]{16}$/.test(t.partition) || siteFp !== t.site_fp) return SITE_CHANGED;
   const keyProject = (k) => (typeof k === 'string' ? KEY_RE.exec(k)?.[1] : undefined);

@@ -269,11 +269,11 @@ function releaseLocks() {
 }
 
 // ---- partition ----------------------------------------------------------------------------------
-function storeHome() {
+export function storeHome() {
   return resolve(process.env.HISTORY_INDEX_HOME || join(homedir(), '.agent-ops', 'history'));
 }
 
-function precheckStore(home, host, fail = die) {
+export function precheckStore(home, host, fail = die) {
   const anc = realpathSync.native(nearestExisting(home));
   if (insideGit(anc)) fail('store home is inside a git work tree — set HISTORY_INDEX_HOME outside every checkout');
   checkTree(join(home, host), fail);

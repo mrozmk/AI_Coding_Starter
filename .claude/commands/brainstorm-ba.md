@@ -1,6 +1,6 @@
 ---
 description: Requirements before Tasks — turn one input into a verified, approved requirements spec (coverage against the PRD, decisions, backlog, tracker and code; Task definitions; impact) under a 99 % certainty gate; writes nothing but the spec
-allowed-tools: Bash(bash .claude/lib/backlog-source.sh owner)
+allowed-tools: Bash(bash .claude/lib/backlog-source.sh owner), Bash(node .claude/lib/history-intake.mjs:*)
 argument-hint: "<pasted text | note or source path | tracker key(s) | Task or Epic id | URL | design link | waiting requirements spec>"
 ---
 
@@ -54,7 +54,7 @@ Refusals, in this order:
    URL, a design link). Never pick a backlog Task, never "the next free Task".
 3. **No `/prime-ba` in this session** → ask for it, then continue.
 
-**Resume.** The argument is a requirements spec (`**Kind:** requirements`) whose `**Status:**` starts with `Waiting —` → read it, take the reply from the invocation or the chat, and resume at Step 1 for the rows its open question affects, plus every row whose `**Verified against:**` revision moved while it waited (a Task that shipped or became protected meanwhile is judged again); the rest of the spec stands. A reply that opens a new question keeps it `Waiting`, the new paste-ready text replacing the old. A `Draft` one is a run that stopped before Step 8 → read it, re-run Step 1 for the rows whose `**Verified against:**` revision has moved, and continue at Step 4 with the spec as it stands — never a second spec for the same input.
+**Resume.** The argument is a requirements spec (`**Kind:** requirements`) whose `**Status:**` starts with `Waiting —` → read it, take the reply from the invocation or the chat, and resume at Step 1 for the rows its open question affects, plus every row whose `**Verified against:**` revision moved while it waited (a Task that shipped or became protected meanwhile is judged again); the rest of the spec stands. A reply that opens a new question keeps it `Waiting`, the new paste-ready text replacing the old. A `Draft` one is a run that stopped before Step 8 → read it, re-run Step 1 for the rows whose `**Verified against:**` revision has moved, and continue at Step 4 with the spec as it stands — never a second spec for the same input. Under `intake=index` (the History gate below), or when the spec's recorded history line differs from the gate's or is missing (an older spec), every Jira-dependent row is re-verified through the Step 1 route the current gate selects (the history route under `intake=index`, the scoped read under `intake=live`) on both resume paths — the Draft path does not continue at Step 4 with the spec as it stands for those rows: a changed result reopens the row's verdict, Task state and routing through Steps 2–3 before Step 4.
 
 **Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), once, before the backlog format below and before both resume paths: `tracker`, `none` or `invalid` (print the `repair=` line once) → the environment line reads `backlog=not the plan`; the format test is skipped and `.agents/backlog.md` is not read; Step 1 keeps the Requirements and Decisions surfaces, the tracker and the code, and drops only the local Task source and what depends on it (`--next-ids`, the `--impact` Task rows, protection); a register change (supersede a `D-n`, retire an `NFR-n`) routes to `/discover` update mode, not `/update-backlog`; Step 9 takes the no-backlog rows. `local` → the format test below, and an absent, empty, unrecognised or refused backlog stops at Step 1 (R1). `legacy` → as written. The spec's `Verified against` metadata gains `plan owner: <owner>`; on a resume, a recorded owner that differs from the current one (or is missing — an older spec) voids every source-dependent decision (local coverage, protection, `/update-backlog` intents, the Task representation) and Step 1 re-runs on the current owner.
 
@@ -66,9 +66,21 @@ checker's message); a `## Work packages` heading or a
 `| Dependencies |` column, or neither shape → `legacy` (its rows are context only, without checker
 criteria — named under *Not verified*); no file → `absent`.
 
+**History gate** (#467; `.agents/reference/tracker-history.md` → BA intake) — after the backlog format and
+before both resume paths, run `bash .claude/lib/team-tracker.sh which` (a non-zero exit → stop with its message) and take
+the value of its tracker= line only (GitHub adds `repo=` and `project=` lines); the same value feeds the environment line. Then run
+`node .claude/lib/history-intake.mjs gate --tracker <that value>`. It prints one line:
+- `intake=live reason=<code>` → Step 1's scoped Jira read, unchanged.
+- `intake=index partition=<fp> topics=<n>` → Step 1's history route for Jira.
+- `intake=stop reason=<code> next=<step>` (exit 3) → print the reason and the next step, run the
+  stage end marker and stop: nothing is written, never the live search instead, and the same holds
+  on both resume paths (a resume runs the gate again).
+- `reason=several-partitions` → ask the BA which partition (CERTAINTY-GATE), then rerun the gate with
+  `--partition <fp>`; every later `history-intake.mjs` call carries that `--partition`.
+
 **Environment line**, printed once:
 
-`backlog=<new-format|legacy|absent|not the plan> · tracker=<jira|github|none> · code=<name@sha[, behind n]… | none> · design=<source|none>`
+`backlog=<new-format|legacy|absent|not the plan> · tracker=<jira|github|none> · code=<name@sha[, behind n]… | none> · design=<source|none> · history=<index <fp> · <n> topics | live — <reason>>`
 
 Tracker from `bash .claude/lib/team-tracker.sh which`; code roots from the session's `CODE_ROOT`
 rows (this repo when it holds source, plus `ba.code_repos`), each sha read now with
@@ -113,7 +125,8 @@ establish **what is already there** for the area the input touches, on four surf
    - Tracker issues in every state (open, in progress, done, waiting): github →
      `bash .claude/lib/team-tracker.sh list --state all --out <scratchpad>/issues.json`, then
      `bash .claude/lib/team-tracker.sh show <key> --out <scratchpad>/<key>.json` per directly
-     affected issue (its comments); jira → the scoped read below, then per directly affected issue
+     affected issue (its comments); jira → by the History gate: `intake=live` → the scoped read below,
+     `intake=index` → the history route after it; then per directly affected issue
      the comment read of `.agents/reference/tracker-comments.md` §2
      (`jira_get_issue(…, include="comments", comment_limit=50)` — always pass `include`); none →
      nothing. A page error, a comment count at the limit, a Jira comment read §3 of that reference
@@ -156,6 +169,54 @@ establish **what is already there** for the area the input touches, on four surf
        cover the requirement's own vocabulary (synonyms, the client's wording); otherwise the
        verdict goes through the CERTAINTY-GATE. `capped` (more than 500 matches) → ask the BA to
        narrow, then a new search with a new state file.
+   - **The history route** (`intake=index`; `.agents/reference/tracker-history.md` → BA intake) —
+     above the threshold the Jira candidate set is the union of the known issues, the offline
+     candidates of the private index and the wiki, and the live search; in this order:
+     1. *Known issues first*, exactly as in the scoped read.
+     2. *Offline candidates:* `node .claude/lib/history-intake.mjs candidates --term <t> … [--component <c>] … [--epic <KEY-n>] --partition <the gate's fp> --out <scratchpad>/history-candidates-<n>.json`
+        with the input's distinctive terms, synonyms and the client's wording. The file holds keys,
+        sources, scope freshness and gaps — no issue text; stdout carries counts only. `capped: true` →
+        narrow the terms and rerun candidates with a new --out; still capped → `history · capped` and the hold below.
+     3. *Topic pages as context:* the pages of `topics.used` are read; every claim is `inferred` —
+        a lead, never the basis of a verdict.
+     4. *Live search per searched project* — every agreed project (the file's `projects`) plus
+        `jira.project` — one scoped search as in the scoped read, all dates, no `updated` clause:
+        `node .claude/lib/jira-search-read.mjs jql --project <P> --term <t> … [--component <c>] … [--epic <KEY-n>] [--epic-field parent|epic-link]`
+        (the Epic field chosen and retried as in the scoped read's *JQL* rule)
+        plus `--key <KEY-n>` for each of that project's candidates (at most 50 per call; more → a
+        further search for the next 50), each search with its own state file, paged to `done`.
+        Jira refuses the whole JQL when a requested key does not exist or is not visible (an error that
+        names the key, e.g. `An issue with key '<K>' does not exist for field 'key'`): rerun that search
+        without the named keys, with a new state file, and hand those keys to the reconcile step.
+     5. *Reconcile:* every --key the summary's keys lack gets a direct `jira_get_issue` read; still
+        unresolved → `history · unconfirmed <n>` under *Not verified*, and the verdicts that depend on it are held.
+     6. A full live read of every directly affected issue (`jira_get_issue` with its comments, as above),
+        then the code at the recorded sha (Step 1 → Code)
+        — before any verdict.
+     - *Union and absence:* the candidate set is the union of the known issues, the candidates file
+       and every searched project's keys; a verdict that rests on an absence cites the JQL of every
+       searched project and the index scope (partition, watermarks).
+     - *Gaps → `## Not verified`*, one line per source:
+       - `history · <gap>` — each gap of `scopes.<P>.gaps` in the candidates file;
+       - `history · <space> <gap>` — each gap of `conf_scopes`;
+       - `history · <P> not indexed` — `jira.project` outside the file's `projects`: its absences rest on the live search alone;
+       - `history · gone <n>` — rows a sweep withdrew (never candidates);
+       - `history · dropped <n> outside the agreement` — links and citations into other projects, never fetched;
+       - `history · invalidated <topic>: <claim ids>` — a stale topic's invalidated claims;
+       - `history · blocked <topic> — <note>` — each entry of `topics.blocked`;
+       - `history · capped` — still capped after narrowing;
+       - `history · unconfirmed <n>` — requested keys that neither the search nor a direct read returned;
+       - `history · search not done <P>` — a project's live search that ended `incomplete` or `capped`.
+     - *Held verdicts:* an absence verdict (`new`, `implemented, no Task`, a `covered by` resting on
+       another issue's absence) in a scope with `run incomplete`, an interrupted walk or
+       `unindexed after sweep`, with the candidates capped, or with a search not done, is not stated:
+       the row reads `held — <gap>` (a coverage-table verdict) and every Task whose verdict depends on it is held.
+       Each hold becomes a CERTAINTY-GATE question with an owner and the step that closes the gap
+       (`Q-n`, e.g. `! node .claude/lib/history-index.mjs sync --sweep`); the Task state is `held — <Q-ref>`.
+       Gaps that cannot hide a row (`not swept`, `epic unresolved`, `source unsupported`, a stale or
+       blocked topic) are named only.
+     - A `candidates` exit 3 → treated as `intake=stop`, with its line (`index inconsistent` names
+       `sync --sweep`).
 4. **Code** — what the system does today in that area: the behaviour, where it lives (modules,
    components), what is configurable versus hardcoded, which shared pieces a change would touch,
    which tests pin the behaviour, and the recent history of the area (`git log` on the paths, with
@@ -174,6 +235,8 @@ with its evidence. The verdicts, verbatim — a row may carry two (`covered by E
   criterion also shows, say); the row names the criterion and the missing part.
 - `new` — no Task, issue or code covers it, and it extends no existing Task.
 - `conflicts with <D-n | AD-n | R-n | observed behaviour>` — it contradicts the named source.
+- `held — <gap>` — the history route only: an absence verdict a gap of the index can hide (Step 1 →
+  The history route → Held verdicts).
 
 Consistency rules:
 
@@ -265,7 +328,7 @@ One pass, no per-section approval, in the project's communication language: the 
 **Status:** Draft | Waiting — <role> | Approved
 **Kind:** requirements
 **Lane:** new scope → Tasks | change to existing Tasks | verification | readiness
-**Verified against:** <root>@<sha> (behind <n> | up to date | unknown) · scope rev <Current> · backlog <fingerprint> · tracker read <UTC> | nothing — greenfield
+**Verified against:** <root>@<sha> (behind <n> | up to date | unknown) · scope rev <Current> · backlog <fingerprint> · tracker read <UTC> · history index <fp> · <P> watermark <date>… · topics <name>@<12 hex>… (the candidates file's `claims12`) or history live — <reason> | nothing — greenfield
 **Sources:** <every source read in this run, one per `·`>
 **Cross-model review:** ran — <verdict> | skipped — codex not on PATH | skipped — <BA's reason>
 

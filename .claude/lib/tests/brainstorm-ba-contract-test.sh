@@ -220,6 +220,84 @@ node "$ROOT/.claude/lib/backlog-check.mjs" --root "$TMP" --next-ids E1-2 2>/dev/
 check $? "E1-2 resolves to the spec in Ref, AC2 withdrawn, AC3 active"
 rm -r "$TMP"
 
+# ---- #467: history gate and route ------------------------------------------------------------
+# contains <text> <lit>… — every literal occurs in <text>
+contains() {
+  local text="$1" lit
+  shift
+  for lit in "$@"; do printf '%s\n' "$text" | grep -qF -- "$lit" || return 1; done
+}
+S0=$(slice "$CMD" '**History gate**' '**Environment line**')
+SL=$(slice "$CMD" '**The scoped Jira read**' '**The history route**')
+SH=$(slice "$CMD" '**The history route**' '4. **Code**')
+has "$CMD" 'Bash(node .claude/lib/history-intake.mjs:*)'
+check $? "frontmatter grants history-intake"
+in_order "$S0" 'bash .claude/lib/team-tracker.sh which' 'the value of its tracker= line' \
+    'history-intake.mjs gate --tracker <that value>' 'intake=stop' 'stage end marker' \
+  && contains "$S0" 'never the live search' 'on both resume paths' '--partition'
+check $? "Step 0 runs the gate and stops on intake=stop"
+has "$CMD" 'history=<index <fp> · <n> topics | live — <reason>>'
+check $? "the environment line carries the history value"
+contains "$SL" 'cites the JQL as the scope' 'needs the terms to' 'jira-search-read.mjs page --state' 'PROJ-42 (unverified)'
+check $? "live route unchanged"
+in_order "$SH" 'history-intake.mjs candidates' 'inferred' 'jira-search-read.mjs jql' '--key' 'every --key the summary' \
+    'full live read of every directly affected issue' 'the code at the recorded sha' 'before any verdict' \
+  && contains "$SH" 'all dates' 'every agreed project' 'the union' "--partition <the gate's fp>"
+check $? "index route is the union of the live search and the candidates"
+contains "$SH" "every --key the summary's keys lack" 'jira_get_issue' 'history · unconfirmed <n>'
+check $? "requested keys are reconciled with the returned keys"
+contains "$SH" 'Jira refuses the whole JQL when a requested key does not exist' \
+  'without the named keys, with a new state file' 'hand those keys to the reconcile step'
+check $? "a key Jira refuses is taken out of the search and read directly"
+contains "$SH" '[--epic <KEY-n>] [--epic-field parent|epic-link]' "the Epic field chosen and retried as in the scoped read's *JQL* rule"
+check $? "the history route searches with the scoped read's Epic field"
+contains "$(row "$CMD" '**Resume.**')" 'through the Step 1 route the current gate selects' \
+  'the history route under `intake=index`, the scoped read under `intake=live`'
+check $? "a resume re-verifies through the route the current gate selects"
+contains "$SH" 'capped' 'narrow the terms and rerun candidates with a new --out'
+check $? "capped candidates are narrowed and rerun"
+sh_holds() {  # the history route of $ROOT/$CMD names the gaps and holds the absence verdicts they touch
+  contains "$(slice "$CMD" '**The history route**' '4. **Code**')" 'history · <gap>' '## Not verified' 'held — <gap>' \
+    'run incomplete' 'unindexed after sweep' 'a search not done' 'every Task whose verdict depends on it is held' \
+    'coverage-table verdict' 'a CERTAINTY-GATE question with an owner and the step that closes the gap' 'held — <Q-ref>'
+}
+gap_names() {  # every gap source of the candidates file has its own line under Not verified
+  contains "$(slice "$CMD" '**The history route**' '4. **Code**')" 'history · <gap>' 'history · <space> <gap>' \
+    'history · <P> not indexed' 'history · gone <n>' 'history · dropped <n> outside the agreement' \
+    'history · invalidated <topic>: <claim ids>' 'history · blocked <topic> — <note>' 'history · capped' \
+    'history · unconfirmed <n>' 'history · search not done <P>'
+}
+resume_holds() {  # a resume under the index route, or with a changed or missing history line, re-verifies
+  contains "$(row "$CMD" '**Resume.**')" 'intake=index' "differs from the gate's or is missing" 'every Jira-dependent row' \
+    "a changed result reopens the row's verdict, Task state and routing through Steps 2–3 before Step 4"
+}
+# each clause bites: a copy that drops one of them fails its check
+HB=0
+HT=$(mktemp -d)
+mkdir -p "$HT/$(dirname "$CMD")"
+for clause in 'every Task whose verdict depends on it is held' 'unindexed after sweep' \
+    'a CERTAINTY-GATE question with an owner and the step that closes the gap'; do
+  sed "s/$clause//g" "$ROOT/$CMD" >"$HT/$CMD"
+  ! ROOT="$HT" sh_holds || HB=1
+done
+GB=0
+for clause in 'not indexed' 'unconfirmed'; do
+  sed "s/$clause//g" "$ROOT/$CMD" >"$HT/$CMD"
+  ! ROOT="$HT" gap_names || GB=1
+done
+RB=0
+sed 's/before Step 4//g' "$ROOT/$CMD" >"$HT/$CMD"
+! ROOT="$HT" resume_holds || RB=1
+rm -r "$HT"
+sh_holds && [ "$HB" -eq 0 ]
+check $? "gaps under Not verified and held absence verdicts"
+gap_names && [ "$GB" -eq 0 ]
+check $? "every gap source is named under Not verified"
+resume_holds && [ "$RB" -eq 0 ]
+check $? "resume re-verifies under the index route"
+contains "$(row "$CMD" '**Verified against:**')" 'history index <fp>' 'topics <name>@<12 hex>' 'history live — <reason>'
+check $? "Verified against carries the history line"
+
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done
 [ "${#FAILS[@]}" -eq 0 ] || exit 1
 echo "brainstorm-ba-contract-test: OK ($N checks)"
