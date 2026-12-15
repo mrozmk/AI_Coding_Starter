@@ -269,7 +269,7 @@ function releaseLocks() {
 }
 
 // ---- partition ----------------------------------------------------------------------------------
-function storeHome() {
+export function storeHome() {
   return resolve(process.env.HISTORY_INDEX_HOME || join(homedir(), '.agent-ops', 'history'));
 }
 

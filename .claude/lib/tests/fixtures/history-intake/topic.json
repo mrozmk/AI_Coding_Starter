@@ -1,0 +1,11 @@
+{
+  "name": "reading-list",
+  "keywords": ["reading list", "wishlist"],
+  "components": ["Library"],
+  "projects": ["PROJ", "OPS"],
+  "claims": [
+    { "id": "c1", "cites": ["PROJ-2"] },
+    { "id": "c2", "cites": ["PROJ-3"] }
+  ],
+  "invalidated": ["c2"]
+}

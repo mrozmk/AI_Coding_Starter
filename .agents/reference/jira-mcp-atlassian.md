@@ -159,6 +159,10 @@ way — stop and report, never auto-flip an existing link.
   `next start_at=<n>`) or the outcome (`done keys=<n>` · `incomplete reason=<r> page=<n> keys=<n>`
   · `capped keys=<n>`, exit 3 for the last two); `fail` records an MCP error; `summary` prints the
   unique keys. `/brainstorm-ba` Step 1 uses it.
+- **Requested keys** — `jql --key <KEY-n>` (repeatable, at most 50, keys of `--project` only) adds
+  `key in (…)` to the OR clauses, so one paged search returns both the text matches and the live
+  state of the history candidates; `/brainstorm-ba`'s history route uses it and reconciles the
+  requested keys with the `keys` of `summary` (`.agents/reference/tracker-history.md` → BA intake).
 - **Counting** — `jql --project <KEY> --all` with `page … --max-keys <threshold>`: `capped` means
   "more than the threshold", `done keys=<n>` is exact only for a token read, a single page shorter than the page size (duplicates counted), or an offset read that reached its first `total` — anything else is a lower bound (see Known limits).
   `/setup:start` step 10 counts each client project this way and records the state through `tracker-history.mjs` — the threshold, states and record: `.agents/reference/tracker-history.md`.

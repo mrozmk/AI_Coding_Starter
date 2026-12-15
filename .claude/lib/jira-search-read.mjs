@@ -6,7 +6,7 @@
 // and holds keys and tokens only — never an issue's text.
 //
 //   node jira-search-read.mjs jql --project <KEY> [--term <t>]… [--component <c>]… [--epic <KEY-n>]
-//        [--epic-field parent|epic-link] [--all]
+//        [--epic-field parent|epic-link] [--key <KEY-n>]… [--all]
 //   node jira-search-read.mjs page --state <file> --page <result.json> [--limit 50] [--max-keys 500]
 //   node jira-search-read.mjs fail --state <file> --reason <text>
 //   node jira-search-read.mjs summary --state <file>
@@ -53,6 +53,12 @@ function jql(args) {
     if (!ISSUE_KEY.test(epic)) die('--epic must be an issue key such as PROJ-7');
     clauses.push(field === 'parent' ? `parent = ${epic}` : `"Epic Link" = ${epic}`);
   }
+  const keys = [...new Set(flags(args, '--key'))];
+  for (const k of keys) {
+    if (!ISSUE_KEY.test(k) || !k.startsWith(`${project}-`)) die('--key must be an issue key of --project');
+  }
+  if (keys.length > 50) die('--key takes at most 50 keys per call');
+  if (keys.length) clauses.push(`key in (${keys.join(', ')})`);
   const scope = `project = "${project}"`;
   if (clauses.length) console.log(`${scope} AND (${clauses.join(' OR ')}) ORDER BY key ASC`);
   else if (args.includes('--all')) console.log(`${scope} ORDER BY key ASC`);

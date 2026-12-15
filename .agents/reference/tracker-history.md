@@ -374,3 +374,94 @@ retiring it is a human decision.
 - A Cloud project of exactly 50 issues reads `count unknown` at setup (a full single page) until a
   sync counts it.
 - Confluence Data Center is unsupported (`source unsupported`); reopen counts are not computed.
+- A partition manifest records the host and the account, not the full site: a partition synced for
+  another installation on the same host (a context path) with the same project keys can be chosen
+  by `history-intake.mjs` (#467). Every candidate is still confirmed live against the current site,
+  so a wrong partition adds noise, not a wrong verdict; several covering partitions need `--partition`.
+
+## BA intake
+
+`/brainstorm-ba` reads the history through `.claude/lib/history-intake.mjs` (#467; no network, no
+client text on stdout). Step 0 runs `gate`; Step 1 takes the history route under `intake=index`.
+
+**Gate** — `gate --tracker <jira|github|none> [--partition <fp>]`, first match wins; exit 0 for
+`live` and `index`, 3 for `stop`, 2 for usage:
+
+| # | Condition | Line |
+|---|---|---|
+| 1 | tracker not `jira` | `intake=live reason=tracker-not-jira` |
+| 2 | no record, profile `mode: brownfield` | `intake=stop reason=count-unknown next=/setup:start --rerun (recount)` |
+| 3 | no record otherwise | `intake=live reason=no-record` |
+| 4 | record not JSON, not an object or not schema 1 | `intake=stop reason=record-unreadable next=restore it from git or remove it, then /setup:start --rerun` |
+| 5 | state outside `required` / `optional` (`count unknown`) | `intake=stop reason=count-unknown next=/setup:start --rerun (recount)` |
+| 6 | `optional` and its own `count` / `bound` evaluate to `optional` (else row 5's line) | `intake=live reason=optional` |
+| 7 | no `.agents/wiki/SCHEMA.md` or `index.md` | `intake=stop reason=no-wiki next=/setup:createwikillm` |
+| 8 | no `access` | `intake=stop reason=no-agreement next=record the client agreement (tracker-history.mjs consent)` |
+| 9 | the agreement or `.env` refused (`agreedJira`) | `intake=stop reason=no-agreement next=<its refusal>` |
+| 10 | agreed site with a port or path | `intake=stop reason=site-not-root next=site with a port or path — the index partition cannot be bound to it offline` |
+| 11 | store preflight refused (home or partition) | `intake=stop reason=store-refused next=<the preflight's repair>` |
+| 12 | the host's sync lock held | `intake=stop reason=sync-running next=a sync is running — wait and rerun` |
+| 13 | no `JIRA_URL` partition whose every agreed scope has a `watermark` and `swept_at` timestamp (or `--partition` names none) | `intake=stop reason=no-index next=! node .claude/lib/history-index.mjs sync` |
+| 14 | several covering partitions, no `--partition` | `intake=stop reason=several-partitions next=pass --partition <fp> \| <fp>` |
+| 15 | no usable topic (`topicNote` null, Confluence spaces still agreed) | `intake=stop reason=no-topic next=<the first blocked topic's step \| /setup:distil-history>` |
+| 16 | otherwise | `intake=index partition=<fp> topics=<n>` |
+
+A topic that is only `selected` names `/setup:distil-history --resume <topic>`; a malformed topic is
+named `topic <ordinal>: topic record unreadable`, never by its key.
+
+**Candidates** — `candidates --term <t>… [--component <c>…] [--epic <KEY-n>] [--partition <fp>]
+[--cap <n>] --out <file>` re-runs the gate (a stop prints its line, exit 3; `live` → exit 2), then
+reads the partition's rows of the agreed projects as one snapshot: every row of its scope and in the
+writer's shape, live and gone counts equal to the manifest's `rows` and `gone`, no sync lock and an
+unchanged manifest after the read — else exit 3 `index inconsistent — ! node
+.claude/lib/history-index.mjs sync --sweep`.
+
+- Tier 1 `index`: a row whose summary, a label or a component holds every word of a term
+  (case-insensitive), whose component equals a `--component`, or whose Epic or parent is `--epic`;
+  score = terms matched + components and Epic matched.
+- Tier 2 `wiki:<topic>#<claim>`: the Jira keys cited by the surviving (not invalidated) claims of a
+  usable topic whose name, page keywords or area components match a term.
+- Tier 3 `link`: the one-hop links of a tier-1 hit.
+- Every source: a key outside the agreed projects is `dropped`, a gone row is `gone` (never a
+  candidate, its links never followed). Order: tier, score, `updated` descending, key; cut at
+  `--cap` (default 50) → `capped`.
+- Out file (new, `0600`, outside the repository and the store): `{schema, partition, projects,
+  scopes: {P: {watermark, swept_at, gaps}}, conf_scopes: {space: {gaps}}, candidates: [{key,
+  project, sources, tier, score}], topics: {used: [{name, status, claims12, invalidated}], blocked:
+  [{name, note}]}, dropped, gone, capped}` — gap kinds only, never a detail, no summary or title.
+- stdout: `candidates=<n> index=<n> wiki=<n> link=<n> dropped=<n> gone=<n> capped=<yes|no> gaps=<n>`.
+
+**Route** — `/brainstorm-ba` Step 1 → The history route: the candidate set is the union of the
+known issues, the candidates file and one all-dates scoped live search per searched project whose
+JQL carries the candidates as `--key`; every requested key the search does not return is read
+directly; the directly affected issues and the code are read live before any verdict; every gap is
+named under *Not verified* and an absence verdict a gap can hide is held.
+
+### Measured
+
+`eval --cases <file> --primary <P> [--partition <fp>]` runs `candidates` in-process per labelled
+case and prints its figures. Synthetic labelled set (`.claude/lib/tests/fixtures/history-intake/`);
+tokens are the `1500 + 300 × comments` heuristic, not measured. `search_pages` counts one page per
+50 offline-or-live keys of each searched project (at least one; a known key is a direct read);
+`sweep_pages` is what a full enumeration of the agreed projects would read.
+
+| case | offline | live | known | union | found_offline | found_union | recall | recall_offline | dropped | search_pages | sweep_pages | tokens |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| summary | 1 | 1 | 0 | 1 | 1 | 1 | 1 | 1 | 0 | 3 | 3 | 2700 |
+| rename | 1 | 0 | 0 | 1 | 1 | 1 | 1 | 1 | 0 | 3 | 3 | 2100 |
+| link | 2 | 0 | 0 | 2 | 1 | 1 | 1 | 1 | 0 | 3 | 3 | 4200 |
+| description | 0 | 1 | 0 | 1 | 0 | 1 | 1 | 0 | 0 | 3 | 3 | 1500 |
+| redacted | 1 | 0 | 0 | 1 | 1 | 1 | 1 | 1 | 0 | 3 | 3 | 1500 |
+| gone | 0 | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0 | 3 | 3 | 0 |
+| second-project | 1 | 1 | 0 | 1 | 1 | 1 | 1 | 1 | 0 | 3 | 3 | 2100 |
+| foreign-link | 1 | 0 | 0 | 1 | 1 | 1 | 1 | 1 | 1 | 3 | 3 | 1800 |
+| known-only | 0 | 0 | 1 | 1 | 0 | 1 | 1 | 0 | 0 | 3 | 3 | 1500 |
+| known-live-overlap | 0 | 1 | 1 | 1 | 0 | 1 | 1 | 0 | 0 | 3 | 3 | 1500 |
+| page-boundary | 0 | 51 | 0 | 51 | 0 | 1 | 1 | 0 | 0 | 4 | 3 | 76500 |
+| known-plus-fifty | 0 | 50 | 1 | 51 | 0 | 1 | 1 | 0 | 0 | 3 | 3 | 76500 |
+| none | 0 | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0 | 3 | 3 | 0 |
+| total | 7 | 105 | 3 | 112 | 6 | 11 | 1 | 0.55 | 1 | 40 | 39 | 171900 |
+
+Recall over the union is 1.0 on every duplicate case; the offline share alone is 0.55 — the
+description-only, known-only and large live cases are found only by the live search or a direct
+read, which is why the route keeps the live text search ([D1]).
