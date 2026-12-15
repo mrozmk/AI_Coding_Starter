@@ -350,6 +350,7 @@ Read the file or URL provided by the user.
 - New page: follow format from SCHEMA.md (frontmatter required)
 - Existing page: update content, change `updated:` date in frontmatter
 - Location: `.agents/wiki/concepts/`, `.agents/wiki/reference/`, or `.agents/wiki/meta/`
+- The ingest never edits a `generator: history-distil` page — repairs go through `/setup:distil-history`.
 
 ### 5. Update `.agents/wiki/index.md`
 Add new page or update description of modified page.
@@ -434,6 +435,7 @@ On "yes": hand off to `/wiki-ingest` (or inline-create a page following SCHEMA.m
 ```markdown
 ---
 description: Health check — scan the wiki for contradictions, stale data, and missing cross-references
+allowed-tools: Bash(node .claude/lib/history-distil.mjs verify)
 ---
 
 # Wiki Lint
@@ -455,6 +457,16 @@ Lint does not need to run after every ingest — it is a periodic maintenance pa
 - List every `.md` file under `.agents/wiki/concepts/`, `.agents/wiki/reference/`, `.agents/wiki/meta/`
 
 ### 2. Check each category
+
+Pages whose frontmatter has `generator: history-distil` are checked only under **History claims** — skip them in every other category below.
+
+**History claims** (severity: critical / warning)
+- When `.agents/wiki/meta/history-coverage.json` exists, run `node .claude/lib/history-distil.mjs verify`
+- A topic with `stale` or `invalidated` claim ids → critical
+- `sweep_due`, `sync_due`, an `unverifiable` count or a topic note → warning
+- Suggested fixes: `/setup:distil-history --refresh`, then `/setup:distil-history --resume <topic>`; for a due sweep `! node .claude/lib/history-index.mjs sync --sweep`
+- A report line about a history page carries only its path, claim ids, counts and codes — never a statement or a quote
+- `verify` exits 2 (no `.env`, no client agreement, an unsafe store) → one warning line with its message; the other categories still run
 
 **Contradictions** (severity: critical)
 - Find pages making conflicting claims about the same fact, stat, or procedure
@@ -501,6 +513,8 @@ After the report:
 
 Do NOT auto-fix without explicit confirmation.
 
+The fix phase never edits a `generator: history-distil` page — repairs go through `/setup:distil-history`.
+
 On confirmation, apply fixes one category at a time. Update `.agents/wiki/log.md` with a single entry:
 \`\`\`
 ## [YYYY-MM-DD] lint | Fixed N issues — {brief summary}
@@ -509,6 +523,7 @@ On confirmation, apply fixes one category at a time. Update `.agents/wiki/log.md
 ## CRITICAL rules
 - Never delete wiki pages without confirmation — orphans may be intentional drafts.
 - Never silently edit content during lint; lint reports, `/wiki-ingest` edits.
+- Never hand-edit a `generator: history-distil` page — the next `/setup:distil-history` run refuses a page that changed since its own write.
 - If wiki and raw sources disagree, flag and surface both — do not resolve unilaterally.
 ```
 

@@ -10,10 +10,13 @@
 //   node history-distil.mjs args --topic <name> --out <file> [--date YYYY-MM-DD]
 //   node history-distil.mjs render --topic <name> --result <file> [--date YYYY-MM-DD]
 //   node history-distil.mjs ledger --topic <name> [--date YYYY-MM-DD]
+//   node history-distil.mjs verify [--topic <name>] [--date YYYY-MM-DD]
+//   node history-distil.mjs invalidate [--topic <name>] [--date YYYY-MM-DD]
 //
 // No network. `select` and `args` write only a new file outside the repository; `approve`, `render` and
 // `ledger` write the coverage record, the topic page, the wiki index and log, docs/discovery.md and
-// PRD §13, each through a symlink and containment check. stdout carries counts, ids and reason codes —
+// PRD §13, each through a symlink and containment check. `verify` (#466) reads the private index
+// read-only and writes nothing; `invalidate` writes only the coverage record, the topic page and log.md. stdout carries counts, ids and reason codes —
 // never a statement, a quote, a summary or an issue key list.
 // Exit 0 ok · 2 usage or refusal (nothing written) · 3 a lock held or a symlinked / non-regular target ·
 // 4 a file changed during the write.
@@ -23,7 +26,9 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readRecord, today, siteFingerprint } from './tracker-history.mjs';
-import { findPartitions, agreedJira, loadRows, redactText, keyCmp, nearestExisting } from './history-index.mjs';
+import {
+  findPartitions, agreedJira, loadRows, redactText, keyCmp, nearestExisting, storePreflight, readRowsStrict,
+} from './history-index.mjs';
 import { writeReplace } from './coding-standards-render.mjs';
 import { questionEntries, openQuestions, parkedQuestions, nextQid, isClosed } from './discovery-ledger.mjs';
 import { loadInventory, sha256, within } from './backlog-check.mjs';
@@ -424,6 +429,7 @@ function workflowArgs(args) {
   const topic = flag(args, '--topic');
   const date = dateArg(args);
   const t = topicEntry(readCoverage(root).cov, topic);
+  if (t.page?.pending_op === 'invalidate') fail(PENDING_INVALIDATE);
   const { rec, agreed } = agreedSite(root);
   if (siteFingerprint('jira', agreed.env.JIRA_URL) !== t.site_fp) fail('site changed since approval — approve the topic again under this site');
   const projects = new Set(rec.access.jira_projects);
@@ -468,6 +474,15 @@ function productWiki(schema) {
   const end = lines.findIndex((l, i) => i > at && l.startsWith('## '));
   return RUNTIME_READER.test(lines.slice(at + 1, end < 0 ? undefined : end).join('\n'));
 }
+
+/** null when the wiki takes history pages (developer-only, Scenario A); else the refusal [#465 D9]. */
+function wikiRefusal(root) {
+  const schema = readIf(root, '.agents/wiki/SCHEMA.md');
+  if (schema === null || readIf(root, '.agents/wiki/index.md') === null) return 'no wiki — run /setup:createwikillm (Scenario A) first';
+  return productWiki(schema) ? WIKI_REFUSAL : null;
+}
+
+const PENDING_INVALIDATE = 'interrupted invalidate — rerun /setup:distil-history --refresh';
 
 const oneLine = (s) => String(s).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
 /** An issue-derived span for a ledger line: one physical line, no `"` and no `→`, wrapped in quotes. */
@@ -634,9 +649,10 @@ function render(args) {
   try {
     const { text: covText, cov } = readCoverage(root);
     const t = topicEntry(cov, topic);
-    const schema = readIf(root, '.agents/wiki/SCHEMA.md');
-    if (schema === null || readIf(root, '.agents/wiki/index.md') === null) fail('no wiki — run /setup:createwikillm (Scenario A) first');
-    if (productWiki(schema)) fail(WIKI_REFUSAL);
+    // A render over a pending invalidate would replace its pending hash while the page sits at it.
+    if (t.page?.pending_op === 'invalidate') fail(PENDING_INVALIDATE);
+    const w = wikiRefusal(root);
+    if (w) fail(w);
     let res;
     try { res = JSON.parse(fs.readFileSync(path.resolve(resultFile), 'utf8')); } catch { res = null; }
     if (!res || typeof res !== 'object' || Array.isArray(res)) fail('--result is not a Workflow result object');
@@ -743,6 +759,11 @@ function render(args) {
     const survivors = [...alive.values()];
 
     if (!survivors.length) {
+      // A stale topic keeps its marked page; the record says the re-distil left nothing.
+      if (t.status === 'stale') {
+        cov.topics[topic] = { ...t, invalidated: { ...t.invalidated, redistil: { on: date, outcome: 'nothing survived' } } };
+        commitFile(safeTarget(root, COVERAGE), covText, coverageText(cov));
+      }
       process.stdout.write(`${JSON.stringify({ topic, page: null, claims: 0, refused: tally(refused), questions: 0, held: 0, handoffs: 0, notWritten: 'nothing survived' })}\n`);
       return 0;
     }
@@ -790,6 +811,7 @@ function render(args) {
     const open = openQuestions(disc);
     const slice = sliceOne(prd);
     const firstCite = (id) => alive.get(id).citations[0];
+    const prevKeys = (ref) => (t.questions ?? []).find((p) => p?.ref === ref && Array.isArray(p.keys))?.keys;
     const questions = [];
     const handoffs = [];
     for (const cand of cands.values()) {
@@ -807,9 +829,12 @@ function render(args) {
         basis = `history ${topic} ${date} — gap — ${cand.missing} ${at(cl[0])}`;
       }
       const ref = `hq-${sha256(`${topic}|${cand.cid}`).slice(0, 12)}`;
-      const keys = new Set(cl.flatMap((c) => c.citations.map((x) => x.key)));
-      const q = { ref, class: cand.class, claims: cand.claims, text, basis, blocks: 'no', routing: 'held', held: null, id: null, linked: null, settled_by: null, _keys: keys.size };
-      if (cand.quals.length > 1) q.held = 'question qualification ambiguous';
+      const keys = [...new Set(cl.flatMap((c) => c.citations.map((x) => x.key)))].sort();
+      const q = { ref, class: cand.class, claims: cand.claims, text, basis, blocks: 'no', routing: 'held', held: null, id: null, linked: null, settled_by: null, keys };
+      // [D-Q]: a ref first bound to other keys names other evidence — never reuse its Q-n.
+      const bound = t.question_keys?.[ref] ?? prevKeys(ref);
+      if (Array.isArray(bound) && bound.join('\n') !== keys.join('\n')) q.held = 'question evidence changed';
+      else if (cand.quals.length > 1) q.held = 'question qualification ambiguous';
       else if (!cand.quals.length || !['business', 'technical'].includes(cand.quals[0].subject)) q.held = 'question unqualified';
       else {
         const qual = cand.quals[0];
@@ -830,10 +855,10 @@ function render(args) {
       }
       questions.push(q);
     }
-    questions.sort((a, b) => CLASS_RANK[a.class] - CLASS_RANK[b.class] || b._keys - a._keys || (a.claims[0] < b.claims[0] ? -1 : a.claims[0] > b.claims[0] ? 1 : 0));
+    questions.sort((a, b) => CLASS_RANK[a.class] - CLASS_RANK[b.class] || b.keys.length - a.keys.length || (a.claims[0] < b.claims[0] ? -1 : a.claims[0] > b.claims[0] ? 1 : 0));
     const seenRef = new Set();
     const ranked = questions.filter((q) => (seenRef.has(q.ref) ? false : seenRef.add(q.ref))).map((q, i) => {
-      const { _keys, held, ...rest } = q;
+      const { held, ...rest } = q;
       return { rank: i + 1, ...rest, ...(held ? { held } : {}) };
     });
 
@@ -858,8 +883,11 @@ function render(args) {
     const pageAbs = safeTarget(root, pageRel(topic));
     const indexAbs = safeTarget(root, '.agents/wiki/index.md');
     const logAbs = safeTarget(root, '.agents/wiki/log.md');
-    // The pending entry keeps the previous page hash: an interrupted re-render still knows its own page.
-    cov.topics[topic] = { ...t, page: { ...t.page, path: `concepts/${topic}.md`, pending_sha256: pageSha } };
+    // The pending entry names the page now on disk: a second interruption never orphans the page an
+    // earlier interrupted render installed.
+    const onDisk = readIf(root, pageRel(topic));
+    const diskSha = onDisk === null ? null : sha256(onDisk);
+    cov.topics[topic] = { ...t, page: { path: `concepts/${topic}.md`, ...(diskSha ? { sha256: diskSha } : {}), pending_sha256: pageSha } };
     const pending = coverageText(cov);
     commitFile(covAbs, covText, pending);
     writeReplace(pageAbs, page.text);
@@ -867,9 +895,14 @@ function render(args) {
     writeReplace(indexAbs, upsertIndex(index, topic, `- [${page.title}](concepts/${topic}.md) — history topic · ${page.claims} claims · inferred`));
     const log = readIf(root, '.agents/wiki/log.md') ?? '# Wiki Log\n\n---\n';
     writeReplace(logAbs, insertLog(log, `## [${date}] distil | ${topic} — ${page.claims} claims, ${refused.length} refused, ${ledgerBound} questions`));
-    const { page: _old, ...base } = t;
+    const { page: _old, invalidated: _inv, ...base } = t;
+    const claims = survivors.map((c) => ({ id: c.id, kind: c.kind, cites: c.citations.map((x) => ({ key: x.key, version: x.version })) }));
+    const newRefs = Object.fromEntries(ranked.filter((q) => !Object.hasOwn(t.question_keys ?? {}, q.ref))
+      .map((q) => [q.ref, prevKeys(q.ref) ?? q.keys]));
     cov.topics[topic] = {
-      ...base, status: 'distilled', page: { path: `concepts/${topic}.md`, sha256: pageSha }, reads, refused, handoffs,
+      ...base, status: 'distilled', page: { path: `concepts/${topic}.md`, sha256: pageSha },
+      claims, claims_sha256: sha256(JSON.stringify(claims)), claims_page_sha256: pageSha,
+      question_keys: { ...t.question_keys, ...newRefs }, reads, refused, handoffs,
       questions: ranked, deciding_sha256: decidingSha(root),
       measure: { items_read: reads.read, followed: nFollowed, claims: survivors.length, refused: refused.length, pages: 1,
         questions: ranked.length, tokens, client_minutes: null },
@@ -920,6 +953,7 @@ function ledger(args) {
     try {
       const { text: covText, cov } = readCoverage(root);
       const t = topicEntry(cov, topic);
+      if (t.page?.pending_op === 'invalidate') fail(PENDING_INVALIDATE);
       if (t.status !== 'distilled') fail(`topic not distilled — run render for ${topic} first`);
       const discAbs = safeTarget(root, 'docs/discovery.md');
       const prdAbs = safeTarget(root, 'docs/PRD.md');
@@ -975,8 +1009,329 @@ function ledger(args) {
   } finally { releaseWiki(); }
 }
 
+// ---- claim refresh (#466) -------------------------------------------------------------------------
+// The citation states, first match wins (tracker-history.md → Claim refresh).
+export const CLAIM_STATES = ['unverifiable', 'withdrawn', 'absent', 'changed', 'behind', 'current'];
+export const SWEEP_DAYS = 30;
+// A claim takes the first of these among its citations; withdrawn and changed make it stale.
+const CLAIM_RANK = ['withdrawn', 'changed', 'unverifiable', 'absent', 'behind', 'current'];
+const GAP_KINDS = ['run incomplete', 'not swept', 'unindexed after sweep', 'epic unresolved', 'source unsupported'];
+const TOPIC_STATUS = ['selected', 'approved', 'distilled', 'stale'];
+const HEX64 = /^[0-9a-f]{64}$/;
+const SITE_CHANGED = 'unverifiable — site changed';
+const MAP_UNREADABLE = 'claim map unreadable — re-render';
+const NOTHING_SURVIVED = 'stale — nothing survived; the marked page stays';
+const REFRESH_USAGE = 'usage: history-distil.mjs verify|invalidate [--topic <name>] [--date YYYY-MM-DD]';
+
+/** Compares two versions as instants, or as strings when either does not parse: 1, -1 or 0. */
+function cmpVersion(a, b) {
+  const x = Date.parse(a);
+  const y = Date.parse(b);
+  if (!Number.isNaN(x) && !Number.isNaN(y)) return x > y ? 1 : x < y ? -1 : 0;
+  return a > b ? 1 : a < b ? -1 : 0;
+}
+
+const citeKey = (k) => typeof k === 'string' && (KEY_RE.test(k) || CONF_RE.test(k)) && !secret(k);
+
+/** The claim map of `t` holds only ids, kinds, keys and versions of the closed shapes. */
+function validMap(t) {
+  if (!Array.isArray(t.claims) || !t.claims.length) return false;
+  const ids = new Set();
+  for (const c of t.claims) {
+    if (!c || typeof c !== 'object' || typeof c.id !== 'string' || !ID_RE.test(c.id) || secret(c.id) || ids.has(c.id)) return false;
+    ids.add(c.id);
+    if (!KINDS.includes(c.kind) || !Array.isArray(c.cites) || !c.cites.length) return false;
+    for (const x of c.cites) {
+      if (!x || typeof x !== 'object' || !citeKey(x.key)) return false;
+      if (x.version !== null && !(version(x.version) && !secret(x.version))) return false;
+    }
+  }
+  return true;
+}
+
+/** The stored invalidation of `t` (absent, or {on, claims: [{id, state, key}], redistil?}) is well formed. */
+function validInvalidated(t) {
+  const inv = t.invalidated;
+  if (inv === undefined) return true;
+  if (!inv || typeof inv !== 'object' || !realDate(inv.on) || !Array.isArray(inv.claims)) return false;
+  if (inv.redistil !== undefined && !(realDate(inv.redistil?.on) && inv.redistil.outcome === 'nothing survived')) return false;
+  const ids = new Set(t.claims.map((c) => c.id));
+  return inv.claims.every((x) => x && typeof x === 'object' && ids.has(x.id) && ['changed', 'withdrawn'].includes(x.state) && citeKey(x.key));
+}
+
+/** The blocking note of a topic, or null when its claims can be classified. Reads no store. */
+function topicNote(root, topic, t, { projects, siteFp, recover }) {
+  if (t.status !== 'distilled' && t.status !== 'stale') return 'not distilled';
+  if (typeof t.partition !== 'string' || !/^[0-9a-f]{16}$/.test(t.partition) || siteFp !== t.site_fp) return SITE_CHANGED;
+  const keyProject = (k) => (typeof k === 'string' ? KEY_RE.exec(k)?.[1] : undefined);
+  const read = Array.isArray(t.read) ? t.read.map((x) => x?.key) : [];
+  const cited = (Array.isArray(t.claims) ? t.claims : []).flatMap((c) => (Array.isArray(c?.cites) ? c.cites : []))
+    .map((x) => x?.key).filter((k) => typeof k === 'string' && KEY_RE.test(k));
+  const approved = Array.isArray(t.allowlist?.jira_projects) ? t.allowlist.jira_projects : [];
+  if (![...read, ...cited].every((k) => projects.has(keyProject(k))) || !approved.every((p) => projects.has(p))) {
+    return 'unverifiable — outside the current agreement';
+  }
+  if (t.claims === undefined) return 'claims not recorded — re-render';
+  if (!validMap(t)) return MAP_UNREADABLE;
+  const pg = t.page && typeof t.page === 'object' ? t.page : {};
+  const pendingInvalidate = pg.pending_op === 'invalidate';
+  if (pendingInvalidate && !recover) return PENDING_INVALIDATE;
+  if ((!pendingInvalidate && pg.pending_sha256 !== undefined) || t.claims_page_sha256 !== pg.sha256
+    || !HEX64.test(String(pg.sha256)) || (pendingInvalidate && !HEX64.test(String(pg.pending_sha256)))) {
+    return `interrupted write — rerun /setup:distil-history --resume ${topic}`;
+  }
+  const slot = pageSlot(root, topic, t);
+  if (slot) return slot;
+  if (t.claims_sha256 !== sha256(JSON.stringify(t.claims)) || !validInvalidated(t)) return MAP_UNREADABLE;
+  if (readIf(root, pageRel(topic)) === null) return `page missing — rerun /setup:distil-history --resume ${topic}`;
+  return null;
+}
+
+/** One partition's manifest and the rows of its cited scopes, read after the containment preflight. */
+function readPartition(host, fp, scopes) {
+  const pf = storePreflight(host, fp, fail);
+  if (!pf.exists) return null;
+  const mpath = path.join(pf.dir, 'manifest.json');
+  const mtext = fs.readFileSync(mpath, 'utf8');
+  let manifest;
+  try { manifest = JSON.parse(mtext); } catch { manifest = null; }
+  if (!manifest || typeof manifest !== 'object') manifest = null;
+  const rows = new Map();
+  for (const scope of scopes) {
+    const P = scope.slice('jira/'.length);
+    rows.set(scope, manifest?.scopes?.[scope] ? readRowsStrict(path.join(pf.dir, 'jira', `${P}.jsonl`)) : null);
+  }
+  // A sync replacing rows before it publishes its gaps: no consistent snapshot, nothing to trust.
+  let moved;
+  try { moved = fs.existsSync(path.join(path.dirname(pf.dir), '.lock')) || fs.readFileSync(mpath, 'utf8') !== mtext; } catch { moved = true; }
+  if (moved) for (const scope of scopes) rows.set(scope, null);
+  return { manifest, rows };
+}
+
+function citeState(x, part) {
+  if (CONF_RE.test(x.key) || typeof x.version !== 'string') return 'unverifiable';
+  const scope = `jira/${KEY_RE.exec(x.key)[1]}`;
+  const rows = part?.rows.get(scope);
+  if (!rows) return 'unverifiable';
+  const row = rows.get(x.key);
+  if (!row) return 'absent';
+  if (row.gone) {
+    const unindexed = (part.manifest.gaps ?? []).some((g) => g?.scope === scope && g.kind === 'unindexed after sweep');
+    return unindexed ? 'unverifiable' : 'withdrawn';
+  }
+  if (typeof row.updated !== 'string' || !row.updated) return 'unverifiable';
+  const c = cmpVersion(row.updated, x.version);
+  return c > 0 ? 'changed' : c < 0 ? 'behind' : 'current';
+}
+
+const dayOf = (v) => (typeof v === 'string' && VERSION_RE.test(v) ? v.slice(0, 10) : null);
+const daysBetween = (a, b) => (Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000;
+
+/** The index line of one cited scope. */
+function scopeLine(fp, scope, part, { distilledOn, cites, date }) {
+  const sc = part?.manifest?.scopes?.[scope];
+  const s = sc && typeof sc === 'object' ? sc : {};
+  const gaps = new Set((part?.manifest?.gaps ?? []).filter((g) => g?.scope === scope && GAP_KINDS.includes(g.kind)).map((g) => g.kind));
+  if (s.progress) gaps.add('run incomplete');
+  if (typeof s.swept_at === 'string' && typeof s.last_run?.started === 'string' && s.last_run.started > s.swept_at) gaps.add('not swept');
+  const swept = dayOf(s.swept_at);
+  const sweepDue = !swept || gaps.has('not swept') || daysBetween(swept, date) > SWEEP_DAYS || distilledOn.some((d) => swept < d);
+  return {
+    partition: fp, scope, watermark: dayOf(s.watermark), swept, gaps: [...gaps].sort(), sweep_due: sweepDue,
+    sync_due: cites.some((st) => st === 'behind'),
+  };
+}
+
+/**
+ * The reads shared by verify and invalidate — no lock, every refusal a `fail`: the coverage record, the
+ * agreement, each topic's blocking note, then the private rows of the topics without one.
+ */
+function check(root, { topic, date, recover = false }) {
+  const { text: covText, cov } = readCoverage(root);
+  if (covText === null) fail('no coverage record — run /setup:distil-history first');
+  const { rec, agreed } = agreedSite(root);
+  let names;
+  if (topic !== undefined) { topicEntry(cov, topic); names = [topic]; } else names = Object.keys(cov.topics).sort();
+  const ctx = { projects: new Set(rec.access.jira_projects), siteFp: siteFingerprint('jira', agreed.env.JIRA_URL), recover };
+  const topics = names.map((name, i) => {
+    const t = cov.topics[name];
+    const ok = TOPIC_RE.test(name) && t && typeof t === 'object' && !Array.isArray(t);
+    const note = ok ? topicNote(root, name, t, ctx) : 'topic record unreadable';
+    return { name, ordinal: i + 1, t: ok ? t : null, note, blocked: note !== null };
+  });
+  const live = topics.filter((x) => !x.blocked);
+  const jiraScopes = (t) => [...new Set(t.claims.flatMap((c) => c.cites).filter((x) => KEY_RE.test(x.key)).map((x) => `jira/${KEY_RE.exec(x.key)[1]}`))];
+  const parts = new Map();
+  for (const fp of [...new Set(live.map((x) => x.t.partition))].sort()) {
+    const scopes = [...new Set(live.filter((x) => x.t.partition === fp).flatMap((x) => jiraScopes(x.t)))].sort();
+    parts.set(fp, { scopes, part: readPartition(agreed.host, fp, scopes) });
+  }
+  const scopeCites = new Map();
+  for (const x of live) {
+    const { part } = parts.get(x.t.partition);
+    if (!part) { x.note = SITE_CHANGED; x.blocked = true; continue; }
+    x.states = {};
+    x.staleCites = [];
+    for (const c of x.t.claims) {
+      const states = c.cites.map((y) => citeState(y, part));
+      c.cites.forEach((y, i) => {
+        if (!KEY_RE.test(y.key)) return;
+        const k = `${x.t.partition}\0jira/${KEY_RE.exec(y.key)[1]}`;
+        if (!scopeCites.has(k)) scopeCites.set(k, { states: [], distilledOn: [] });
+        scopeCites.get(k).states.push(states[i]);
+        if (realDate(x.t.distilled_on)) scopeCites.get(k).distilledOn.push(x.t.distilled_on);
+      });
+      const state = CLAIM_RANK.find((s) => states.includes(s));
+      x.states[c.id] = state;
+      if (state === 'withdrawn' || state === 'changed') x.staleCites.push({ id: c.id, state, key: c.cites[states.indexOf(state)].key });
+    }
+  }
+  const index = [];
+  for (const [fp, { scopes, part }] of parts) {
+    if (!part) continue;
+    for (const scope of scopes) {
+      const sc = scopeCites.get(`${fp}\0${scope}`);
+      if (sc) index.push(scopeLine(fp, scope, part, { distilledOn: sc.distilledOn, cites: sc.states, date }));
+    }
+  }
+  // `report` is the whole stdout projection of a topic; the issue keys and the entry stay beside it.
+  return {
+    covText, cov, index,
+    topics: topics.map((x) => {
+      const classified = !x.blocked;
+      const states = classified ? x.states : {};
+      const counts = Object.fromEntries(CLAIM_STATES.map((s) => [s, Object.values(states).filter((v) => v === s).length]));
+      const note = classified ? (x.t.status === 'stale' && x.t.invalidated?.redistil ? NOTHING_SURVIVED : null) : x.note;
+      return {
+        report: {
+          topic: TOPIC_RE.test(x.name) ? x.name : null, ordinal: x.ordinal,
+          status: TOPIC_STATUS.includes(x.t?.status) ? x.t.status : 'unknown', note, claims: states, counts,
+          stale: classified ? x.staleCites.map((s) => s.id) : [],
+          invalidated: classified ? (x.t.invalidated?.claims ?? []).map((m) => m.id) : [],
+        },
+        blocked: x.blocked, staleCites: classified ? x.staleCites : [], name: x.name, entry: x.t,
+      };
+    }),
+  };
+}
+
+/** Only `--topic <name>` and `--date <value>`, each at most once and with a value. */
+function optionGrammar(args) {
+  const seen = new Set();
+  for (let i = 0; i < args.length; i += 2) {
+    const a = args[i];
+    if (!['--topic', '--date'].includes(a) || seen.has(a) || i + 1 >= args.length) fail(REFRESH_USAGE);
+    if (a === '--topic' && !TOPIC_RE.test(args[i + 1])) fail(REFRESH_USAGE);
+    seen.add(a);
+  }
+}
+
+function verifyOp(args) {
+  optionGrammar(args);
+  const date = dateArg(args);
+  const { index, topics } = check(repoRoot(), { topic: flag(args, '--topic'), date });
+  process.stdout.write(`${JSON.stringify({ index, topics: topics.map((x) => x.report) })}\n`);
+  return 0;
+}
+
+/**
+ * The page with each mark's claim line flagged `invalidated (<state> <date>)`, `status: stale` in the
+ * frontmatter and one `**Invalidated**:` line; null when a claim line is not exactly one positional match.
+ */
+function markPage(text, marks, topic, date) {
+  const lines = text.split('\n');
+  const fmEnd = lines.indexOf('---', 1);
+  if (lines[0] !== '---' || fmEnd < 0) return null;
+  const states = STATES.join('|');
+  for (const m of marks) {
+    const re = new RegExp(`^(- \\*\\*${m.id}\\*\\* · (?:${KINDS.join('|')}) · (?:${states}) · )(inferred|invalidated \\((?:changed|withdrawn) [0-9]{4}-[0-9]{2}-[0-9]{2}\\)) — `);
+    const hits = [];
+    lines.forEach((l, i) => { if (i > fmEnd) { const x = re.exec(l); if (x) hits.push([i, x]); } });
+    if (hits.length !== 1) return null;
+    const [i, x] = hits[0];
+    if (x[2] === 'inferred') lines[i] = `${x[1]}invalidated (${m.state} ${date}) — ${lines[i].slice(x[0].length)}`;
+  }
+  const st = lines.findIndex((l, i) => i > 0 && i < fmEnd && (l === 'status: inferred' || l === 'status: stale'));
+  if (st < 0) return null;
+  lines[st] = 'status: stale';
+  const line = `**Invalidated**: ${marks.length} claims on ${date} — /setup:distil-history --resume ${topic} re-distils the topic`;
+  const at = lines.findIndex((l, i) => i > fmEnd && l.startsWith('**Invalidated**:'));
+  if (at >= 0) lines[at] = line;
+  else {
+    const upd = lines.findIndex((l, i) => i > fmEnd && l.startsWith('**Last updated**:'));
+    if (upd < 0) return null;
+    lines.splice(upd + 1, 0, line);
+  }
+  return lines.join('\n');
+}
+
+function invalidateOp(args) {
+  optionGrammar(args);
+  const root = repoRoot();
+  const date = dateArg(args);
+  // Phase 1 — every read and every refusal, before the lock.
+  const c = check(root, { topic: flag(args, '--topic'), date, recover: true });
+  const w = wikiRefusal(root);
+  const out = { invalidated: [], skipped: [], unchanged: [] };
+  const plan = [];
+  for (const x of c.topics) {
+    const skip = (reason) => out.skipped.push({ topic: x.report.topic, reason });
+    if (x.blocked) { skip(x.report.note); continue; }
+    if (w) { skip(w); continue; }
+    const t = x.entry;
+    const text = readIf(root, pageRel(x.name));
+    if (text === null) { skip(`page missing — rerun /setup:distil-history --resume ${x.name}`); continue; }
+    const slot = pageSlot(root, x.name, t);
+    if (slot) { skip(slot); continue; }
+    const pg = t.page;
+    if (pg.pending_op === 'invalidate' && sha256(text) === pg.pending_sha256) {
+      plan.push({ x, text, finish: true, payload: t.invalidated, nextSha: pg.pending_sha256 });
+      continue;
+    }
+    const byId = new Map((t.invalidated?.claims ?? []).map((m) => [m.id, m]));
+    for (const s of x.staleCites) if (!byId.has(s.id)) byId.set(s.id, s);
+    const marks = [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    if (!pg.pending_op && marks.length === (t.invalidated?.claims?.length ?? 0)) { out.unchanged.push(x.name); continue; }
+    const next = markPage(text, marks, x.name, date);
+    if (next === null) { skip('page does not match the claim map — re-render'); continue; }
+    const redistil = t.invalidated?.redistil;
+    plan.push({ x, text, finish: false, next, nextSha: sha256(next), payload: { on: date, claims: marks, ...(redistil ? { redistil } : {}) } });
+  }
+  // Phase 2 — revalidate, then write: 1. coverage pending, 2. page, 3. log line, 4. coverage final.
+  if (plan.length) {
+    const release = lock(root, WIKI_LOCK, 'history-distil write');
+    try {
+      if (readIf(root, COVERAGE) !== c.covText) fail('the coverage record changed since the check — rerun', 4);
+      if (wikiRefusal(root)) fail('the wiki changed since the check — rerun', 4);
+      for (const p of plan) if (readIf(root, pageRel(p.x.name)) !== p.text) fail(`the page of ${p.x.name} changed since the check — rerun`, 4);
+      const covAbs = safeTarget(root, COVERAGE);
+      const { cov } = c;
+      let cur = c.covText;
+      const commitCov = () => { const n = coverageText(cov); commitFile(covAbs, cur, n); cur = n; };
+      for (const p of plan) {
+        const t = p.x.entry;
+        const { pending_sha256: _ps, pending_op: _po, ...pg } = t.page;
+        if (!p.finish) {
+          cov.topics[p.x.name] = { ...t, invalidated: p.payload, page: { ...pg, pending_sha256: p.nextSha, pending_op: 'invalidate' } };
+          commitCov();
+          commitFile(safeTarget(root, pageRel(p.x.name)), p.text, p.next);
+        }
+        const entry = `## [${p.payload.on}] invalidate | ${p.x.name} — ${p.payload.claims.length} claims`;
+        const logAbs = safeTarget(root, '.agents/wiki/log.md');
+        const logNow = readIf(root, '.agents/wiki/log.md');
+        if (!(logNow ?? '').split('\n').includes(entry)) commitFile(logAbs, logNow, insertLog(logNow ?? '# Wiki Log\n\n---\n', entry));
+        cov.topics[p.x.name] = { ...t, status: 'stale', invalidated: p.payload, page: { ...pg, sha256: p.nextSha }, claims_page_sha256: p.nextSha };
+        commitCov();
+        out.invalidated.push({ topic: p.x.name, claims: p.payload.claims.length });
+      }
+    } finally { release(); }
+  }
+  process.stdout.write(`${JSON.stringify(out)}\n`);
+  return 0;
+}
+
 // ---- main -----------------------------------------------------------------------------------------
-const USAGE = 'usage: history-distil.mjs select|approve|args|render|ledger … (see the header)';
+const USAGE = 'usage: history-distil.mjs select|approve|args|render|ledger|verify|invalidate … (see the header)';
 export function main(argv) {
   const [cmd, ...args] = argv;
   try {
@@ -985,6 +1340,8 @@ export function main(argv) {
     if (cmd === 'args') return workflowArgs(args);
     if (cmd === 'render') return render(args);
     if (cmd === 'ledger') return ledger(args);
+    if (cmd === 'verify') return verifyOp(args);
+    if (cmd === 'invalidate') return invalidateOp(args);
     return fail(USAGE);
   } catch (e) {
     if (e instanceof Exit) { process.stderr.write(`history-distil: ${e.message}\n`); return e.code; }
