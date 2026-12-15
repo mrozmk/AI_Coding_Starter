@@ -4,6 +4,8 @@
 # worker markers) and runs the resolver through its CLI, the entry point the commands call. Checks
 # precedence per key, the strict local file, project validation, the checkout contexts, the path
 # labels, the setup op and two clones of one project. Temp dirs only; nothing touches this checkout.
+# #612: the third key (workflow.pr_open_unasked), create_question and the offline trunk-trust CLI
+# (`trunk_trust.py value --offline`) over fixtures with a local bare origin — no network.
 #
 # Usage: bash .claude/lib/tests/pr-delivery-test.sh [root]   (default: this checkout)
 set -u
@@ -207,5 +209,299 @@ d="$(mkrepo c10 '{"workflow":{"pr_open":true}}')"
 OUT="$(cd "$d" && bash "$R" 2> "$W/err")"; RC=$?
 [ "$RC" -eq 0 ] && is context solo && is reason none && is path open || { ok=1; echo "  $RC $OUT $(cat "$W/err")"; }
 check "$ok" "solo-only project without .claude/team resolves"
+
+# ---- #612: trunk fixtures — a bare origin, a seed that pushes main, a clone on feat/x ----
+TT="$ROOT/.claude/lib/trunk-trust/trunk_trust.py"
+TTK=(--offline --path .claude/project-profile.json --key workflow.pr_open_unasked)
+ON='{"workflow":{"pr_open":true,"pr_open_unasked":true}}'
+OFF='{"workflow":{"pr_open":true}}'
+model() { printf '# P\n\n### Branch model\n\n**Preset:** %s · **Trunk:** `%s` · **Integration:** `%s`\n' "$1" "$2" "$3"; }
+# seedfiles <dir> <profile json> [<preset> <trunk> <integration>] → the seed's tracked files
+seedfiles() {
+  mkdir -p "$1/.claude/lib"
+  model "${3:-feature-branch}" "${4:-main}" "${5:-main}" > "$1/CLAUDE.md"
+  cp "$ROOT/.claude/lib/branch-model.sh" "$1/.claude/lib/"
+  printf '%s\n' '.claude/pr.local.json' > "$1/.gitignore"
+  printf '%s\n' "$2" > "$1/.claude/project-profile.json"
+}
+# mktrunk <name> <trunk profile json> → $W/<name>, a clone of $W/<name>.git (origin/HEAD set) on feat/x
+mktrunk() {
+  local s="$W/$1.seed"
+  G init -q --bare "$W/$1.git"
+  G init -q "$s"
+  seedfiles "$s" "$2"
+  G -C "$s" add -A; G -C "$s" commit -q -m trunk
+  G -C "$s" push -q "$W/$1.git" main
+  G clone -q "$W/$1.git" "$W/$1"
+  G -C "$W/$1" switch -q -c feat/x
+  printf '%s' "$W/$1"
+}
+# mkflow <name> <main profile> <develop profile> → a clone whose origin's default branch is develop,
+# its Branch model gitflow (Trunk main, Integration develop)
+mkflow() {
+  local s="$W/$1.seed"
+  G init -q --bare "$W/$1.git"
+  G init -q "$s"
+  seedfiles "$s" "$2" gitflow main develop
+  G -C "$s" add -A; G -C "$s" commit -q -m trunk
+  G -C "$s" switch -q -c develop
+  printf '%s\n' "$3" > "$s/.claude/project-profile.json"; G -C "$s" commit -q -am develop
+  G -C "$s" push -q "$W/$1.git" main develop
+  G --git-dir="$W/$1.git" symbolic-ref HEAD refs/heads/develop
+  G clone -q "$W/$1.git" "$W/$1"
+  G -C "$W/$1" switch -q -c feat/x
+  printf '%s' "$W/$1"
+}
+# onbranch <fx> <profile json> → the profile committed on the fixture's branch, not pushed
+onbranch() { printf '%s\n' "$2" > "$1/.claude/project-profile.json"; G -C "$1" commit -q -am branch; }
+# tt <fx> <args…> → RC, OUT, ERR of `trunk_trust.py value <args…> --root <fx>`, run as a script
+tt() {
+  local d="$1"; shift
+  python3 -I -B "$TT" value "$@" --root "$d" > "$W/out" 2> "$W/err"
+  RC=$?
+  OUT="$(cat "$W/out")"; ERR="$(cat "$W/err")"
+}
+line() { printf '%s\n' "$OUT" | sed -n "${1}p"; }
+nlines() { printf '%s\n' "$1" | awk 'END { print NR }'; }
+has_err() { printf '%s\n' "$ERR" | grep -qF -- "$1"; }
+note_has() { rec create_question_note | grep -qF -- "$1"; }
+clean() { [ -z "$(G -C "$1" status --porcelain)" ]; }
+
+# ---- 11: the trunk-trust CLI ----
+ok=0
+d="$(mktrunk t11a "$ON")"
+tt "$d" "${TTK[@]}"
+[ "$RC" -eq 0 ] && [ "$(line 1)" = true ] && [ "$(line 2)" = origin/main ] && [ -z "$ERR" ] || { ok=1; echo "  on: $RC $OUT $ERR"; }
+d="$(mktrunk t11b "$OFF")"
+tt "$d" "${TTK[@]}"
+[ "$RC" -eq 0 ] && [ "$(line 1)" = absent ] || { ok=1; echo "  absent: $RC $OUT $ERR"; }
+printf '%s\n' "$ON" > "$d/.claude/project-profile.json"
+tt "$d" "${TTK[@]}"
+[ "$RC" -eq 0 ] && [ "$(line 1)" = absent ] || { ok=1; echo "  working-tree edit: $RC $OUT $ERR"; }
+d="$(mktrunk t11c '{"workflow":"x"}')"
+tt "$d" "${TTK[@]}"
+[ "$RC" -eq 0 ] && [ "$(line 1)" = absent ] || { ok=1; echo "  workflow not an object: $RC $OUT $ERR"; }
+d="$(mktrunk t11d "$ON")"
+G -C "$d" remote set-head origin --delete
+tt "$d" "${TTK[@]}"
+[ "$RC" -eq 3 ] && [ -z "$OUT" ] && [ "$(nlines "$ERR")" -eq 1 ] \
+  && has_err '— repair: git remote set-head origin --auto' || { ok=1; echo "  no origin/HEAD: $RC $OUT $ERR"; }
+d="$(mktrunk t11e '{"workflow":')"
+tt "$d" "${TTK[@]}"
+[ "$RC" -eq 3 ] && [ -z "$OUT" ] && has_err '— repair: ' || { ok=1; echo "  not json: $RC $OUT $ERR"; }
+d="$(mktrunk t11f '{"workflow":{"pr_open_unasked":true},"x":NaN}')"
+tt "$d" "${TTK[@]}"
+[ "$RC" -eq 3 ] && [ -z "$OUT" ] && has_err '— repair: ' || { ok=1; echo "  NaN: $RC $OUT $ERR"; }
+d="$(mktrunk t11g '[{"workflow":{"pr_open_unasked":true}}]')"
+tt "$d" "${TTK[@]}"
+[ "$RC" -eq 3 ] && [ -z "$OUT" ] || { ok=1; echo "  not an object: $RC $OUT $ERR"; }
+tt "$W/t11a" --offline --path .claude/project-profile.json
+[ "$RC" -eq 2 ] && [ -z "$OUT" ] && has_err 'usage: trunk_trust.py value --offline' || { ok=1; echo "  no --key: $RC $OUT $ERR"; }
+tt "$W/t11a" --path .claude/project-profile.json --key workflow.pr_open_unasked
+[ "$RC" -eq 2 ] && [ -z "$OUT" ] || { ok=1; echo "  no --offline: $RC $OUT $ERR"; }
+check "$ok" "trunk-trust CLI: value at the Trunk, absent, refusal exit 3"
+
+# ---- 12: the Trunk comes from the Branch model on origin's default branch ----
+ok=0
+d="$(mkflow t12a "$ON" "$OFF")"
+tt "$d" "${TTK[@]}"
+[ "$RC" -eq 0 ] && [ "$(line 1)" = true ] && line 2 | grep -qF 'origin/main (Trunk per CLAUDE.md on origin/develop)' \
+  || { ok=1; echo "  key on main: $RC $OUT $ERR"; }
+d="$(mkflow t12b "$OFF" "$ON")"
+tt "$d" "${TTK[@]}"
+[ "$RC" -eq 0 ] && [ "$(line 1)" = absent ] || { ok=1; echo "  key on develop only: $RC $OUT $ERR"; }
+G -C "$d" replace "$(G -C "$d" rev-parse refs/remotes/origin/main)" "$(G -C "$d" rev-parse refs/remotes/origin/develop)"
+tt "$d" "${TTK[@]}"
+[ "$RC" -eq 0 ] && [ "$(line 1)" = absent ] || { ok=1; echo "  replace ref: $RC $OUT $ERR"; }
+G -C "$d" update-ref -d refs/remotes/origin/main
+tt "$d" "${TTK[@]}"
+[ "$RC" -eq 3 ] && [ -z "$OUT" ] && has_err '— repair: ' || { ok=1; echo "  no origin/main: $RC $OUT $ERR"; }
+check "$ok" "trunk-trust CLI: Trunk per the Branch model, not origin/HEAD"
+
+# ---- 13: precedence of the third key and the local on-refusal ----
+ok=0
+ONMSG='.claude/pr.local.json turns pr_open_unasked on, but the project has it off — only the project turns it on'
+d="$(mktrunk t13a "$ON")"
+loc "$d" '{"pr_open_unasked":false}'
+run "$d"
+[ "$RC" -eq 0 ] && is pr_open_unasked false && is pr_open_unasked_source local || { ok=1; echo "  local false: $RC $OUT $ERR"; }
+loc "$d" '{"pr_open_unasked":true}'
+run "$d"
+[ "$RC" -eq 0 ] && is pr_open_unasked true && is pr_open_unasked_source local || { ok=1; echo "  local true: $RC $OUT $ERR"; }
+i=0
+for p in '{"workflow":{"pr_open":true}}' '{"workflow":{"pr_open":true,"pr_open_unasked":false}}'; do
+  i=$((i + 1)); d="$(mkrepo "t13b$i" "$p")"
+  loc "$d" '{"pr_open_unasked":true}'
+  run "$d"
+  refused && has_err "$ONMSG" && has_err 'repair: remove the key or set it to false' || { ok=1; echo "  on-refusal [$p]: $RC $OUT $ERR"; }
+done
+d="$(mktrunk t13c '{"workflow":{"pr_open":true,"pr_open_unasked":false}}')"
+loc "$d" '{"pr_open_unasked":true}'
+run "$d"
+refused && has_err "$ONMSG" || { ok=1; echo "  on-refusal, trunk off: $RC $OUT $ERR"; }
+d="$(mkrepo t13d '{"workflow":{"pr_open":true,"pr_open_unasked":"yes"}}')"
+run "$d"
+refused && has_err '/setup:start --rerun' || { ok=1; echo "  project yes: $RC $OUT $ERR"; }
+d="$(mkrepo t13e "$ON")"
+loc "$d" '{"pr_open_unasked":"true"}'
+run "$d"
+refused || { ok=1; echo "  local string: $RC $OUT $ERR"; }
+loc "$d" '{"pr_open_unasked":false,"x":1}'
+run "$d"
+refused && has_err '"x"' || { ok=1; echo "  local unknown key: $RC $OUT $ERR"; }
+check "$ok" "unasked: precedence and the local on-refusal"
+
+# ---- 14: off or absent key — the #611 question ----
+ok=0
+d="$(mkrepo t14a "$OFF")"
+run "$d"
+[ "$RC" -eq 0 ] && is create_question ask && is pr_open_unasked false && is pr_open_unasked_source default \
+  && is pr_open_unasked_trunk not-read && is create_question_note none \
+  && is path open && is pr_open true && is solo_merge false || { ok=1; echo "  absent: $RC $OUT $ERR"; }
+d="$(mkrepo t14b '{"workflow":{"pr_open":true,"solo_merge":true}}')"
+run "$d"
+[ "$RC" -eq 0 ] && is create_question ask && is path open-merge && is solo_merge true || { ok=1; echo "  open-merge: $RC $OUT $ERR"; }
+d="$(mkrepo t14c '{"workflow":{"pr_open":false,"pr_open_unasked":true}}')"
+run "$d"
+[ "$RC" -eq 0 ] && is create_question none && is path prepare && is pr_open false || { ok=1; echo "  pr_open off: $RC $OUT $ERR"; }
+d="$(mktrunk t14d '{"workflow":{"pr_required":false,"pr_open":true,"pr_open_unasked":true}}')"
+run "$d"
+[ "$RC" -eq 0 ] && is path direct-push && is create_question ask && is pr_open_unasked true \
+  && is pr_open_unasked_trunk not-read && is create_question_note none || { ok=1; echo "  direct push: $RC $OUT $ERR"; }
+check "$ok" "create_question: off or absent key asks as under #611"
+
+# ---- 15: key on at the Trunk and in the checkout ----
+ok=0
+ALL='{"workflow":{"pr_required":true,"pr_open":true,"solo_merge":true,"pr_open_unasked":true}}'
+d="$(mktrunk t15 "$ALL")"
+run "$d"
+[ "$RC" -eq 0 ] && is create_question skip && is pr_open_unasked_trunk true && is create_question_note none \
+  && is path open-merge && is pr_open_unasked true && is pr_open_unasked_source project || { ok=1; echo "  skip: $RC $OUT $ERR"; }
+onbranch "$d" '{"workflow":{"pr_required":true,"pr_open":true,"solo_merge":true,"pr_open_unasked":true,"merge":"squash"}}'
+run "$d"
+[ "$RC" -eq 0 ] && is create_question skip || { ok=1; echo "  unrelated change: $RC $OUT $ERR"; }
+gd="$(G -C "$d" rev-parse --absolute-git-dir)"
+mkdir -p "$gd/team-worker"; printf '{}\n' > "$gd/team-worker/provisioned.json"
+run "$d"
+[ "$RC" -eq 0 ] && is context worker && is create_question skip && is solo_merge false && is path open || { ok=1; echo "  worker: $RC $OUT $ERR"; }
+check "$ok" "create_question: key on trunk and on the branch → skip"
+
+# ---- 16: key on the branch only ----
+ok=0
+d="$(mktrunk t16a "$OFF")"
+onbranch "$d" "$ON"
+run "$d"
+[ "$RC" -eq 0 ] && is create_question ask && is pr_open_unasked_trunk false \
+  && note_has 'workflow.pr_open_unasked is not on at origin/main' && note_has '(repair: merge it, then git fetch)' \
+  || { ok=1; echo "  branch only: $RC $OUT $ERR"; }
+d="$(mktrunk t16b "$ON")"
+onbranch "$d" '{"workflow":{"pr_open":true,"pr_open_unasked":false}}'
+run "$d"
+[ "$RC" -eq 0 ] && is create_question ask && is pr_open_unasked_trunk not-read && is create_question_note none \
+  || { ok=1; echo "  trunk only: $RC $OUT $ERR"; }
+check "$ok" "create_question: key only on the branch → ask with note"
+
+# ---- 17: a trunk state the resolver cannot establish ----
+ok=0
+d="$(mktrunk t17a "$ON")"
+G -C "$d" remote set-head origin --delete
+run "$d"
+[ "$RC" -eq 0 ] && is create_question ask && is pr_open_unasked_trunk unknown \
+  && note_has 'repair: git remote set-head origin --auto' && clean "$d" || { ok=1; echo "  no origin/HEAD: $RC $OUT $ERR"; }
+d="$(mktrunk t17b "$ON")"
+G -C "$d" update-ref -d refs/remotes/origin/main
+run "$d"
+[ "$RC" -eq 0 ] && is create_question ask && is pr_open_unasked_trunk unknown && clean "$d" \
+  || { ok=1; echo "  no origin/main: $RC $OUT $ERR"; }
+d="$(mktrunk t17c '{"workflow":{"pr_open":true,"pr_open_unasked":true},"x":NaN}')"
+onbranch "$d" "$ON"
+run "$d"
+[ "$RC" -eq 0 ] && is create_question ask && is pr_open_unasked_trunk unknown && clean "$d" \
+  || { ok=1; echo "  NaN on trunk: $RC $OUT $ERR"; }
+check "$ok" "create_question: unknown trunk state → ask with repair"
+
+# ---- 18: a team context ----
+ok=0
+d="$(mktrunk t18 "$ON")"
+mkdir -p "$d/.agents/team"; printf '{}\n' > "$d/.agents/team/session.json"
+run "$d"
+[ "$RC" -eq 0 ] && is context team && is pr_open_unasked false && is pr_open_unasked_source team \
+  && is pr_open_unasked_trunk not-read && is create_question none && is create_question_note none \
+  || { ok=1; echo "  team: $RC $OUT $ERR"; }
+check "$ok" "team context reports the key off"
+
+# ---- 19: the setup op and the Q14 decision ----
+ok=0
+d="$(mkrepo t19a '{"workflow":{}}')"
+run "$d" setup --pr-required true --pr-commands true --provider github
+[ "$RC" -eq 0 ] && is applies yes && is reason ok && is pr_open ask && is solo_merge ask && is pr_open_unasked pending \
+  || { ok=1; echo "  pending: $RC $OUT $ERR"; }
+run "$d" setup --pr-required false --pr-commands true --provider github
+[ "$RC" -eq 0 ] && is applies no && is pr_open drop && is pr_open_unasked drop || { ok=1; echo "  no pr: $RC $OUT $ERR"; }
+SU() { run "$1" setup --pr-required true --pr-commands true --provider github --pr-open "$2" --solo-merge "$3"; }
+SU "$d" true true
+[ "$RC" -eq 0 ] && is applies yes && is pr_open ask && is solo_merge ask && is pr_open_unasked ask || { ok=1; echo "  ask: $RC $OUT $ERR"; }
+d="$(mkrepo t19b '{"workflow":{"pr_open":true,"solo_merge":true,"pr_open_unasked":true}}')"
+SU "$d" true true
+[ "$RC" -eq 0 ] && is pr_open_unasked 'keep true' && is pr_open 'keep true' || { ok=1; echo "  keep true: $RC $OUT $ERR"; }
+d="$(mkrepo t19c '{"workflow":{"pr_open_unasked":false}}')"
+SU "$d" true true
+[ "$RC" -eq 0 ] && is pr_open_unasked 'keep false' || { ok=1; echo "  keep false: $RC $OUT $ERR"; }
+SU "$d" false true
+[ "$RC" -eq 0 ] && is pr_open_unasked drop || { ok=1; echo "  pr_open off: $RC $OUT $ERR"; }
+SU "$d" true false
+[ "$RC" -eq 0 ] && is pr_open_unasked drop || { ok=1; echo "  solo_merge off: $RC $OUT $ERR"; }
+run "$d" setup --pr-required true --pr-commands true --provider github --pr-open true
+refused || { ok=1; echo "  one flag: $RC $OUT $ERR"; }
+run "$d" setup --pr-required true --pr-commands true --provider github --pr-open maybe --solo-merge true
+refused || { ok=1; echo "  maybe: $RC $OUT $ERR"; }
+run "$d" show --pr-open true
+refused || { ok=1; echo "  show flag: $RC $OUT $ERR"; }
+check "$ok" "setup op: pr_open_unasked pending, drop, keep, ask"
+
+# ---- 20: the caller's git environment and the transport ----
+ok=0
+dA="$(mktrunk t20a "$ON")"; dB="$(mktrunk t20b "$OFF")"
+envrun() {  # envrun <env assignments…> → the resolver from $dA with no --root
+  OUT="$(cd "$dA" && env "$@" bash "$R" 2> "$W/err")"; RC=$?; ERR="$(cat "$W/err")"
+}
+envrun GIT_DIR="$dB/.git" GIT_WORK_TREE="$dB"
+refused && has_err 'GIT_DIR' || { ok=1; echo "  GIT_DIR: $RC $OUT $ERR"; }
+envrun GIT_WORK_TREE="$dB"
+refused && has_err 'GIT_WORK_TREE' || { ok=1; echo "  GIT_WORK_TREE: $RC $OUT $ERR"; }
+envrun HOME="$HOME"
+[ "$RC" -eq 0 ] && is create_question skip || { ok=1; echo "  plain: $RC $OUT $ERR"; }
+d="$(mktrunk t20c "$ON")"
+model feature-branch 'main~1' main > "$W/t20c.seed/CLAUDE.md"
+G -C "$W/t20c.seed" commit -q -am tilde; G -C "$W/t20c.seed" push -q "$W/t20c.git" main
+G -C "$d" fetch -q origin
+run "$d"
+[ "$RC" -eq 0 ] && is create_question ask && is pr_open_unasked_trunk unknown || { ok=1; echo "  main~1: $RC $OUT $ERR"; }
+mkdir -p "$W/stub"
+cat > "$W/stub/ssh" <<EOF
+#!/bin/sh
+echo "\$*" >> "$W/transport.log"
+while [ \$# -gt 0 ]; do case "\$1" in -o|-p) shift 2 ;; -*) shift ;; *) break ;; esac; done
+shift
+exec sh -c "\$*"
+EOF
+chmod +x "$W/stub/ssh"
+mktrunk t20d "$ON" > /dev/null
+G --git-dir="$W/t20d.git" config uploadpack.allowFilter true
+d="$W/t20p"
+G clone -q -c core.sshCommand="$W/stub/ssh" --filter=blob:none --no-checkout "ssh://stub.example.invalid$W/t20d.git" "$d" 2> /dev/null
+G -C "$d" cat-file -p origin/main:CLAUDE.md > /dev/null
+G -C "$d" cat-file -p origin/main:.claude/lib/branch-model.sh > /dev/null
+mkdir -p "$d/.claude"; printf '%s\n' "$ON" > "$d/.claude/project-profile.json"
+if GIT_NO_LAZY_FETCH=1 G -C "$d" cat-file -e origin/main:.claude/project-profile.json 2> /dev/null; then
+  ok=1; echo "  the trunk profile blob is present in the partial clone"
+fi
+[ -s "$W/transport.log" ] || { ok=1; echo "  the stub logged no transport call"; }
+before="$(cat "$W/transport.log" 2> /dev/null)"
+run "$d"
+[ "$RC" -eq 0 ] && is create_question ask && is pr_open_unasked_trunk unknown \
+  && note_has '.claude/project-profile.json' && [ "$(cat "$W/transport.log")" = "$before" ] \
+  || { ok=1; echo "  partial clone: $RC $OUT $ERR"; }
+check "$ok" "trunk read ignores the caller's git environment and never fetches"
 
 finish

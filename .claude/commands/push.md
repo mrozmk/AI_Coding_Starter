@@ -61,6 +61,8 @@ Push local commits to `origin/<current-branch>`. Branch is detected dynamically 
   - `context=team` → no line (the team pipeline opens and merges the PR);
   - `context=worker` → "Next: /pr-create here, then /pr-merge <id> from the main checkout."
   - `.claude/commands/pr-merge.md` absent → "Next: /pr-create, then merge the PR on the host."
+  - `path=open-merge` with `create_question=skip` → "Next: /pr-create — it opens the PR without a question and hands it to /pr-merge."
+  - `path=open` with `create_question=skip` → "Next: /pr-create (it opens the PR without a question), then /pr-merge <id> when you decide."
   - `path=open-merge` → "Next: /pr-create — on "Create and merge after checks" it hands the PR to /pr-merge."
   - `path=open` → "Next: /pr-create (it opens the PR on Create), then /pr-merge <id> when you decide."
   - `path=prepare` or `path=merge-deferred` → "Next: /pr-create, open the PR from its link, then /pr-merge <id>."

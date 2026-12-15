@@ -869,6 +869,8 @@ for l in $MARKS; do [ "$l" -gt "${OPT:-999999}" ] || ok=1; done
 NOC="$(first_line "$W/prc.body" 'Create → no create call.' "${OPT:-0}")"
 CRE="$(exact_line "$W/prc.body" '# bitbucket-pr:create')"
 [ -n "$NOC" ] && [ -n "$CRE" ] && [ "$CRE" -gt "$NOC" ] || ok=1
+UNA="$(first_line "$W/prc.body" 'create_question=skip' "${OPT:-0}")"
+[ -n "$UNA" ] && [ "$UNA" -gt "$OPT" ] && [ "$UNA" -lt "$CRE" ] || ok=1
 grep -qF 'opening is supported for github, azure-devops, gitlab and bitbucket only' "$W/prc.body" || ok=1
 TOOLS="$(front_tools "$PRC")"
 for t in coords identity find; do

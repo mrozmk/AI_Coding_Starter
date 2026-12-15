@@ -7,6 +7,10 @@ the working tree, so declaring another Trunk needs a push to the default branch.
 every local `origin/*` ref used must equal what origin has. Widening what an agent may do therefore
 needs a change that reached trunk. Offline, local refs are trusted (origin/HEAD included) — same OS
 user, so a hurdle, not isolation (each kit's reference doc states the limits).
+
+The CLI (`python3 trunk_trust.py value --offline --path <p> --key <dotted>`) exists for the solo PR
+resolver (pr-delivery.sh, #612): it prints one JSON key of a file committed at the verified Trunk,
+read offline — no ls-remote, no fetch, local refs trusted, a partial clone never fetches a blob.
 """
 import json
 import os
@@ -14,12 +18,15 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 
 PROFILE_FILE = ".claude/project-profile.json"
 # Caller GIT_* variables that only pick the ssh transport; every other one (GIT_DIR,
 # GIT_OBJECT_DIRECTORY, GIT_CONFIG_*, GIT_REPLACE_REF_BASE ...) could point the check at other objects.
 GIT_TRANSPORT = ("GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT")
+# Set only by the CLI: every git read stays local (a missing blob of a partial clone fails the read).
+OFFLINE_READS = False
 
 
 class Refused(Exception):
@@ -30,6 +37,8 @@ def git_env():
     """The caller's env without repo-redirecting GIT_* variables; replace refs never apply."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in GIT_TRANSPORT}
     env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    if OFFLINE_READS:
+        env["GIT_NO_LAZY_FETCH"] = "1"
     return env
 
 
@@ -100,11 +109,26 @@ def _local_sha(root, branch):
     return out.decode().strip() if rc == 0 else None
 
 
-def default_branch(root, refresh=False):
+def _exact_sha(root, branch):
+    """The commit of exactly refs/remotes/origin/<branch> — no revision syntax, no ref-name lookup."""
+    rc, out = git("-C", root, "show-ref", "--verify", "--hash", "refs/remotes/origin/%s" % branch)
+    if rc != 0:
+        return None
+    rc, out = git("-C", root, "rev-parse", "--verify", "--quiet", "%s^{commit}" % out.decode().strip())
+    return out.decode().strip() if rc == 0 else None
+
+
+def _branch_name(root, name, d):
+    """Refuses a name that is not a plain branch name (`main~1`, `a:b` would select another object)."""
+    if any(c in name for c in "~^:") or git("-C", root, "check-ref-format", "--branch", name)[0] != 0:
+        raise Refused("%s is not a branch name — repair: fix the Branch model on origin/%s" % (name, d))
+
+
+def default_branch(root, refresh=False, offline=False):
     """(sha, name, online) of origin's default branch: origin's answer when it gives one, else the
     local origin/HEAD symref (the offline rule — local refs are trusted). `refresh` fetches a stale
-    local origin/<default> once before comparing."""
-    remote = ls_remote(root, "--symref", "origin", "HEAD")
+    local origin/<default> once before comparing. `offline`: never asks origin."""
+    remote = None if offline else ls_remote(root, "--symref", "origin", "HEAD")
     if remote is not None:
         name = re.search(rb"^ref: refs/heads/(\S+)\tHEAD$", remote, re.M)
         sha = re.search(rb"^([0-9a-f]{40,64})\tHEAD$", remote, re.M)
@@ -123,10 +147,14 @@ def default_branch(root, refresh=False):
     rc, out = git("-C", root, "symbolic-ref", "-q", "refs/remotes/origin/HEAD")
     head = out.decode().strip()
     if rc != 0 or not head.startswith("refs/remotes/origin/"):
+        if offline:
+            raise Refused("no origin/HEAD — repair: git remote set-head origin --auto")
         raise Refused("origin does not answer and there is no local origin/HEAD — run: git remote set-head "
                       "origin --auto (online), or git remote set-head origin <default-branch>")
     d = head[len("refs/remotes/origin/"):]
-    local = _local_sha(root, d)
+    if offline:
+        _branch_name(root, d, d)
+    local = _exact_sha(root, d) if offline else _local_sha(root, d)
     if local is None:
         raise Refused("origin/HEAD points to origin/%s, which does not exist locally — fetch it" % d)
     return local, d, False
@@ -176,18 +204,21 @@ def trunk(root, sha, d):
     raise Refused("CLAUDE.md on origin/%s (origin's default branch) has no Trunk in its Branch model" % d)
 
 
-def verified_trunk(root, refresh=False, require_online=False):
+def verified_trunk(root, refresh=False, require_online=False, offline=False):
     """(sha, label) of origin/<Trunk>, the Trunk name taken from origin's default branch; `label`
     names the ref used in every message. Online, each ref is checked against what origin has.
-    `require_online`: refuse the offline rule (a publication gate needs origin to answer)."""
-    dsha, d, online = default_branch(root, refresh)
+    `require_online`: refuse the offline rule (a publication gate needs origin to answer).
+    `offline`: no ls-remote and no fetch; both names must be plain branch names, read by exact ref."""
+    dsha, d, online = default_branch(root, refresh, offline)
     if require_online and not online:
         raise Refused("origin did not answer — a publication gate needs the trunk verified online")
     t = trunk(root, dsha, d)
+    if offline:
+        _branch_name(root, t, d)
     if t == d:
         return dsha, "origin/%s" % t
     label = "origin/%s (Trunk per CLAUDE.md on origin/%s)" % (t, d)
-    sha = _local_sha(root, t)
+    sha = _exact_sha(root, t) if offline else _local_sha(root, t)
     if sha is None:
         raise Refused("no %s ref — fetch it first" % label)
     remote = ls_remote(root, "--heads", "origin", "refs/heads/%s" % t) if online else None
@@ -233,3 +264,66 @@ def config_at_trunk(root, path, validate, refresh=False):
         return validate(json.loads(blob.decode("utf-8"))), trusted
     except (ValueError, UnicodeDecodeError) as e:
         raise Refused("%s on %s is invalid: %s" % (path, trusted[1], e))
+
+
+def _no_constant(name):
+    raise ValueError("%s is not JSON" % name)
+
+
+def value(root, path, key):
+    """(text, label): the JSON value of the dotted `key` in `path` committed at the verified Trunk,
+    read offline — `absent` when a member is missing or a step on the way is not an object."""
+    sha, label = verified_trunk(root, offline=True)
+    rc, blob = git("-C", root, "show", "%s:%s" % (sha, path))
+    if rc != 0:
+        raise Refused("%s is not on %s — repair: commit it and merge it to the Trunk" % (path, label))
+    try:
+        doc = json.loads(blob.decode("utf-8"), parse_constant=_no_constant)
+    except (ValueError, UnicodeDecodeError):
+        doc = None
+    if not isinstance(doc, dict):
+        raise Refused("%s on %s is not valid JSON — repair: fix it on the Trunk" % (path, label))
+    v = doc
+    for part in key.split("."):
+        if not isinstance(v, dict) or part not in v:
+            return "absent", label
+        v = v[part]
+    return json.dumps(v), label
+
+
+USAGE = "usage: trunk_trust.py value --offline [--root <dir>] --path <p> --key <k>"
+
+
+def _main(argv):
+    global OFFLINE_READS
+    opts, offline, i = {}, False, 1
+    ok = bool(argv) and argv[0] == "value"
+    while ok and i < len(argv):
+        if argv[i] == "--offline":
+            offline, i = True, i + 1
+        elif argv[i] in ("--root", "--path", "--key") and argv[i] not in opts and i + 1 < len(argv):
+            opts[argv[i]], i = argv[i + 1], i + 2
+        else:
+            ok = False
+    if not (ok and offline and "--path" in opts and "--key" in opts):
+        print(USAGE, file=sys.stderr)
+        return 2
+    OFFLINE_READS = True
+    try:
+        text, label = value(opts.get("--root") or repo_root(), opts["--path"], opts["--key"])
+    except Refused as e:
+        msg = " ".join(str(e).split("\n"))
+        head, sep, tail = msg.rpartition(" — run: ")
+        if sep:
+            msg = head + " — repair: " + tail
+        if " — repair: " not in msg:
+            msg += " — repair: git fetch origin"
+        print(msg, file=sys.stderr)
+        return 3
+    print(text)
+    print(label)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_main(sys.argv[1:]))

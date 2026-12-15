@@ -21,7 +21,11 @@ other PR.
 
 The invocation also answers the confirmations the delivery commands ask for this change:
 `/pr-create`'s Create question is answered **Create and merge after checks** when it is shown, else
-**Create PR**, after its preview is printed. Whether `/pr-create` opens the PR at all follows the
+**Create PR**, after its preview is printed. With `create_question=skip` (`workflow.pr_open_unasked`
+on at the Trunk) there is no question — `/pr-create` creates it published after the preview; the
+merge rules of Deliver stay. A "leave it open" word in this session still means no merge.
+An "ask me first" or "as draft" word for this PR wins over the consent: the question `/pr-create`
+then shows is not answered for you — the developer answers it (#611 D6 precedence). Whether `/pr-create` opens the PR at all follows the
 effective `workflow.pr_open` (`bash .claude/lib/pr-delivery.sh` — the project value, a developer's
 `.claude/pr.local.json` wins): off → `/pr-create` ends at the create-PR URL; report it as where the
 change landed and name `/pr-merge <id>` as the step left — never a raw `gh`, `glab` or `az` open or
