@@ -15,22 +15,24 @@
 // Exit 0 live / index / ok · 3 intake=stop or an inconsistent index · 2 usage or refusal.
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { Exit, readCoverage, topicNote, frontmatter, writeOutside, TOPIC_RE, GAP_KINDS } from './history-distil.mjs';
-import { storeHome, storePreflight, readRowsStrict, agreedJira, nearestExisting, keyCmp } from './history-index.mjs';
+import {
+  Exit, readCoverage, topicNote, frontmatter, writeOutside, repoRoot, readIf, confSiteFp, TOPIC_RE, GAP_KINDS,
+} from './history-distil.mjs';
+import { storeHome, storePreflight, precheckStore, readRowsStrict, agreedJira, nearestExisting, keyCmp } from './history-index.mjs';
 import { siteFingerprint, evaluate } from './tracker-history.mjs';
-import { within } from './backlog-check.mjs';
+import { within, JIRA_PROJECT_KEY_SOURCE } from './backlog-check.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
 const RECORD = '.agents/tracker-history.json';
 const PROFILE = '.claude/project-profile.json';
 const FP_RE = /^[0-9a-f]{16}$/;
-const PROJECT_RE = /^[A-Z][A-Z0-9_]*$/;
-const KEY_RE = /^([A-Z][A-Z0-9_]*)-[0-9]+$/;
+const PROJECT_RE = new RegExp(`^${JIRA_PROJECT_KEY_SOURCE}$`);
+const KEY_RE = new RegExp(`^(${JIRA_PROJECT_KEY_SOURCE})-[0-9]+$`);
 const CASE_RE = /^[a-z0-9-]{1,32}$/;
 const RECOUNT = '/setup:start --rerun (recount)';
 const SYNC = '! node .claude/lib/history-index.mjs sync';
+const SYNC_RUNNING = 'a sync is running — wait and rerun';
 const INCONSISTENT = 'index inconsistent — ! node .claude/lib/history-index.mjs sync --sweep';
 const CONF_NOTE = 'approved space outside the current agreement — approve the topic again';
 const KEY_CAP = 50;
@@ -41,18 +43,10 @@ class Stop extends Error {
   constructor(d) { super('stop'); this.d = d; }
 }
 
-const readIf = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return null; } };
-const has = (root, rel) => fs.existsSync(path.join(root, rel));
+const has =(root, rel) => fs.existsSync(path.join(root, rel));
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 // The sync writes ISO timestamps; anything else is not an indexed scope.
 const isStamp = (v) => typeof v === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}/.test(v) && Number.isFinite(Date.parse(v));
-
-function repoRoot() {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
-  try {
-    return execFileSync('git', ['rev-parse', '--show-toplevel'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  } catch { return fail('not inside a git work tree'); }
-}
 
 /** The flags of one op: {name: [values]}; an unknown flag or a missing value is a usage error. */
 function parse(args, allowed, usage) {
@@ -113,8 +107,7 @@ function confAgreed(t, rec, agreed) {
   const spaces = t.allowlist?.confluence_spaces;
   if (spaces === undefined || (Array.isArray(spaces) && !spaces.length)) return true;
   if (!Array.isArray(spaces)) return false;
-  let fp = null;
-  try { if (agreed.env.CONFLUENCE_URL) fp = siteFingerprint('confluence', agreed.env.CONFLUENCE_URL); } catch { fp = null; }
+  const fp = confSiteFp(agreed);
   const agreedSpaces = Array.isArray(rec.access.confluence_spaces) ? rec.access.confluence_spaces : [];
   return spaces.every((s) => agreedSpaces.includes(s)) && !!fp && fp === t.conf_site_fp && rec.access.sites.includes(fp);
 }
@@ -133,12 +126,12 @@ function topicsOf(root, rec, agreed, cov) {
     let note = topicNote(root, name, t, ctx);
     if (note === null && !confAgreed(t, rec, agreed)) note = CONF_NOTE;
     if (note === null) usable.push({ name, t });
-    else blocked.push({ name, note });
+    else blocked.push({ name, note, status: t.status });
   });
   return { usable, blocked };
 }
 
-/** The intake decision: {intake, reason, next} or, for intake=index, {partition, manifest, agreed, rec, topics}. */
+/** The intake decision: {intake, reason, next} or, for intake=index, {partition, agreed, rec, topics}. */
 export function decide(root, { tracker, partition }) {
   if (tracker !== 'jira') return live('tracker-not-jira');
   const recText = readIf(root, RECORD);
@@ -148,7 +141,9 @@ export function decide(root, { tracker, partition }) {
   if (!isObj(rec) || rec.schema !== 1) return stop('record-unreadable', 'restore it from git or remove it, then /setup:start --rerun');
   if (rec.state !== 'required' && rec.state !== 'optional') return stop('count-unknown', RECOUNT);
   if (rec.state === 'optional') {
-    // A mis-merged or hand-edited record never opens the small route: its own count must say optional.
+    // A mis-merged or hand-edited record never opens the small route: its own count must say optional
+    // (`evaluate` compares with `>=`, so a non-number would pass it).
+    if (!Number.isSafeInteger(rec.count) || rec.count < 0) return stop('count-unknown', RECOUNT);
     return evaluate({ count: rec.count, bound: rec.bound }).state === 'optional' ? live('optional') : stop('count-unknown', RECOUNT);
   }
   if (!has(root, '.agents/wiki/SCHEMA.md') || !has(root, '.agents/wiki/index.md')) return stop('no-wiki', '/setup:createwikillm');
@@ -160,18 +155,17 @@ export function decide(root, { tracker, partition }) {
     return stop('site-not-root', 'site with a port or path — the index partition cannot be bound to it offline');
   }
 
-  const pre = guarded('store-refused', () => storePreflight(agreed.host, '0'.repeat(16), fail));
+  const pre = guarded('store-refused', () => precheckStore(storeHome(), agreed.host, fail));
   if (pre.stop) return pre.stop;
   const hostDir = path.join(storeHome(), agreed.host);
-  if (fs.existsSync(path.join(hostDir, '.lock'))) return stop('sync-running', 'a sync is running — wait and rerun');
+  if (fs.existsSync(path.join(hostDir, '.lock'))) return stop('sync-running', SYNC_RUNNING);
   let names = [];
   try { names = fs.readdirSync(hostDir).filter((n) => FP_RE.test(n)).sort(); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   const parts = [];
   for (const fp of names) {
     const pf = guarded('store-refused', () => storePreflight(agreed.host, fp, fail));
     if (pf.stop) return pf.stop;
-    const m = pf.value.exists ? covering(pf.value.dir, agreed.projects) : null;
-    if (m) parts.push({ fp, manifest: m });
+    if (pf.value.exists && covering(pf.value.dir, agreed.projects)) parts.push({ fp });
   }
   let part;
   if (partition !== undefined) part = parts.find((p) => p.fp === partition);
@@ -186,11 +180,11 @@ export function decide(root, { tracker, partition }) {
     const first = topics.blocked[0];
     let next = '/setup:distil-history';
     if (first?.malformed) next = `${first.name}: ${first.note}`;
-    else if (first?.note === 'not distilled') next = `/setup:distil-history --resume ${first.name}`;
+    else if (first && first.status !== 'distilled' && first.status !== 'stale') next = `/setup:distil-history --resume ${first.name}`;
     else if (first) next = first.note;
     return stop('no-topic', next);
   }
-  return { intake: 'index', partition: part.fp, manifest: part.manifest, agreed, rec, topics };
+  return { intake: 'index', partition: part.fp, agreed, rec, topics };
 }
 
 const GATE_USAGE = 'usage: history-intake.mjs gate --tracker <jira|github|none> [--partition <fp>]';
@@ -247,7 +241,7 @@ function readSnapshot(d) {
     if (liveRows !== sc.rows || goneRows !== sc.gone) inconsistent();
     rows.set(P, byKey);
   }
-  if (fs.existsSync(path.join(path.dirname(pf.dir), '.lock'))) throw new Stop(stop('sync-running', 'a sync is running — wait and rerun'));
+  if (fs.existsSync(path.join(path.dirname(pf.dir), '.lock'))) throw new Stop(stop('sync-running', SYNC_RUNNING));
   let again;
   try { again = fs.readFileSync(mpath, 'utf8'); } catch { again = null; }
   if (again !== mtext) inconsistent();

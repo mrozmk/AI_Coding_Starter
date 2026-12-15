@@ -246,6 +246,14 @@ in_order "$SH" 'history-intake.mjs candidates' 'inferred' 'jira-search-read.mjs 
 check $? "index route is the union of the live search and the candidates"
 contains "$SH" "every --key the summary's keys lack" 'jira_get_issue' 'history · unconfirmed <n>'
 check $? "requested keys are reconciled with the returned keys"
+contains "$SH" 'Jira refuses the whole JQL when a requested key does not exist' \
+  'without the named keys, with a new state file' 'hand those keys to the reconcile step'
+check $? "a key Jira refuses is taken out of the search and read directly"
+contains "$SH" '[--epic <KEY-n>] [--epic-field parent|epic-link]' "the Epic field chosen and retried as in the scoped read's *JQL* rule"
+check $? "the history route searches with the scoped read's Epic field"
+contains "$(row "$CMD" '**Resume.**')" 'through the Step 1 route the current gate selects' \
+  'the history route under `intake=index`, the scoped read under `intake=live`'
+check $? "a resume re-verifies through the route the current gate selects"
 contains "$SH" 'capped' 'narrow the terms and rerun candidates with a new --out'
 check $? "capped candidates are narrowed and rerun"
 sh_holds() {  # the history route of $ROOT/$CMD names the gaps and holds the absence verdicts they touch

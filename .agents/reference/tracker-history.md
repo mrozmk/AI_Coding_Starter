@@ -394,7 +394,7 @@ client text on stdout). Step 0 runs `gate`; Step 1 takes the history route under
 | 3 | no record otherwise | `intake=live reason=no-record` |
 | 4 | record not JSON, not an object or not schema 1 | `intake=stop reason=record-unreadable next=restore it from git or remove it, then /setup:start --rerun` |
 | 5 | state outside `required` / `optional` (`count unknown`) | `intake=stop reason=count-unknown next=/setup:start --rerun (recount)` |
-| 6 | `optional` and its own `count` / `bound` evaluate to `optional` (else row 5's line) | `intake=live reason=optional` |
+| 6 | `optional`, its `count` a non-negative integer, and its own `count` / `bound` evaluate to `optional` (else row 5's line) | `intake=live reason=optional` |
 | 7 | no `.agents/wiki/SCHEMA.md` or `index.md` | `intake=stop reason=no-wiki next=/setup:createwikillm` |
 | 8 | no `access` | `intake=stop reason=no-agreement next=record the client agreement (tracker-history.mjs consent)` |
 | 9 | the agreement or `.env` refused (`agreedJira`) | `intake=stop reason=no-agreement next=<its refusal>` |
@@ -434,7 +434,8 @@ unchanged manifest after the read — else exit 3 `index inconsistent — ! node
 **Route** — `/brainstorm-ba` Step 1 → The history route: the candidate set is the union of the
 known issues, the candidates file and one all-dates scoped live search per searched project whose
 JQL carries the candidates as `--key`; every requested key the search does not return is read
-directly; the directly affected issues and the code are read live before any verdict; every gap is
+directly — a key Jira refuses (it does not exist or is not visible, so the whole JQL fails) is taken
+out of `--key`, the search rerun with a new state file, and the key read directly; the directly affected issues and the code are read live before any verdict; every gap is
 named under *Not verified* and an absence verdict a gap can hide is held.
 
 ### Measured

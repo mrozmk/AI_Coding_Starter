@@ -220,7 +220,8 @@ test('gate prints live for an optional record', () => {
 });
 
 test('gate stops an optional record its own count contradicts', () => {
-  for (const over of [{ count: 612, bound: 'exact' }, { count: 120, bound: 'lower' }, { count: undefined, bound: 'exact' }]) {
+  for (const over of [{ count: 612, bound: 'exact' }, { count: 120, bound: 'lower' }, { count: undefined, bound: 'exact' },
+    { count: -1, bound: 'exact' }, { count: 'unknown', bound: 'exact' }, { count: false, bound: 'exact' }, { count: 1.5, bound: 'exact' }]) {
     const f = ready({ record: { state: 'optional', ...over } });
     const r = gate(f);
     assert.equal(r.status, 3, JSON.stringify(over));

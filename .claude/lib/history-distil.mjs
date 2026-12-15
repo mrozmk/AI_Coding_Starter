@@ -89,7 +89,7 @@ function git(root, args) {
   } catch { return null; }
 }
 
-const repoRoot = () => git(process.cwd(), ['rev-parse', '--show-toplevel'])?.trim() ?? fail('not inside a git work tree');
+export const repoRoot = () => git(process.cwd(), ['rev-parse', '--show-toplevel'])?.trim() ?? fail('not inside a git work tree');
 
 /** A scratch output: outside the repository (resolved on both sides) and new (`wx`). */
 export function writeOutside(root, file, text) {
@@ -152,7 +152,7 @@ function commitFile(abs, snapshot, next) {
   fs.renameSync(tmp, abs);
 }
 
-const readIf = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return null; } };
+export const readIf = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return null; } };
 
 export function readCoverage(root) {
   const text = readIf(root, COVERAGE);
@@ -370,7 +370,7 @@ function select(args) {
 }
 
 // ---- approve --------------------------------------------------------------------------------------
-function confSiteFp(agreed) {
+export function confSiteFp(agreed) {
   const url = agreed.env.CONFLUENCE_URL;
   if (!url) return null;
   try { return siteFingerprint('confluence', url); } catch { return null; }

@@ -163,6 +163,8 @@ way — stop and report, never auto-flip an existing link.
   `key in (…)` to the OR clauses, so one paged search returns both the text matches and the live
   state of the history candidates; `/brainstorm-ba`'s history route uses it and reconciles the
   requested keys with the `keys` of `summary` (`.agents/reference/tracker-history.md` → BA intake).
+  Jira refuses the whole JQL when a listed key does not exist or is not visible (an error naming the
+  key): rerun the search without those keys, with a new state file, and read them directly.
 - **Counting** — `jql --project <KEY> --all` with `page … --max-keys <threshold>`: `capped` means
   "more than the threshold", `done keys=<n>` is exact only for a token read, a single page shorter than the page size (duplicates counted), or an offset read that reached its first `total` — anything else is a lower bound (see Known limits).
   `/setup:start` step 10 counts each client project this way and records the state through `tracker-history.mjs` — the threshold, states and record: `.agents/reference/tracker-history.md`.
