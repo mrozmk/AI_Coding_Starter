@@ -1,7 +1,7 @@
 ---
-description: Merge (complete) a pull request on Azure DevOps or GitHub — invoking it IS the go-ahead. Azure DevOps — publishes a draft, self-approves, completes with the Branch-model strategy (or sets auto-complete and waits while policies run), then cleans up remote and local branches, then (tracker jira) moves the ticket to its merged status; GitHub — publishes a draft, checks the required checks, merges with the Branch-model strategy, cleans up branches, never with --admin; GitLab — publishes a draft, reads the pipeline and approval state, merges with the head pinned and the Branch-model method, never with auto-merge or host source deletion; Bitbucket Cloud — publishes a draft, reads the builds and reviews, merges with the Branch-model strategy and close_source_branch off, the head pinned by a read right before and after the merge. Stops only on a real blocker; never bypasses policies.
+description: Merge (complete) a pull request on Azure DevOps, GitHub, GitLab or Bitbucket Cloud — invoking it IS the go-ahead. Azure DevOps — publishes a draft, self-approves, completes with the Branch-model strategy (or sets auto-complete and waits while policies run), then cleans up remote and local branches, then (tracker jira) moves the ticket to its merged status; GitHub — publishes a draft, checks the required checks, merges with the Branch-model strategy, cleans up branches, never with --admin; GitLab — publishes a draft, reads the pipeline and approval state, merges with the head pinned and the Branch-model method, never with auto-merge or host source deletion; Bitbucket Cloud — publishes a draft, reads the builds and reviews, merges with the Branch-model strategy and close_source_branch off, the head pinned by a read right before and after the merge. Stops only on a real blocker; never bypasses policies.
 argument-hint: "[PR-ID] [--auto <team>]"
-allowed-tools: Bash(git status:*), Bash(git branch:*), Bash(git log:*), Bash(git ls-remote:*), Bash(git push origin --delete:*), Bash(git rev-parse:*), Bash(git remote:*), Bash(git switch:*), Bash(git fetch:*), Bash(cat:*), Bash(az account show:*), Bash(az repos show:*), Bash(az repos pr show:*), Bash(az repos pr list:*), Bash(az repos pr policy list:*), Bash(az repos pr update:*), Bash(az repos pr set-vote:*), Bash(bash .claude/lib/team-automerge-check.sh:*), Bash(bash .claude/lib/team-lead.sh:*), Bash(bash .claude/lib/team-tracker.sh show:*), Bash(node .claude/lib/tracker-snapshot.mjs:*), Bash(bash .claude/lib/team-tracker-merged.sh:*), Monitor, Skill, mcp__atlassian__jira_get_issue, mcp__atlassian__jira_get_transitions, mcp__atlassian__jira_transition_issue, Bash(bash .claude/lib/costs/runtime-mark.sh:*), Bash(gh api user:*), Bash(gh pr view:*), Bash(gh pr list:*), Bash(gh pr checks:*), Bash(git pull --ff-only:*), Bash(git merge-base:*), Bash(bash .claude/lib/branch-model.sh:*), Bash(gh repo view:*), Bash(bash .claude/lib/batch-gate.sh due:*), Bash(bash .claude/lib/gitlab-mr.sh coords:*), Bash(bash .claude/lib/gitlab-mr.sh identity:*), Bash(bash .claude/lib/gitlab-mr.sh find:*), Bash(bash .claude/lib/gitlab-mr.sh state:*), Bash(bash .claude/lib/gitlab-mr.sh check:*), Bash(bash .claude/lib/gitlab-mr.sh cleanup-check:*), Bash(bash .claude/lib/bitbucket-pr.sh coords:*), Bash(bash .claude/lib/bitbucket-pr.sh identity:*), Bash(bash .claude/lib/bitbucket-pr.sh find:*), Bash(bash .claude/lib/bitbucket-pr.sh state:*), Bash(bash .claude/lib/bitbucket-pr.sh check:*), Bash(bash .claude/lib/bitbucket-pr.sh cleanup-check:*), Bash(git push --no-follow-tags origin --delete:*), Bash(python3 -I .claude/lib/git_origin.py resolve:*)
+allowed-tools: Bash(git status:*), Bash(git branch:*), Bash(git log:*), Bash(git ls-remote:*), Bash(git push origin --delete:*), Bash(git rev-parse:*), Bash(git remote:*), Bash(git switch:*), Bash(git fetch:*), Bash(cat:*), Bash(az account show:*), Bash(az repos show:*), Bash(az repos pr show:*), Bash(az repos pr list:*), Bash(az repos pr policy list:*), Bash(az repos pr update:*), Bash(az repos pr set-vote:*), Bash(bash .claude/lib/team-automerge-check.sh:*), Bash(bash .claude/lib/team-lead.sh:*), Bash(bash .claude/lib/team-tracker.sh show:*), Bash(node .claude/lib/tracker-snapshot.mjs:*), Bash(bash .claude/lib/team-tracker-merged.sh:*), Monitor, Skill, mcp__atlassian__jira_get_issue, mcp__atlassian__jira_get_transitions, mcp__atlassian__jira_transition_issue, Bash(bash .claude/lib/costs/runtime-mark.sh:*), Bash(gh api user:*), Bash(gh pr view:*), Bash(gh pr list:*), Bash(gh pr checks:*), Bash(git pull --ff-only:*), Bash(git merge-base:*), Bash(bash .claude/lib/branch-model.sh:*), Bash(gh repo view:*), Bash(bash .claude/lib/batch-gate.sh due:*), Bash(bash .claude/lib/gitlab-mr.sh coords:*), Bash(bash .claude/lib/gitlab-mr.sh identity:*), Bash(bash .claude/lib/gitlab-mr.sh find:*), Bash(bash .claude/lib/gitlab-mr.sh state:*), Bash(bash .claude/lib/gitlab-mr.sh check:*), Bash(bash .claude/lib/gitlab-mr.sh cleanup-check:*), Bash(bash .claude/lib/bitbucket-pr.sh coords:*), Bash(bash .claude/lib/bitbucket-pr.sh identity:*), Bash(bash .claude/lib/bitbucket-pr.sh find:*), Bash(bash .claude/lib/bitbucket-pr.sh state:*), Bash(bash .claude/lib/bitbucket-pr.sh check:*), Bash(bash .claude/lib/bitbucket-pr.sh cleanup-check:*), Bash(git push --no-follow-tags origin --delete:*), Bash(python3 -I .claude/lib/git_origin.py resolve:*), Bash(bash .claude/lib/pr-delivery.sh:*)
 ---
 
 # /pr-merge — Merge a Pull Request (Azure DevOps, GitHub, GitLab or Bitbucket)
@@ -36,6 +36,22 @@ Azure DevOps origin → `azure-devops`) — the `/pr-create` Step 3 rule: `git_h
 
 ---
 
+## Solo merge setting (display only)
+
+`workflow.solo_merge` (and a developer's `.claude/pr.local.json`) decides only whether
+`/pr-create` hands a PR it created to this command — never what this command does. Each provider
+path prints it once, where the PR's source branch is first known (for an explicit id and an empty
+argument alike) and before that path's first write: Azure after Step 3's PR read, GitHub after
+Step G2, GitLab after Step L3's `check`, Bitbucket after Step B3's check. Run
+`bash .claude/lib/pr-delivery.sh --branch <source branch>` — the PR's source branch, never the
+checkout's — and print one line:
+`Solo merge setting: <solo_merge> (<solo_merge_source>) — shown only; this invocation merges either way`.
+`context=team` → `Solo merge setting: team run — solo settings not read`. With `--auto` there is no
+resolver call: `Solo merge setting: team run — solo settings not read`. A resolver error → print
+its line as a warning and go on. The line never changes a step below.
+
+---
+
 ## Guardrails
 
 - **Never `--bypass-policy`** (denied in `settings.json`) and **never abandon** a PR. A failing or
@@ -66,12 +82,22 @@ Azure DevOps origin → `azure-devops`) — the `/pr-create` Step 3 rule: `git_h
   outside this command; then re-run.
 - **Jira is bookkeeping:** a Jira failure is reported, never a reason to stop the cleanup or undo
   the merge.
-- **`--auto <team>`** (the Supervisor's automatic merge after `team-automerge-check.sh <team>`
-  passed — team-decision-model.md §5): never Step 5b, never `Monitor`; before
-  Step 5a run `bash .claude/lib/team-automerge-check.sh <team> --recheck <PR_ID>` — exit ≠ 0 →
+- **`--auto <team>`** (the Supervisor's automatic merge — team-decision-model.md §5): it needs
+  the team layer's gate, run only when present (`team-automerge-check.sh <team>` passed first);
+  run only when present: `.claude/lib/team-automerge-check.sh` absent → STOP
+  `` `--auto` needs the team layer``, nothing changed. Never Step 5b, never `Monitor`; before Step 5a run, only when present,
+  `bash .claude/lib/team-automerge-check.sh <team> --recheck <PR_ID>` (only when present) — exit ≠ 0 →
   STOP with its line, nothing changed. Without `--auto` every step below is unchanged.
+- **Azure preflight** (Azure DevOps, in both modes (`--auto` included), after Step 1 and
+  before Step 3 (which can clear auto-complete) and Step 4 (publish, vote)): a team installation — a
+  `teams` block in `.claude/project-profile.json` or a `.claude/team/` directory — whose
+  merge-policy evaluator (`.claude/lib/team-merge-policy.sh`, read only when present) is missing →
+  STOP before any write `the merge-policy evaluator is missing — run /maintain:sync-from-starter`
+  (or `/setup:teams`); the `--auto` recheck calls the evaluator too. A solo installation —
+  no `teams` block in the profile and no `.claude/team/` directory — skips the preflight and the
+  enforced-policy bullet below.
 - **Team PR under an enforced merge policy** (Azure DevOps, without `--auto`): before Step 4, run
-  `bash .claude/lib/team-merge-policy.sh --policy-mode` (read-only). `enforce` → decide whose PR it
+  (only when present) `bash .claude/lib/team-merge-policy.sh --policy-mode` (read-only). `enforce` → decide whose PR it
   is, as GitHub's Step G3 (b) and (c) check it: the checkout's own `.agents/team/team.json` or an
   anchor in `.agents/team/anchors/` names `SOURCE` as its `branch` → when `autoComplete` is set,
   first clear it (`az repos pr update --id <PR_ID> --org "$ORG_URL" --auto-complete false -o none`),
@@ -101,9 +127,13 @@ Azure DevOps origin → `azure-devops`) — the `/pr-create` Step 3 rule: `git_h
 
 ### Step 1 — Coordinates and auth
 
-Resolve `ORG_URL`, `<project>`, `<repo>` from `origin` (`https://dev.azure.com/<org>/<project>/_git/<repo>`,
-`<org>@vs-ssh.visualstudio.com:v3/<org>/<project>/<repo>` or `https://<org>.visualstudio.com/<project>/_git/<repo>`;
-any other host → STOP "not an Azure DevOps origin"), then probe `az account show -o none` and
+Resolve `ORG_URL`, `<project>`, `<repo>` from `origin`, read from resolve's `display`
+(`python3 -I .claude/lib/git_origin.py resolve` — credentials redacted), the `/pr-create` Step 3
+forms: `dev.azure.com/<org>/<project>/_git/<repo>`, `dev.azure.com/<org>/_git/<repo>` (project =
+repo), `ssh.dev.azure.com:v3/<org>/<project>/<repo>`,
+`<org>.visualstudio.com/[DefaultCollection/]<project>/_git/<repo>`,
+`vs-ssh.visualstudio.com:v3/<org>/<project>/<repo>` (the display of `<org>@vs-ssh.…`); URL-decode;
+any other host → STOP "not an Azure DevOps origin"), then the **Azure preflight** (Guardrails), then probe `az account show -o none` and
 `az repos show --repository "<repo>" --org "$ORG_URL" --project "<project>" -o none` — a failure
 → STOP with the `az` message and the fix (`az login`, the `azure-devops` extension). Every `az` call
 passes `--org "$ORG_URL"` (and `--project` / `--repository` where the subcommand accepts them).
@@ -128,6 +158,8 @@ Run in parallel:
 
 - `az repos pr show --id <PR_ID> --org "$ORG_URL" --query "{title:title,status:status,isDraft:isDraft,mergeStatus:mergeStatus,source:sourceRefName,target:targetRefName,autoComplete:autoCompleteSetBy.displayName,deleteSource:completionOptions.deleteSourceBranch,commit:lastMergeCommit.commitId,sourceCommit:lastMergeSourceCommit.commitId,reviewers:reviewers[].{name:displayName,vote:vote,required:isRequired}}" -o json`
 - `az repos pr policy list --id <PR_ID> --org "$ORG_URL" --query "[].{policy:configuration.type.displayName,blocking:configuration.isBlocking,status:status}" -o json`
+
+With `SOURCE` known from this read (`sourceRefName`), then print the solo merge setting (`## Solo merge setting`) — before any write.
 
 **`--auto`, first action after this read:** `autoComplete` is set (a legacy-armed PR could
 complete while the gate builds, defers or refuses) → clear it with
@@ -185,7 +217,7 @@ az repos pr update --id <PR_ID> --org "$ORG_URL" --status completed \
   --squash <SQUASH> --delete-source-branch false --merge-commit-message '<MSG>' \
   --query "{status:status,mergeStatus:mergeStatus}" -o json
 ```
-With `--auto`, run `bash .claude/lib/team-automerge-check.sh <AUTO> --recheck <PR_ID>` immediately
+With `--auto`, run (only when present — absent, `--auto` stopped earlier) `bash .claude/lib/team-automerge-check.sh <AUTO> --recheck <PR_ID>` immediately
 before this call; exit ≠ 0 → STOP with its `RECHECK: no — …` line, nothing armed.
 Azure DevOps completes asynchronously — re-read `az repos pr show` (a few reads) until `status` is
 `completed`, then → Step 6a. With `--auto`, compare the completed PR's
@@ -244,7 +276,7 @@ line. A tracker failure is reported, never a reason to stop the cleanup.
 
 Runs on every path that reaches `completed`, when the PR belongs to a team run: the `--auto
 <team>` team, else the team whose clone `.agents/team/team.json` has `branch` = `SOURCE` without
-`refs/heads/`. None → skip silently. Run `bash .claude/lib/team-lead.sh finalize <team> merged`
+`refs/heads/`. None → skip silently. Run, only when present (absent → skip silently), `bash .claude/lib/team-lead.sh finalize <team> merged`
 (idempotent: it ends the run's per-run TeamLead, if any, and marks the run finalized). A failure is
 reported with its retry command, never a reason to stop the cleanup.
 
@@ -292,7 +324,7 @@ URL `<ORG_URL>/<project>/_git/<repo>/pullrequest/<id>`. Then one line on
 what happens next per `.agents/reference/git-policy.md` (the project's build/deploy after a merge).
 Add `Tracker comments: <none new … | the STOP line | skipped — <reason>>` when Step 4a ran.
 Add Step 6a's `Tracker:` line (tracker jira; its forms are in tracker-merged.md → Procedure).
-Then run `bash .claude/lib/batch-gate.sh due --merged here=<lastMergeCommit>@<TARGET>` from the
+Then run `bash .claude/lib/batch-gate.sh due --merged here=<lastMergeCommit>@<TARGET>` (only when present) from the
 checkout `/pr-merge` runs in and add its lines to the report verbatim; no output, or no such
 script → nothing; it never changes the outcome.
 If it stopped or timed out: what it waits for; whether auto-complete is set now — after 5b it is
@@ -345,7 +377,7 @@ Same argument grammar as Step 2. `--auto` → STOP: "--auto is the Azure DevOps 
   - Several → STOP, list them: "run `/pr-merge <n>`".
   - None → STOP: "No open PR for `<BRANCH>` — run /pr-create first."
 
-`HEAD` = `headRefName`, `BASE` = `baseRefName`, `HEAD_SHA` = `headRefOid`.
+`HEAD` = `headRefName`, `BASE` = `baseRefName`, `HEAD_SHA` = `headRefOid`; then print the solo merge setting (`## Solo merge setting`) for `<HEAD>`.
 
 ### Step G3 — Whose PR is it
 
@@ -492,7 +524,7 @@ gone from origin — restore it on the host / existence on origin unknown, never
 local state as Step G7 ran it
 (`BASE_SHA`, contains the merge commit, local branch removed or kept — why; or the local step
 skipped — why, with no base-state line) · URL. Add `Tracker comments: …` when Step 4a ran and `Tracker: …` (tracker
-jira) as in Step 7. Then run `bash .claude/lib/batch-gate.sh due --merged here=<MERGE_SHA>@<BASE>`
+jira) as in Step 7. Then run `bash .claude/lib/batch-gate.sh due --merged here=<MERGE_SHA>@<BASE>` (only when present)
 from the checkout `/pr-merge` runs in and add its lines to the report verbatim; no output, or no
 such script → nothing; it never changes the outcome. On a STOP: what blocks and the fix.
 
@@ -566,7 +598,8 @@ team-merge-check.sh → team-integrate.sh), and — unless the MR is already mer
 cross-machine line of Step G3 (c)). Exit 3 → STOP with its line. On `ok <source> <target> <sha>`:
 `HEAD` = source, `BASE` = target, `HEAD_SHA` = sha — fixed here, with the project ids; every later
 read that differs in any of them → STOP "the MR moved after the ownership check — re-run" (the
-helper's `ready` and `merge` compare them again themselves).
+helper's `ready` and `merge` compare them again themselves). With `HEAD` known from the `check`,
+then print the solo merge setting (`## Solo merge setting`) for `<HEAD>`.
 
 `MERGE` from Step 3's rule (`CLAUDE.md` → Branch model **Merge**; absent → squash for working types,
 merge commit for `release` / `hotfix`) → `METHOD`: merge commit → `merge`, squash → `squash`,
@@ -685,7 +718,7 @@ squash commit plus a merge commit) · `MERGE_SHA`, or "merge commit unavailable"
 (deleted by this command / kept — the cleanup-check line; a long-lived head with its exact-ref read)
 · local state as Step L7 ran it · URL. Add `Tracker comments: …` when Step 4a ran and `Tracker: …`
 from Step L6. Then — only with a non-empty `MERGE_SHA` —
-`bash .claude/lib/batch-gate.sh due --merged here=<MERGE_SHA>@<BASE>` from the checkout
+`bash .claude/lib/batch-gate.sh due --merged here=<MERGE_SHA>@<BASE>` (only when present) from the checkout
 `/pr-merge` runs in, its lines added verbatim; no output, or no such script → nothing. On a STOP:
 what blocks and the fix.
 
@@ -766,7 +799,8 @@ absent or diverged → the cross-machine line of Step G3 (c)). Exit 3 → STOP w
 `ok <source> <target> <sha>`: `HEAD` = source, `BASE` = target, `HEAD_SHA` = sha (a merged PR: its
 recorded head expanded to the full id; `-` when the host cannot resolve it → `HEAD_SHA` empty) —
 fixed here; every later read that differs → STOP "the PR moved after the ownership check — re-run"
-(the helper's `ready` and `merge` compare them again themselves).
+(the helper's `ready` and `merge` compare them again themselves). With `HEAD` known from the
+`check`, then print the solo merge setting (`## Solo merge setting`) for `<HEAD>`.
 
 `MERGE` from Step 3's rule (`CLAUDE.md` → Branch model **Merge**; absent → squash for working types,
 merge commit for `release` / `hotfix`) → `METHOD`: merge commit → `merge` (Bitbucket
@@ -890,7 +924,7 @@ the branch fast-forwarded) · `MERGE_SHA`, or "merge commit unavailable" · remo
 this command / kept — the cleanup-check line; a long-lived head with its exact-ref read) · local
 state as Step B7 ran it · URL. Add `Tracker comments: …` when Step 4a ran and `Tracker: …` from
 Step B6. Then — only with a non-empty `MERGE_SHA` —
-`bash .claude/lib/batch-gate.sh due --merged here=<MERGE_SHA>@<BASE>` from the checkout
+`bash .claude/lib/batch-gate.sh due --merged here=<MERGE_SHA>@<BASE>` (only when present) from the checkout
 `/pr-merge` runs in, its lines added verbatim; no output, or no such script → nothing. On a STOP:
 what blocks and the fix.
 

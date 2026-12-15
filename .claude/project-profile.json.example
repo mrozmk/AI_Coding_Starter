@@ -6,7 +6,7 @@
   "_mode_doc": "greenfield | brownfield. Detected from the project file count (>= 50 files => brownfield), confirmed in the interview.",
   "mode": "greenfield",
 
-  "_git_host_doc": "github | bitbucket | bitbucket-dc | gitlab | other | none. Detected from origin for public hosts; asked for any other host (/setup:start Q2). none = no remote yet.",
+  "_git_host_doc": "github | bitbucket | bitbucket-dc | gitlab | azure-devops | other | none. Detected from origin for public hosts; asked for any other host (/setup:start Q2). azure-devops: Q2 for an Azure DevOps origin; no git_web. none = no remote yet.",
   "git_host": "github",
 
   "_git_web_doc": "The web address of the platform: scheme (https | http), host, port (null = the scheme's default). Written together with git_host by /setup:start, absent for other / none; read only through .claude/lib/git_origin.py resolve. A token is sent only when it is https on the origin's host.",
@@ -17,7 +17,7 @@
   "_bitbucket_doc": "The Bitbucket Cloud block the team layer reads for pr_provider=bitbucket — teams.bitbucket when present, else this top-level block (the whole block, never a per-field merge). workspace and repo: the slugs of bitbucket.org/<workspace>/<repo> (no .git; compared lower-cased). repository_uuid: the braced, lower-case uuid, read once by /setup:teams with one REST GET — every adapter request is addressed by it, so a renamed or replaced repository is refused. origin's fetch and every push URL must be bitbucket.org/<workspace>/<repo> over https, or ssh on ssh.bitbucket.org (port 22). The team credential is BITBUCKET_TEAM_TOKEN (+ BITBUCKET_TEAM_EMAIL for an API token) in .env — never the /pr-comments variables.",
   "bitbucket": {"workspace": "acme", "repo": "widgets", "repository_uuid": "{11111111-2222-3333-4444-555555555555}"},
 
-  "_workflow_doc": "Asked: preset + pr_required (Screen 1, Q3), team_merge (Screen 2, Q7) and backlog_source (Screen 2 follow-up, Q9). Everything else is DERIVED once from the preset table in create-CLAUDE_MD → Identify Git Workflow and never asked. preset is one of trunk | feature-branch | gitflow — `custom` is not a profile value; a custom workflow goes through /setup:create-CLAUDE_MD instead. pr_required=false (\"I push straight to main\") overrides pr_dest / protected / merge as shown here.",
+  "_workflow_doc": "Asked: preset + pr_required (Screen 1, Q3), pr_open (Q12) and solo_merge (Q13) (the PR follow-up after Screen 1), team_merge (Screen 2, Q7) and backlog_source (Screen 2 follow-up, Q9). Everything else is DERIVED once from the preset table in create-CLAUDE_MD → Identify Git Workflow and never asked. preset is one of trunk | feature-branch | gitflow — `custom` is not a profile value; a custom workflow goes through /setup:create-CLAUDE_MD instead. pr_required=false (\"I push straight to main\") overrides pr_dest / protected / merge as shown here.",
   "workflow": {
     "_preset_doc": "trunk | feature-branch | gitflow",
     "preset": "trunk",
@@ -40,8 +40,11 @@
     "jira_transition_evidence": {},
     "_tracker_comments_doc": "Opt-in: true → ticket comments are requirements (.agents/reference/tracker-comments.md) — /brainstorm and /quick-change snapshot them, /execute, /check-implementation and /pr-merge check for new ones. Default: off, no extra tracker reads.",
     "tracker_comments": false,
-    "_pr_open_doc": "Opt-in: true → /pr-create opens the PR (github: gh, azure-devops: az) after showing the full draft and an explicit Create answer, with your local CLI identity. Default: off — the command only prepares the PR for you to open.",
+    "_pr_open_doc": "true → /pr-create opens the PR (github: gh, azure-devops: az, gitlab: gitlab-mr.sh, bitbucket: bitbucket-pr.sh) after the full draft and an explicit Create answer, with your local CLI identity. Asked by /setup:start (Q12) when a PR is required on one of those hosts. Default: off. Read only through .claude/lib/pr-delivery.sh; a developer's .claude/pr.local.json wins on their clone (_pr_local_doc).",
     "pr_open": false,
+    "_solo_merge_doc": "true → after /pr-create's 'Create and merge after checks' answer creates a published PR, the session runs /pr-merge <that id> (it waits for required checks, never bypasses a policy). false → the developer merges (/pr-merge on request). Asked by /setup:start (Q13) with pr_open. With pr_open false and solo_merge true the developer opens the PR, then runs /pr-merge <id> (merge deferred). Explicit /pr-merge, /pr-create and /hot-fix are the developer's own act at every setting. Default: off.",
+    "solo_merge": false,
+    "_pr_local_doc": ".claude/pr.local.json — per clone, gitignored, never committed or synced, never a teams.seed_files entry: {\"pr_open\": <bool>, \"solo_merge\": <bool>}, sparse, no other key. Precedence per key: this profile < the local file < what you say for one action (e.g. 'leave it open'). Read only through .claude/lib/pr-delivery.sh, which refuses a tracked, unignored, symlinked or invalid file, an unknown key and a non-boolean. Never local: pr_required, the Branch model, teams.pr_provider, team_merge, teams.policy.*, required checks, reviews, approvals, permissions, guards. Team runs and worker clones read neither key nor the file for a merge (team-mode.md §8a).",
     "_guarded_writes_doc": "Opt-in: true → .claude/lib/guarded-writes/{az-write,ops-write,sqlcmd-write}.sh run allow-listed writes under the write profile ~/.azure-write, from .claude/guarded-writes.json once that file is on origin/<Trunk>. The Operator also sets read-only default identities and pastes the settings block (.agents/reference/guarded-writes.md). Default: off — the wrappers refuse.",
     "guarded_writes": false,
     "_local_env_doc": "Opt-in: true → .claude/lib/local-env/with-local-env.sh runs a runner registered in .claude/local-env.json (once that file is on origin/<Trunk>) with one local dev secret from ~/.config/<dir>/local.env, given only to that child's env and masked in its output. The Operator writes the file with local-env-init.sh and pastes the settings block (.agents/reference/local-env-runner.md). Default: off — the runner refuses.",

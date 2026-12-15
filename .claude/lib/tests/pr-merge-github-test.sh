@@ -149,7 +149,6 @@ N=$((N + 3))
 # (10) /push names the next step on a pr-only repo and skips that line inside /pr-create Step 5;
 #      /pr-create no longer says "azure-devops only".
 P="$ST/.claude/commands/push.md"
-grep -qF 'Next: /pr-create, then /pr-merge.' "$P" || fail "push.md lacks the /pr-merge next-step line"
 grep -qF 'Next: /pr-create, then merge the PR on the host.' "$P" || fail "push.md lacks the host-merge next-step line"
 ! grep -qF "(azure-devops) or the host's merge" "$ST/.claude/commands/pr-create.md" \
   || fail "pr-create.md still limits /pr-merge to azure-devops"
@@ -355,5 +354,70 @@ slice "$T2" "$T3" | grep -qF -- 'followed by a team name matching `^[a-z0-9-]+$`
 printf '%s\n' "$A7SEC" | grep -qF -- "then Step 6a's \`Tracker:\` line" \
   || fail "Azure Step 7's --auto report lacks Step 6a's Tracker: line"
 N=$((N + 6))
+
+# ---- #611: the solo merge setting, presence guards, the Azure origin forms, the /push hints ----
+# pointer_in <step heading prefix> <next step heading prefix> → the display pointer sits in between
+POINTER='then print the solo merge setting (`## Solo merge setting`)'
+pointer_in() {
+  local a b p
+  a=$(line_of "$1") && [ -n "$a" ] || fail "no heading $1"
+  b=$(line_of "$2" "$a") && [ -n "$b" ] || fail "no heading $2 after $1"
+  p=$(line_between "$POINTER" "$a" "$b") || fail "no solo merge setting pointer between $1 and $2"
+  echo "$p"
+}
+case "$TOOLS" in *'Bash(bash .claude/lib/pr-delivery.sh:*)'*) ;; *) fail "allowed-tools lacks the resolver" ;; esac
+has '## Solo merge setting (display only)'
+has 'Solo merge setting: '
+has 'shown only; this invocation merges either way'
+has 'bash .claude/lib/pr-delivery.sh --branch <'
+has 'team run — solo settings not read'
+P3=$(pointer_in '### Step 3 — Read the state' '### Step 4 ')
+AU=$(line_of '**`--auto`, first action after this read:**' "$(line_of '### Step 3 — Read the state')")
+[ -n "$AU" ] && [ "$P3" -lt "$AU" ] || fail "the Azure pointer does not precede the --auto auto-complete clear"
+pointer_in '### Step G2 ' '### Step G3 ' > /dev/null
+pointer_in '### Step L3 ' '### Step L4 ' > /dev/null
+pointer_in '### Step B3 ' '### Step B4 ' > /dev/null
+echo "PASS pr-merge displays the solo merge setting before the first write"; N=$((N + 1))
+
+has 'the merge-policy evaluator is missing — run /maintain:sync-from-starter'
+has 'before Step 3 (which can clear auto-complete) and Step 4 (publish, vote)'
+has 'in both modes (`--auto` included)'
+has 'no `teams` block in the profile and no `.claude/team/` directory'
+S1=$(line_of '### Step 1 — Coordinates and auth'); S3=$(line_of '### Step 3 — Read the state')
+line_between 'Azure preflight' "$S1" "$S3" > /dev/null || fail "Azure Step 1 does not run the preflight before Step 3"
+echo "PASS azure preflight stops a team install without the evaluator before any write"; N=$((N + 1))
+
+has '`--auto` needs the team layer'
+for s in team-automerge-check.sh team-lead.sh batch-gate.sh 'team-merge-''policy.sh'; do
+  bad=$(grep -F -- "$s" "$F" | grep -v '^allowed-tools:' | grep -vF 'only when present' || true)
+  [ -z "$bad" ] || fail "a line names $s without its presence guard: $bad"
+done
+echo "PASS team-only calls are presence-guarded"; N=$((N + 1))
+
+AZ1=$(line_of '### Step 1 — Coordinates and auth'); AZ2=$(line_of '### Step 2 ' "$AZ1")
+for form in 'dev.azure.com/<org>/<project>/_git/<repo>' 'dev.azure.com/<org>/_git/<repo>' \
+            'ssh.dev.azure.com:v3/<org>/<project>/<repo>' '<org>.visualstudio.com/[DefaultCollection/]<project>/_git/<repo>' \
+            'vs-ssh.visualstudio.com:v3/<org>/<project>/<repo>'; do
+  slice "$AZ1" "$AZ2" | grep -qF -- "$form" || fail "pr-merge Azure Step 1 lacks the origin form $form"
+  grep -qF -- "$form" "$ST/.claude/commands/pr-create.md" || fail "pr-create.md lacks the origin form $form"
+done
+slice "$AZ1" "$AZ2" | grep -qF -- "resolve's \`display\`" || fail "Azure Step 1 does not read resolve's display"
+python3 -I "$ST/.claude/lib/git_origin.py" parse acme@vs-ssh.visualstudio.com:v3/acme/P/R \
+  | jq -e '.kind == "azure-devops" and .display == "vs-ssh.visualstudio.com:v3/acme/P/R"' > /dev/null \
+  || fail "git_origin.py does not parse the vs-ssh form as azure-devops"
+echo "PASS pr-merge Azure Step 1 accepts the pr-create origin forms"; N=$((N + 1))
+
+for l in 'Next: /pr-create — on "Create and merge after checks" it hands the PR to /pr-merge.' \
+         'Next: /pr-create (it opens the PR on Create), then /pr-merge <id> when you decide.' \
+         'Next: /pr-create, open the PR from its link, then /pr-merge <id>.' \
+         'Next: /pr-create here, then /pr-merge <id> from the main checkout.' \
+         'bash .claude/lib/pr-delivery.sh' '`context=team`' '`context=worker`' '`path=open-merge`' \
+         '`path=merge-deferred`'; do
+  grep -qF -- "$l" "$P" || fail "push.md lacks: $l"
+done
+PTOOLS=$(awk 'NR == 1 && /^---$/ { f = 1; next } f && /^---$/ { exit } f' "$P" | sed -n 's/^allowed-tools: //p')
+case "$PTOOLS" in *'Bash(bash .claude/lib/pr-delivery.sh:*)'*) ;; *) fail "push.md allowed-tools lacks the resolver" ;; esac
+case "$PTOOLS" in *Skill*) fail "push.md can invoke a command (Skill in allowed-tools)" ;; esac
+echo "PASS push hint follows the resolver path"; N=$((N + 1))
 
 echo "pr-merge-github-test: OK ($N checks)"

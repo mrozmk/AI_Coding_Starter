@@ -467,8 +467,7 @@ top-level `github.repo` when `teams.github` is absent — and `origin` matching 
 - A merge ref GitHub has not rebuilt since the line moved (`readiness` → `stale-base`) is not
   waited out. Eligibility builds `M = merge(T, S)` in the clone (`refs/team-pr/<pr>/local-merge`,
   reused while its parents are still T and S), the gates run on it, and integrate pushes that sha.
-  It refuses a conflict on the current base, and a union-merged memory log changed on both sides
-  (the provider would report it as conflicting; `team-pipeline.md` → PR conflicting in memory files).
+  It refuses a conflict on the current base, and a union-merged memory log changed on both sides (the provider would report it as conflicting; `team-pipeline.md` → PR conflicting in memory files).
 - `team-integrate.sh` steps: the clone's origin fetch and push URLs -> lock the base (`team-integrate-lock.sh`, shared with the solo worker) ->
   recover an earlier intent read-only -> read `merge-check.json` -> base still the validated target
   -> the settings check (the auto-merge gate's classifier; a refusal is exit 3 unless the Operator confirms --settings-approved on a terminal)
@@ -480,6 +479,7 @@ top-level `github.repo` when `teams.github` is absent — and `origin` matching 
 - Integration contract: after a successful push the base equals the tested M. This is weaker than a CAS T -> M (the window between the last `ls-remote` and the push), and consciously accepted.
 - Branch protection that rejects the push -> rc 4, stop. There is no `gh pr merge` fallback and no admin override; the Operator decides.
 - The ticket's merged status (tracker jira) is set by the tracker step after the `integrated:` line — [tracker-merged.md](tracker-merged.md), team-pipeline.md §6 step 6.
+- **Solo PR settings do not reach a team run.** `workflow.pr_open`, `workflow.solo_merge` and a developer's `.claude/pr.local.json` govern only the solo path (`/pr-create`, `/pr-merge`, `/push`, `/hot-fix`); `bash .claude/lib/pr-delivery.sh` reports `context=team` in a role session, a team clone and on an anchored branch, and no team script reads them. The team PR and its merge stay the pipeline's.
 
 ## 9. Never in team mode
 

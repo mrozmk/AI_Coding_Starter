@@ -13,7 +13,12 @@
 #   coords                                                   {web,host,path,project,id}
 #   identity                                                 the username glab authenticates as
 #   find --source <B> [--dest <D>] [--state opened|merged]   [{iid,title,web_url,draft,target_branch,sha}]
-#   create --source <B> --dest <D> --title <T> --body-file <F> [--draft]     {iid,web_url,draft}
+#   create --source <B> --dest <D> --title <T> --body-file <F> [--draft]     {iid,web_url,draft,outcome}
+#                                                            outcome: created (this POST made it) |
+#                                                            recovered (found after a lost or failed
+#                                                            answer) | existing (open before, exit 0);
+#                                                            draft null = unknown; a description with
+#                                                            quick actions → exit 3 `quick actions: …`
 #   state <iid>                                              normalised MR + project JSON with `decision`
 #   check <iid>                                              `ok <source> <target> <sha>` (ownership guard)
 #   ready <iid> --sha <S> --source <B> --target <T> --method merge|squash|rebase   publishes a draft
@@ -272,11 +277,13 @@ op_create() {
   [ -n "$src" ] && [ -n "$dest" ] && [ -n "$title" ] && [ -n "$body" ] || usage
   [ -r "$body" ] || die 2 "the body file $body is not readable"
   select_one "$src" "$dest" opened
-  [ "$(jq -r 'length' "$TMP/found.json")" = 0 ] \
-    || die 3 "already open: $(jq -r '.[0] | "!\(.iid) \(.web_url)"' "$TMP/found.json")"
+  if [ "$(jq -r 'length' "$TMP/found.json")" = 1 ]; then
+    jq -c '.[0] | {iid, web_url, draft, outcome: "existing"}' "$TMP/found.json"
+    return 0
+  fi
   # GitLab runs quick actions (/target_branch, /draft, …) found in a description on create.
   qa="$(grep -m 1 -E '^/[a-z_]+' "$body" || true)"
-  [ -z "$qa" ] || die 3 "the description holds GitLab quick actions (${qa%% *}) — remove them with Edit, then Create"
+  [ -z "$qa" ] || die 3 "quick actions: the description holds GitLab quick actions (${qa%% *}) — remove them with Edit, then Create"
   [ -z "$draft" ] || title="Draft: $title"
   local rc=0
   # The description goes as a file (`@`): one argv word may not exceed 128 KiB on Linux.
@@ -286,7 +293,18 @@ op_create() {
   # A create that succeeded and lost its answer must not lead to a second MR.
   select_one "$src" "$dest" opened
   if [ "$(jq -r 'length' "$TMP/found.json")" = 1 ]; then
-    jq -c '.[0] | {iid, web_url, draft}' "$TMP/found.json"
+    # created only when this POST succeeded and its answer names the MR the lookup found; the draft
+    # state is printed only when the answer and the lookup agree on a boolean (else null: unknown).
+    local outcome=recovered pd
+    pd="$(jq -c 'if (.draft | type) == "boolean" then .draft
+      elif (.work_in_progress | type) == "boolean" then .work_in_progress else null end' "$TMP/create.json" 2>/dev/null | head -n 1)"
+    [ -n "$pd" ] || pd=null
+    if [ "$rc" -eq 0 ] && [ "$(jq -r '.iid // empty' "$TMP/create.json" 2>/dev/null | head -n 1)" = "$(jq -r '.[0].iid' "$TMP/found.json")" ]; then
+      outcome=created
+    fi
+    jq -c --arg o "$outcome" --argjson pd "$pd" '.[0] | .draft as $l
+      | {iid, web_url, draft: (if ($pd | type) == "boolean" and ($l | type) == "boolean" and $pd == $l then $l else null end),
+         outcome: $o}' "$TMP/found.json"
     return 0
   fi
   cp "$TMP/create.err" "$TMP/err"; host_err

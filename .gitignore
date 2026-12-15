@@ -26,6 +26,9 @@ Thumbs.db
 # its completion journal and review carry capture (whole backlog texts) — removed when the run completes
 .agents/.update-after.json
 .agents/.update-carry.json
+
+# Per-developer PR delivery override (/setup:start, .claude/lib/pr-delivery.sh) — never committed
+.claude/pr.local.json
 *.pem
 *.key
 *secret*

@@ -30,6 +30,10 @@
 !.claude/lib/team-claim.sh
 # core, not team: the tracker move after a merge /pr-merge and the Supervisor's merge order run
 !.claude/lib/team-tracker-merged.sh
+# core, not team: the solo merge command /pr-create hands a PR to (#611); its team-only calls run only when present
+!.claude/commands/pr-merge.md
+# core, not team: the PR delivery resolver /setup:start, /pr-create, /pr-merge, /push and /hot-fix call (#611)
+!.claude/lib/pr-delivery.sh
 # core, not team: the opt-in guarded-write kit (inert until workflow.guarded_writes; solo uses it too)
 !.claude/lib/guarded-writes/**
 # core, not team: the opt-in local env runner (inert until workflow.local_env) and the trunk-trust
@@ -196,7 +200,6 @@ own .claude/team/tracker/none-wrapup.md
 
 # --- own: question ledger, delivery, gate lock, audit (re-sync at the source pin) ---
 own .agents/reference/team-decision-model.md
-own .claude/commands/pr-merge.md
 own .claude/hooks/guard-destructive-sql.sh
 own .claude/hooks/guard-team-egress.sh
 own .claude/hooks/lib/guard_team_egress.py

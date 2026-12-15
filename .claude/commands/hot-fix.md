@@ -20,7 +20,12 @@ consent covers this one fix only: nothing else waiting in the working tree, no o
 other PR.
 
 The invocation also answers the confirmations the delivery commands ask for this change:
-`/pr-create`'s Create question is answered **Create PR**, after its preview is printed. A refusal
+`/pr-create`'s Create question is answered **Create and merge after checks** when it is shown, else
+**Create PR**, after its preview is printed. Whether `/pr-create` opens the PR at all follows the
+effective `workflow.pr_open` (`bash .claude/lib/pr-delivery.sh` — the project value, a developer's
+`.claude/pr.local.json` wins): off → `/pr-create` ends at the create-PR URL; report it as where the
+change landed and name `/pr-merge <id>` as the step left — never a raw `gh`, `glab` or `az` open or
+merge in its place. A refusal
 is not a question — `/push` refusing a protected branch, `/commit` refusing to stage, a red
 required check: it stops the run as a blocked step, reported, never worked around.
 
@@ -48,9 +53,18 @@ required check: it stops the run as a blocked step, reported, never worked aroun
      apart from the commit, the PR preview, the branch clean-up after the merge — its local
      `git branch -D` stays an ask-tier prompt). Skip a step the project's path does not use — a
      project that pushes directly ends after `/push`; a deploy command or `/release` comes where `CLAUDE.md` puts it; a step whose
-     command the project lacks is done by the next branch below. When `/pr-create` ends with a
-     create-PR URL instead of a PR (the project does not let it open one), report the URL as
-     where the change landed and name `/pr-merge` as the step left. When `CLAUDE.md` gives an
+     command the project lacks is done by the next branch below — except `/pr-create` and
+     `/pr-merge`: a missing one → report the branch and stop, never a hand-written host open or
+     merge. When `/pr-create` ends with a create-PR URL instead of a PR (`workflow.pr_open`
+     effectively off), report the URL as where the change landed and name `/pr-merge <id>` as the
+     step left. **The merge step** reads `/pr-create`'s last two lines: run `/pr-merge <id>` (this
+     invocation is the consent) **only** when it reported `Outcome: created <id> published` and
+     `Handoff: none — open path` and `bash .claude/lib/pr-delivery.sh` still says `context=solo`;
+     `Handoff: invoked` → `/pr-create` already ran it, nothing more; `Handoff: refused — …` is
+     final (a setting or PR change Step 7b honoured) → report, no merge; `context=worker` or
+     `Handoff: left to the main checkout` → report the id for `/pr-merge <id>` from the main
+     checkout; `created <id> draft` (`draft` — `/pr-merge` would publish it), `existing`,
+     `recovered`, `cancelled`, `stopped` or the user's "leave it open" → report, no merge. When `CLAUDE.md` gives an
      order across repos (an upstream repo first, then the port), that order wins: run the steps
      per repo, with the path `CLAUDE.md` names for each;
    - `CLAUDE.md` describes the path in prose (branch model, protected branches, deploy steps) →
@@ -58,7 +72,8 @@ required check: it stops the run as a blocked step, reported, never worked aroun
    - neither → plain git: a working branch when the current one is protected, one commit with the
      project's message format, push.
 
-   Hand-written git or gh is the fallback only when the project has none of these commands.
+   Hand-written git is the fallback only when the project has none of these commands; a PR is
+   never opened or merged by hand (`gh`, `glab`, `az`).
    Wherever a step is done by hand — that case, a step whose command the project lacks, the
    working branch above — name every repo as a literal path (`git -C <absolute path>`),
    never through a shell variable, and stage and commit in two separate calls.

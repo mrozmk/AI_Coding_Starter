@@ -23,7 +23,10 @@
 #   coords                                                {workspace,repo,uuid,full_name}
 #   identity                                              `display_name (nickname)` of the token owner
 #   find --source <B> [--dest <D>] [--state OPEN|MERGED]  [{id,title,url,draft,target_branch,hash}]
-#   create --source <B> --dest <D> --title <T> --body-file <F> [--draft]   {id,url,draft}
+#   create --source <B> --dest <D> --title <T> --body-file <F> [--draft]   {id,url,draft,outcome}
+#                                       outcome: created (this POST made it) | recovered (found after
+#                                       a lost or failed answer) | existing (open before the POST);
+#                                       draft null = unknown
 #   state <id>                                            normalised PR JSON with `decision`
 #   check <id>                                            `ok <source> <target> <full sha|->` (ownership)
 #   ready <id> --sha <S> --source <B> --target <T>        publishes a draft
@@ -451,7 +454,7 @@ op_create() {
   [ -r "$body" ] || die 2 "the body file $body is not readable"
   select_one "$src" "$dest" OPEN
   if [ "$(jq -r 'length' "$TMP/found.json")" = 1 ]; then
-    jq -c '.[0] | {id, url, draft}' "$TMP/found.json"
+    jq -c '.[0] | {id, url, draft, outcome: "existing"}' "$TMP/found.json"
     return 0
   fi
   jq -n --rawfile d "$body" --arg t "$title" --arg s "$src" --arg b "$dest" --argjson dr "$draft" \
@@ -463,7 +466,21 @@ op_create() {
   pcode="$BB_HTTP"; cp "$TMP/resp" "$TMP/create.resp"; cp "$TMP/err" "$TMP/create.err" 2>/dev/null || true
   select_one "$src" "$dest" OPEN
   if [ "$(jq -r 'length' "$TMP/found.json")" = 1 ]; then
-    jq -c '.[0] | {id, url, draft}' "$TMP/found.json"
+    # created only when this POST answered 2xx with the id the lookup found and a known draft state;
+    # draft is printed only when the answer and the lookup's raw row (find_prs coerces a missing
+    # field to false) agree on a boolean, else null (unknown — never published).
+    local outcome=recovered fid pd ld
+    fid="$(jq -r '.[0].id' "$TMP/found.json")"
+    pd="$(jq -c 'if (.draft | type) == "boolean" then .draft else null end' "$TMP/create.resp" 2>/dev/null | head -n 1)"
+    [ -n "$pd" ] || pd=null
+    ld="$(jq -c --argjson id "$fid" '[.[] | select(.id == $id) | .draft][0] | if type == "boolean" then . else null end' "$TMP/list.json")"
+    [ -n "$ld" ] || ld=null
+    if [[ "$pcode" =~ ^2[0-9][0-9]$ ]] && [ "$pd" != null ] \
+       && [ "$(jq -r '.id // empty' "$TMP/create.resp" 2>/dev/null | head -n 1)" = "$fid" ]; then
+      outcome=created
+    fi
+    jq -c --arg o "$outcome" --argjson pd "$pd" --argjson ld "$ld" '.[0]
+      | {id, url, draft: (if $pd != null and $ld != null and $pd == $ld then $ld else null end), outcome: $o}' "$TMP/found.json"
     return 0
   fi
   BB_HTTP="$pcode"; cp "$TMP/create.resp" "$TMP/resp"; cp "$TMP/create.err" "$TMP/err" 2>/dev/null || true
