@@ -199,7 +199,6 @@ function startRefresh(root, sid) {
   const ctl = `${file}.ctl`;
   const token = crypto.randomBytes(8).toString('hex');
   if (!ctlTryTake(ctl, token)) return;
-  let owned = false;
   try {
     const c = readCache(file, sid, Date.now());
     if (c && Date.now() - c.at < CACHE_TTL_MS) return;
@@ -212,13 +211,11 @@ function startRefresh(root, sid) {
       fs.mkdirSync(lock, { mode: 0o700 });
     }
     fs.writeFileSync(path.join(lock, 'owner'), token, { flag: 'wx', mode: 0o600 });
-    owned = true;
   } catch {
     return;
   } finally {
     ctlRelease(ctl, token);
   }
-  if (!owned) return;
   const release = () => {
     if (!ctlTryTake(ctl, token)) return;
     try {
@@ -409,9 +406,13 @@ function renderDelegation(cache, now) {
     case 'unknown': {
       const d = typeof s.detail === 'string' ? s.detail : '';
       let short = 'history unreadable';
-      if (/changed during the read/.test(d)) short = 'session changed';
-      else if (/timed out/.test(d)) short = 'timed out';
-      else if (/failed/.test(d)) short = 'failed';
+      // Whole phrases: "history changed" is not a session change, a failed verification not a
+      // failed call.
+      if (/session changed during the read/.test(d)) short = 'session changed';
+      else if (/history changed during the read/.test(d)) short = 'history changed';
+      else if (/status call timed out/.test(d)) short = 'timed out';
+      else if (/status call failed/.test(d)) short = 'failed';
+      else if (/verification failed/.test(d)) short = 'record unverified';
       else if (/cannot be located/.test(d)) short = 'cannot be located';
       return `${YELLOW}grant ? ${short}${RESET}`;
     }

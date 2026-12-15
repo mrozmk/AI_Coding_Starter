@@ -50,7 +50,6 @@ GOBJ='def gobj($s): {id, form: (if .form == "grant" then "grant" elif .standing 
 # prints the one line and exits 0. Needs jq only, so it also answers when a library is missing.
 emit() {
   local r="$1" d="$2" g="${3:-null}" s="${4:-current}" c="${5:-}" reg1 out
-  [ -n "$g" ] || g=null
   reg1="$(cat "$REGF" 2>/dev/null)" || reg1=""
   if [ "$reg1" != "$REG0" ]; then
     r=unknown; d="the Supervisor session changed during the read"; g=null; c=""

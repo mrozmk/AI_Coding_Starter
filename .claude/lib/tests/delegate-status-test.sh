@@ -8,6 +8,7 @@
 # Exit 1 on any FAIL, on a fixture setup error, or when the selected sections ran no PASS.
 set -u
 SRC="$(cd "$(dirname "$0")/../../.." && pwd)"
+. "$SRC/.claude/lib/portable-lib.sh" || { echo "delegate-status-test: FAIL — portable-lib.sh"; exit 1; }
 SECTIONS=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -58,7 +59,7 @@ setreg() { jq -n --arg c "$MAIN" --arg s "$1" '{address: "Supervisor", session_i
 setreg sup-1
 SUPD="$T/cc/projects/$(printf '%s' "$MAIN" | sed 's/[^A-Za-z0-9]/-/g')"; SUPT="$SUPD/sup-1.jsonl"; mkdir -p "$SUPD"
 jq -nc '{type: "user", uuid: "u-start", timestamp: "2026-01-01T00:00:00Z", message: {role: "user", content: "hello"}}' > "$SUPT"
-utc() { date -u -r $(( $(date +%s) + ${1:-0} )) +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$(( $(date +%s) + ${1:-0} ))" +%Y-%m-%dT%H:%M:%SZ; }
+utc() { epoch_fmt -u $(( $(date +%s) + ${1:-0} )) +%Y-%m-%dT%H:%M:%SZ; }
 umsg=0
 say_sup() {  # say_sup <text> [<seconds from now>] — the Operator types a whole message in the Supervisor window
   umsg=$((umsg + 1))
@@ -253,8 +254,7 @@ EOF
   ESC="$(printf '\033')"; RED_ESC="${ESC}[1;38;2;255;64;64m"; DIM_ESC="${ESC}[2m"
   nows() { date +%s; }
   # at_fmt <tz|""> <epoch> <format> — "" is the host zone (an empty TZ would mean UTC).
-  at_fmt() { if [ -n "$1" ]; then TZ="$1" date -r "$2" "$3" 2>/dev/null || TZ="$1" date -d "@$2" "$3"
-    else date -r "$2" "$3" 2>/dev/null || date -d "@$2" "$3"; fi; }
+  at_fmt() { if [ -n "$1" ]; then TZ="$1" epoch_fmt "$2" "$3"; else epoch_fmt "$2" "$3"; fi; }
   today_in() { if [ -n "$1" ]; then TZ="$1" date +%F; else date +%F; fi; }
   # ends_of <tz|""> <epoch> — the expected `ends` text: HH:MM, or MM-DD HH:MM on another local date.
   ends_of() { if [ "$(at_fmt "$1" "$2" +%F)" = "$(today_in "$1")" ]; then at_fmt "$1" "$2" +%H:%M; else at_fmt "$1" "$2" '+%m-%d %H:%M'; fi; }
@@ -287,7 +287,7 @@ EOF
   waitgone() { local i=0; while { [ -e "$1" ] || [ -L "$1" ]; } && [ "$i" -lt $(( ${2:-10} * 10 )) ]; do sleep 0.1; i=$((i + 1)); done; [ ! -e "$1" ] && [ ! -L "$1" ]; }
   lines() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi; }
   txt() { cat "$T/sl.txt"; }
-  ago_stamp() { date -r $(( $(nows) - $1 )) +%Y%m%d%H%M.%S 2>/dev/null || date -d "@$(( $(nows) - $1 ))" +%Y%m%d%H%M.%S; }
+  ago_stamp() { epoch_fmt $(( $(nows) - $1 )) +%Y%m%d%H%M.%S; }
 
   # 1 — another session: no segment, no refresh, nothing in TMPDIR
   newcase 1; RSID=other; render
@@ -319,6 +319,11 @@ EOF
   rr "$(mkst paused "$(gt +3600)" '{"detail": "not recorded"}')" "grant paused"
   rr "$(mkst revoked null '{"detail": "revoke delegation"}')" "grant revoked"
   rr "$(mkst unknown null '{"detail": "the Supervisor session'"'"'s history cannot be read whole"}')" "grant \? history unreadable"
+  rr "$(mkst unknown null '{"detail": "the Supervisor session changed during the read"}')" "grant \? session changed"
+  rr "$(mkst unknown null '{"detail": "the history changed during the read"}')" "grant \? history changed" "session changed"
+  rr "$(mkst unknown null '{"detail": "the record matches but verification failed"}')" "grant \? record unverified" "? failed"
+  rr "$(mkst unknown null '{"detail": "the status call failed"}')" "grant \? failed"
+  rr "$(mkst unknown null '{"detail": "the status call timed out"}')" "grant \? timed out"
   rr "$(mkst none null '{"detail": "no grant"}')" "no grant"
   rr "$(mkst active "$(gt -60)")" "grant expired" "left"
   rr "$(mkst active "$(gt +1800)")" "grant questions · (30|29)m left"
