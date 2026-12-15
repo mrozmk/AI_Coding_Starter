@@ -164,6 +164,28 @@ test('a code span keeps its emphasis characters and its own sha', () => {
   assert.equal(star.criteria[1], 'A declined card shows the decline reason as a*b*c.');
   assert.equal(withCode('__init__').criteria[1], 'A declined card shows the decline reason as __init__.');
   assert.notEqual(star.sha, withCode('abc').sha);
+  const issue = mdIssue();
+  issue.description = issue.description.replace('the decline reason.', 'the decline reason as ``a`b``.');
+  assert.equal(ok(read(write(issue))).criteria[1], 'A declined card shows the decline reason as a`b.');
+});
+
+test('an ADF code mark keeps its emphasis characters and the markdown sha', () => {
+  const withMark = (code) => {
+    const issue = adfIssue();
+    const list = issue.description.content.find((n) => n.type === 'bulletList');
+    list.content[1].content[0].content = [
+      { type: 'text', text: 'A declined card shows the decline reason as ' },
+      { type: 'text', text: code, marks: [{ type: 'code' }] },
+      { type: 'text', text: '.' },
+    ];
+    return ok(read(write(issue)));
+  };
+  const md = mdIssue();
+  md.description = md.description.replace('the decline reason.', 'the decline reason as `__init__`.');
+  const init = withMark('__init__');
+  assert.equal(init.criteria[1], 'A declined card shows the decline reason as __init__.');
+  assert.equal(init.sha, ok(read(write(md))).sha);
+  assert.equal(withMark('a`b').criteria[1], 'A declined card shows the decline reason as a`b.');
 });
 
 test('a literal asterisk outside emphasis stays in the criterion', () => {

@@ -58,9 +58,20 @@ function fenceMask(lines) {
 
 // ---- ADF → Markdown lines ------------------------------------------------------------------------
 function inlineText(node) {
-  if (node.type === 'text') return node.text ?? '';
+  if (node.type === 'text') {
+    const text = node.text ?? '';
+    // A code mark is literal: hand it on as a code span, so the emphasis rules skip it.
+    return (node.marks ?? []).some((m) => m?.type === 'code') ? codeSpan(text) : text;
+  }
   if (node.type === 'hardBreak') return ' ';
   return null;
+}
+/** `text` as a Markdown code span: a backtick run longer than any inside it, padded when it touches one. */
+function codeSpan(text) {
+  if (!text) return text;
+  const run = '`'.repeat(Math.max(0, ...(text.match(/`+/g) ?? []).map((r) => r.length)) + 1);
+  const pad = text.startsWith('`') || text.endsWith('`') ? ' ' : '';
+  return `${run}${pad}${text}${pad}${run}`;
 }
 function inlines(nodes) {
   let out = '';
@@ -121,7 +132,11 @@ function normalise(text) {
   const code = [];
   return text
     .replace(/^\[[ xX]\]\s+/, '')
-    .replace(/`([^`]*)`/g, (_, c) => `\u0000${code.push(c) - 1}\u0000`)
+    // Opening and closing backtick runs of equal length; one padding space each side is dropped.
+    .replace(/(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, (_, run, c) => {
+      const body = c.length > 1 && c.startsWith(' ') && c.endsWith(' ') && c.trim() ? c.slice(1, -1) : c;
+      return `\u0000${code.push(body) - 1}\u0000`;
+    })
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     // Asterisk emphasis only between flanking delimiters: `*.pdf and *.png`, `2**10` stay literal.
     .replace(/(^|[^\w*])\*\*(?=\S)([^*]*?\S)\*\*(?![\w*])/g, '$1$2')
