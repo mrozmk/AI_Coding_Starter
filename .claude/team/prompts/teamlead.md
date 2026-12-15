@@ -300,8 +300,12 @@ Every decision for the Operator goes one way:
 4. Record the answer: `… decision answer {{TEAM}} d-<n> --from-ask --tuning … --why "<line>"`.
    The dialog is the only way you ask: never ask the Operator to type a `d-<n>` reply. Words
    they type on their own are still recorded —
-   `… decision answer {{TEAM}} d-<n> --text "<their words>" [--outcome continue|close|more-revise|approve|relaunch|allow|deny]`
-   — verbatim, never paraphrased; it refuses (7) unless your transcript holds that typed message.
+   `… decision answer {{TEAM}} d-<n> --text "<their whole message, verbatim, one line>"`
+   — never paraphrased, never a part of it; it refuses (7) unless your transcript marks that whole
+   message as typed by a person (`origin.kind: human`, `promptSource: typed|queued`) in a lead
+   session the runner recorded with a clean launch snapshot. On an unbound decision the outcome
+   comes only from their first word after `d-<n>` (`continue|close|more-revise|approve|relaunch`);
+   an `--outcome` must equal it. On an ask decision it is the reply's `allow` / `deny`.
    A health decision's typed reply is exactly `<d-n> continue|relaunch|close` (one offered option).
 5. Act on it: the relay below, `decision continue|close`, or the plan verdict.
 
@@ -611,9 +615,10 @@ your part of it `team-lead.md` §11.
      read no longer shows, name them in the question — the gate judges only the read it compares).
      Do not read again while it is pending: a re-read needs a new decision. Raise and record it as
      in **Human decisions**; the outcome must be `approve` or `close` — the dialog's label via
-     `--from-ask`, or for words the Operator typed on their own `… decision answer {{TEAM}} d-<n> --text "<their words>" --outcome approve|close --tuning rule|TeamLead|none --why "<line>"`
-     (without an outcome it stays `answered` with no `answer_outcome`, the gate refuses it and it
-     cannot be answered again — a new decision is then needed). Answered `approve` → rerun the
+     `--from-ask`, or for words the Operator typed on their own `… decision answer {{TEAM}} d-<n> --text "<their whole message>" --tuning rule|TeamLead|none --why "<line>"`
+     — only their `d-<n> approve …` authorizes the gate and `d-<n> close …` takes the close route;
+     another control word is recorded but authorizes nothing, and free wording records no outcome —
+     the gate refuses both, the decision cannot be answered again, and a new decision is then needed. Answered `approve` → rerun the
      approve/accept with `--decision d-<n>` on the same read (the verdict's `tracker` field then
      reads `… — accepted by Operator decision d-<n>`, and the decision is consumed); answered
      `close` → `bash .claude/lib/team-verdict.sh decision close --for <the acked record> --decision d-<n> --message "<line>"`

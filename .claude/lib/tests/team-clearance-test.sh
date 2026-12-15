@@ -486,7 +486,13 @@ SH() {  # SH <name> [env…] — the stage hook on $T/sp.json → $T/<name>.out,
 TL() { (cd "$CLONE" && env TEAM_SESSION_ROLE=TeamLead TEAM_RUN_TEAM=beta bash "$MAIN/.claude/lib/team-lead.sh" "$@") > "$T/tl.out" 2>&1; TLRC=$?; }
 L() { (cd "$CLONE" && env TEAM_SESSION_ROLE=TeamLead TEAM_RUN_TEAM=beta bash "$MAIN/.claude/lib/team-answer.sh" beta "$@") > "$T/l.out" 2>&1; LRC=$?; }
 did() { sed -n 's/^\[\(d-[0-9]*\)\].*/\1/p' "$T/tl.out" | head -n 1; }
-say_op() { jq -nc --arg u "$1" --arg t "$2" --arg ts "$(utc)" '{type: "user", uuid: $u, timestamp: $ts, message: {role: "user", content: $t}}' >> "$LT"; }
+say_op() { jq -nc --arg u "$1" --arg t "$2" --arg ts "$(utc)" '{type: "user", uuid: $u, timestamp: $ts, origin: {kind: "human"}, promptSource: "typed", message: {role: "user", content: $t}}' >> "$LT"; }
+lead_snap() {  # #620: the lead's launch snapshot in beta's anchor — a typed-window answer needs a clean one
+  local a="$MAIN/.agents/team/anchors/beta.json" h
+  h="$( . "$MAIN/.claude/lib/team-lib.sh"; . "$MAIN/.claude/lib/team-evidence.sh"; team_evidence_ask_hooks "$MAIN" "$CLONE" "$T/cc")"
+  jq --arg r "$RUN" --arg c "$T/cc" --argjson o "$( . "$MAIN/.claude/lib/team-evidence.sh"; team_evidence_snapshot "$h")" \
+    '.lead_ask_hooks["lid-1"] = ($o + {run: $r, config_dir: $c})' "$a" > "$T/anc" && mv "$T/anc" "$a"
+}
 asks() { ls "$AD" 2>/dev/null | grep -c '^a-[0-9]*\.json$' || true; }
 STAGE_ON() { rm -f "$MAIN"/.agents/touches/*.jsonl; shadow_line; grant_now; SSEAL="$(seal)"; touch "$MAIN/.sup-alive"; }
 
@@ -517,7 +523,7 @@ if want stage; then
     "#323 stage: shadow logs and keeps the existing path (shadows ${s0} to $(shadows) $(lastshadow), asks ${a0} to $(asks), reqs ${r0} to $(reqs))"
   # A retry of the same request with an Operator deny waiting: the waiting answer is delivered.
   A="a-$(asks)"; TL decision open beta --ask "$A" --options "allow|deny"; DA="$(did)"
-  say_op "u-deny-$DA" "$DA deny: not now"; TL decision answer beta "$DA" --text "$DA deny: not now" --tuning none --why w
+  lead_snap; say_op "u-deny-$DA" "$DA deny: not now"; TL decision answer beta "$DA" --text "$DA deny: not now" --tuning none --why w
   L "$A" --deny "not now" --authority operator --decision "$DDIR/$DA.md" --why w
   grant_now; SSEAL="$(seal)"; echo allow > "$T/sup-verdict"; suploop & SUPLOOP=$!; r0="$(reqs)"; sp Edit "$WTE3"; SH s4
   ok '[ "$SHOUT" = deny ] && grep -q "not now" "$T/s4.out" && [ "$(reqs)" = "$r0" ]' \

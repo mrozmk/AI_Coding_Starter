@@ -54,8 +54,21 @@ greset() {  # greset <alive sessions...> — a runner start: lock, cancel, logs 
 TR="bash .claude/lib/team-run.sh"
 V() { run "$CLONE" env TEAM_SESSION_ROLE=TeamLead bash .claude/lib/team-verdict.sh "$@"; }
 # The lead records every answer with the tuning question (team-lead.md §10).
+# The main checkout's script, as the runner's lead runs it: its trust comes from the main's anchor.
 ldec() { if [ "$1" = answer ]; then set -- "$@" --tuning none --why fixture; fi
-  run "$CLONE" env TEAM_SESSION_ROLE=TeamLead bash .claude/lib/team-lead.sh decision "$@"; }
+  run "$CLONE" env TEAM_SESSION_ROLE=TeamLead bash "$MAIN/.claude/lib/team-lead.sh" decision "$@"; }
+lead_prov() {  # #620: the run's lead session in the main checkout's anchor with a clean launch snapshot
+  local anc="$MAIN/.agents/team/anchors/alfa.json" ah sn
+  ah="$( . "$MAIN/.claude/lib/team-evidence.sh"; team_evidence_ask_hooks "$MAIN" "$CLONE" "" || true)"
+  [ "${ah%% *}" = clean ] || fail "lead_prov: the fixture's lead registrations are not clean: $ah"
+  sn="$( . "$MAIN/.claude/lib/team-evidence.sh"; team_evidence_snapshot "$ah")"
+  [ -f "$anc" ] || jq -n --arg c "$(cd "$CLONE" && pwd -P)" '{team: "alfa", clone: $c}' > "$anc"
+  jq --arg r "$RUN_ID" --argjson o "$sn" '.lead_sessions = {run: $r, ids: ["sid-lead"], current_id: "sid-lead", config_dir: ""}
+    | .lead_ask_hooks = {"sid-lead": ($o + {run: $r, config_dir: ""})}' "$anc" > "$WORK/anc" && mv "$WORK/anc" "$anc"
+}
+# said <text> <uuid> — the Operator typed it into the lead window, now
+said() { jq -cn --arg t "$1" --arg u "$2" --arg ts "$(epoch_fmt -u "$(( $(date +%s) + 1 ))" +%Y-%m-%dT%H:%M:%SZ)" \
+  '{type: "user", uuid: $u, timestamp: $ts, origin: {kind: "human"}, promptSource: "typed", message: {role: "user", content: $t}}' >> "$LTX"; }
 rec_json() {  # rec_json <role> <input> <output> <pr|null> <artifacts json> — record 1-1, done
   jq -n --arg role "$1" --arg in "$2" --arg out "$3" --argjson pr "$4" --argjson a "$5" \
     --arg run "$RUN_ID" --arg br "$BR" --arg ev ".agents/team/runs/$RUN_ID/qa-report-1.md" \
@@ -187,9 +200,8 @@ greset alfa-lead alfa-qa; run "$MAIN" $TR alfa; expect 6 "" "(f) runner waits on
 [ ! -e "$RD/closed.json" ] || fail "(f) abandon-recommended closed the run by itself"
 [ "$(nab)" = 1 ] || fail "(f) not exactly one abandon_decision event"
 LTX="$(transcript sid-lead)"; mkdir -p "$(dirname "$LTX")"
-jq -cn --arg ts "$(epoch_fmt -u "$(( $(date +%s) + 1 ))" +%Y-%m-%dT%H:%M:%SZ)" \
-  '{type: "user", uuid: "u-op", timestamp: $ts, message: {role: "user", content: "d-1 close it"}}' >> "$LTX"
-ldec answer alfa d-1 --text "close it" --outcome close; expect 0 "answered: d-1 (close)" "(f) Operator answer"
+lead_prov; said "d-1 close it" u-op
+ldec answer alfa d-1 --text "d-1 close it" --outcome close; expect 0 "answered: d-1 (close)" "(f) Operator answer"
 V decision close --for qa-1-1.json --decision d-1 --message "Operator: close it"; expect 0 "" "(f) decision close"
 # The run's inbox messages leave new/ when close_run ends it; another run's stay.
 IBA="$MAIN/.agents/team/inbox/alfa"; mkdir -p "$IBA/new"
@@ -245,9 +257,8 @@ case_mark "(j) decision close is not limited to the"
 setup_run alfa-20261115-140000; rm -f "$RD"/coder-* "$RD"/qa-* "$RD"/planner-1-1.json.accepted
 session planner 1 "$BASE"; echo planner-1-1.json > "$TD/acked"
 ldec open alfa --source planner-1-1.json --question "Close AB-1600 at the plan gate?"; expect 0 "[d-1]" "(j) open"
-jq -cn --arg ts "$(epoch_fmt -u "$(( $(date +%s) + 1 ))" +%Y-%m-%dT%H:%M:%SZ)" \
-  '{type: "user", uuid: "u-op-j", timestamp: $ts, message: {role: "user", content: "d-1 close"}}' >> "$LTX"
-ldec answer alfa d-1 --text "close" --outcome close; expect 0 "answered: d-1 (close)" "(j) answer"
+lead_prov; said "d-1 close" u-op-j
+ldec answer alfa d-1 --text "d-1 close" --outcome close; expect 0 "answered: d-1 (close)" "(j) answer"
 V decision close --for planner-1-1.json --decision d-1 --message "Operator: close"; expect 0 "" "(j) decision close"
 greset alfa-lead alfa-planner; run "$MAIN" $TR alfa; expect 8 "closed: abandon — clone free" "(j) the run closes at the plan gate"
 jq -e '.reason == "abandon"' "$RD/closed.json" >/dev/null || fail "(j) closed.json"
@@ -402,9 +413,8 @@ printf 'teamlead-acceptance-1.json\nteamlead-acceptance-2.json\n' >> "$TD/verdic
 # count kept: (n) expects no line — the abandon_decision event it reads afterwards needs the polls
 greset alfa-lead alfa-qa; export CANCEL_AT=12; run "$MAIN" $TR alfa; expect 6 "" "(n) runner notifies"
 [ "$(nab)" = 1 ] || fail "(n) not exactly one abandon_decision event"
-jq -cn --arg ts "$(epoch_fmt -u "$(( $(date +%s) + 1 ))" +%Y-%m-%dT%H:%M:%SZ)" \
-  '{type: "user", uuid: "u-op-n", timestamp: $ts, message: {role: "user", content: "d-1 continue, one more"}}' >> "$LTX"
-ldec answer alfa d-1 --text "continue, one more" --outcome continue; expect 0 "answered: d-1 (continue)" "(n) Operator continue"
+lead_prov; said "d-1 continue: one more" u-op-n
+ldec answer alfa d-1 --text "d-1 continue: one more" --outcome continue; expect 0 "answered: d-1 (continue)" "(n) Operator continue"
 V acceptance rework --for qa-1-1.json --ref .agents/team/runs/$RUN_ID/rework-2.md --message x; expect 9 "rework budget" "(n) an answered, unspent grant adds nothing"
 V decision continue --for qa-1-1.json --decision d-1 --message "Operator: one more"; expect 0 "teamlead-decision-" "(n) decision continue"
 : > "$TD/send-lead.log"; greset alfa-lead alfa-qa; run "$MAIN" $TR alfa; expect 6 "" "(n) runner on continue"
@@ -500,16 +510,14 @@ echo "team-smoke-23: (u) notes created at launch OK"
 
 # ---- (v) every Operator case is in the notes with the tuning question; a late answer too -----------
 case_mark "(v) every Operator case is in the notes"
-setup_run alfa-20261115-220000; NOTES="$RD/teamlead-notes.md"; echo qa-1-1.json > "$TD/acked"
-said() { jq -cn --arg t "$1" --arg u "$2" --arg ts "$(epoch_fmt -u "$(( $(date +%s) + 1 ))" +%Y-%m-%dT%H:%M:%SZ)" \
-  '{type: "user", uuid: $u, timestamp: $ts, message: {role: "user", content: $t}}' >> "$LTX"; }
+setup_run alfa-20261115-220000; NOTES="$RD/teamlead-notes.md"; echo qa-1-1.json > "$TD/acked"; lead_prov
 section() { awk -v h="$1" '$0 == h { f = 1; next } /^## / { f = 0 } f' "$NOTES"; }
 ldec open alfa --source qa-1-1.json --question "Ship without the CSV import?"; expect 0 "[d-1]" "(v) open"
 section "## Operator cases" | grep -qxF -- "- d-1 Ship without the CSV import? — tuning: pending" || fail "(v) no Operator case line: $(cat "$NOTES")"
 said "d-1 yes ship it" u-op-v1
-run "$CLONE" env TEAM_SESSION_ROLE=TeamLead bash .claude/lib/team-lead.sh decision answer alfa d-1 --text "yes ship it"
+run "$CLONE" env TEAM_SESSION_ROLE=TeamLead bash "$MAIN/.claude/lib/team-lead.sh" decision answer alfa d-1 --text "d-1 yes ship it"
 expect 2 "--tuning rule|TeamLead|none" "(v) the lead answers the tuning question"
-run "$CLONE" env TEAM_SESSION_ROLE=TeamLead bash .claude/lib/team-lead.sh decision answer alfa d-1 --text "yes ship it" \
+run "$CLONE" env TEAM_SESSION_ROLE=TeamLead bash "$MAIN/.claude/lib/team-lead.sh" decision answer alfa d-1 --text "d-1 yes ship it" \
   --tuning rule --why "the order's Not ordered list already says it"
 expect 0 "answered: d-1" "(v) answer with the tuning"
 section "## Operator cases" | grep -qxF -- "- d-1 Ship without the CSV import? — tuning: rule — the order's Not ordered list already says it" \
@@ -526,7 +534,7 @@ case_mark "(w) close_run appends the notes once; a"
 LOG="$MAIN/.agents/team/teamlead-log.md"
 blocks() { grep -c "^### .* alfa AB-1600 $1 — " "$LOG" 2>/dev/null || true; }
 ldec open alfa --source qa-1-1.json --question "Close it?"; expect 0 "[d-3]" "(w) open"
-said "d-3 close" u-op-w; ldec answer alfa d-3 --text "close" --outcome close; expect 0 "" "(w) answer"
+said "d-3 close" u-op-w; ldec answer alfa d-3 --text "d-3 close" --outcome close; expect 0 "" "(w) answer"
 V decision close --for qa-1-1.json --decision d-3 --message "Operator: close"; expect 0 "" "(w) decision close"
 greset alfa-lead alfa-qa; run "$MAIN" $TR alfa; expect 8 "closed: abandon" "(w) closed"
 [ "$(blocks "$RUN_ID")" = 1 ] && grep -q "^### .* alfa AB-1600 $RUN_ID — closed$" "$LOG" \

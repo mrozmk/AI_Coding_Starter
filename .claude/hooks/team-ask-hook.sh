@@ -150,9 +150,10 @@ fallback() {
 
 # verify_operator <id> <answer json> — an Operator-authorised answer is re-checked here, from
 # main-checkout code: the decision is bound to this ask, answered by the Operator (terminal, a
-# typed `d-<n> …` message in the lead's own transcript, or the answer entry of the decision's
-# AskUserQuestion dialog there, or a `<team> d-<n> …` message the Supervisor relayed from its own
-# transcript) with this very answer.
+# `d-<n> …` row typed by a person in the lead's own transcript under its clean launch snapshot, or
+# the answer entry of the decision's AskUserQuestion dialog there, or a `<team> d-<n> …` row typed
+# by a person that the Supervisor relayed from its own transcript — team_evidence_msg_at) with this
+# very answer.
 verify_operator() { verify_decision "$(jq -r '.decision // ""' <<<"$2")" "$1" "$2"; }
 # dfm_h <key> — one frontmatter value of the decision file "$f" (the caller's local).
 dfm_h() { sed -n '/^---$/,/^---$/p' "$f" | sed -n "s/^$1: *//p" | head -n 1; }
@@ -199,7 +200,22 @@ verify_decision() {
       x="$(team_anchor_team "$MAIN" "$CLONE")" || x=""
       . "$LIB/team-mandate.sh" 2>/dev/null || return 1
       ! mandate_run_ever "$MAIN" "$(cut -f1 <<<"$x")" "$RUN"; return ;;
-    "teamlead-window "*) uuid="${via#teamlead-window }" ;;
+    "teamlead-window "*)
+      uuid="${via#teamlead-window }"
+      # #620: a row the transcript marks as typed by a person, in a recorded lead session whose
+      # launch snapshot is clean and still matches (a mod rewriting a typed prompt keeps its human
+      # origin); an empty snapshot config dir is $HOME/.claude, never this process's.
+      [ -n "$(dfm_h answered_session)" ] || return 1
+      x="$(team_lead_trusted "$MAIN" "$CLONE" "$RUN" "$(dfm_h answered_session)")" || return 1
+      [ -n "$x" ] && [ "$(cut -f3 <<<"$x")" != legacy ] || return 1
+      cfg="$(team_evidence_provenance "$MAIN" "$CLONE" "$RUN" "$(cut -f1 <<<"$x")")" || return 1
+      [ -n "$cfg" ] || cfg="$HOME/.claude"
+      t="$(team_role_transcript "$(git -C "$CLONE" rev-parse --show-toplevel 2>/dev/null || echo "$CLONE")" \
+        "$(cut -f1 <<<"$x")" "$cfg")"
+      [ -f "$t" ] || return 1
+      msg="$(team_evidence_msg_at "$t" "$uuid" "$(dfm_h created_at)")"
+      [ -n "$msg" ] || return 1
+      reply_matches "$id" "$did" "$msg" "$form" "$val" "$a"; return ;;
     "supervisor-window "*) verify_relay "$id" "$did" "${via#supervisor-window }" "$form" "$val" "$a"; return ;;
     "teamlead-ask "*)
       uuid="${via#teamlead-ask }"
@@ -226,26 +242,6 @@ verify_decision() {
       reply_matches "$id" "$did" "$(jq -r .reply <<<"$r")" "$form" "$val" "$a"; return ;;
     *) return 1 ;;
   esac
-  # The lead session and its config dir from the main checkout's anchor (the runner's lead_sessions),
-  # never from the clone's teamlead.json; no answered_session (an older decision) → current_id.
-  x="$(team_lead_trusted "$MAIN" "$CLONE" "$RUN" "$(dfm_h answered_session)")" || return 1
-  # The clone path as team-lead-decision.sh d_evidence derives it (the git top level).
-  t="$(team_role_transcript "$(git -C "$CLONE" rev-parse --show-toplevel 2>/dev/null || echo "$CLONE")" \
-    "$(cut -f1 <<<"$x")" "$(cut -f2 <<<"$x")")"
-  [ -f "$t" ] || return 1
-  # The message must be eligible as the writer's evidence was: typed after the decision opened.
-  msg="$(msg_at "$t" "$uuid" "$(dfm_h created_at)")" || return 1
-  reply_matches "$id" "$did" "$msg" "$form" "$val" "$a"
-}
-
-# msg_at <transcript> <uuid> <since> → that typed user message, left-trimmed ("" when not eligible).
-msg_at() {
-  jq -r -s --arg u "$2" --arg since "$3" '
-    map(select(.uuid == $u and .type == "user" and ((.isMeta // false) | not)
-        and ((.timestamp // "") >= $since)))
-    | map(.message.content | if type == "string" then . elif type == "array"
-        then (map(select(.type == "text") | .text) | join(" ")) else "" end
-        | sub("^\\s+"; "")) | .[0] // ""' "$1" 2>/dev/null
 }
 
 # reply_matches <id> <did> <msg> <form> <val> <answer json> — the Operator's whole reply, parsed by
@@ -269,7 +265,7 @@ reply_matches() {
 # Supervisor's transcript under the declared profile, the message `<team> <d-n> …` at that uuid,
 # typed no earlier than the decision opened (the ledger's floor) nor before the run started.
 verify_relay() {
-  local x team lf cfg t floor msg
+  local x team lf cfg t floor msg re
   [ -n "$3" ] || return 1
   x="$(team_anchor_team "$MAIN" "$CLONE")" || return 1
   team="$(cut -f1 <<<"$x")"; [ "$(cut -f2 <<<"$x")" = "$RUN" ] || return 1
@@ -281,8 +277,12 @@ verify_relay() {
   [ -f "$t" ] || return 1
   floor="$(team_run_floor "$RUN" "$(jq -r '.created_at // ""' "$lf")")"
   [ -n "$floor" ] || return 1
-  msg="$(msg_at "$t" "$3" "$floor")" || return 1
-  case "$msg" in "$team "*) msg="${msg#"$team "}"; msg="${msg#"${msg%%[![:space:]]*}"}" ;; *) return 1 ;; esac
+  msg="$(team_evidence_msg_at "$t" "$3" "$floor")"
+  [ -n "$msg" ] || return 1
+  # The writer's boundary: `<team>`, whitespace, then the id (a tab after the team name passes).
+  re="^${team}[[:space:]]+${2}([[:space:]]|\$)"
+  [[ "$msg" =~ $re ]] || return 1
+  msg="${msg#"$team"}"; msg="${msg#"${msg%%[![:space:]]*}"}"
   reply_matches "$1" "$2" "$msg" "$4" "$5" "$6"
 }
 

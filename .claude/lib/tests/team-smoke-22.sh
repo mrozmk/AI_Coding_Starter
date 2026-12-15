@@ -645,7 +645,8 @@ echo "team-smoke-22: authority hook OK"
 case_mark "pending decisions, the runner's class-fi"
 DLD="$RD/decisions"; LTX="$(transcript sid-lead)"; mkdir -p "$(dirname "$LTX")"; : > "$LTX"
 unset TEAM_SMOKE_NO_LEAD  # (k) above ran the next ticket without a lead
-DEC="bash .claude/lib/team-lead.sh decision"
+# The main checkout's script, as the runner's lead runs it: its trust comes from the main's anchor.
+DEC="bash $MAIN/.claude/lib/team-lead.sh decision"
 # The lead records every answer with the tuning question (team-lead.md §10); `ldec0` omits it.
 ldec() { if [ "$1" = answer ]; then set -- "$@" --tuning none --why fixture; fi; run "$CLONE" env TEAM_SESSION_ROLE=TeamLead $DEC "$@"; }
 ldec0() { run "$CLONE" env TEAM_SESSION_ROLE=TeamLead $DEC "$@"; }
@@ -663,7 +664,7 @@ SAID=0
 said_in_lead() {  # said_in_lead <text> — the Operator typed it into the lead window, now
   SAID=$((SAID + 1))
   jq -cn --arg t "$1" --arg ts "$(epoch_fmt -u "$(( $(date +%s) + 1 ))" +%Y-%m-%dT%H:%M:%SZ)" --arg u "u-$SAID" \
-    '{type: "user", uuid: $u, timestamp: $ts, message: {role: "user", content: $t}}' >> "$LTX"
+    '{type: "user", uuid: $u, timestamp: $ts, origin: {kind: "human"}, promptSource: "typed", message: {role: "user", content: $t}}' >> "$LTX"
 }
 # ---- (m) open: a pending file, the escalate verdict with notify, one notification -----------------
 case_mark "(m) open: a pending file, the escalate v"
@@ -747,20 +748,26 @@ echo "team-smoke-22: (m) open + one notification OK"
 case_mark "(n) two pending: answered by id, bound t"
 ldec open alfa --source coder-1-1.json --question "Which endpoint?" --options "old|new" --recommend old; expect 0 "[d-3]" "(n) open d-3"
 ldec answer d-3 --text "use the old one"; expect 1 "not team d-3" "(n) answer without a team"
-ldec answer alfa d-3 --text "use the old one"; expect 7 "no Operator message" "(n) no Operator input yet"
-said_in_lead "prompt coder: use the old one"
-ldec answer alfa d-3 --text "use the old one"; expect 7 "no Operator message" "(n) a doorbell is not the Operator"
+ldec answer alfa d-3 --text "d-3 continue: use the old one"; expect 7 "no Operator message" "(n) no Operator input yet"
+said_in_lead "prompt coder: d-3 continue: use the old one"
+ldec answer alfa d-3 --text "prompt coder: d-3 continue: use the old one"; expect 7 "no Operator message" "(n) a doorbell is not the Operator"
+# #620: an unbound typed answer takes its outcome only from the Operator's words.
 said_in_lead "d-3 use the old one"
-ldec answer alfa d-3 --text "use the old one" --outcome continue; expect 0 "answered: d-3 (continue) via teamlead-window" "(n) answer by id"
+ldec answer alfa d-3 --text "d-3 use the old one" --outcome continue; expect 7 "does not fit the Operator's answer" "(n) an --outcome the Operator did not type"
+[ "$(sed -n 's/^status: //p' "$DLD/d-3.md")" = pending ] || fail "(n) a refused --outcome left d-3 $(sed -n 's/^status: //p' "$DLD/d-3.md")"
+echo "PASS #620 (n) an --outcome the Operator did not type is refused"
+said_in_lead "d-3 continue: use the old one"
+ldec answer alfa d-3 --text "d-3 continue: use the old one"; expect 0 "answered: d-3 (continue) via teamlead-window" "(n) answer by id"
 grep -q '^answered_via: teamlead-window u-' "$DLD/d-3.md" && [ "$(sed -n 's/^status: //p' "$DLD/d-2.md")" = pending ] \
   || fail "(n) wrong decision answered"
-ldec answer alfa d-3 --text "use the old one"; expect 4 "d-3 is answered, not pending" "(n) second answer"
+ldec answer alfa d-3 --text "d-3 continue: use the old one"; expect 4 "d-3 is answered, not pending" "(n) second answer"
 # The decision gate: a control verdict spends the answered decision once.
 VD="env TEAM_SESSION_ROLE=TeamLead bash .claude/lib/team-verdict.sh"
 run "$CLONE" $VD decision close --for coder-1-1.json --decision d-3 --message x; expect 4 "outcome continue, not close" "(n) wrong outcome"
 run "$CLONE" $VD decision continue --for coder-1-1.json --decision d-3 --message "Operator: old endpoint"
 expect 0 "teamlead-decision-" "(n) continue on the answered decision"
 grep -q '^status: consumed' "$DLD/d-3.md" || fail "(n) decision not consumed"
+echo "PASS #620 (n) an Operator-worded continue answer drives the continue verdict"
 run "$CLONE" $VD decision continue --for coder-1-1.json --decision d-3 --message again; expect 4 "consumed, not answered" "(n) a decision spent twice"
 run "$CLONE" $VD decision escalate --for attention:x --ref "$DLD/d-2.md" --message x; expect 4 "attention:<line number>" "(n) bad attention ref"
 echo "team-smoke-22: (n) answer by id + decision gate OK"
@@ -770,7 +777,7 @@ case_mark "(o) withdraw, then a late answer is refu"
 ldec withdraw alfa d-2 --why "the coder found another way"; expect 0 "withdrawn: d-2" "(o) withdraw"
 ls "$OB/state" 2>/dev/null | grep -q "_alfa_${RUN_ID}_d-2[.]resolved$" || fail "(o) the withdrawn decision's notification is not resolved"
 said_in_lead "d-2 yes"
-ldec answer alfa d-2 --text "yes"; expect 4 "d-2 is withdrawn, not pending" "(o) answer after withdraw"
+ldec answer alfa d-2 --text "d-2 yes"; expect 4 "d-2 is withdrawn, not pending" "(o) answer after withdraw"
 run "$CLONE" bash .claude/lib/team-lead.sh decision list alfa --pending; expect 0 "" "(o) list"
 [ ! -s "$WORK/out" ] || fail "(o) a pending decision is left: $(cat "$WORK/out")"
 echo "team-smoke-22: (o) withdraw OK"
@@ -871,8 +878,8 @@ ldec answer alfa d-5 --text yes; expect 0 "answered: d-5" "(once-ev) the first a
 ldec answer alfa d-6 --text yes; expect 7 "no Operator message" "(once-ev) the same message twice"
 ldec open alfa --source coder-1-1.json --question "Ship today?" --options "yes|no" --recommend yes; expect 0 "[d-7]" "(once-ev) open d-7"
 said_in_lead "d-6 yes, d-7 no"
-ldec answer alfa d-6 --text yes; expect 0 "answered: d-6" "(once-ev) a message naming d-6"
-ldec answer alfa d-7 --text no; expect 0 "answered: d-7" "(once-ev) the same message names d-7"
+ldec answer alfa d-6 --text "d-6 yes, d-7 no"; expect 0 "answered: d-6" "(once-ev) a message naming d-6"
+ldec answer alfa d-7 --text "d-6 yes, d-7 no"; expect 0 "answered: d-7" "(once-ev) the same message names d-7"
 echo "team-smoke-22: single-use evidence OK"
 
 # ---- (w) an operator-tier ask: the stage clock stops while it is open; the lead window answers ----

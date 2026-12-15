@@ -67,6 +67,7 @@ newrun() {  # newrun <id> — a fresh run, the coder stage attempt 1, session si
     '{team: "beta", ticket: "1", branch: "feat/x", line: "main", base_sha: $b, clone: $c, run: $r,
       lead_sessions: {run: $r, ids: ["lid-1"], current_id: "lid-1", config_dir: $cc}}' > "$MAIN/.agents/team/anchors/beta.json"
   rm -f "$TD/cancel" "$TD/closing" "$TD/acked"
+  snap; [ "${SNAP%% *}" = clean ] || die "the lead's launch snapshot is not clean ($SNAP)"
 }
 H() {  # H <out> [payload] — the stage hook in the foreground (TO = registration timeout)
   (cd "$CLONE" && CLAUDE_PROJECT_DIR="$CLONE" TEAM_ASK_TIMEOUT="${TO:-16}" \
@@ -77,7 +78,19 @@ L() { (cd "$CLONE" && env TEAM_SESSION_ROLE=TeamLead TEAM_RUN_TEAM=beta bash "$M
 j() { jq -r "$2" "$1" 2>/dev/null; }
 LT="$T/cc/projects/$(printf '%s' "$CLONE" | sed 's/[^A-Za-z0-9]/-/g')/lid-1.jsonl"; mkdir -p "$(dirname "$LT")"
 say_op() {  # say_op <uuid> <text> — an Operator message typed in the lead's window
-  jq -nc --arg u "$1" --arg t "$2" '{type: "user", uuid: $u, timestamp: "2099-01-01T00:00:00Z", message: {role: "user", content: $t}}' >> "$LT"
+  jq -nc --arg u "$1" --arg t "$2" '{type: "user", uuid: $u, timestamp: "2099-01-01T00:00:00Z", origin: {kind: "human"}, promptSource: "typed", message: {role: "user", content: $t}}' >> "$LT"
+}
+# #620: a typed TeamLead-window answer needs the lead's clean launch snapshot, as the runner records
+# it at launch — the local settings without the project's AskUserQuestion entry; newrun takes one.
+. "$MAIN/.claude/lib/team-lib.sh"; . "$MAIN/.claude/lib/team-evidence.sh"
+ANC="$MAIN/.agents/team/anchors/beta.json"
+cp "$CLONE/.claude/settings.local.json" "$T/local.orig" || die "local settings"
+jq 'del(.hooks.PreToolUse[]? | select(.matcher == "AskUserQuestion")) | del(.hooks.PostToolUse[]? | select((.matcher // "") == ""))' "$T/local.orig" > "$CLONE/.claude/settings.local.json"
+snap() {  # snap [sid] [config dir] — the runner's launch snapshot of a lead session, into the anchor
+  local s="${1:-lid-1}" c="${2:-$T/cc}"
+  SNAP="$(team_evidence_ask_hooks "$MAIN" "$CLONE" "$c")"
+  jq --arg s "$s" --arg r "$RUN" --arg c "$c" --argjson o "$(team_evidence_snapshot "$SNAP")" \
+    '.lead_ask_hooks[$s] = ($o + {run: $r, config_dir: $c})' "$ANC" > "$T/anc" && mv "$T/anc" "$ANC"
 }
 perm() {  # perm <command> [cwd] → $T/p.json, a stage PermissionRequest for a Bash command
   jq -n --arg c "$1" --arg w "${2:-$CLONE}" '{session_id: "sid-1", hook_event_name: "PermissionRequest",
@@ -183,7 +196,7 @@ ok '[ "$BOUT" != allow ]' "#322 batch: a withdrawn batch → no match"
 openb "$T/b3.json" deny; try w2 "$C3"
 ok '[ "$TLRC" = 0 ] && [ "$BOUT" != allow ]' "#322 batch: a denied batch → no match"
 TL decision open beta --batch "$T/b3.json"; BD="$(did)"; D="$DDIR/$BD.md"
-dfm_set "$D" status answered; dfm_set "$D" answer_outcome allow; dfm_set "$D" answered_via "teamlead-window u-forged"
+dfm_set "$D" status answered; dfm_set "$D" answer_outcome allow; dfm_set "$D" answered_via "teamlead-window u-forged"; dfm_set "$D" answered_session lid-1
 dfm_set "$D" answered_at "$(utc_ago 0)"; try w3 "$C3"
 ok '[ "$BOUT" != allow ]' "#322 batch: an unverifiable answer (no Operator message) → no match"
 TL decision open beta --batch "$T/b3.json"; BD="$(did)"
@@ -236,14 +249,7 @@ ok '[ "$BOUT" = deny ] && grep -q "hard deny class" "$T/hd.out" && [ "$(ls "$AD"
 # the other answer channels: the dialog (--from-ask) and the Supervisor relay
 # ================================================================================================
 . "$MAIN/.claude/lib/team-lib.sh"; . "$MAIN/.claude/lib/team-evidence.sh"
-ANC="$MAIN/.agents/team/anchors/beta.json"
 tlj() { jq "$1" "$TD/teamlead.json" > "$T/tlj" && mv "$T/tlj" "$TD/teamlead.json"; }
-snap() {
-  local s="${1:-lid-1}" c="${2:-$T/cc}"
-  SNAP="$(team_evidence_ask_hooks "$MAIN" "$CLONE" "$c")"
-  jq --arg s "$s" --arg r "$RUN" --arg c "$c" --argjson o "$(team_evidence_snapshot "$SNAP")" \
-    '.lead_ask_hooks[$s] = ($o + {run: $r, config_dir: $c})' "$ANC" > "$T/anc" && mv "$T/anc" "$ANC"
-}
 ask_op() {  # ask_op <id> <dialog json> <answers json> — the lead's dialog call and the Operator's answer
   jq -nc --arg i "$1" --argjson q "$2" '{type: "assistant", uuid: "ua-\($i)", timestamp: "2099-01-01T00:00:01Z",
     message: {role: "assistant", content: [{type: "tool_use", id: "toolu_\($i)", name: "AskUserQuestion", input: $q}]}}' >> "$LT"
@@ -276,7 +282,7 @@ SR() { (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor bash "$MAIN/.claude/lib/t
 newrun g9; fresh_web; mkdir -p "$DDIR"; echo "- **Relayed by the Supervisor.** apply it" > "$RD/lead-1.prompt.md"; : > "$SUPT"
 bfile "$T/b11.json" "[$(ent "$C3")]"
 TL decision open beta --batch "$T/b11.json"; BD="$(did)"
-jq -nc --arg t "beta $BD allow" '{type: "user", uuid: "us-1", timestamp: "2099-01-01T00:00:00Z", message: {role: "user", content: $t}}' >> "$SUPT"
+jq -nc --arg t "beta $BD allow" '{type: "user", uuid: "us-1", timestamp: "2099-01-01T00:00:00Z", origin: {kind: "human"}, promptSource: "typed", message: {role: "user", content: $t}}' >> "$SUPT"
 SR beta "$BD" --text "beta $BD allow"
 try srel "$C3"
 ok '[ "$SRRC" = 0 ] && grep -q "^answered_via: supervisor-window us-1" "$DDIR/$BD.md" && [ "$BOUT" = allow ]' "#322 batch: a claim through the Supervisor relay ($(cat "$T/sr.out"))"
