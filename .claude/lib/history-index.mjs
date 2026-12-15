@@ -74,7 +74,7 @@ const pad = (n) => String(n).padStart(2, '0');
 // JQL date literal, written in UTC: Jira reads it in the account's zone and the 24 h overlap absorbs it.
 const jqlDate = (ms) => { const d = new Date(ms); return `${d.getUTCFullYear()}/${pad(d.getUTCMonth() + 1)}/${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
 
-function keyCmp(a, b) {
+export function keyCmp(a, b) {
   const i = a.lastIndexOf('-'); const j = b.lastIndexOf('-');
   const pa = a.slice(0, i); const pb = b.slice(0, j);
   if (pa !== pb) return pa < pb ? -1 : 1;
@@ -105,7 +105,7 @@ function insideGit(dir) {
   } catch { return false; }
 }
 
-function nearestExisting(p) {
+export function nearestExisting(p) {
   let cur = p;
   while (!existsSync(cur)) {
     const up = dirname(cur);

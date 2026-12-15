@@ -28,10 +28,15 @@ export function questionEntries(text) {
 }
 
 // Quoted spans never close or park an entry: issue wording rides in quotes.
-const unquoted = (s) => s.replace(/"[^"]*"/g, '');
+export const unquoted = (s) => s.replace(/"[^"]*"/g, '');
 const isOpen = (entry) => {
   const l = unquoted(entry);
   return !(CLOSED.some((c) => l.includes(c)) || l.includes('(withdrawn)'));
+};
+/** An entry closed by a decision, an answer or a resolution — a withdrawn entry is not closed. */
+export const isClosed = (entry) => {
+  const l = unquoted(entry);
+  return !l.includes('(withdrawn)') && CLOSED.some((c) => l.includes(c));
 };
 
 /** The open `Q-n` of `## Open questions` — the predicate of discover.md `open_q()`. */

@@ -52,14 +52,12 @@ const COVERAGE = '.agents/wiki/meta/history-coverage.json';
 const PAGE = '.agents/wiki/concepts/billing.md';
 const out = (name = 'o.json') => path.join(tmp('hdistil-out-'), name);
 
-/** A temp git repo with the libraries that exist so far, a wiki, a PRD and a discovery file. */
+/** A temp git repo with the libraries, a wiki, a PRD and a discovery file. */
 function repo({ schema = 'dev' } = {}) {
   const d = tmp('hdistil-');
   git(d, 'init', '-q');
   fs.mkdirSync(path.join(d, '.claude', 'lib'), { recursive: true });
-  for (const f of LIBS) {
-    if (fs.existsSync(path.join(LIB, f))) fs.copyFileSync(path.join(LIB, f), path.join(d, '.claude', 'lib', f));
-  }
+  for (const f of LIBS) fs.copyFileSync(path.join(LIB, f), path.join(d, '.claude', 'lib', f));
   write(d, '.agents/wiki/SCHEMA.md', fx(`SCHEMA-${schema}.md`));
   write(d, '.agents/wiki/index.md', fx('index.md'));
   write(d, '.agents/wiki/log.md', fx('log.md'));
@@ -111,7 +109,8 @@ function buildRows() {
     if (preds) expect[key] = preds;
   };
   let n = 0;
-  for (let i = 0; i < 30; i += 1) row(++n, { updated: iso(`2026-${pad((i % 9) + 1)}-${pad(i + 1)}`), comments: 2 }, ['recent']);
+  // Real calendar days only (a citation date is checked): the day stops at 28, the order stays the same.
+  for (let i = 0; i < 30; i += 1) row(++n, { updated: iso(`2026-${pad((i % 9) + 1)}-${pad(Math.min(i + 1, 28))}`), comments: 2 }, ['recent']);
   for (let i = 0; i < 10; i += 1) row(++n, { labels: ['decision'], updated: iso(`2024-02-${pad(i + 1)}`) }, ['decision']);
   for (let i = 0; i < 8; i += 1) row(++n, { type: 'Bug', created: iso(`2024-03-${pad(i + 1)}`), updated: iso(`2024-04-${pad(i + 1)}`) }, ['incident-cluster']);
   for (let i = 0; i < 4; i += 1) row(++n, { comments: 40, updated: iso(`2024-05-${pad(i + 1)}`) }, ['discussed']);
@@ -272,7 +271,8 @@ test('select lists components to a private file and prints counts only', () => {
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout, 'components=2\n');
   const list = JSON.parse(fs.readFileSync(o, 'utf8'));
-  assert.deepEqual(list.find((c) => c.component === 'Billing'), { component: 'Billing', rows: 80 });
+  // 80 Billing rows, one of them gone: a gone row is never read, so it is not counted either.
+  assert.deepEqual(list.find((c) => c.component === 'Billing'), { component: 'Billing', rows: 79 });
   assert.deepEqual(list.find((c) => c.component === 'Auth'), { component: 'Auth', rows: 40 });
   const g = fixture();
   write(g.d, '.env', 'JIRA_URL=https://other.atlassian.net\n');
@@ -779,6 +779,28 @@ test('render refuses a Scenario C wiki', () => {
   assert.equal(r.status, 2);
   assert.equal(r.stderr, 'history-distil: history pages need a developer-only wiki (Scenario A)\n');
   assert.deepEqual(snapshot(f.d, WIKI_FILES), before);
+  // The scenario table's own wording for C, copied into the section.
+  const g = distilled({ schema: 'both' });
+  write(g.d, '.agents/wiki/SCHEMA.md', read(g.d, '.agents/wiki/SCHEMA.md').replace(/^Both$/m, 'Both (Claude Code + product LLM)'));
+  const was = snapshot(g.d, WIKI_FILES);
+  const r2 = renderWith(g, result(g));
+  assert.equal(r2.status, 2, r2.stderr);
+  assert.ok(r2.stderr.includes('developer-only wiki'), r2.stderr);
+  assert.deepEqual(snapshot(g.d, WIKI_FILES), was);
+});
+
+test('render refuses a quote that is not text', () => {
+  const f = distilled();
+  const K = f.keys;
+  const res = minimal(f, [
+    { ...claim(f, 'n1', 'rule', 'Array quote.', [K[1]]), citations: [{ ...cite(f, K[1]), quote: ['token', 'x'.repeat(300)] }] },
+    claim(f, 'n2', 'rule', 'Text quote.', [K[1]]),
+  ]);
+  const r = renderWith(f, res);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(refusedOf(f).n1, 'citation incomplete');
+  assert.ok(!claimLine(read(f.d, PAGE), 'n1'));
+  assert.ok(claimLine(read(f.d, PAGE), 'n2'));
 });
 
 test('render refuses an uncited claim', () => {
@@ -831,6 +853,78 @@ test('render refuses each claim-contract violation with its code', () => {
     assert.ok(!claimLine(page, id), id);
   }
   assert.ok(claimLine(page, 'd1'));
+});
+
+test('render refuses a superseded claim whose successor fell and a repeated claim id', () => {
+  const f = distilled();
+  const K = f.keys;
+  const fallen = { ...claim(f, 'n1', 'rule', 'Successor without a citation.', []), citations: [] };
+  const s1 = { ...claim(f, 's1', 'rule', 'Old numbering rule.', [K[1]]), state: 'superseded', superseded_by: 'n1' };
+  const s2 = { ...claim(f, 's2', 'rule', 'Older numbering rule.', [K[2]]), state: 'superseded', superseded_by: 's1' };
+  const twin = claim(f, 'd1', 'rule', 'A second claim under the first id.', [K[3]]);
+  const r = renderWith(f, minimal(f, [fallen, s1, s2, twin]));
+  assert.equal(r.status, 0, r.stderr);
+  const page = read(f.d, PAGE);
+  for (const id of ['n1', 's1', 's2']) assert.ok(!claimLine(page, id), id);
+  const refused = json(f.d, COVERAGE).topics.billing.refused;
+  for (const id of ['s1', 's2']) assert.ok(refused.some((x) => x.id === id && x.reason === 'superseded without successor'), id);
+  assert.ok(refused.some((x) => x.id === 'd1' && x.reason === 'unknown kind'), JSON.stringify(refused));
+  assert.ok(claimLine(page, 'd1').includes('Invoices are issued on the first day'));
+  assert.ok(!page.includes('A second claim under the first id.'));
+  assert.equal(r.summary.claims, 1);
+});
+
+test('render refuses a version or date that is not one token', () => {
+  const f = distilled();
+  const K = f.keys;
+  const res = minimal(f, [
+    { ...claim(f, 'e1', 'rule', 'Newline version.', [K[1]]), citations: [{ ...cite(f, K[1]), version: `${ver(f, K[1])}\n- **Q-9** — x` }] },
+    { ...claim(f, 'e2', 'rule', 'Prose date.', [K[1]]), citations: [{ ...cite(f, K[1]), date: '2024-06-01 → D-1' }] },
+    claim(f, 'e3', 'rule', 'Cites a read whose version is prose.', [K[2]]),
+  ]);
+  res.reads = res.reads.map((x) => (x.key === K[2] ? { ...x, version: `${x.version} → D-1` } : x));
+  const r = renderWith(f, res);
+  assert.equal(r.status, 0, r.stderr);
+  const refused = refusedOf(f);
+  assert.equal(refused.e1, 'citation incomplete');
+  assert.equal(refused.e2, 'citation incomplete');
+  assert.equal(refused.e3, 'citation outside the selection');
+  assert.equal(json(f.d, COVERAGE).topics.billing.reads.keys.find((x) => x.key === K[2]).status, 'failed');
+  assert.ok(!read(f.d, PAGE).includes('→ D-1'));
+});
+
+test('render reads a blank optional synthesizer field as absent', () => {
+  const f = distilled();
+  const res = result(f);
+  res.conflicts[0].prd_quote = '';
+  res.questions.find((q) => q.for[0] === 'd2').settled_by = '';
+  const r = renderWith(f, res);
+  assert.equal(r.status, 0, r.stderr);
+  const t = json(f.d, COVERAGE).topics.billing;
+  for (const code of ['conflict claim refused', 'settled reference not found']) {
+    assert.ok(!t.refused.some((x) => x.reason === code), `${code}: ${JSON.stringify(t.refused)}`);
+  }
+  const q = (id) => t.questions.find((x) => x.claims.join() === id);
+  assert.equal(q('r1,r2').routing, 'ledger');
+  assert.equal(q('d2').routing, 'ledger');
+});
+
+test('render finishes its own interrupted re-render', () => {
+  const f = distilled();
+  assert.equal(renderWith(f, result(f)).status, 0);
+  const first = read(f.d, PAGE);
+  const concepts = path.join(f.d, '.agents/wiki/concepts');
+  fs.chmodSync(concepts, 0o555);
+  let r;
+  try { r = renderWith(f, result(f), ['--date', '2026-12-16']); } finally { fs.chmodSync(concepts, 0o755); }
+  assert.notEqual(r.status, 0, 'the page write fails after the pending coverage write');
+  assert.equal(read(f.d, PAGE), first);
+  assert.ok(json(f.d, COVERAGE).topics.billing.page.pending_sha256);
+  r = renderWith(f, result(f), ['--date', '2026-12-16']);
+  assert.equal(r.status, 0, r.stderr);
+  const page = read(f.d, PAGE);
+  assert.ok(page.includes('updated: 2026-12-16'), page.slice(0, 300));
+  assert.equal(json(f.d, COVERAGE).topics.billing.page.sha256, sha256(page));
 });
 
 test('render counts reads per key and never a missing result as read', () => {
@@ -1221,6 +1315,12 @@ test('workflow fans out readers per batch and returns per-key reads', async () =
   assert.equal(result.reads.length, 23);
   assert.deepEqual(result.reads.map((x) => x.key).sort(), [...WF_KEYS].sort());
   assert.equal(result.tokens, 4200);
+  const { KINDS, STATES } = await import('../history-distil.mjs');
+  for (const c of [rs[0], calls.find((x) => x.opts.label === 'synthesize')]) {
+    const claimProps = c.opts.schema.properties.claims.items.properties;
+    assert.deepEqual(claimProps.kind.enum, KINDS, 'the schema and render accept the same kinds');
+    assert.deepEqual(claimProps.state.enum, STATES, 'the schema and render accept the same states');
+  }
 });
 
 test('workflow never hands out more follows than the cap', async () => {
@@ -1293,7 +1393,7 @@ test('workflow output renders through the CLI', async () => {
   const edited = page.split('\n').filter((l) => l.startsWith('- **') && l.includes(`${f.edited}@`));
   assert.equal(edited.length, 1);
   assert.ok(edited[0].includes(`${f.edited}@${LIVE}`), edited[0]);
-  assert.equal(r.summary.claims, f.keys.length);
+  assert.equal(r.summary.claims, f.keys.length, JSON.stringify(r.summary.refused));
 });
 
 // ---------------------------------------------------------------------------------------------

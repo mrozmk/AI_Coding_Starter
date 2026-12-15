@@ -22,11 +22,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readRecord, today, siteFingerprint, normalizeSite } from './tracker-history.mjs';
-import { findPartitions, agreedJira, loadRows, redactText } from './history-index.mjs';
+import { readRecord, today, siteFingerprint } from './tracker-history.mjs';
+import { findPartitions, agreedJira, loadRows, redactText, keyCmp, nearestExisting } from './history-index.mjs';
 import { writeReplace } from './coding-standards-render.mjs';
-import { questionEntries, openQuestions, parkedQuestions, nextQid } from './discovery-ledger.mjs';
-import { loadInventory } from './backlog-check.mjs';
+import { questionEntries, openQuestions, parkedQuestions, nextQid, isClosed } from './discovery-ledger.mjs';
+import { loadInventory, sha256, within } from './backlog-check.mjs';
 
 export const KINDS = ['decision', 'rule', 'term', 'integration', 'defect'];
 export const STATES = ['observed', 'historical exception', 'superseded'];
@@ -40,7 +40,7 @@ export const REASONS = [
   'secret pattern', 'quote too long', 'conflict claim refused', 'PRD quote not found', 'settled reference not found',
   'question without candidate', 'keyword without claim',
 ];
-export const PREDICATES = {
+const PREDICATES = {
   decision: 'the type or a label matches decision|adr',
   integration: 'a component, label or type matches integration|interface|api|webhook',
   'incident-cluster': 'a defect in a component × month of creation with at least 3 defects',
@@ -59,6 +59,8 @@ const TOPIC_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const KEY_RE = /^([A-Z][A-Z0-9_]*)-[0-9]+$/;
 const CONF_RE = /^conf:(~?[A-Za-z0-9_]+)\/([0-9]+)$/;
 const ID_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+// A Jira `updated` value or a Confluence page version: one token, never prose.
+const VERSION_RE = /^[0-9A-Za-z:.+-]{1,40}$/;
 const SELF = fileURLToPath(import.meta.url);
 
 class Exit extends Error {
@@ -67,38 +69,28 @@ class Exit extends Error {
 const fail = (msg, code = 2) => { throw new Exit(code, msg); };
 const flag = (args, name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
 const flags = (args, name) => args.flatMap((a, i) => (a === name && i + 1 < args.length ? [args[i + 1]] : []));
-const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const realDate = (s) => typeof s === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(s)
   && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
-const inside = (realRoot, real) => real === realRoot || real.startsWith(realRoot + path.sep);
-const keyCmp = (a, b) => {
-  const i = a.lastIndexOf('-'); const j = b.lastIndexOf('-');
-  if (a.slice(0, i) !== b.slice(0, j)) return a.slice(0, i) < b.slice(0, j) ? -1 : 1;
-  return Number(a.slice(i + 1)) - Number(b.slice(j + 1));
+const dateArg = (args) => {
+  const d = flag(args, '--date') ?? today();
+  if (!realDate(d)) fail('--date must be a real date YYYY-MM-DD');
+  return d;
 };
 
-function repoRoot() {
+function git(root, args) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
   try {
-    return execFileSync('git', ['rev-parse', '--show-toplevel'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  } catch { return fail('not inside a git work tree'); }
+    return execFileSync('git', ['--literal-pathspecs', '-C', root, ...args], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch { return null; }
 }
 
-function nearestExisting(p) {
-  let cur = p;
-  while (!fs.existsSync(cur)) {
-    const up = path.dirname(cur);
-    if (up === cur) return cur;
-    cur = up;
-  }
-  return cur;
-}
+const repoRoot = () => git(process.cwd(), ['rev-parse', '--show-toplevel'])?.trim() ?? fail('not inside a git work tree');
 
 /** A scratch output: outside the repository (resolved on both sides) and new (`wx`). */
 function writeOutside(root, file, text) {
   if (!file) fail('--out <file> is required');
   const abs = path.resolve(file);
-  if (inside(fs.realpathSync.native(root), fs.realpathSync.native(nearestExisting(abs)))) fail('--out must be outside the repository');
+  if (within(fs.realpathSync.native(root), fs.realpathSync.native(nearestExisting(abs)))) fail('--out must be outside the repository');
   if (fs.existsSync(abs)) fail('--out exists — pass a new path');
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   const fd = fs.openSync(abs, 'wx', 0o600);
@@ -122,7 +114,7 @@ function safeTarget(root, rel, { dir = false } = {}) {
     if ((!last || dir) ? !st.isDirectory() : !st.isFile()) fail(`${parts.slice(0, i + 1).join('/')} is not a regular ${(!last || dir) ? 'directory' : 'file'}`, 3);
   }
   const abs = path.join(root, rel);
-  if (!inside(fs.realpathSync.native(root), fs.realpathSync.native(nearestExisting(abs)))) fail(`${rel} lies outside the repository`, 3);
+  if (!within(fs.realpathSync.native(root), fs.realpathSync.native(nearestExisting(abs)))) fail(`${rel} lies outside the repository`, 3);
   fs.mkdirSync(dir ? abs : path.dirname(abs), { recursive: true });
   return abs;
 }
@@ -170,7 +162,7 @@ function readCoverage(root) {
 const coverageText = (cov) => `${JSON.stringify(cov, null, 2)}\n`;
 
 /** The canonical approved read set: keys in proposal order, the module roots, the allowlist, the follow cap. */
-export const readSha = ({ keys, modules, allowlist, follow_cap: fc }) => sha256(JSON.stringify({
+const readSha = ({ keys, modules, allowlist, follow_cap: fc }) => sha256(JSON.stringify({
   keys, modules, allowlist: { jira_projects: allowlist.jira_projects, confluence_spaces: allowlist.confluence_spaces }, follow_cap: fc,
 }));
 const entrySha = (t) => readSha({ keys: t.read.map((x) => x.key), modules: t.area.modules, allowlist: t.allowlist, follow_cap: t.follow_cap });
@@ -203,16 +195,21 @@ function minusYear(day) {
   return `${y - 1}-${String(m).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`;
 }
 
-/** The agreement, the agreed root site and the covering partition: {rec, agreed, part}. */
-function agreedIndex(root, partitionFp) {
+/** The record with its client agreement and the agreed root site: {rec, agreed}. */
+function agreedSite(root) {
   const rec = readRecord(root);
   if (!rec) fail('no tracker-history record — run /setup:start');
   if (!rec.access) fail('no client agreement — record it with ! node .claude/lib/tracker-history.mjs consent …');
-  const agreed = agreedJira(root, rec, (m) => fail(m));
-  const norm = normalizeSite(agreed.env.JIRA_URL);
-  if (norm !== `https://${agreed.host}` && norm !== `http://${agreed.host}`) {
+  const agreed = agreedJira(root, rec, fail);
+  if (agreed.base !== `https://${agreed.host}` && agreed.base !== `http://${agreed.host}`) {
     fail('site with a port or path — the index partition cannot be bound to it offline');
   }
+  return { rec, agreed };
+}
+
+/** The agreed site and the covering partition: {agreed, part, unavailable}. */
+function agreedIndex(root, partitionFp) {
+  const { agreed } = agreedSite(root);
   const parts = findPartitions(root).filter((p) => p.name === 'JIRA_URL' && p.fp && p.host === agreed.host && p.manifest
     && agreed.projects.every((P) => p.manifest.scopes?.[`jira/${P}`]));
   if (!parts.length) fail('no index partition covers the agreed projects — run ! node .claude/lib/history-index.mjs sync');
@@ -233,7 +230,7 @@ function agreedIndex(root, partitionFp) {
     }
     for (const g of gaps) unavailable.push({ scope, kind: g.kind });
   }
-  return { rec, agreed, part, unavailable };
+  return { agreed, part, unavailable };
 }
 
 function allRows(part, projects) {
@@ -242,8 +239,8 @@ function allRows(part, projects) {
   return rows;
 }
 
-/** The read set of one area, from the index rows only. Exported for tests. */
-export function predicatesOf(row, ctx) {
+/** The predicates one index row matches. */
+function predicatesOf(row, ctx) {
   const t = row.type ?? '';
   const labels = Array.isArray(row.labels) ? row.labels : [];
   const comps = Array.isArray(row.components) ? row.components : [];
@@ -258,8 +255,7 @@ export function predicatesOf(row, ctx) {
 }
 
 function parseSelectOptions(args, root) {
-  const date = flag(args, '--date') ?? today();
-  if (!realDate(date)) fail('--date must be a real date YYYY-MM-DD');
+  const date = dateArg(args);
   const area = flag(args, '--area');
   const m = /^([^=]+)=(.+)$/.exec(area ?? '');
   if (!m) fail('--area <name>=<component>[,<component>…] is required');
@@ -273,7 +269,7 @@ function parseSelectOptions(args, root) {
   for (const mod of modules) {
     let st = null;
     try { st = fs.statSync(path.join(root, mod)); } catch { st = null; }
-    if (!canonical(mod) || !st?.isDirectory() || !inside(realRoot, fs.realpathSync.native(path.join(root, mod)))) {
+    if (!canonical(mod) || !st?.isDirectory() || !within(realRoot, fs.realpathSync.native(path.join(root, mod)))) {
       fail('--module must name an existing repo-relative directory');
     }
   }
@@ -293,7 +289,7 @@ function parseSelectOptions(args, root) {
 
 /** The proposal of `opts` (the select options), or a refusal. */
 function selection(root, opts) {
-  const { rec, agreed, part, unavailable } = agreedIndex(root, opts.partition);
+  const { agreed, part, unavailable } = agreedIndex(root, opts.partition);
   const slot = pageSlot(root, opts.area, readCoverage(root).cov.topics[opts.area]);
   if (slot) fail(slot);
   const all = allRows(part, agreed.projects);
@@ -325,16 +321,15 @@ function selection(root, opts) {
   if (areaAll.length - area.length) excluded.gone = areaAll.length - area.length;
   if (none) excluded[`no predicate — older than ${opts.since}`] = none;
   if (ranked.length > picked.length) excluded['over cap'] = ranked.length - picked.length;
-  const claimed = new Set(opts.components);
   const unclaimed = [...new Set(live.flatMap((r) => (r.components?.length ? r.components : ['(none)'])))]
-    .filter((c) => !claimed.has(c)).sort();
+    .filter((c) => !want.has(c)).sort();
   const tokens = picked.reduce((s, x) => s + 1500 + 300 * (x.r.comments ?? 0), 0);
   return {
     schema: 1, topic: opts.area, options: opts,
     read: picked.map((x) => ({ key: x.r.key, predicates: x.preds })),
     excluded, unread: area.length - picked.length, components_without_area: unclaimed,
     predicates: PREDICATES, predicates_unavailable: [REOPENED], unavailable,
-    allowlist: { jira_projects: agreed.projects, confluence_spaces: [...rec.access.confluence_spaces].sort() },
+    allowlist: { jira_projects: agreed.projects, confluence_spaces: [...agreed.spaces].sort() },
     follow_cap: opts.follow_cap, modules: opts.modules, partition: part.fp,
     estimate: { items: picked.length, agents: Math.ceil(picked.length / 10) + 1, tokens, heuristic: TOKEN_RULE },
   };
@@ -343,11 +338,11 @@ function selection(root, opts) {
 function select(args) {
   const root = repoRoot();
   if (args.includes('--list-components')) {
-    const date = flag(args, '--date') ?? today();
-    if (!realDate(date)) fail('--date must be a real date YYYY-MM-DD');
+    dateArg(args);
     const { agreed, part } = agreedIndex(root, flag(args, '--partition') ?? null);
     const by = new Map();
     for (const r of allRows(part, agreed.projects)) {
+      if (r.gone) continue;
       for (const c of r.components?.length ? r.components : ['(none)']) by.set(c, (by.get(c) ?? 0) + 1);
     }
     const list = [...by].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([component, rows]) => ({ component, rows }));
@@ -427,14 +422,9 @@ function topicEntry(cov, topic) {
 function workflowArgs(args) {
   const root = repoRoot();
   const topic = flag(args, '--topic');
-  const date = flag(args, '--date') ?? today();
-  if (!realDate(date)) fail('--date must be a real date YYYY-MM-DD');
+  const date = dateArg(args);
   const t = topicEntry(readCoverage(root).cov, topic);
-  const rec = readRecord(root);
-  if (!rec?.access) fail('no client agreement — record it with ! node .claude/lib/tracker-history.mjs consent …');
-  const agreed = agreedJira(root, rec, (m) => fail(m));
-  const norm = normalizeSite(agreed.env.JIRA_URL);
-  if (norm !== `https://${agreed.host}` && norm !== `http://${agreed.host}`) fail('site with a port or path — the index partition cannot be bound to it offline');
+  const { rec, agreed } = agreedSite(root);
   if (siteFingerprint('jira', agreed.env.JIRA_URL) !== t.site_fp) fail('site changed since approval — approve the topic again under this site');
   const projects = new Set(rec.access.jira_projects);
   const keyProject = (k) => KEY_RE.exec(k)?.[1];
@@ -465,7 +455,7 @@ function workflowArgs(args) {
 }
 
 // ---- render ---------------------------------------------------------------------------------------
-const RUNTIME_READER = /at runtime|context injection|Scenario [BC]|^\s*\{?\s*both\s*\}?\s*$/im;
+const RUNTIME_READER = /at runtime|context injection|product LLM|Scenario [BC]|^\s*\{?\s*both\b/im;
 const WIKI_REFUSAL = 'history pages need a developer-only wiki (Scenario A)';
 const KIND_HEADINGS = { decision: 'Decisions', rule: 'Rules', term: 'Terms', integration: 'Integrations', defect: 'Defects' };
 const CLASS_RANK = { 'prd-conflict': 0, conflict: 1, gap: 2 };
@@ -481,16 +471,17 @@ function productWiki(schema) {
 
 const oneLine = (s) => String(s).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
 /** An issue-derived span for a ledger line: one physical line, no `"` and no `→`, wrapped in quotes. */
-export const ledgerSpan = (s) => `"${oneLine(s).replace(/"/g, "'").replace(/→/g, '->')}"`;
+const ledgerSpan = (s) => `"${oneLine(s).replace(/"/g, "'").replace(/→/g, '->')}"`;
 const str = (v) => typeof v === 'string' && v.trim().length > 0;
+// An optional field the synthesizer filled: a blank string counts as absent.
+const filled = (v) => v !== undefined && v !== null && !(typeof v === 'string' && !v.trim());
+const version = (v) => typeof v === 'string' && VERSION_RE.test(v);
 const secret = (v) => typeof v === 'string' && redactText(v).hit;
-
-function git(root, args) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
-  try {
-    return execFileSync('git', ['--literal-pathspecs', '-C', root, ...args], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  } catch { return null; }
-}
+const tally = (refused) => {
+  const counts = {};
+  for (const x of refused) counts[x.reason] = (counts[x.reason] ?? 0) + 1;
+  return counts;
+};
 
 /** null when `c` is a plain file at a full commit sha under a module root; else the reason code. */
 function codeCheck(root, c, modules, cache) {
@@ -523,9 +514,7 @@ function settles(root, ref, inv, entries) {
   if (typeof ref !== 'string') return false;
   const closedQ = (id) => {
     const e = entries.find((x) => x.id === id);
-    if (!e) return false;
-    const l = e.text.replace(/"[^"]*"/g, '');
-    return !l.includes('(withdrawn)') && [' → D-', ' → answered in session ', ' → resolved by '].some((c) => l.includes(c));
+    return !!e && isClosed(e.text);
   };
   const activeId = (id, source) => {
     const def = inv?.ids.get(id);
@@ -639,8 +628,7 @@ function render(args) {
   const root = repoRoot();
   const topic = flag(args, '--topic');
   const resultFile = flag(args, '--result');
-  const date = flag(args, '--date') ?? today();
-  if (!realDate(date)) fail('--date must be a real date YYYY-MM-DD');
+  const date = dateArg(args);
   if (!resultFile) fail('--result <file> is required');
   const release = lock(root, WIKI_LOCK, 'history-distil write');
   try {
@@ -675,7 +663,7 @@ function render(args) {
       const r = given.get(key);
       const cstat = ['complete', 'possibly-truncated', 'unknown'].includes(r?.comments?.status) ? r.comments.status : 'unknown';
       if (!r) { reads.no_result += 1; reads.keys.push({ key, status: 'unread — no reader result' }); continue; }
-      if (r.status !== 'read' || !str(r.version) || secret(r.version)) {
+      if (r.status !== 'read' || !version(r.version) || secret(r.version)) {
         reads.failed += 1; reads.keys.push({ key, status: 'failed' }); continue;
       }
       reads.read += 1;
@@ -699,7 +687,7 @@ function render(args) {
       else if (nFollowed >= t.follow_cap) reason = 'follow cap exceeded';
       if (reason) { refuse(id, reason); if (!followedBad.has(x.key)) followedBad.set(x.key, reason); return; }
       nFollowed += 1;
-      if (x.status === 'read' && str(x.version) && !secret(x.version)) followedOk.set(x.key, x.version);
+      if (x.status === 'read' && version(x.version) && !secret(x.version)) followedOk.set(x.key, x.version);
     });
 
     // Claims, against the Claim contract table in its order (first failing code wins).
@@ -712,7 +700,7 @@ function render(args) {
       if (!STATES.includes(c.state)) return 'state not allowed';
       const cites = list(c.citations);
       if (!cites.length) return 'uncited';
-      if (!cites.every((x) => x && str(x.key) && str(x.version) && str(x.date))) return 'citation incomplete';
+      if (!cites.every((x) => x && str(x.key) && version(x.version) && realDate(x.date) && (x.quote == null || typeof x.quote === 'string'))) return 'citation incomplete';
       for (const x of cites) {
         const conf = CONF_RE.exec(x.key);
         if (conf && !t.allowlist.confluence_spaces.includes(conf[1])) return 'source unsupported';
@@ -736,20 +724,26 @@ function render(args) {
       if (cites.some((x) => typeof x.quote === 'string' && x.quote.length > 200)) return 'quote too long';
       return null;
     };
-    const survivors = [];
+    const alive = new Map();
+    const seen = new Set();
     for (const { c, id } of raw) {
-      // A bad supplied id refuses the item; no closed code names the id itself, so a clean claim
-      // with a bad id falls back to `secret pattern` (redaction hit) or `unknown kind`.
-      const badId = !(typeof c?.id === 'string' && c.id === id);
+      // A bad or repeated supplied id refuses the item; no closed code names the id itself, so a clean
+      // claim with a bad id falls back to `secret pattern` (redaction hit) or `unknown kind`.
+      const badId = !(typeof c?.id === 'string' && c.id === id) || seen.has(id);
+      seen.add(id);
       const bad = check(c) ?? (badId ? (secret(c?.id) ? 'secret pattern' : 'unknown kind') : null);
-      if (bad) refuse(id, bad); else survivors.push({ ...c, id });
+      if (bad) refuse(id, bad); else alive.set(id, { ...c, id });
     }
-    const alive = new Map(survivors.map((c) => [c.id, c]));
+    // A superseded claim needs a surviving successor; dropping one can orphan its own predecessor.
+    let orphan;
+    while ((orphan = [...alive.values()].find((c) => c.state === 'superseded' && !alive.has(c.superseded_by)))) {
+      alive.delete(orphan.id);
+      refuse(orphan.id, 'superseded without successor');
+    }
+    const survivors = [...alive.values()];
 
     if (!survivors.length) {
-      const counts = {};
-      for (const x of refused) counts[x.reason] = (counts[x.reason] ?? 0) + 1;
-      process.stdout.write(`${JSON.stringify({ topic, page: null, claims: 0, refused: counts, questions: 0, held: 0, handoffs: 0, notWritten: 'nothing survived' })}\n`);
+      process.stdout.write(`${JSON.stringify({ topic, page: null, claims: 0, refused: tally(refused), questions: 0, held: 0, handoffs: 0, notWritten: 'nothing survived' })}\n`);
       return 0;
     }
 
@@ -759,10 +753,10 @@ function render(args) {
       const id = k?.id === undefined ? `k${i + 1}` : idOf(k.id);
       if (k?.id !== undefined && k.id !== id) { refuse(id, secret(k.id) ? 'secret pattern' : 'conflict claim refused'); return; }
       const cl = list(k?.claims);
-      if (typeof k?.prd_quote === 'string') {
+      if (str(k?.prd_quote)) {
         if (secret(k.prd_quote)) { refuse(id, 'secret pattern'); return; }
         if (cl.length !== 1 || !alive.has(cl[0])) { refuse(id, 'conflict claim refused'); return; }
-        if (!k.prd_quote.trim() || !prd.includes(k.prd_quote)) { refuse(id, 'PRD quote not found'); return; }
+        if (!prd.includes(k.prd_quote)) { refuse(id, 'PRD quote not found'); return; }
         conflicts.push({ class: 'prd-conflict', claims: [cl[0]], prd_quote: k.prd_quote });
       } else {
         if (cl.length !== 2 || cl[0] === cl[1] || !cl.every((x) => alive.has(x))) { refuse(id, 'conflict claim refused'); return; }
@@ -793,10 +787,9 @@ function render(args) {
     });
 
     const inv = (() => { try { return loadInventory(root); } catch { return null; } })();
-    const open = new Set(entries.filter((e) => { const l = e.text.replace(/"[^"]*"/g, ''); return !l.includes('(withdrawn)') && ![' → D-', ' → answered in session ', ' → resolved by '].some((c) => l.includes(c)); }).map((e) => e.id));
+    const open = openQuestions(disc);
     const slice = sliceOne(prd);
     const firstCite = (id) => alive.get(id).citations[0];
-    const span = (s) => ledgerSpan(s);
     const questions = [];
     const handoffs = [];
     for (const cand of cands.values()) {
@@ -804,13 +797,13 @@ function render(args) {
       const at = (c) => `(${firstCite(c.id).key}@${firstCite(c.id).version})`;
       let text; let basis;
       if (cand.class === 'prd-conflict') {
-        text = span(`Which holds for ${topic}: the history (${oneLine(cl[0].statement)}) or the PRD (${oneLine(cand.prd_quote)})?`);
-        basis = `history ${topic} ${date} — conflict — ${span(firstCite(cl[0].id).quote ?? cl[0].statement)} ${at(cl[0])} vs PRD ${span(cand.prd_quote)}`;
+        text = ledgerSpan(`Which holds for ${topic}: the history (${oneLine(cl[0].statement)}) or the PRD (${oneLine(cand.prd_quote)})?`);
+        basis = `history ${topic} ${date} — conflict — ${ledgerSpan(firstCite(cl[0].id).quote ?? cl[0].statement)} ${at(cl[0])} vs PRD ${ledgerSpan(cand.prd_quote)}`;
       } else if (cand.class === 'conflict') {
-        text = span(`Which holds for ${topic}: ${oneLine(cl[0].statement)} or ${oneLine(cl[1].statement)}?`);
-        basis = `history ${topic} ${date} — conflict — ${span(firstCite(cl[0].id).quote ?? cl[0].statement)} ${at(cl[0])} vs ${span(firstCite(cl[1].id).quote ?? cl[1].statement)} ${at(cl[1])}`;
+        text = ledgerSpan(`Which holds for ${topic}: ${oneLine(cl[0].statement)} or ${oneLine(cl[1].statement)}?`);
+        basis = `history ${topic} ${date} — conflict — ${ledgerSpan(firstCite(cl[0].id).quote ?? cl[0].statement)} ${at(cl[0])} vs ${ledgerSpan(firstCite(cl[1].id).quote ?? cl[1].statement)} ${at(cl[1])}`;
       } else {
-        text = span(cand.missing === 'owner unknown' ? `Who owns this ${topic} integration: ${oneLine(cl[0].statement)}?` : `Why was this ${topic} decision taken: ${oneLine(cl[0].statement)}?`);
+        text = ledgerSpan(cand.missing === 'owner unknown' ? `Who owns this ${topic} integration: ${oneLine(cl[0].statement)}?` : `Why was this ${topic} decision taken: ${oneLine(cl[0].statement)}?`);
         basis = `history ${topic} ${date} — gap — ${cand.missing} ${at(cl[0])}`;
       }
       const ref = `hq-${sha256(`${topic}|${cand.cid}`).slice(0, 12)}`;
@@ -820,7 +813,7 @@ function render(args) {
       else if (!cand.quals.length || !['business', 'technical'].includes(cand.quals[0].subject)) q.held = 'question unqualified';
       else {
         const qual = cand.quals[0];
-        if (qual.settled_by !== undefined && qual.settled_by !== null) {
+        if (filled(qual.settled_by)) {
           if (settles(root, qual.settled_by, inv, entries)) { q.routing = 'settled'; q.settled_by = qual.settled_by; } else {
             refuse(qual.qid, 'settled reference not found');
             q.held = 'settled reference not found';
@@ -835,7 +828,6 @@ function render(args) {
           q.blocks = typeof qual.blocks_reason === 'string' && qual.blocks_reason.trim() && slice.some((l) => l.includes(qual.blocks_reason)) ? 'yes' : 'no';
         }
       }
-      if (q.held) q.routing = 'held';
       questions.push(q);
     }
     questions.sort((a, b) => CLASS_RANK[a.class] - CLASS_RANK[b.class] || b._keys - a._keys || (a.claims[0] < b.claims[0] ? -1 : a.claims[0] > b.claims[0] ? 1 : 0));
@@ -866,7 +858,8 @@ function render(args) {
     const pageAbs = safeTarget(root, pageRel(topic));
     const indexAbs = safeTarget(root, '.agents/wiki/index.md');
     const logAbs = safeTarget(root, '.agents/wiki/log.md');
-    cov.topics[topic] = { ...t, page: { path: `concepts/${topic}.md`, pending_sha256: pageSha } };
+    // The pending entry keeps the previous page hash: an interrupted re-render still knows its own page.
+    cov.topics[topic] = { ...t, page: { ...t.page, path: `concepts/${topic}.md`, pending_sha256: pageSha } };
     const pending = coverageText(cov);
     commitFile(covAbs, covText, pending);
     writeReplace(pageAbs, page.text);
@@ -883,10 +876,8 @@ function render(args) {
       distilled_on: date,
     };
     commitFile(covAbs, pending, coverageText(cov));
-    const counts = {};
-    for (const x of refused) counts[x.reason] = (counts[x.reason] ?? 0) + 1;
     process.stdout.write(`${JSON.stringify({
-      topic, page: `.agents/wiki/concepts/${topic}.md`, claims: survivors.length, refused: counts,
+      topic, page: `.agents/wiki/concepts/${topic}.md`, claims: survivors.length, refused: tally(refused),
       questions: ledgerBound, held: ranked.filter((q) => q.routing === 'held').length, handoffs: handoffs.length,
     })}\n`);
     return 0;
@@ -921,8 +912,7 @@ function discoveryHeader(prd, date) {
 function ledger(args) {
   const root = repoRoot();
   const topic = flag(args, '--topic');
-  const date = flag(args, '--date') ?? today();
-  if (!realDate(date)) fail('--date must be a real date YYYY-MM-DD');
+  const date = dateArg(args);
   if (readIf(root, 'docs/PRD.md') === null) fail('no docs/PRD.md — run /discover first; the ledger mirrors into its section 13');
   const releaseWiki = lock(root, WIKI_LOCK, 'history-distil write');
   try {

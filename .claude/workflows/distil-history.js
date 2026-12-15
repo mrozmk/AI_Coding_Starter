@@ -29,7 +29,7 @@ export const meta = {
 
 const BATCH = 10
 const COMMENT_LIMIT = 50
-const JIRA_READ = 'jira_get_issue(issue_key=<KEY>, fields="summary,description,updated,status,resolution,issuelinks", include="comments", comment_limit=50)'
+const JIRA_READ = `jira_get_issue(issue_key=<KEY>, fields="summary,description,updated,status,resolution,issuelinks", include="comments", comment_limit=${COMMENT_LIMIT})`
 
 const str = { type: 'string' }
 const strs = { type: 'array', items: str }
@@ -107,7 +107,7 @@ function readerPrompt(batch, share) {
         '. Report each followed item {key, from, version, status}.'
       : '2. Follow no link — no linked issue or page is read in this run.',
     `3. Read code only under ${JSON.stringify(modules)}; cite it as {path, sha} with sha the full 40-hex commit you read (git rev-parse HEAD).`,
-    '4. Return claims: kind decision | rule | term | integration | defect; state observed | historical exception | superseded. Every claim cites {key, version (the updated you read), date (YYYY-MM-DD), quote} and at least one code anchor. A decision carries its reason, or "reason missing"; an integration its contract and owner, or "unknown". Quotes are at most 200 characters; never raw issue text beyond a quote, never a secret, token or credential.',
+    '4. Return claims: kind decision | rule | term | integration | defect; state observed | historical exception | superseded. Each claim has an id of lower-case letters, digits, - or _ (a letter first, at most 32 characters). Every claim cites {key, version (the updated you read), date (YYYY-MM-DD), quote} and at least one code anchor. A decision carries its reason, or "reason missing"; an integration its contract and owner, or "unknown". Quotes are at most 200 characters; never raw issue text beyond a quote, never a secret, token or credential.',
   ].join('\n')
 }
 
@@ -117,7 +117,7 @@ function synthPrompt(readerClaims) {
     `PRD: ${A.prdPath}. Deciding records: ${JSON.stringify(A.deciding || [])}.`,
     `Open questions of docs/discovery.md: ${JSON.stringify(A.openQuestions || [])}`,
     '',
-    '1. Merge duplicate claims (keep every citation); raise a defect cited by two or more records to recurring by keeping both citations.',
+    '1. Merge duplicate claims (keep every citation); raise a defect cited by two or more records to recurring by keeping both citations. Return every claim under a unique id of lower-case letters, digits, - or _ (a letter first, at most 32 characters): two readers may use the same id, so rename one of them and every reference to it.',
     '2. List conflicts: two claims that cannot both hold ({claims: [id, id]}), or one claim against a verbatim PRD quote ({claims: [id], prd_quote}).',
     '3. Qualify each question candidate — a decision with "reason missing", an integration with owner "unknown", each conflict — per coverage.md §5: {class prd-conflict | conflict | gap, for: [claim ids], subject business | technical, prd_quote for a prd-conflict}, and optionally settled_by (a register id, a closed Q-n or a file:line of a deciding record), same_as (an open Q-n asking the same), blocks_reason (only a verbatim quote of the PRD slice-1 scope). Write no question text.',
     '4. Return at least 5 keywords in English base forms, each taken from a claim statement.',

@@ -58,8 +58,10 @@ Stop with the text named when one fails:
 - `select`'s count lines verbatim, the predicates and their rules
   (tracker-history.md → Distillation), `reopened` unavailable, the follow cap and the estimate
   (a heuristic);
-- the honest limit: the Jira MCP the readers use must run under the same `.env` account as the
-  sync, or the live versions will not match the approved read set;
+- the honest limit: the Jira MCP the readers use must run under the same `.env` site and account
+  as the sync. `args` checks the `.env` file, not the running MCP session, and a version check
+  does not tell two sites with the same keys apart — after a `.env` change, restart the session
+  before the Workflow;
 - ask for the developer's name and the client's name who approve this read set.
 
 Then `node .claude/lib/history-distil.mjs approve --selection <proposal> --approved-by <who> --client <who> --on <today>`
