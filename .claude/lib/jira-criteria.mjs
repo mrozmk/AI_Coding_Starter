@@ -117,14 +117,17 @@ function adfLines(doc, key) {
 
 // ---- criteria ------------------------------------------------------------------------------------
 function normalise(text) {
+  // A code span is literal: set it aside so the emphasis rules never touch its `*` or `_`.
+  const code = [];
   return text
     .replace(/^\[[ xX]\]\s+/, '')
-    .replace(/`([^`]*)`/g, '$1')
+    .replace(/`([^`]*)`/g, (_, c) => `\u0000${code.push(c) - 1}\u0000`)
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/__([^_]+)__/g, '$1')
     .replace(/\*([^*\s][^*]*)\*/g, '$1')
     .replace(/(^|[^\w])_([^_\s][^_]*)_(?![\w])/g, '$1$2')
+    .replace(/\u0000(\d+)\u0000/g, (_, i) => code[Number(i)])
     .replace(/\s+/g, ' ')
     .trim();
 }

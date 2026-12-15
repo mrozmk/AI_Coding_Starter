@@ -154,6 +154,18 @@ test('prose after the acceptance list is not part of the last criterion', () => 
   assert.deepEqual(ok(read(write(indented))).criteria, [CRITERIA[0], 'A declined card shows the decline reason. Shown in the checkout.']);
 });
 
+test('a code span keeps its emphasis characters and its own sha', () => {
+  const withCode = (code) => {
+    const issue = mdIssue();
+    issue.description = issue.description.replace('the decline reason.', `the decline reason as \`${code}\`.`);
+    return ok(read(write(issue)));
+  };
+  const star = withCode('a*b*c');
+  assert.equal(star.criteria[1], 'A declined card shows the decline reason as a*b*c.');
+  assert.equal(withCode('__init__').criteria[1], 'A declined card shows the decline reason as __init__.');
+  assert.notEqual(star.sha, withCode('abc').sha);
+});
+
 test('an ADF ordered list reads like a bullet list', () => {
   const ordered = adfIssue();
   const list = ordered.description.content.find((n) => n.type === 'bulletList');
