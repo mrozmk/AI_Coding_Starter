@@ -115,6 +115,7 @@ Offline: it reads the private index, never the tracker (rules:
 Read the topic's state from `node .claude/lib/history-readiness.mjs` and the coverage record. A
 pending operation goes before the status:
 
+- `page.pending_op: answer` → `node .claude/lib/history-distil.mjs answer --resume` (it finishes the round from the coverage record), then the topic's state below;
 - `page.pending_op: invalidate` → `/setup:distil-history --refresh` (it finishes the write),
   nothing else;
 - another `page.pending_sha256` → rerun `render` from the kept `result.json` (a new Workflow run
@@ -135,14 +136,18 @@ pending operation goes before the status:
 ```
 ## /setup:distil-history — <topic>
 
-**Page:** .agents/wiki/concepts/<topic>.md — <claims> claims (inferred)
+**Page:** .agents/wiki/concepts/<topic>.md — <claims> claims (<the readiness counts: inferred | n inferred, m client-confirmed>)
 **Refused:** <code: n, …> | none
 **Handoffs (technical):** <n>
 **Questions:** written <Q-n…> · reused <Q-n…> · linked <Q-n…>
-**Measure:** items read <n> · followed <n> · tokens <n | unknown> · client_minutes: null — measured when the client answers
+**Measure:** items read <n> · followed <n> · tokens <n | unknown> · client_minutes: <measure.client_minutes from the coverage record | null — measured when the client answers>
 
 **Next:** <the line of node .claude/lib/history-readiness.mjs> — usually /discover --fault-lines to put the questions to the client.
 ```
+
+Both the claim states and `client_minutes` come from the topic's coverage record. The client's
+answers come back through `/discover --fault-lines`, which records them with
+`node .claude/lib/history-distil.mjs answer` (`.agents/reference/tracker-history.md` → Answers).
 
 The refresh variant — ids, counts and codes only:
 

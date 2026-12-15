@@ -204,7 +204,10 @@ deciding record, or writes it as a `Q-n`. The check names live in
      untouched, does not count against the DoR's last item (§4), and is listed in the report as
      `not asked — outside discovery`;
    - an open `Q-n` §6 does not admit on this run — it stays open and is named in the printout and
-     the report (`open — no new material since run <n>`).
+     the report (`open — no new material since run <n>`);
+   - a history `Q-n` (a line carrying `ref hq-…`) outside `--fault-lines` — a full run lists it
+     `open — history question: /discover --fault-lines asks it` and still finalizes a parked
+     history answer like any parked answer.
 7. **`blocks slice 1`.** `yes` only when, without a decision, the slice 1 already agreed cannot
    be defined, delivered or verified. An optional extension is `no` even when one of its answers
    would touch the critical flow.
@@ -225,6 +228,11 @@ deciding record, or writes it as a `Q-n`. The check names live in
    with a backlog reconciles a closed decision with `/update-backlog`, as that run's report says.
    PRD §13 follows `docs/discovery.md` by id for every `Q-n` a run touches: a closed one leaves
    it, an open one's row carries its current owner and `blocks slice 1`.
+   A client answer to a history `Q-n` is recorded only by
+   `node .claude/lib/history-distil.mjs answer` — its closing or parking, its Clarifications row and its PRD §13 row
+   (`.agents/reference/tracker-history.md` → Answers). An answer to an already-shown, still-open
+   history `Q-n` is recorded without re-asking it — the one exception to §6 item 8 — and an answer
+   that would change another section is routed `intent` (parked).
 
 ---
 

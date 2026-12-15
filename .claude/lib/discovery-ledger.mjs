@@ -59,9 +59,27 @@ export function shownQuestions(text) {
     if (fenced[i]) return;
     if (/^## /.test(l)) { inSection = l === '## Clarifications'; return; }
     if (!inSection) return;
-    for (const m of l.matchAll(/→ A: not answered — (Q-\d+)\b/g)) shown.add(m[1]);
+    // Quoted spans never mark a question shown: client answers ride in quotes.
+    for (const m of unquoted(l).matchAll(/→ A: not answered — (Q-\d+)\b/g)) shown.add(m[1]);
   });
   return shown;
+}
+
+/**
+ * A history `Q-n` entry split into `{id, text, basis, ref}` at the first ` · basis: ` and the first
+ * ` · ref hq-<12 hex> · ` outside quoted spans; null for an entry that carries no such ref.
+ */
+export function historyEntry(text) {
+  const head = /^- \*\*(Q-\d+)\*\* — /.exec(text);
+  if (!head) return null;
+  // Same length as `text`, quoted spans blanked, so indexes found here slice the original.
+  const masked = text.replace(/"[^"]*"/g, (m) => `"${' '.repeat(m.length - 2)}"`);
+  const ref = / · ref (hq-[0-9a-f]{12}) · /.exec(masked);
+  const basis = masked.indexOf(' · basis: ', head[0].length);
+  if (!ref || basis < 0 || basis > ref.index) return null;
+  return {
+    id: head[1], text: text.slice(head[0].length, basis), basis: text.slice(basis + ' · basis: '.length, ref.index), ref: ref[1],
+  };
 }
 
 /** The next free id number: one above the highest `Q-<n>` anywhere in the unfenced text (never reused). */

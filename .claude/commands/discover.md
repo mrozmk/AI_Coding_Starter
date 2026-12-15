@@ -1,6 +1,6 @@
 ---
 description: Business-analysis discovery before any design — interview (or import existing requirements) → coverage-driven clarify loop → docs/discovery.md + docs/PRD.md with stable ids, judged by an independent critic
-allowed-tools: Bash(bash .claude/lib/backlog-source.sh owner)
+allowed-tools: Bash(bash .claude/lib/backlog-source.sh owner), Bash(node .claude/lib/history-distil.mjs answer:*)
 argument-hint: "[idea in one line] | --import <path> [--import <path> …] | --fault-lines"
 ---
 
@@ -68,7 +68,11 @@ the plain `(withdrawn)`. The full contract is `prd-template.md` → **Register r
 `docs/discovery.md` and `docs/PRD.md` (creating `docs/` if missing) — or, on "design first"
 (Phase 0 step 7), only `docs/design-brief.md`. It never touches
 `.agents/memory/*` (`/maintain:refresh-brief` derives the brief afterwards), never creates
-project files, never edits `.agents/sources/`.
+project files, never edits `.agents/sources/`. One declared exception: in `--fault-lines`,
+`node .claude/lib/history-distil.mjs answer` records the client answers to history `Q-n` — its
+write set is enumerated in
+`.agents/reference/tracker-history.md` → Answers (the topic and reference wiki pages and
+`.agents/memory/decisions.md` among them).
 
 All chat with the user — questions, summaries, the final report — is in the project's
 communication language (CLAUDE.md → Language Rules); the artifacts are English, with source quotes
@@ -82,6 +86,10 @@ Steps 1–6 ask nothing; step 7 may ask the design questions.
 
 **Precondition:** `/prime` has run this session (Loader Convention — `CLAUDE.md`, `index.md`,
 `project-brief.md`, `architecture.md` are already in context; do not re-read them).
+
+**Unfinished answer round (both modes).** `.agents/wiki/meta/history-coverage.json` holds a
+top-level `pending_answer` → stop before any ledger write:
+"an answer round is unfinished — run node .claude/lib/history-distil.mjs answer --resume".
 
 Sources on disk (listing only — read them in step 2):
 
@@ -370,7 +378,18 @@ conflicts it leaves become owned `Q-n` without a new interview.
 4. **One question round** — every open `Q-n` `coverage.md` §6 admits in this mode (one never
    shown is admitted with its stored basis; one already shown follows §6 → re-showing), ranked,
    at most 5 (`coverage.md` §2), except those `coverage.md` §5 item 6 never puts into a round;
-   those left over stay open. Never a second round.
+   those left over stay open. Never a second round. A history `Q-n` (a line carrying
+   `ref hq-…`, written by `/setup:distil-history`) is admitted here only — a full run never asks
+   it. A late answer — one the user volunteers to an already-shown, still-open history `Q-n` —
+   goes into the round as a shown, answered `Q-n` through the bookkeeping prompt (step 5):
+   the question is not re-asked and does not count against the five.
+   Before that prompt, a read-only lookup per answered history `Q-n` in
+   `.agents/wiki/meta/history-coverage.json`: its ref → the topic whose `question_keys` binds it;
+   that topic's `questions` entry with `id` equal to the `Q-n` gives the claim ids and the class,
+   and `claims[].kind` the kind (the route default below). Propose `confirms` only from that entry's claims, and `[]` when the entry is held, has no such `id`, or the topic is not
+   `distilled` — or when the `Q-n` line no longer starts with `- **Q-n** — <that entry's text> · basis: `
+   (a re-distil reworded the question under the same id; the writer refuses a confirmation of it
+   and with it the whole round, while `[]` still records the answer).
 5. **Write `docs/discovery.md`** — append the new `Q-n` (next free id); close each answered one
    — new or earlier — and log each shown question in the round-record shape
    (`discovery-template.md` → Clarifications) under `## Clarifications` /
@@ -382,6 +401,27 @@ conflicts it leaves become owned `Q-n` without a new interview.
    `Other sections: not written yet — a full /discover run writes them.` When the file has a
    `## Definition of Ready` section, recompute its last item and its `reopened by` lines after
    closing and re-owning, per `coverage.md` §4; a file without one gets none.
+   **History answers.** The non-history items are written as above. When the round showed a
+   history `Q-n`, one bookkeeping prompt follows — who answered; the interview date (default
+   today); the client minutes; per answered history `Q-n` the proposed route, subject and
+   confirmed claim ids. It is not a discovery question and does not count against the five.
+   Route defaults:
+
+   | The question | Route |
+   |---|---|
+   | a PRD conflict | `intent` |
+   | a question about a `decision` claim | `decision` |
+   | a question about a `term` | `vocabulary` |
+   | a question about a `rule`, `integration` or `defect` | `rule` |
+
+   An answer that would change another discovery or PRD section (`coverage.md` §5 item 8) gets route `intent` whatever the claim kind: the reference page or decision entry waits for the full
+   `/discover` run that writes the parked answer. Write the round file into the session scratchpad
+   (shape: `.agents/reference/tracker-history.md` → Answers), then run
+   `node .claude/lib/history-distil.mjs answer --round <file>`. It writes the history `Q-n`
+   closings, parkings and Clarifications rows; a refusal is shown with its reason code and the
+   round is never recorded by hand. After the call succeeds, reread `docs/discovery.md` — the
+   recomputation above ran before the writer's closings — and recompute the Definition of Ready after the answer call: its last item and its `reopened by` lines (`coverage.md` §4), when the
+   file has one.
 6. **Write `docs/PRD.md`** — only `## 13. Open questions`, synced by id from
    `docs/discovery.md` for every `Q-n` this run touched: a new open one is added as the
    `prd-template.md` §13 line
@@ -390,7 +430,10 @@ conflicts it leaves become owned `Q-n` without a new interview.
    current owner and `blocks slice 1`; other rows stay as they are. No such section (a
    reconstructed or legacy PRD) and an open `Q-n` to add → append it at the end with the heading
    and intro line of `.claude/skills/discover/prd-template.md` §13. Nothing else in the PRD
-   changes: no non-goal, no register id, no `**Current:**` bump.
+   changes: no non-goal, no register id, no `**Current:**` bump. The answer writer drops the §13
+   row of a history `Q-n` it closed by an answer; every other §13 sync of a history `Q-n` stays
+   this step's (owner normalisation, ` → resolved by` closings, a still-open row's owner and
+   `blocks slice 1`).
 7. **Skipped** — the Definition of Ready gate (no PRD rewrite), Phase 6 and Phase 7: the run
    writes questions and clarifications, never a requirement.
 8. **Report** (instead of Phase 8) — files touched; the walkthrough tally (Phase 8 item 4a);
@@ -460,7 +503,10 @@ becomes a `Q-n` quoting its basis; a scope question only when the material itsel
 open; nothing is drafted that no source raises. The resulting questions join the Phase 4 rounds
 only when `coverage.md` §6 admits them (when Phase 4 opens no round and the user has not said
 done, they take one round of their own — only when the gate admits at least one); the others stay
-open and are named in the printout and the report. → `## Open questions`, PRD §13.
+open and are named in the printout and the report. → `## Open questions`, PRD §13. A history
+`Q-n` (`ref hq-…`) is never asked in a full run: it is listed
+`open — history question: /discover --fault-lines asks it`; a parked history answer is finalized
+as any parked answer, and ` → resolved by …` closes one as before.
 
 ## Phase 4 — Clarify loop
 
