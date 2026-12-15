@@ -420,6 +420,12 @@ above); no other mandate, standing delegation or `/delegate` line does.
   it and before its expiry. `… show` prints the grant in force (or `no delegation in force — run
   /delegate`), `… pause` removes both records (reversible); the durable end is the Operator's
   typed `revoke delegation`. The older phrases below still work.
+- **Is the grant in force? (#616)** `bash .claude/lib/team-delegate-status.sh` answers in one JSON
+  line — reason `active` (scope, teams, end in UTC and local time, or standing), `paused`,
+  `expired`, `revoked`, `previous-session` (a grant of an earlier Supervisor session, off here — the
+  Operator types it again), `none` or `unknown` (the history does not read whole — never "none").
+  It reads only — no scope marker, no ledger reconcile — so poll it instead of `show`; your status
+  line shows it as the delegation segment.
 - **`delegate everything …` (#517).** The same line with the what `everything`: both, plus class
   `operator` — every decision a TeamLead launched with the `Delegated human-only` rule opens with no
   lead-tier class (an operator-tier ask the checker calls delegable, a human-only escalation, a
