@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
 # Operator evidence in a supervised session's transcript. Sourced, never executed. Bash 3.2 + jq.
-# The three typed-reply readers read only human rows (TEAM_EVIDENCE_ROW, #620): origin.kind
-# "human", promptSource typed|queued, no sidechain/meta/compact-summary/transcript-only row, no
-# machine line (TEAM_EVIDENCE_MACHINE_RE: a doorbell, runner, legacy team-watch (retired), hc or
-# [peer] line); well-formed (a non-empty string uuid, a UTC ISO timestamp) with text-only, one-line
-# content (no control character but a tab). A failed scan yields nothing (fail closed).
+# The three typed-reply readers accept only human rows (TEAM_EVIDENCE_ROW below, #620); a failed
+# scan yields nothing (fail closed).
 #   team_evidence_match <transcript> <text> <since> <id> <used uuids> [exact]
 #     → the uuid of the newest human row at or after <since> (fraction dropped) that contains
 #       <text> (with `exact`: equals it, both trimmed — every TeamLead-window answer); a uuid

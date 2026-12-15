@@ -248,7 +248,6 @@ ok '[ "$BOUT" = deny ] && grep -q "hard deny class" "$T/hd.out" && [ "$(ls "$AD"
 # ================================================================================================
 # the other answer channels: the dialog (--from-ask) and the Supervisor relay
 # ================================================================================================
-. "$MAIN/.claude/lib/team-lib.sh"; . "$MAIN/.claude/lib/team-evidence.sh"
 tlj() { jq "$1" "$TD/teamlead.json" > "$T/tlj" && mv "$T/tlj" "$TD/teamlead.json"; }
 ask_op() {  # ask_op <id> <dialog json> <answers json> — the lead's dialog call and the Operator's answer
   jq -nc --arg i "$1" --argjson q "$2" '{type: "assistant", uuid: "ua-\($i)", timestamp: "2099-01-01T00:00:01Z",
@@ -258,9 +257,7 @@ ask_op() {  # ask_op <id> <dialog json> <answers json> — the lead's dialog cal
     toolUseResult: {questions: $q.questions, answers: $a}}' >> "$LT"
 }
 newrun g8; fresh_web; : > "$LT"
-cp "$CLONE/.claude/settings.local.json" "$T/local.keep"
-jq 'del(.hooks.PreToolUse[]? | select(.matcher == "AskUserQuestion")) | del(.hooks.PostToolUse[]? | select((.matcher // "") == ""))' "$T/local.keep" > "$CLONE/.claude/settings.local.json"
-tlj '.ask_operator = true'; snap
+tlj '.ask_operator = true'
 bfile "$T/b10.json" "[$(ent "$C3")]"
 TL decision open beta --batch "$T/b10.json" --recommend allow; BD="$(did)"
 DJ="$(sed -n '/^## Dialog$/{n;p;q;}' "$DDIR/$BD.md")"
@@ -268,7 +265,7 @@ ask_op 1 "$DJ" "$(jq -c '{(.questions[0].question): "allow"}' <<<"$DJ")"
 TL decision answer beta "$BD" --from-ask --tuning none --why w
 try fa "$C3"
 ok '[ "${SNAP%% *}" = clean ] && [ "$TLRC" = 0 ] && grep -qx "answered_via: teamlead-ask uu-1" "$DDIR/$BD.md" && [ "$BOUT" = allow ]' "#322 batch: a claim through the dialog answer (--from-ask) ($(cat "$T/tl.out"))"
-cp "$T/local.keep" "$CLONE/.claude/settings.local.json"; tlj 'del(.ask_operator)'
+tlj 'del(.ask_operator)'
 # Last: the relay needs a teams profile and a declared Claude profile in the main checkout.
 printf '%s\n' "$T/cc" > "$MAIN/.claude/claude-profile"
 jq --arg p "$T" '.teams.clone_parent = $p | .teams.clone_name = "link-{team}"' \

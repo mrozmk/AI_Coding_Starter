@@ -765,32 +765,32 @@ ask_kind: $kind"
 # → "<lead session> <uuid>". The session must be one the runner recorded for this run in the main
 # checkout's anchor (team_lead_trusted, looked up from the checkout this script runs from; a legacy
 # session → rc 3), its launch snapshot clean and the registrations unchanged since (rc 4, the cause
-# in $DD/.prov.<pid>): a mod could rewrite a typed prompt and keep its human origin. Its config dir
+# on stdout): a mod could rewrite a typed prompt and keep its human origin. Its config dir
 # is the snapshot's (empty: $HOME/.claude, never the caller's). A message already used as another
 # decision's evidence counts again only when it names this decision's id.
 d_evidence() {
-  local sid t f x cfg uuid trust clone
+  local sid t x cfg uuid trust clone
   # A base without the readers has no window evidence: the answer then needs the terminal.
   . "$LIB/team-evidence.sh" 2>/dev/null && command -v team_evidence_provenance >/dev/null 2>&1 || return 1
   sid="$(jq -r '.session_id // empty' "$TD/teamlead.json" 2>/dev/null)"
   trust="$(cd "$LIB/../.." && pwd -P)"; clone="${TD%/.agents/team}"
   x="$(team_lead_trusted "$trust" "$clone" "$RUN" "$sid")" && [ -n "$x" ] && [ "$(cut -f3 <<<"$x")" != legacy ] || return 3
   sid="$(cut -f1 <<<"$x")"
-  cfg="$(team_evidence_provenance "$trust" "$clone" "$RUN" "$sid")" || { printf '%s\n' "$cfg" > "$DD/.prov.$$"; return 4; }
+  cfg="$(team_evidence_provenance "$trust" "$clone" "$RUN" "$sid")" || { printf '%s\n' "$cfg"; return 4; }
   [ -n "$cfg" ] || cfg="$HOME/.claude"
   t="$(team_role_transcript "$clone" "$sid" "$cfg")"
   [ -f "$t" ] || return 1
-  uuid="$(team_evidence_match "$t" "$2" "$(dfm "$1" created_at)" "$(basename "$1" .md)" "$(d_window_used "$1")" exact)"
+  uuid="$(team_evidence_match "$t" "$2" "$(dfm "$1" created_at)" "$(basename "$1" .md)" "$(d_window_used "$1" | tr '\n' ' ')" exact)"
   [ -z "$uuid" ] || echo "$sid $uuid"
 }
 
-# d_window_used <file> → the uuids other decisions took as their TeamLead-window evidence.
+# d_window_used <file> → the uuids other decisions took as their TeamLead-window evidence, one a line.
 d_window_used() {
   local f
   for f in "$DD"/d-*.md; do
     [ -f "$f" ] && [ "$f" != "$1" ] || continue
     dfm "$f" answered_via | sed -n 's/^teamlead-window //p'
-  done | tr '\n' ' '
+  done
 }
 
 # d_from_ask <file> <d-n> → "<session>\t<uuid>\t{reply, map}": the Operator's answer to the
@@ -866,7 +866,7 @@ decision_answer() {
   else
     one_line "$text" || d_bad 2 "decision answer needs a one-line --text"
   fi
-  local ask kind p po aval="" amap="" nq ans labels
+  local ask kind p po aval="" amap="" nq ans labels unbound="" re w wuuid=""
   ask="$(dfm "$f" bind_ask)"
   if [ -n "$ask" ]; then
     # The Operator's reply names the decision, so two pending decisions never share one reply.
@@ -929,6 +929,15 @@ decision_answer() {
     ! [[ "$ans" =~ ^($D_CONTROL_RE)$ ]] || [ -z "$onmenu" ] || outcome="${outcome:-$ans}"
     [ -z "$outcome" ] || { [ -n "$onmenu" ] && [ "$outcome" = "$ans" ]; } \
       || d_bad 7 "--outcome $outcome does not fit the Operator's answer: $ans"
+  else
+    # #620: an unbound typed answer takes its outcome only from the Operator's first word after the
+    # id (the relay's grammar); the window evidence below holds an --outcome to that word.
+    unbound=1; po=""; ans=""; re="^${id}([[:space:]]|\$)"
+    if [[ "$text" =~ $re ]]; then
+      ans="${text#"$id"}"; ans="${ans#"${ans%%[![:space:]]*}"}"
+      w="${ans%%[[:space:]]*}"; w="${w%:}"
+      ! [[ "$w" =~ ^($D_CONTROL_RE)$ ]] || po="$w"
+    fi
   fi
   if [ "$(dfm "$f" status)" = withdrawn ]; then
     notes_add "## Late answers" "- $id (withdrawn $(dfm "$f" withdrawn_at)): ${text:0:120}"
@@ -950,24 +959,14 @@ decision_answer() {
     [ "$c" = "$id" ] || d_bad 7 "not confirmed — nothing applied"
     how="terminal"
   else
-    local erc=0 nomsg cause re w
+    local erc=0 nomsg
     nomsg="no Operator message in the TeamLead window after $(dfm "$f" created_at) contains this answer — answer from a terminal, or relay the Operator's own words"
     ev="$(d_evidence "$f" "$text")" || erc=$?
     [ "$erc" != 3 ] || d_bad 7 "the TeamLead session is not one the runner recorded — answer from a terminal"
-    if [ "$erc" = 4 ]; then
-      cause="$(cat "$DD/.prov.$$" 2>/dev/null)"; rm -f "$DD/.prov.$$"; d_bad 7 "$nomsg — ${cause:-launch provenance unverified}"
-    fi
+    [ "$erc" != 4 ] || d_bad 7 "$nomsg — ${ev:-launch provenance unverified}"
     [ -n "$ev" ] || d_bad 7 "$nomsg"
-    set -- $ev; esid="$1"; how="teamlead-window $2"
-    # #620: an unbound typed answer takes its outcome only from the Operator's first word after the
-    # id (the relay's grammar); an --outcome must be that word.
-    if [ -z "$ask" ] && [ "$(dfm "$f" kind)" != batch ] && ! d_health "$f"; then
-      po=""; ans=""; re="^${id}([[:space:]]|\$)"
-      if [[ "$text" =~ $re ]]; then
-        ans="${text#"$id"}"; ans="${ans#"${ans%%[![:space:]]*}"}"
-        w="${ans%%[[:space:]]*}"; w="${w%:}"
-        ! [[ "$w" =~ ^($D_CONTROL_RE)$ ]] || po="$w"
-      fi
+    set -- $ev; esid="$1"; wuuid="$2"; how="teamlead-window $2"
+    if [ -n "$unbound" ]; then
       [ -z "$outcome" ] || [ "$outcome" = "$po" ] || d_bad 7 "--outcome $outcome does not fit the Operator's answer: ${ans:-$text}"
       outcome="${outcome:-$po}"
     fi
@@ -981,8 +980,7 @@ decision_answer() {
   fi
   # One message answers one decision: a concurrent answer may have taken it since the scan.
   local named="(^|[^A-Za-z0-9-])${id}([^0-9]|\$)"
-  if [ "${how%% *}" = teamlead-window ] && [[ ! "$text" =~ $named ]] \
-      && grep -qxF -- "${how#teamlead-window }" <<<"$(d_window_used "$f" | tr ' ' '\n')"; then
+  if [ -n "$wuuid" ] && [[ ! "$text" =~ $named ]] && grep -qxF -- "$wuuid" <<<"$(d_window_used "$f")"; then
     ask_unlock; d_bad 7 "$nomsg"
   fi
   d_record "$f" "$id" "$how" "$outcome" "$aval" "$amap" "$text" "${esid:-}" \

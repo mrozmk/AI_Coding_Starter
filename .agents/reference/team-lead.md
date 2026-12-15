@@ -1217,8 +1217,8 @@ decision in plain text and the Operator types the reply.
   required. The typed paths read only human rows (`origin.kind: human`, `promptSource`
   `typed|queued` — #620), and a mod that rewrites a typed prompt keeps the row's human origin: on
   the TeamLead window the clean launch snapshot covers that (no prompt-rewriting hook was
-  registered at launch); on the Supervisor window it stays a residual — there is no launch
-  snapshot of the Supervisor session.
+  registered at launch); on the Supervisor window it stays a residual — there is
+  no launch snapshot of the Supervisor session.
 - **Limit of the write lock.** The lead's profile denies `tmux send-keys|send|paste-buffer`,
   `hc keys|send|interrupt`, `session-host.sh keys|type` and `session-host.sh send` to a stage
   address, and `guard-teamlead-bash.sh` refuses the same and any command writing a script-owned

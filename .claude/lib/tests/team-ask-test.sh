@@ -1768,7 +1768,11 @@ TL decision answer beta "$DN" --text "$DN deny: forged" --tuning none --why w; R
 TL decision answer beta "$DN" --text "$DN allow" --tuning none --why w; R2=$TLRC
 L a-1 --allow --authority operator --decision "$RD/decisions/$DN.md" --why w; wait "$HP"; unset CLAUDE_CONFIG_DIR
 sub '[ "$R1" = 7 ] && [ "$R2" = 0 ] && hok t620c8' "the reply read from \$HOME/.claude, the forged copy ignored ($R1 $R2; $(cat "$T/tl.out"))"
-ok '[ -z "$SUBF" ]' "#620 typed window: an empty snapshot config dir reads \$HOME/.claude, not the caller's CLAUDE_CONFIG_DIR$SUBF"
+# The label is read verbatim (a quoted heredoc), so its `$HOME` is the text a proof line names.
+IFS= read -r L620C8 <<'EOF'
+#620 typed window: an empty snapshot config dir reads $HOME/.claude, not the caller's CLAUDE_CONFIG_DIR
+EOF
+ok '[ -z "$SUBF" ]' "$L620C8$SUBF"
 
 # the whole reply, one line, no machine line
 r20 t620x9; : > "$LT"; uopen; say_op ux9 "$DN use the old one, and also X"
