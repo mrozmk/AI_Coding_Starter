@@ -916,3 +916,15 @@ test('crosscheck: two tagged criteria with the same token are ambiguous', () => 
   has(r, `ambiguous ${keyTok('#7', '[reg P1] Open the cart page.')} — criteria at 7, 8 hash the same; reword one`);
   lacks(r, 'uncovered');
 });
+
+test('crosscheck: --backlog reports an invalid adoption.md on a keyed Task', () => {
+  const root = mkRepo({ [`${CAT}/cart.md`]: cat(block('CART-001', { source: 'live' })) });
+  const adoption = fs.readFileSync(path.join(HERE, 'fixtures/adoption/client/.agents/backlog/adoption.md'), 'utf8').replace('**Order author:** Dev Lead\n', '');
+  write(root, '.agents/backlog.md', backlogMd(root, (md) => setStatus(md, 'E1-1', 'DONE').replace(/^(\| E1-1 \|.*\| DONE \| )—( \| — \|)$/m, '$1CART-1$2')));
+  assert.match(read(root, '.agents/backlog.md'), /\| DONE \| CART-1 \|/);
+  write(root, '.agents/backlog/adoption.md', adoption);
+  const r = cli(root, '--backlog');
+  exit(r, 1);
+  has(r, '.agents/backlog.md: E1-1: adoption.md is invalid — adoption.md line 0: ');
+  lacks(r, 'DONE with tagged criterion E1-1.AC1');
+});

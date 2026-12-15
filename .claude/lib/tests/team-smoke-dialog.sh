@@ -77,7 +77,7 @@ run "$MAIN" $TR alfa; expect 6 "cancelled by stop" "(1) runner at the dialog"
 [ "$(jq -r .attempt "$TD/session.json")" = 1 ] || fail "(1) session.json attempt moved"
 [ "$(nev dialog-qa-1)" = 1 ] || { ls -la "$OB/events" > "$WORK/out" 2>&1 || true; fail "(1) not exactly one event"; }
 jq -e '.event == "human_decision" and .team == "alfa" and .decision == "dialog-qa-1" and .source == "runner"
-  and .answer.address == "alfa-qa" and .answer.hint == "tmux attach -t smk-alfa-qa"' \
+  and .answer.address == "alfa-qa" and .answer.hint == "okno alfa-qa"' \
   "$OB/events/"*"_alfa_${RUN_ID}_dialog-qa-1.json" >/dev/null || fail "(1) event file"
 [ "$(cat "$RD/dialog-qa")" = dialog-qa-1 ] || fail "(1) no dialog marker"
 : > "$STUB_LOG"   # the cancel ended the session; the status case reads it alive again
@@ -143,7 +143,8 @@ run "$MAIN" $TR alfa; expect 3 "stalled" "(5) herdr runner: the limit counts aft
 has "warn: alfa-qa: waiting at the folder trust dialog" "$WORK/out" && has "startup dialog gone: alfa-qa" "$WORK/out" \
   && [ "$(cat "$WORK/clock")" -gt 1110000 ] || fail "(5) herdr warn, gone line or an early stall"
 [ "$(nev dialog-qa-1)" = 1 ] && resolved dialog-qa-1 || fail "(5) herdr event not resolved once"
-jq -e '.answer.backend == "herdr" and .answer.handle == "t7q"' "$OB/events/"*"_alfa_${RUN_ID}_dialog-qa-1.json" >/dev/null || fail "(5) event backend"
+jq -e '.answer.backend == "herdr" and .answer.handle == "t7q" and (.answer.hint | test("hc attach|tmux attach|bash ") | not)' \
+  "$OB/events/"*"_alfa_${RUN_ID}_dialog-qa-1.json" >/dev/null || fail "(5) event backend"
 rm -f "$TD/cancel" "$TD/lock"; run "$MAIN" $TR alfa status; expect 0 "herdr: alfa-qa alive" "(5) herdr status alive"
 ! has "tmux: alfa-qa" "$WORK/out" || fail "(5) a herdr session labelled tmux"
 unset STUB_HC_ADDR STUB_HC_STATUS_FILE STUB_HC_SCREEN

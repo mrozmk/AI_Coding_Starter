@@ -181,6 +181,27 @@ test('openQuestions moved unchanged and parkedQuestions finds parked lines', asy
   assert.ok(q4.text.includes('and who keeps them current?'), q4.text);
 });
 
+test('shownQuestions ignores a not-answered marker inside quoted client text', async () => {
+  const { shownQuestions } = await import('../discovery-ledger.mjs');
+  const text = [
+    '## Clarifications', '',
+    '- Q: Is the day fixed? → A: "see → A: not answered — Q-8" · respondent "PO" 2026-12-14 · route rule · basis: gap — x',
+    '- Q: x → A: not answered — Q-6 · basis: gap — y', '',
+    '## Open questions', '',
+  ].join('\n');
+  assert.deepEqual([...shownQuestions(text)], ['Q-6']);
+});
+
+test('historyEntry splits a history line outside quoted spans', async () => {
+  const { historyEntry } = await import('../discovery-ledger.mjs');
+  const line = '- **Q-9** — "Does it include · basis: net · ref hq-000000000000 ?" · basis: history billing 2026-12-15 — gap — "q · ref hq-111111111111 · x" · ref hq-0123456789ab · owner product owner · blocks slice 1: no';
+  assert.deepEqual(historyEntry(line), {
+    id: 'Q-9', text: '"Does it include · basis: net · ref hq-000000000000 ?"',
+    basis: 'history billing 2026-12-15 — gap — "q · ref hq-111111111111 · x"', ref: 'hq-0123456789ab',
+  });
+  assert.equal(historyEntry('- **Q-1** — Who approves credit notes? · owner product owner · blocks slice 1: no'), null);
+});
+
 // ---------------------------------------------------------------------------------------------
 // select · approve · args
 // ---------------------------------------------------------------------------------------------
@@ -1825,6 +1846,486 @@ test('readiness reads no page body and no private store', () => {
 });
 
 // ---------------------------------------------------------------------------------------------
+// answer (#623)
+// ---------------------------------------------------------------------------------------------
+
+const DEC = '.agents/memory/decisions.md';
+const DEC_HEAD = '# Memory: Decisions\n\nAdd newest entries at the **END**.\n\n---\n';
+const VOCAB = '.agents/wiki/reference/client-vocabulary.md';
+const RULES = '.agents/wiki/reference/client-rules.md';
+const LOG = '.agents/wiki/log.md';
+const ANSWER_FILES = [PAGE, COVERAGE, DISC, PRD, DEC, '.agents/wiki/index.md', LOG, VOCAB, RULES];
+const WHO = 'Anna Nowak, ACME product owner';
+const SAID = 'Yes, monthly — the board agreed';
+const ON = '2026-12-14';
+const RESUME_NEXT = 'next: ! node .claude/lib/history-distil.mjs answer --resume';
+const withLog = (f) => write(f.d, DEC, DEC_HEAD);
+/** A rendered topic with Q-6 (prd-conflict r3), Q-7 (conflict r1,r2) and Q-8 (gap d2) open, and a decision log. */
+function answerable(opts = {}, before = () => {}, res = result) {
+  const f = rendered(opts, before, res);
+  assert.equal(ledger(f).status, 0);
+  withLog(f);
+  return f;
+}
+const ans = (over = {}) => ({ q: 'Q-8', route: 'decision', subject: 'Invoices are issued monthly', answer: SAID, confirms: ['d2'], ...over });
+function roundFile(over = {}) {
+  const p = out('round.json');
+  fs.writeFileSync(p, JSON.stringify({ session: DATE, on: ON, respondent: WHO, minutes: 25, shown: ['Q-8'], answers: [ans()], ...over }));
+  return p;
+}
+function answerOp(f, args) {
+  const r = distil(f, ['answer', ...args]);
+  return { ...r, summary: r.status === 0 ? JSON.parse(r.stdout) : null };
+}
+const answerRound = (f, over) => answerOp(f, ['--round', roundFile(over)]);
+const noText = (r, texts = ['Anna', 'monthly', 'board']) => {
+  for (const x of texts) assert.ok(!`${r.stdout}${r.stderr}`.includes(x), `${x}: ${r.stdout}${r.stderr}`);
+};
+const noLock = (f) => {
+  assert.ok(!exists(f.d, '.agents/wiki/meta/.history-distil.lock'), 'wiki lock left');
+  assert.ok(!exists(f.d, 'docs/.discover-runs.lock'), 'discover lock left');
+};
+/** The lines from `heading` up to the next heading of the same or a higher level; the heading must exist. */
+function sectionOf(body, heading) {
+  const lines = body.split('\n');
+  const at = lines.findIndex((l) => l === heading || l.startsWith(`${heading} `));
+  assert.ok(at >= 0, heading);
+  const level = /^#+/.exec(heading)[0].length;
+  const end = lines.findIndex((l, i) => i > at && /^#+ /.test(l) && /^#+/.exec(l)[0].length <= level);
+  return lines.slice(at, end < 0 ? undefined : end);
+}
+const refOf = (disc, id) => / · ref (hq-[0-9a-f]{12}) · /.exec(qLine(disc, id))[1];
+const closeQ = (text, id, suffix) => text.split('\n').map((x) => (x.startsWith(`- **${id}** — `) ? `${x}${suffix}` : x)).join('\n');
+/** An answer round refused with `code`: exit 2, no file changed, no lock, no client text. */
+function refuses(f, over, code, label = code) {
+  const before = snapshot(f.d, ANSWER_FILES);
+  const r = answerRound(f, over);
+  assert.equal(r.status, 2, `${label}: ${r.stdout}${r.stderr}`);
+  assert.ok(r.stderr.includes(code), `${label}: ${r.stderr}`);
+  assert.deepEqual(snapshot(f.d, ANSWER_FILES), before, label);
+  noLock(f);
+  noText(r);
+  assert.ok(!r.stderr.includes(AKIA), `${label}: ${r.stderr}`);
+  return r;
+}
+/** Runs an answer round with `.agents/memory` read-only, so the round stops at decisions.md (after the page). */
+function interrupted(f, over) {
+  const p = roundFile(over);
+  const mem = path.join(f.d, '.agents/memory');
+  fs.chmodSync(mem, 0o555);
+  let r;
+  try { r = answerOp(f, ['--round', p]); } finally { fs.chmodSync(mem, 0o755); }
+  assert.notEqual(r.status, 0, 'the round was interrupted');
+  noText(r);
+  return p;
+}
+
+test('answer confirms a claim and writes the dated attributed answer line', () => {
+  const f = answerable();
+  const ref = refOf(read(f.d, DISC), 'Q-8');
+  const r = answerRound(f);
+  assert.equal(r.status, 0, r.stderr);
+  noText(r);
+  const page = read(f.d, PAGE);
+  assert.ok(claimLine(page, 'd2').includes('· client-confirmed · confirmed 2026-12-14 (Q-8) — '), claimLine(page, 'd2'));
+  for (const id of CLAIM_IDS.filter((x) => x !== 'd2')) assert.ok(claimLine(page, id).includes('· inferred — '), id);
+  const lines = page.split('\n');
+  const at = lines.indexOf('## Client answers');
+  assert.ok(at > 0 && at < lines.indexOf('## Selection'), page);
+  if (lines.includes('## Handoffs — technical')) assert.ok(at < lines.indexOf('## Handoffs — technical'), page);
+  assert.deepEqual(sectionOf(page, '## Client answers').filter((l) => l.startsWith('- ')),
+    [`- **Q-8** · 2026-12-14 · "${WHO}" · decision · confirms d2 — "${SAID}"`]);
+  const t = cov(f);
+  assert.deepEqual(t.answers, [{
+    q: 'Q-8', ref, session: DATE, on: ON, respondent: WHO, route: 'decision', subject: 'Invoices are issued monthly', answer: SAID, confirms: ['d2'],
+  }]);
+  const disc = read(f.d, DISC);
+  assert.ok(qLine(disc, 'Q-8').endsWith(' → answered in session 2026-12-14'), qLine(disc, 'Q-8'));
+  const rows = sectionOf(disc, `### Session ${DATE} (fault-lines)`).filter((l) => l.startsWith('- Q: '));
+  assert.equal(rows.length, 1, disc);
+  assert.ok(rows[0].includes(`→ A: "${SAID}" · respondent "${WHO}" 2026-12-14 · route decision · basis: `), rows[0]);
+  assert.ok(sectionOf(disc, '## Clarifications').includes(`### Session ${DATE} (fault-lines)`), disc);
+  assert.equal(prdLine(read(f.d, PRD), 'Q-8'), undefined);
+  assert.equal(t.page.sha256, sha256(page));
+  assert.equal(t.claims_page_sha256, sha256(page));
+  assert.equal(t.measure.confirmed, 1);
+  assert.ok(read(f.d, LOG).split('\n').includes('## [2026-12-14] answer | billing — 1 answers, 1 claims confirmed'));
+  noLock(f);
+});
+
+test('answer refuses a round without a respondent or a date and writes nothing', () => {
+  const f = answerable();
+  for (const [over, code] of [
+    [{ respondent: '' }, 'answer without respondent'], [{ respondent: '   ' }, 'answer without respondent'],
+    [{ respondent: undefined }, 'answer without respondent'], [{ on: undefined }, 'answer without date'],
+    [{ on: '2026-02-30' }, 'answer without date'], [{ on: '2026-13-01' }, 'answer without date'],
+    [{ session: '2026-13-01' }, 'answer without date'], [{ session: undefined }, 'answer without date'],
+  ]) refuses(f, over, code, `${code} ${JSON.stringify(over)}`);
+});
+
+test('answer refuses every invalid round with its reason code and writes nothing', () => {
+  const f = answerable();
+  const keep = (rel, edit, over, code, label) => {
+    const was = read(f.d, rel);
+    edit();
+    try { refuses(f, over, code, label); } finally { write(f.d, rel, was); }
+  };
+  const editCov = (fn) => () => { const c = json(f.d, COVERAGE); fn(c.topics.billing); writeJson(f.d, COVERAGE, c); };
+  refuses(f, { answers: [ans({ route: 'lore' })] }, 'Q-8: unknown route');
+  refuses(f, { answers: [ans({ confirms: ['r1'] })] }, 'Q-8: claim not confirmable');
+  refuses(f, { shown: ['Q-1'], answers: [ans({ q: 'Q-1' })] }, 'Q-1: not a history question');
+  keep(DISC, () => write(f.d, DISC, closeQ(read(f.d, DISC), 'Q-8', ' → answered in session 2026-12-01')), {}, 'Q-8: question not open', 'closed');
+  refuses(f, { answers: [ans({ answer: `leak ${AKIA}` })] }, 'Q-8: secret pattern');
+  keep(PAGE, () => write(f.d, PAGE, `${read(f.d, PAGE)}hand edit\n`), {}, 'billing: topic page not writable', 'hand edit');
+  refuses(f, { answers: [ans({ q: 'Q-7' })] }, 'answer not shown');
+  refuses(f, { answers: [ans(), ans()] }, 'answered twice');
+  refuses(f, { answers: [ans({ subject: '' })] }, 'text missing');
+  refuses(f, { answers: [ans({ answer: '' })] }, 'text missing', 'empty answer');
+  refuses(f, { answers: [ans({ answer: 'x'.repeat(501) })] }, 'text too long');
+  refuses(f, { answers: [ans({ answer: 'Yes\nmonthly' })] }, 'text too long', 'two lines');
+  refuses(f, { answers: [ans({ subject: 'y'.repeat(121) })] }, 'text too long', 'long subject');
+  for (const minutes of [-1, 2.5, 1441, undefined]) refuses(f, { minutes }, 'minutes missing', `minutes ${minutes}`);
+  keep(DEC, () => fs.rmSync(path.join(f.d, DEC)), {}, 'no decision log', 'no decision log');
+  refuses(f, { respondent: `PO ${AKIA}`, answers: [] }, 'round: secret pattern', 'secret respondent, no answer');
+  refuses(f, { respondent: `PO ${AKIA}`, answers: [ans({ respondent: 'Clean Person' })] }, 'round: secret pattern', 'secret respondent, overridden');
+  refuses(f, { answers: [ans({ respondent: `PO ${AKIA}` })] }, 'Q-8: secret pattern', 'secret override');
+  refuses(f, { shown: ['Q-8', `leak-${AKIA}`] }, 'round: secret pattern', 'secret id');
+  refuses(f, { shown: ['Q-8', 'Q-x8'] }, 'round: not a history question', 'odd id');
+  for (const schema of ['SCHEMA-product.md', 'SCHEMA-both.md']) {
+    keep('.agents/wiki/SCHEMA.md', () => write(f.d, '.agents/wiki/SCHEMA.md', fx(schema)), {},
+      'history pages need a developer-only wiki (Scenario A)', schema);
+  }
+  keep(COVERAGE, editCov((t) => { [t.claims[0].cites, t.claims[1].cites] = [t.claims[1].cites, t.claims[0].cites]; }),
+    { answers: [ans({ confirms: [] })] }, 'billing: topic page not writable', 'swapped citations');
+  keep(COVERAGE, editCov((t) => { t.invalidated = { on: 'x' }; }), {}, 'billing: topic page not writable', 'unreadable invalidated');
+  keep(COVERAGE, editCov((t) => { t.questions.find((q) => q.id === 'Q-8').claims = ['d1']; }),
+    { answers: [ans({ confirms: ['d1'] })] }, 'Q-8: claim not confirmable', 'mis-merged question claims');
+  for (const [over, label] of [
+    [{ answers: [ans({ answer: ['leak', AKIA] })] }, 'array answer'],
+    [{ answers: [ans({ route: 'intent', subject: { s: AKIA } })] }, 'object subject'],
+    [{ respondent: [AKIA] }, 'array respondent'],
+  ]) refuses(f, over, '--round is not a round object', label);
+
+  // A stale topic records an answer without flips and refuses a flip.
+  const g = answerable();
+  reindex(g, rowsWith({ [g.keys[0]]: later }));
+  assert.equal(invalidate(g).status, 0);
+  refuses(g, {}, 'Q-8: claim not confirmable', 'stale topic');
+  const r = answerRound(g, { answers: [ans({ confirms: [] })] });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(read(g.d, PAGE).includes('· invalidated ('));
+  assert.ok(!claimLine(read(g.d, PAGE), 'd2').includes('client-confirmed'));
+  assert.equal(cov(g).status, 'stale');
+});
+
+test('answer records the round minutes in the coverage record', () => {
+  const f = answerable();
+  assert.equal(answerRound(f).status, 0);
+  const page = read(f.d, PAGE);
+  const prd = read(f.d, PRD);
+  const r = answerRound(f, { shown: ['Q-6', 'Q-7'], answers: [], minutes: 10 });
+  assert.equal(r.status, 0, r.stderr);
+  const rounds = json(f.d, COVERAGE).rounds;
+  assert.deepEqual(rounds.map((x) => x.minutes), [25, 10]);
+  for (const x of rounds) {
+    for (const k of ['session', 'on', 'respondent', 'shown', 'answered']) assert.ok(k in x, k);
+    assert.match(x.sha256, /^[0-9a-f]{64}$/);
+  }
+  assert.deepEqual(rounds[1].answered, []);
+  assert.equal(cov(f).measure.client_minutes, 35);
+  const disc = read(f.d, DISC);
+  for (const id of ['Q-6', 'Q-7']) assert.equal(disc.split('\n').filter((l) => l.includes(`→ A: not answered — ${id} · basis: `)).length, 1, id);
+  assert.equal(read(f.d, PAGE), page);
+  assert.equal(read(f.d, PRD), prd);
+
+  const g = answerable();
+  assert.equal(answerRound(g, { shown: ['Q-6'], answers: [ans({ q: 'Q-6', route: 'intent', subject: '', confirms: [] })] }).status, 0);
+  assert.equal(answerRound(g, { shown: ['Q-7'], answers: [ans({ q: 'Q-7', subject: 'Invoice numbers run per year', confirms: [] })] }).status, 0);
+  assert.equal(read(g.d, LOG).split('\n').filter((l) => l === '## [2026-12-14] answer | billing — 1 answers, 0 claims confirmed').length, 2);
+});
+
+test('answer resumes an interrupted round without the round file', () => {
+  const f = answerable();
+  const p = interrupted(f);
+  assert.ok(claimLine(read(f.d, PAGE), 'd2').includes('· client-confirmed · confirmed 2026-12-14 (Q-8) — '));
+  assert.equal(cov(f).page.pending_op, 'answer');
+  assert.equal(json(f.d, COVERAGE).pending_answer.round.answers.length, 1);
+  noLock(f);
+  assert.ok(lineOf(f.d).endsWith(RESUME_NEXT), lineOf(f.d));
+  let r = answerRound(f, { minutes: 30 });
+  assert.equal(r.status, 2, r.stderr);
+  assert.ok(r.stderr.includes('an earlier answer round is unfinished — run answer --resume'), r.stderr);
+
+  fs.rmSync(p);
+  r = answerOp(f, ['--resume']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.summary.resumed, true);
+  noText(r);
+  assert.equal(read(f.d, DEC).split('\n').filter((l) => l.includes('client answer to Q-8 by')).length, 1);
+  assert.ok(qLine(read(f.d, DISC), 'Q-8').endsWith(' → answered in session 2026-12-14'));
+  assert.ok(!('pending_answer' in json(f.d, COVERAGE)));
+  assert.ok(!('pending_op' in cov(f).page) && !('pending_sha256' in cov(f).page), JSON.stringify(cov(f).page));
+  assert.equal(cov(f).page.sha256, sha256(read(f.d, PAGE)));
+  assert.equal(read(f.d, LOG).split('\n').filter((l) => l === '## [2026-12-14] answer | billing — 1 answers, 1 claims confirmed').length, 1);
+
+  let before = snapshot(f.d, ANSWER_FILES);
+  r = answerRound(f);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes('"unchanged":true'), r.stdout);
+  assert.deepEqual(snapshot(f.d, ANSWER_FILES), before);
+  r = answerOp(f, ['--resume']);
+  assert.equal(r.status, 2);
+  assert.ok(r.stderr.includes('no unfinished answer round'), r.stderr);
+
+  // Round A done, round B interrupted: replaying A is refused, the resume finishes B.
+  interrupted(f, { shown: ['Q-7'], answers: [ans({ q: 'Q-7', subject: 'Invoice numbers run per year', confirms: [] })] });
+  before = snapshot(f.d, ANSWER_FILES);
+  r = answerRound(f);
+  assert.equal(r.status, 2);
+  assert.ok(r.stderr.includes('an earlier answer round is unfinished'), r.stderr);
+  assert.deepEqual(snapshot(f.d, ANSWER_FILES), before);
+  r = answerOp(f, ['--resume']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(qLine(read(f.d, DISC), 'Q-7').endsWith(' → answered in session 2026-12-14'));
+  assert.equal(json(f.d, COVERAGE).rounds.length, 2);
+
+  for (const [label, tamper, code] of [
+    ['edited round', (g) => {
+      const c = json(g.d, COVERAGE);
+      c.pending_answer.round.answers[0].answer = 'something else';
+      writeJson(g.d, COVERAGE, c);
+    }, 'the pending answer round is unreadable'],
+    ['closed by hand', (g) => write(g.d, DISC, closeQ(read(g.d, DISC), 'Q-8', ' → answered in session 2026-12-01')), 'Q-8: question not open'],
+    ['wording edited', (g) => write(g.d, DISC, read(g.d, DISC).replace(/^(- \*\*Q-8\*\* — ")/m, '$1Really: ')), 'Q-8: question not open'],
+  ]) {
+    const g = answerable();
+    interrupted(g);
+    tamper(g);
+    before = snapshot(g.d, ANSWER_FILES);
+    r = answerOp(g, ['--resume']);
+    assert.equal(r.status, 2, `${label}: ${r.stderr}`);
+    assert.ok(r.stderr.includes(code), `${label}: ${r.stderr}`);
+    assert.deepEqual(snapshot(g.d, ANSWER_FILES), before, label);
+    assert.ok(json(g.d, COVERAGE).pending_answer, label);
+    assert.equal(qLine(read(g.d, DISC), 'Q-8').split(' → answered in session ').length - 1, label === 'closed by hand' ? 1 : 0, label);
+    noLock(g);
+  }
+});
+
+test('answer appends a decision answer to the decision log', () => {
+  const f = answerable();
+  const earlier = '\n## 2026-12-01 — Earlier choice\n\n**Decision:** Earlier choice\n**Why:** "note: client answer to Q-8 by someone" — client answer to Q-1 by "PO", 2026-12-01\n**Alternatives considered:** none\n**Impact:** none\n';
+  write(f.d, DEC, `${DEC_HEAD}${earlier}`);
+  const r = answerRound(f);
+  assert.equal(r.status, 0, r.stderr);
+  const dec = read(f.d, DEC);
+  assert.ok(dec.startsWith(`${DEC_HEAD}${earlier}`), dec);
+  assert.ok(dec.endsWith(`\n## 2026-12-14 — Invoices are issued monthly\n\n**Decision:** Invoices are issued monthly\n**Why:** "${SAID}" — client answer to Q-8 by "${WHO}", 2026-12-14\n**Alternatives considered:** not recorded — see Q-8\n**Impact:** history topic billing — .agents/wiki/concepts/billing.md (claims d2)\n`), dec);
+  assert.equal(dec.split('\n## ').length - 1, 2, dec);
+});
+
+test('answer parks an intent answer and readiness waits for a full discover run', () => {
+  const said = 'Monthly, but enterprise accounts weekly';
+  const intent = { shown: ['Q-6'], answers: [ans({ q: 'Q-6', route: 'intent', subject: '', answer: said, confirms: [] })] };
+  const suffix = ` · decided in session 2026-12-14: "${said}" — a full /discover run writes it`;
+  const f = answerable();
+  const dec = read(f.d, DEC);
+  let r = answerRound(f, intent);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.summary.parked, ['Q-6']);
+  let disc = read(f.d, DISC);
+  assert.ok(qLine(disc, 'Q-6').endsWith(suffix), qLine(disc, 'Q-6'));
+  assert.equal(disc.split(suffix).length - 1, 1);
+  assert.ok(prdLine(read(f.d, PRD), 'Q-6'));
+  assert.ok(!exists(f.d, VOCAB) && !exists(f.d, RULES));
+  assert.equal(read(f.d, DEC), dec);
+  assert.ok(lineOf(f.d).endsWith('next: /discover --fault-lines'), lineOf(f.d));
+  r = answerRound(f, { shown: ['Q-7', 'Q-8'], answers: [ans({ q: 'Q-7', subject: 'Invoice numbers run per year', confirms: [] }), ans()] });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(lineOf(f.d).endsWith('next: /discover (a full run writes the parked answers)'), lineOf(f.d));
+
+  const g = answerable();
+  const wiki = path.join(g.d, '.agents/wiki');
+  fs.chmodSync(wiki, 0o555);
+  try { r = answerRound(g, intent); } finally { fs.chmodSync(wiki, 0o755); }
+  assert.notEqual(r.status, 0);
+  assert.ok(qLine(read(g.d, DISC), 'Q-6').endsWith(suffix), 'the discovery write ran before the log');
+  r = answerOp(g, ['--resume']);
+  assert.equal(r.status, 0, r.stderr);
+  disc = read(g.d, DISC);
+  assert.equal(disc.split(suffix).length - 1, 1);
+  assert.equal(read(g.d, LOG).split('\n').filter((l) => l === '## [2026-12-14] answer | billing — 1 answers, 0 claims confirmed').length, 1);
+});
+
+/** A topic whose re-render holds Q-8's question (d2 cites another key). */
+function heldQ8() {
+  const f = answerable();
+  const changed = (g) => {
+    const res = result(g);
+    res.claims = res.claims.map((c) => (c.id === 'd2' ? { ...c, citations: [cite(g, g.keys[12])] } : c));
+    return res;
+  };
+  const r = renderWith(f, changed(f), ['--date', '2026-12-16']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(qOf(f, 'd2').routing, 'held');
+  assert.equal(qOf(f, 'd2').id, null);
+  return f;
+}
+
+test('answer records a held question without confirmations', () => {
+  let f = heldQ8();
+  const r = answerRound(f, { answers: [ans({ confirms: [] })] });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(sectionOf(read(f.d, PAGE), '## Client answers').some((l) => l.startsWith('- **Q-8** · ') && l.includes(' · decision · confirms none — ')));
+  assert.ok(qLine(read(f.d, DISC), 'Q-8').endsWith(' → answered in session 2026-12-14'));
+  f = heldQ8();
+  refuses(f, {}, 'Q-8: claim not confirmable', 'held');
+});
+
+test('answer refuses to confirm a claim whose question wording changed', () => {
+  const f = answerable();
+  const flipped = (g) => {
+    const res = result(g);
+    res.claims = res.claims.map((c) => (c.id === 'd2' ? { ...c, statement: 'Multi-currency invoices are accepted at checkout.' } : c));
+    return res;
+  };
+  assert.equal(renderWith(f, flipped(f), ['--date', '2026-12-16']).status, 0);
+  assert.equal(ledger(f).status, 0);
+  assert.equal(qOf(f, 'd2').id, 'Q-8');
+  refuses(f, {}, 'Q-8: claim not confirmable', 'reworded');
+  const r = answerRound(f, { answers: [ans({ confirms: [] })] });
+  assert.equal(r.status, 0, r.stderr);
+});
+
+const TERM = 'A credit note reverses an invoice';
+const vocabAnswer = () => ans({ q: 'Q-7', route: 'vocabulary', subject: 'credit note', answer: TERM, confirms: [] });
+const fmOf = (text) => /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? '';
+
+test('answer routes vocabulary and rule answers to their reference pages', () => {
+  const f = answerable();
+  const r = answerRound(f, { shown: ['Q-7', 'Q-8'], answers: [vocabAnswer(), ans({ route: 'rule', subject: 'Invoices go out on the 1st' })] });
+  assert.equal(r.status, 0, r.stderr);
+  noText(r, ['Anna', 'monthly', 'credit note', 'Invoices go out']);
+  const vocab = read(f.d, VOCAB);
+  const rules = read(f.d, RULES);
+  for (const page of [vocab, rules]) assert.ok(fmOf(page).split('\n').includes('generator: history-answers'), page);
+  assert.deepEqual(sectionOf(vocab, '## Terms').filter((l) => l.startsWith('- ')),
+    [`- **credit note** — "${TERM}" · client-confirmed 2026-12-14 by "${WHO}" · Q-7 · history billing`]);
+  assert.deepEqual(sectionOf(rules, '## Rules').filter((l) => l.startsWith('- ')),
+    [`- **Invoices go out on the 1st** — "${SAID}" · client-confirmed 2026-12-14 by "${WHO}" · Q-8 · history billing`]);
+  const index = sectionOf(read(f.d, '.agents/wiki/index.md'), '## Reference');
+  for (const link of ['](reference/client-vocabulary.md)', '](reference/client-rules.md)']) {
+    assert.equal(index.filter((l) => l.includes(link)).length, 1, `${link}: ${index.join('\n')}`);
+  }
+  assert.ok(!index.some((l) => l.startsWith('(empty —')), index.join('\n'));
+  const disc = read(f.d, DISC);
+  for (const id of ['Q-7', 'Q-8']) {
+    assert.ok(qLine(disc, id).endsWith(' → answered in session 2026-12-14'), id);
+    assert.equal(prdLine(read(f.d, PRD), id), undefined, id);
+  }
+
+  const g = answerable();
+  write(g.d, RULES, '# Client rules\n\nHand-written.\n');
+  refuses(g, { answers: [ans({ route: 'rule', subject: 'Invoices go out on the 1st' })] }, 'reference page not written by history-answers');
+});
+
+test('answer resume adds the index line of a reference page created before the interruption', () => {
+  const f = answerable();
+  fs.mkdirSync(path.join(f.d, '.agents/wiki/reference'));
+  const wiki = path.join(f.d, '.agents/wiki');
+  let r;
+  fs.chmodSync(wiki, 0o555);
+  try { r = answerRound(f, { shown: ['Q-7'], answers: [vocabAnswer()] }); } finally { fs.chmodSync(wiki, 0o755); }
+  assert.notEqual(r.status, 0);
+  assert.ok(exists(f.d, VOCAB), 'the page was created before the index write');
+  assert.ok(!read(f.d, '.agents/wiki/index.md').includes('](reference/client-vocabulary.md)'));
+  r = answerOp(f, ['--resume']);
+  assert.equal(r.status, 0, r.stderr);
+  const index = read(f.d, '.agents/wiki/index.md').split('\n');
+  assert.equal(index.filter((l) => l.includes('](reference/client-vocabulary.md)')).length, 1, index.join('\n'));
+  assert.equal(sectionOf(read(f.d, VOCAB), '## Terms').filter((l) => l.startsWith('- ')).length, 1);
+});
+
+test('invalidate marks a client-confirmed claim', () => {
+  const f = answerable();
+  assert.equal(answerRound(f).status, 0);
+  const k = cov(f).claims.find((c) => c.id === 'd2').cites[0].key;
+  reindex(f, rowsWith({ [k]: later }));
+  const s = invalidate(f);
+  assert.equal(s.status, 0, s.stderr);
+  assert.deepEqual(s.summary.invalidated, [{ topic: 'billing', claims: 1 }]);
+  const line = claimLine(read(f.d, PAGE), 'd2');
+  assert.ok(line.includes('· client-confirmed · invalidated (changed 2026-12-15) — '), line);
+  assert.equal(cov(f).status, 'stale');
+  assert.equal(cov(f).measure.confirmed, 1);
+  const r = answerRound(f, { shown: ['Q-7'], answers: [ans({ q: 'Q-7', subject: 'Invoice numbers run per year', confirms: [] })] });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(cov(f).measure.confirmed, 1);
+});
+
+test('re-render keeps the client answers and renders every claim inferred', () => {
+  const f = answerable();
+  assert.equal(answerRound(f).status, 0);
+  const kept = sectionOf(read(f.d, PAGE), '## Client answers').join('\n');
+  assert.ok(kept.includes('**Q-8**'), kept);
+  const r = renderWith(f, result(f));
+  assert.equal(r.status, 0, r.stderr);
+  const page = read(f.d, PAGE);
+  assert.equal(sectionOf(page, '## Client answers').join('\n'), kept);
+  assert.ok(!page.split('\n').some((l) => l.includes('client-confirmed')), page);
+  const t = cov(f);
+  assert.equal(t.answers.length, 1);
+  assert.equal(t.measure.client_minutes, 25);
+  assert.equal(t.measure.confirmed, 0);
+});
+
+test('render, ledger and invalidate refuse a topic with a pending answer', () => {
+  const f = answerable();
+  interrupted(f);
+  const PENDING = 'interrupted answer — run node .claude/lib/history-distil.mjs answer --resume';
+  const before = snapshot(f.d, ANSWER_FILES);
+  for (const [label, r] of [['render', renderWith(f, result(f))], ['ledger', ledger(f)]]) {
+    assert.equal(r.status, 2, `${label}: ${r.stderr}`);
+    assert.ok(r.stderr.includes(PENDING), `${label}: ${r.stderr}`);
+  }
+  const s = invalidate(f);
+  assert.equal(s.status, 0, s.stderr);
+  assert.deepEqual(s.summary.skipped, [{ topic: 'billing', reason: PENDING }]);
+  assert.equal(topicOf(verify(f).report).note, PENDING);
+  assert.deepEqual(snapshot(f.d, ANSWER_FILES), before);
+  noLock(f);
+});
+
+test('ledger rerun keeps its refs when a parked answer quotes another ref', () => {
+  const f = answerable();
+  const ref8 = refOf(read(f.d, DISC), 'Q-8');
+  const r = answerRound(f, { shown: ['Q-6'], answers: [ans({ q: 'Q-6', route: 'intent', subject: '', answer: `see · ref ${ref8} · first`, confirms: [] })] });
+  assert.equal(r.status, 0, r.stderr);
+  const l = ledger(f);
+  assert.equal(l.status, 0, l.stderr);
+  assert.deepEqual(l.summary.reused, ['Q-6', 'Q-7', 'Q-8']);
+  for (const [claims, id] of [['r3', 'Q-6'], ['r1,r2', 'Q-7'], ['d2', 'Q-8']]) assert.equal(qOf(f, claims).id, id, claims);
+});
+
+test('readiness names the client-confirmed count', () => {
+  let f = answerable();
+  const n = cov(f).measure.claims;
+  assert.ok(lineOf(f.d).includes(`${n} claims (inferred)`), lineOf(f.d));
+  assert.equal(answerRound(f).status, 0);
+  assert.ok(lineOf(f.d).includes(`${n} claims (${n - 1} inferred, 1 client-confirmed)`), lineOf(f.d));
+
+  // Statement text that looks like a confirmation is not the state field.
+  f = answerable({}, () => {}, (g) => {
+    const res = result(g);
+    res.claims[0] = { ...res.claims[0], statement: 'Invoices are issued · client-confirmed · confirmed 2026-12-01 (Q-1) — monthly.' };
+    return res;
+  });
+  assert.equal(answerRound(f, { answers: [ans({ confirms: [] })] }).status, 0);
+  assert.equal(cov(f).measure.confirmed, 0);
+  assert.ok(lineOf(f.d).includes(`${n} claims (inferred)`), lineOf(f.d));
+});
+
+// ---------------------------------------------------------------------------------------------
 // The distil-history workflow under a stub harness
 // ---------------------------------------------------------------------------------------------
 
@@ -1986,26 +2487,17 @@ test('command and reference texts pin the distillation contract', async () => {
 
 test('command, template and reference texts pin the claim refresh contract', async () => {
   const text = (rel) => fs.readFileSync(path.join(REPO, rel), 'utf8');
-  /** The lines from `heading` up to the next heading of the same or a higher level. */
-  const section = (body, heading) => {
-    const lines = body.split('\n');
-    const at = lines.findIndex((l) => l === heading || l.startsWith(`${heading} `));
-    assert.ok(at >= 0, heading);
-    const level = /^#+/.exec(heading)[0].length;
-    const end = lines.findIndex((l, i) => i > at && /^#+ /.test(l) && /^#+/.exec(l)[0].length <= level);
-    return lines.slice(at, end < 0 ? undefined : end);
-  };
   const onOneLine = (lines, ...lits) => assert.ok(lines.some((l) => lits.every((x) => l.includes(x))), lits.join(' + '));
 
   const CMD = text('.claude/commands/setup/distil-history.md');
-  const refresh = section(CMD, '## --refresh');
+  const refresh = sectionOf(CMD, '## --refresh');
   const order = [
     'node .claude/lib/history-distil.mjs verify', '! node .claude/lib/history-index.mjs sync --sweep',
     'node .claude/lib/history-distil.mjs invalidate', '/setup:distil-history --resume <topic>',
   ].map((lit) => refresh.findIndex((l) => l.includes(lit)));
   assert.ok(order.every((i) => i >= 0), JSON.stringify(order));
   assert.deepEqual([...order].sort((a, b) => a - b), order);
-  const resume = section(CMD, '## --resume <topic>');
+  const resume = sectionOf(CMD, '## --resume <topic>');
   onOneLine(resume, 'stale', 'args', 'Workflow', 'render', 'ledger');
   onOneLine(resume, 'nothing survived');
   onOneLine(resume, 'skip `ledger`');
@@ -2028,15 +2520,15 @@ test('command, template and reference texts pin the claim refresh contract', asy
   assert.ok(!block.some((l) => l.includes('critical') && l.includes('sweep_due')), 'sweep_due maps to warning, not critical');
   const ingest = WIKI.slice(WIKI.findIndex((l) => l.startsWith('### 5.1')), WIKI.findIndex((l) => l.startsWith('### 5.2')));
   onOneLine(ingest, 'never edits a `generator: history-distil` page');
-  onOneLine(section(lint.join('\n'), '### 2.'), 'generator: history-distil', 'every other category');
-  onOneLine(section(lint.join('\n'), '### 4.'), 'never edits a `generator: history-distil` page');
-  onOneLine(section(lint.join('\n'), '## CRITICAL rules'), 'Never hand-edit a `generator: history-distil` page');
+  onOneLine(sectionOf(lint.join('\n'), '### 2.'), 'generator: history-distil', 'every other category');
+  onOneLine(sectionOf(lint.join('\n'), '### 4.'), 'never edits a `generator: history-distil` page');
+  onOneLine(sectionOf(lint.join('\n'), '## CRITICAL rules'), 'Never hand-edit a `generator: history-distil` page');
 
   const ref = text('.agents/reference/tracker-history.md');
   const heads = ref.split('\n').filter((l) => /^## /.test(l));
   const pos = (h) => heads.indexOf(h);
   assert.ok(pos('## Distillation') >= 0 && pos('## Distillation') < pos('## Claim refresh') && pos('## Claim refresh') < pos('## Known limits'), heads.join(' | '));
-  const states = section(ref, '## Claim refresh').map((l) => /^\| `([^`]+)` \|/.exec(l)?.[1]).filter(Boolean);
+  const states = sectionOf(ref, '## Claim refresh').map((l) => /^\| `([^`]+)` \|/.exec(l)?.[1]).filter(Boolean);
   const { CLAIM_STATES } = await import('../history-distil.mjs');
   assert.deepEqual(states, CLAIM_STATES);
   for (const lit of ['SWEEP_DAYS = 30', 'question_keys', 'claims_page_sha256']) assert.ok(ref.includes(lit), lit);
@@ -2044,4 +2536,69 @@ test('command, template and reference texts pin the claim refresh contract', asy
   const row = text('.agents/reference/security-egress.md').split('\n')
     .find((l) => l.startsWith('| `.claude/commands/setup/distil-history.md` → `.claude/lib/history-distil.mjs`')) ?? '';
   for (const lit of ['`verify`', '`invalidate`', 'Bash(node .claude/lib/history-distil.mjs verify)']) assert.ok(row.includes(lit), lit);
+});
+
+test('command, template and reference texts pin the answer routing contract', async () => {
+  const text = (rel) => fs.readFileSync(path.join(REPO, rel), 'utf8');
+  const onOneLine = (lines, ...lits) => assert.ok(lines.some((l) => lits.every((x) => l.includes(x))), lits.join(' + '));
+
+  const DISCOVER = text('.claude/commands/discover.md');
+  const fm = fmOf(DISCOVER);
+  const tools = (fm.split('\n').find((l) => l.startsWith('allowed-tools:')) ?? '').replace(/^allowed-tools:\s*/, '').split(/,\s*/).map((s) => s.trim());
+  for (const grant of ['Bash(node .claude/lib/history-distil.mjs answer:*)', 'Bash(bash .claude/lib/backlog-source.sh owner)']) {
+    assert.ok(tools.includes(grant), `${grant}: ${tools.join(' | ')}`);
+  }
+  const lines = DISCOVER.split('\n');
+  const gateAt = lines.findIndex((l) => l.startsWith('**HARD GATE'));
+  const gateEnd = lines.findIndex((l, i) => i > gateAt && !l.trim());
+  const gate = lines.slice(gateAt, gateEnd);
+  onOneLine(gate, 'node .claude/lib/history-distil.mjs answer');
+  onOneLine(gate, '`.agents/reference/tracker-history.md` → Answers');
+  const fault = sectionOf(DISCOVER, '### Fault-line mode (`--fault-lines`)');
+  for (const lit of [
+    'node .claude/lib/history-distil.mjs answer --round <file>', 'bookkeeping prompt', 'does not count against the five',
+    'recompute the Definition of Ready after the answer call', 'Propose `confirms` only from that entry\'s claims',
+    'the question is not re-asked', 'gets route `intent` whatever the claim kind',
+    '| a PRD conflict | `intent` |', '| a question about a `decision` claim | `decision` |',
+    '| a question about a `term` | `vocabulary` |', '| a question about a `rule`, `integration` or `defect` | `rule` |',
+  ]) onOneLine(fault, lit);
+  onOneLine(lines, 'open — history question: /discover --fault-lines asks it');
+  onOneLine(lines, 'an answer round is unfinished — run node .claude/lib/history-distil.mjs answer --resume');
+
+  const DISTIL = text('.claude/commands/setup/distil-history.md');
+  onOneLine(DISTIL.split('\n'), 'client_minutes: <measure.client_minutes from the coverage record');
+  onOneLine(sectionOf(DISTIL, '## --resume <topic>'), 'page.pending_op: answer', 'node .claude/lib/history-distil.mjs answer --resume');
+
+  // coverage.md §5 items 6 and 8 (numbered items restart per section).
+  const walk = sectionOf(text('.claude/skills/discover/coverage.md'), '## 5. Walkthrough');
+  const items = (n) => {
+    const at = walk.findIndex((l) => l.startsWith(`${n}. **`));
+    assert.ok(at >= 0, `coverage.md §5 item ${n}`);
+    const end = walk.findIndex((l, i) => i > at && /^[0-9]+\. \*\*/.test(l));
+    return walk.slice(at, end < 0 ? undefined : end);
+  };
+  onOneLine(items(6), 'open — history question: /discover --fault-lines asks it');
+  onOneLine(items(8), 'node .claude/lib/history-distil.mjs answer');
+
+  onOneLine(text('.claude/skills/discover/discovery-template.md').split('\n'),
+    '→ A: "<answer>" · respondent "<who>" <on> · route <route> · basis:');
+
+  const REF = text('.agents/reference/tracker-history.md');
+  const heads = REF.split('\n').filter((l) => /^## /.test(l));
+  const pos = (h) => heads.indexOf(h);
+  assert.ok(pos('## Claim refresh') >= 0 && pos('## Claim refresh') < pos('## Answers') && pos('## Answers') < pos('## Known limits'), heads.join(' | '));
+  const answers = sectionOf(REF, '## Answers');
+  // The reason table: from its `**Reason codes**` lead-in to the first non-table line after the rows.
+  const from = answers.findIndex((l) => l.startsWith('**Reason codes**'));
+  assert.ok(from >= 0, '**Reason codes**');
+  const top = answers.findIndex((l, i) => i > from && l.startsWith('|'));
+  const end = answers.findIndex((l, i) => i > top && !l.startsWith('|'));
+  const codes = answers.slice(top, end < 0 ? undefined : end).map((l) => /^\| `([^`]+)` \|/.exec(l)?.[1]).filter(Boolean);
+  const { ANSWER_REASONS } = await import('../history-distil.mjs');
+  assert.deepEqual(codes, ANSWER_REASONS);
+  for (const lit of ['pending_answer', 'client_minutes', 'generator: history-answers', '.agents/memory/decisions.md']) onOneLine(answers, lit);
+
+  const row = text('.agents/reference/security-egress.md').split('\n')
+    .find((l) => l.startsWith('| `.claude/commands/setup/distil-history.md` → `.claude/lib/history-distil.mjs`')) ?? '';
+  for (const lit of ['`answer`', 'Bash(node .claude/lib/history-distil.mjs answer:*)']) assert.ok(row.includes(lit), lit);
 });

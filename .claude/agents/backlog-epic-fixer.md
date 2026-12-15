@@ -27,6 +27,11 @@ Two marks freeze a Task's criteria:
 - **protected** — the mark comes from the caller, which decides it by `/update-backlog`'s
   **Protection** rule (Phase 3); you never decide it.
 
+`FROZEN` may also carry `client-owned: [criteria, description]` for a Task adopted from a client's
+Jira issue (`.agents/backlog/adoption.md`). Never edit a criterion of such a Task (`criteria`) or
+its Goal / In scope / Out of scope line (`description`); a finding on them is reported as
+`not applied — client-owned`.
+
 ## Method — in this order
 
 1. **Read `FILE`** in full, then the lines of `SOURCES` the findings cite.
@@ -58,7 +63,8 @@ Two marks freeze a Task's criteria:
 - Edit only `FILE`, and in it only what `FINDINGS` name. Never a heading, the `>` meta line, a
   Summary line, the Task table, another Epic's file or any other file; never run a command.
 - Never touch a criterion of a spec-owned or protected Task — a retag under `protected — tags only`
-  is the one exception.
+  is the one exception. Never touch a client-owned field (criteria, or Goal / In scope / Out of
+  scope) of an adopted Task.
 - No new scope: a fix narrows, clarifies or splits a criterion; it never adds behaviour the sources
   do not support.
 - Id cites (`(R-5, BR-4)` at the end of a criterion) are traces the discovery coverage gate reads:

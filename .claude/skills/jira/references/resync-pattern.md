@@ -34,6 +34,12 @@ code are compared byte for byte; `+` vs `and` is always a content change.
 
 **Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), before the first step: `tracker`, `none` or `invalid` → refuse as `SKILL.md` → Flow H states; `local` and `legacy` → the steps below.
 
+0. **Adoption record — before comparing any snapshot.** `node .claude/lib/backlog-check.mjs --next-ids`:
+   `adoption.problems` present → report "adoption.md is invalid — <first problem>; repair it first
+   (.agents/reference/jira-adoption.md)", leave every `sent/` snapshot and its `ops` unchanged, and
+   stop. Rows adopted from a client's issue (`.agents/backlog/adoption.md`, `adopted` in the JSON)
+   are not compared — their client-owned fields live in Jira, and their drift is a later report —
+   and no `ac_repair` is queued for a client-owned adopted key.
 1. **Fetch** — `jira_get_issue` for the Epic and each keyed file: `description`, `issuelinks`,
    `labels`, `status`, `components`, `parent`. Not found → "not found in Jira" in the report; the file
    is untouched.
@@ -53,7 +59,7 @@ code are compared byte for byte; `+` vs `and` is always a content change.
 4. **AC drift** (`## AC drift`) — compare the Jira AC section with
    `node .claude/lib/backlog-check.mjs --next-ids` → `tasks.<row>.current`, each criterion's `id` +
    `outText` (never `text` — a published criterion with a private `[internal]` span is no drift). Changed text under an id,
-   a new or a removed criterion → an entry. Per Task with drift, one `AskUserQuestion`:
+   a new or a removed criterion → an entry. A client-owned adopted key (step 0) is skipped here. Per Task with drift, one `AskUserQuestion`:
    - **(a) adopt** — prepare the `/update-backlog` intent (withdraw the id + a new one, through a
      `D-n`) and set `ops.ac_repair: pending` in the `sent/` file. Run `/update-backlog`, then
      `/jira send E<n> --ops-only`, which **branches on what `/update-backlog` did** (send-pattern

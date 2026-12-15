@@ -638,3 +638,24 @@ test('--status lists the regression-unobservable lines of a spec', () => {
   const j = JSON.parse(run('catalog.mjs', ['--root', root, '--json']).stdout);
   assert.deepEqual(rowOf(j, 'CART-004').unobservable, [{ clause: 'an email is sent', reason: 'not observable in a browser' }]);
 });
+
+// Adoption (#468): an invalid adoption record leaves a keyed Task's criteria unresolvable.
+const INVALID_ADOPTION = fs.readFileSync(path.join(HERE, 'fixtures/adoption/client/.agents/backlog/adoption.md'), 'utf8').replace('**Order author:** Dev Lead\n', '');
+const keyE11 = (root, cell) => {
+  const p = path.join(root, '.agents/backlog.md');
+  const md = fs.readFileSync(p, 'utf8');
+  const next = md.replace(/^(\| E1-1 \|.*\| TODO \| )[^|]+( \| — \|)$/m, `$1${cell}$2`);
+  assert.notEqual(next, md);
+  fs.writeFileSync(p, next);
+};
+
+test('adoption: an invalid adoption.md makes a keyed criterion not resolvable', () => {
+  const root = copyFixture('valid');
+  keyE11(root, 'CART-1');
+  fs.writeFileSync(path.join(root, '.agents/backlog/adoption.md'), INVALID_ADOPTION);
+  const row = rowOf(cartRow(root), 'CART-001');
+  assert.equal(row.automation, 'stale');
+  assert.match(row.automation_reason, /criterion E1-1\.AC\d+ not resolvable — adoption\.md is invalid — adoption\.md line 0: /);
+  keyE11(root, '—');
+  assert.equal(rowOf(cartRow(root), 'CART-001').automation, 'verified');
+});

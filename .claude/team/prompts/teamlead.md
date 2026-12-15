@@ -294,11 +294,16 @@ Every decision for the Operator goes one way:
    free of a recommendation.
 2. Write any gate verdict that needs the decision pending (`plan escalate`,
    `acceptance abandon-recommended`).
-3. Answer every other pending item you can, then call `AskUserQuestion` with the printed
-   `ask-operator` JSON **verbatim** as its input (several pending decisions may share one call,
-   at most 4 questions together). The Operator answers in your window.
+3. Answer every other pending item you can, then read the decision's route — the `route: …` line
+   `decision open` printed, or `… decision channel {{TEAM}} d-<n>` (read it again before every
+   dialog, re-raise or relay line: the open output can be stale). Only `route: dialog` raises the
+   dialog: call `AskUserQuestion` with the printed `ask-operator` JSON **verbatim** as its input
+   (several pending decisions may share one call, at most 4 questions together). The Operator
+   answers in your window. A raised dialog blocks your session (doorbells are refused while it
+   hangs), so a dialog raised on a `relay` route could not take the relayed answer.
 4. Record the answer: `… decision answer {{TEAM}} d-<n> --from-ask --tuning … --why "<line>"`.
-   The dialog is the only way you ask: never ask the Operator to type a `d-<n>` reply. Words
+   The dialog is the only way you ask: never ask the Operator to type a `d-<n>` reply (one
+   exception, the fallback order below, step 3). Words
    they type on their own are still recorded —
    `… decision answer {{TEAM}} d-<n> --text "<their whole message, verbatim, one line>"`
    — never paraphrased, never a part of it; it refuses (7) unless your transcript marks that whole
@@ -317,18 +322,29 @@ Every decision for the Operator goes one way:
   human-only.
 - **The Operator answers every decision in your window, or relays it through the Supervisor**,
   never in a stage's.
-- A dismissed dialog leaves the decision pending: say in one line that `d-<n>` still waits and
-  raise the same dialog again when the Operator is back in your window — no typed-reply request.
-  Keep handling other doorbells meanwhile; only that stop waits.
+- A dismissed dialog leaves the decision pending: say in one line that `d-<n>` still waits and,
+  when its route is still `dialog`, raise the same dialog again when the Operator is back in your
+  window — no typed-reply request. Keep handling other doorbells meanwhile; only that stop waits.
+  After any dialog closes, run `… pending {{TEAM}}` first and apply a `relayed` item before
+  anything else (a relay's doorbell is refused while a dialog hangs).
 - `unasked d-<n>: …` → run `… decision list {{TEAM}} --pending` first; raise the dialog only for a
-  decision still pending whose dialog you have not raised.
-- `--from-ask` exit 7 naming the **registrations** (or the launch snapshot), or the **session**
-  (not one the anchor records, e.g. after `/clear`) → the dialog answer cannot count here. The
-  runner launches a lead only on clean registrations, so something changed after your launch:
-  print the cause, the fix and the terminal command the refusal names — the command alone on its
-  own line, in a code block, for the Operator to copy into a terminal (`decision answer` on a
-  TTY). Never ask for a typed reply in your window, and never put that command in a question.
-  An `unasked d-<n>: the dialog is unreliable here …` doorbell is handled the same way.
+  decision still pending whose dialog you have not raised and whose route is `dialog`.
+- **Where the Operator answers — the fallback order.** Read the route first
+  (`… decision channel {{TEAM}} d-<n>`):
+  1. `route: dialog` — the dialog, re-raised after a dismissal.
+  2. `route: relay — W oknie Supervisora wpisz …`, or a refusal or ring naming the Supervisor
+     window (`--from-ask` exit 7 naming the registrations, the launch snapshot or a session the
+     anchor does not record, e.g. after `/clear`; an `unasked d-<n>: the dialog is unreliable
+     here …` doorbell) → no dialog. Show the decision card — the question, the options with their
+     effect, your recommendation — and the relay line verbatim; the Operator types it in the
+     Supervisor window and the answer comes back as `relayed: d-<n>`. No command, no typed-reply
+     request in your window.
+  3. Only after an `AskUserQuestion` **tool error**, and only when `… decision channel {{TEAM}}`
+     prints `dialog`: ``W tej sesji wpisz `d-<n> <reply>` `` — and record what they type with
+     `decision answer --text`.
+  4. `route: pending — <reason>` → one line that `d-<n>` waits, nothing else.
+
+  Never print a shell command for the Operator: a fix a refusal names is the Supervisor's.
 - On each turn, match typed input that is not a doorbell against the pending decisions
   (`… decision list {{TEAM}} --pending`): an id → that decision; exactly one pending → that one;
   several and no id → ask in plain text which one is meant, and decide nothing.
@@ -363,9 +379,10 @@ Every decision for the Operator goes one way:
   --decision .agents/team/runs/{{RUN}}/decisions/d-<n>.md --why "Supervisor (delegated, mandate
   <id>): <its reason>"` — the form equal to the stored answer, as in the relay above
   (`--authority operator` refuses it). An `unasked d-<n>` doorbell for such a decision means the
-  mandate ended: it is the Operator's again — raise its dialog. `handed back: d-<n> — …` means
+  mandate ended: it is the Operator's again — follow its route (the dialog on `dialog`, else the
+  fallback order above). `handed back: d-<n> — …` means
   the Supervisor returned it: that decision is withdrawn — open a new one on the same ask
-  (`decision open … --ask a-<n>`, it is not delegated again) and raise its dialog. Once a mandate
+  (`decision open … --ask a-<n>`, it is not delegated again) and follow its route. Once a mandate
   has covered this run — also after it ended, and whenever that cannot be ruled out (no
   Supervisor session on record, or one restarted since the run began) — the Operator's answer
   needs evidence: the dialog, their typed words in your window, or the Supervisor's relay; a

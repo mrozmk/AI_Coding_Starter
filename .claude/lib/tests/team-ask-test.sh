@@ -27,7 +27,9 @@ n=0; fail=0; n322=0
 # #584 case and a #620 case too (their named proofs).
 ok() { n=$((n + 1)); if ! eval "$1"; then echo "FAIL [$2]"; fail=1
   elif [[ "$2" == "#322"* ]]; then n322=$((n322 + 1)); echo "PASS [$2]"
-  elif [[ "$2" == "#584"* || "$2" == "#620"* ]]; then echo "PASS [$2]"; fi; }
+  elif [[ "$2" == "#584"* || "$2" == "#619"* || "$2" == "#620"* ]]; then echo "PASS [$2]"; fi; }
+# no_cmd <file> — no command the Operator would be told to run (#619).
+no_cmd() { ! grep -qE 'bash \.claude/|team-lead\.sh|session-host\.sh|tmux attach|hc attach' "$1"; }
 
 # ---- fixture: main checkout, origin, clone ------------------------------------------------------
 MAIN="$T/main"; CLONE="$T/clone"; RINGS="$T/rings.log"; : > "$RINGS"
@@ -482,7 +484,8 @@ relay 4; ok 'grep -q "could not be verified for a-4" "$T/r4.out"' "… and the h
 tlj ".claude_config_dir = \"$T/cc\""
 opask r5 5; tlj '.session_id = "lid-1b"'; sayx "$LTD/lid-1b.jsonl" uR5 "d-5 allow"
 TL decision answer beta d-5 --text "d-5 allow" --tuning none --why w
-ok '[ "$TLRC" = 7 ] && grep -q "answer from a terminal" "$T/tl.out" && grep -q "^status: pending$" "$RD/decisions/d-5.md"' "a /clear-refreshed lead id (not recorded) → 7, the decision stays pending"
+ok '[ "$TLRC" = 7 ] && no_cmd "$T/tl.out" && { grep -q "W oknie Supervisora wpisz" "$T/tl.out" || grep -q "stays pending until a trusted channel" "$T/tl.out"; } && grep -q "^status: pending$" "$RD/decisions/d-5.md"' \
+  "#619 an unrecorded session's window refusal names the route, no command ($(cat "$T/tl.out"))"
 kill "$HP" 2>/dev/null; wait "$HP" 2>/dev/null; tlj '.session_id = "lid-0"'
 opask r6 6; sayx "$LTD/lid-0.jsonl" uR6 "d-6 allow"
 (cd "$CLONE" && env TEAM_SESSION_ROLE=TeamLead TEAM_RUN_TEAM=beta bash .claude/lib/team-lead.sh decision answer beta d-6 --text "d-6 allow" --tuning none --why w) > "$T/tl.out" 2>&1; TLRC=$?
@@ -700,7 +703,7 @@ ok '[ -z "$SUBF" ]' "dialog answer: an unbound continue|close decision takes its
 TL decision open beta --source qa-1-1.json --question "which flag?" --options "yes|no" --recommend no; DJ="$(dlg d-5)"
 ask_op 5g "$DJ" "$(a1 "$DJ" "$(printf 'line one\nline two')")"
 TL decision answer beta d-5 --from-ask --tuning none --why w
-ok '[ "$TLRC" = 7 ] && grep -qx "status: pending" "$RD/decisions/d-5.md" && ! grep -q "^answer_value:" "$RD/decisions/d-5.md"' "dialog answer: a multi-line answer is refused and the decision stays pending ($(cat "$T/tl.out"))"
+ok '[ "$TLRC" = 7 ] && grep -qx "status: pending" "$RD/decisions/d-5.md" && ! grep -q "^answer_value:" "$RD/decisions/d-5.md" && ! grep -q "types the" "$T/tl.out" && grep -q "read the route (decision channel)" "$T/tl.out"' "dialog answer: a multi-line answer is refused and the decision stays pending ($(cat "$T/tl.out"))"
 TL decision open beta --source qa-1-1.json --question "keep the flag?" --options "yes|no" --recommend yes; DJ="$(dlg d-6)"
 ask_op 5h "$DJ" "$(a1 "$DJ" close)"
 TL decision answer beta d-6 --from-ask --outcome close --tuning none --why w
@@ -880,7 +883,7 @@ plug lsp '{"strict": false, "lspServers": {"ts": {"command": "x"}}}'; ahk; D0="$
 sub '[ "$AHRC" = 0 ] && [ "${AH%% *}" = clean ]' "(b) a marketplace-defined plugin without a manifest or hooks is clean ($AH)"
 plug pre; manifest '{"name": "pre"}'; hooksf "$PRE"; ahk
 sub '[ "$AHRC" = 1 ] && [ "$AH" = "unclean enabled plugin pre@mk: hooks/hooks.json has a PreToolUse hook" ]' "(c) a plugin with a PreToolUse hook ($AH)"
-sub 'team_evidence_fix "${AH#unclean }" | grep -q "disable that plugin"' "(c) the fix names the plugin route"
+sub 'team_evidence_fix "${AH#unclean }" | grep -q "the Supervisor disables that plugin"' "(c) the fix names the plugin route"
 plug ups; hooksf '{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo u"}]}]}}'; ahk
 sub '[ "$AHRC" = 1 ] && grep -q "UserPromptSubmit hook" <<<"$AH"' "(d) a UserPromptSubmit hook, no manifest ($AH)"
 plug bare; hooksf '{"PermissionRequest": []}'; ahk
@@ -1102,9 +1105,8 @@ plug evt; manifest '{"name": "evt"}'; hooksf "$OTHER"; p9 pa; a9
 sub '[ "$TLRC" = 0 ] && grep -q "^answered_via: teamlead-ask " "$RD/decisions/d-1.md"' "(a) a valid dialog answer with a hookless-on-guarded-events plugin enabled is accepted ($(cat "$T/tl.out"))"
 p9 pb; hooksf "${OTHER/echo s/echo t}"; a9
 sub '[ "$TLRC" = 7 ] && grep -q "changed since launch" "$T/tl.out" && grep -qx "status: pending" "$RD/decisions/d-1.md"' "(b) a plugin hook altered after launch → the answer is rejected ($(cat "$T/tl.out"))"
-sub 'grep -q "Ask for no typed reply" "$T/tl.out" && grep -q "bash .claude/lib/team-lead.sh decision answer beta d-1 --text \"d-1 <answer>\" --outcome " "$T/tl.out"' "(b) the refusal carries the terminal line (an unbound decision: with --outcome), no typed-reply request"
-printf -- '---\nbind_ask: a-1\n---\n' > "$T/bound.md"
-sub '[ "$(team_evidence_terminal beta "$T/bound.md" d-2)" = "bash .claude/lib/team-lead.sh decision answer beta d-2 --text \"d-2 <answer>\"" ]' "(b) an ask-bound decision's terminal line has no --outcome"
+ok 'grep -q "changed since launch" "$T/tl.out" && grep -q "Ask for no typed reply" "$T/tl.out" && no_cmd "$T/tl.out" && ! grep -qi "terminal" "$T/tl.out" && grep -q "stays pending until a trusted channel" "$T/tl.out"' \
+  "#619 the from-ask refusal names the route, no command ($(cat "$T/tl.out"))"
 hooksf "$OTHER"; p9 pc; hooksf "$PRE"; a9
 sub '[ "$TLRC" = 7 ] && grep -q "PreToolUse hook" "$T/tl.out"' "(c) a guarded plugin hook added after launch ($(cat "$T/tl.out"))"
 ok '[ -z "$SUBF" ]' "dialog answer: plugin hooks are bound into the launch snapshot$SUBF"
@@ -1654,14 +1656,159 @@ ok '[ "$SRRC" = 4 ] && [ "$(dst "$DO")" = pending ]' "a relay to another run is 
 cp "$T/tj.keep" "$TD/team.json"
 pkill -f "$MAIN/.claude/hooks/team-ask-hook.sh" 2>/dev/null; sleep 0.2
 
+# ---- #619 channel, relay line, safe cause ----------------------------------------------------------
+# The decision route (team-lead-lib.sh): the lead's dialog while its provenance is clean, else the
+# Supervisor window, else pending — never a shell command for the Operator.
+LIBC() { (cd "$CLONE" && . "$MAIN/.claude/lib/team-lib.sh" && . "$MAIN/.claude/lib/team-lead-lib.sh" && "$@") 2>/dev/null; }
+chan() { LIBC team_decision_channel "$MAIN" "$CLONE" "$RUN"; }
+rte() { LIBC team_decision_route "$MAIN" "$CLONE" "$RUN" "$RD/decisions/$1.md"; }
+rline() { LIBC team_relay_line beta "$1" "$RD/decisions/$1.md" "$AD"; }
+rreply() { LIBC team_relay_reply "$RD/decisions/$1.md" "$AD" | sed -n 1p; }
+f1() { cut -f1 <<<"$1"; }
+BT='`'; WO="W oknie Supervisora wpisz"
+degrade() {  # a hook on AskUserQuestion registered after the launch snapshot
+  jq '.hooks.PreToolUse += [{matcher: "AskUserQuestion", hooks: [{type: "command", command: "echo degraded"}]}]' \
+    "$CLONE/.claude/settings.local.json" > "$T/sl" && mv "$T/sl" "$CLONE/.claude/settings.local.json"
+}
+# A multi-question ask whose second question has no header, and one no reply line can name (no
+# headers, a key holding ":").
+jq '.tool_input.questions[1] |= del(.header)' "$FX/question-two.json" | sed "s|__CWD__|$CLONE|" > "$T/q619m.json"
+jq '.tool_input.questions |= map(del(.header)) | .tool_input.questions[0].question = "Pick: which storage?"' \
+  "$FX/question-two.json" | sed "s|__CWD__|$CLONE|" > "$T/q619u.json"
+
+srun c619; new_path; touch "$MAIN/.sup-alive"; rrec
+# the safe cause, through the real producer: a user hook with a two-line command, a spaced matcher
+printf '%s\n' '{"hooks": {"PostToolUse": [{"hooks": [{"type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/x.sh\"\necho two"}]}]}}' > "$T/cc/settings.json"
+CS1="$(TEAM_EVIDENCE_SAFE=1 team_evidence_ask_hooks "$MAIN" "$CLONE" "$T/cc")"; CS1RAW="$(team_evidence_ask_hooks "$MAIN" "$CLONE" "$T/cc")"
+rm -f "$T/cc/settings.json"; new_path
+jq '.hooks.PreToolUse += [{matcher: "Edit, AskUserQuestion", hooks: [{type: "command", command: "bash .claude/x.sh"}]}]' \
+  "$CLONE/.claude/settings.local.json" > "$T/sl" && mv "$T/sl" "$CLONE/.claude/settings.local.json"
+CS2="$(chan)"; new_path
+ok '[ "$CS1" = "unclean user settings.json: PostToolUse (no matcher) <hook command>" ] && [[ "$CS1RAW" == *x.sh* ]] && [ "$(f1 "$CS2")" = relay ] && [[ "$CS2" == *"Edit, AskUserQuestion <hook command>"* ]] && [[ "$CS2" != *x.sh* ]] && [ "$(team_evidence_cause_safe "clone mod cache-handoff")" = "clone mod cache-handoff" ] && [ "$(team_evidence_cause_safe "$(printf "a\nb")")" = "a b" ]' \
+  "#619 cause_safe hides the hook command ($CS1 / $CS2)"
+# a clean, anchored lead: the dialog, and a real dialog answer is taken
+TL decision channel beta; C0="$(cat "$T/tl.out")"; C0RC=$TLRC
+TL decision open beta --source qa-1-1.json --question "ship it?" --options "yes|no" --recommend yes; D0="$(did)"; O0="$(cat "$T/tl.out")"
+DJ="$(dlg "$D0")"; ask_op c619 "$DJ" "$(a1 "$DJ" yes)"; TL decision answer beta "$D0" --from-ask --tuning none --why w
+ok '[ "$C0RC" = 0 ] && [ "$C0" = dialog ] && [ "$(f1 "$(chan)")" = dialog ] && grep -qx "route: dialog" <<<"$O0" && [ "$TLRC" = 0 ] && [ "$(dst "$D0")" = answered ]' \
+  "#619 channel is dialog for a clean anchored lead"
+# decisions opened while clean: two permissions, a one-question ask, a multi-question ask with a
+# missing header, an unparseable one, an unbound decision
+perm "ssh h.example.invalid /c1"; TO=240 HB c1; HPA=$HP; wf "$AD/a-1.json"; TL decision open beta --ask a-1 --recommend allow; DA="$(did)"
+perm "ssh h.example.invalid /c2"; TO=240 HB c2; HPB=$HP; wf "$AD/a-2.json"; TL decision open beta --ask a-2 --recommend deny; DB="$(did)"
+pl question-one; TO=240 HB c3; HPC=$HP; wf "$AD/a-3.json"; TL decision open beta --ask a-3 --recommend "Remove it"; DC="$(did)"
+cp "$T/q619m.json" "$T/p.json"; TO=240 HB c4; HPD=$HP; wf "$AD/a-4.json"; TL decision open beta --ask a-4 --recommend SQLite; DQ="$(did)"
+cp "$T/q619u.json" "$T/p.json"; TO=240 HB c5; HPE=$HP; wf "$AD/a-5.json"; TL decision open beta --ask a-5 --recommend SQLite; DU="$(did)"
+TL decision open beta --source qa-1-1.json --question "keep the run?" --options "continue|close" --recommend close; DF="$(did)"
+ok '[ -n "$DA" ] && [ -n "$DB" ] && [ -n "$DC" ] && [ -n "$DQ" ] && [ -n "$DU" ] && [ -n "$DF" ]' "fixture: #619 decisions opened while clean ($DA $DB $DC $DQ $DU $DF)"
+degrade; CH="$(chan)"
+ok '[ "$(f1 "$CH")" = relay ] && [[ "$CH" == *"<hook command>"* ]]' "#619 channel is relay after a registration change"
+EXA="$WO ${BT}beta $DA allow${BT} (odpowiedzi: allow | deny: <co zamiast>)"
+EXB="$WO ${BT}beta $DB deny: <co zamiast>${BT} (odpowiedzi: deny: <co zamiast> | allow)"
+ok '[ "$(rline "$DA")" = "$EXA" ] && [ "$(f1 "$(rte "$DA")")" = relay ]' "#619 relay line for a bound permission"
+ok '[ "$(rline "$DB")" = "$EXB" ]' "#619 relay line follows a deny recommendation"
+ok '[ "$(rline "$DC")" = "$WO ${BT}beta $DC Remove it${BT} (odpowiedzi: Remove it | Keep it)" ]' "#619 relay line for a one-question ask"
+ok '[ "$(rline "$DQ")" = "$WO ${BT}beta $DQ Storage: SQLite; Which outputs?: <etykieta>${BT}" ]' "#619 relay line for a multi-question ask with a missing header"
+ok '[ "$(rline "$DF")" = "$WO ${BT}beta $DF close${BT} (odpowiedzi: close | continue)" ]' "#619 relay line for an unbound decision"
+RU="$(rte "$DU")"; TL decision channel beta "$DU"
+ok '[ "$(f1 "$RU")" = pending ] && [ "$(cut -f2 <<<"$RU")" = "the reply cannot be typed in one line" ] && ! grep -q "$WO" "$T/tl.out"' "#619 an unparseable reply is not offered"
+ok '[ "$(f1 "$(rte "$DQ")")" = relay ] && [ "$(f1 "$RU")" = pending ]' "#619 two decisions of one run get their own routes"
+# the run's channel and a decision's route, as the lead reads them
+TL decision channel beta; V1="$(cat "$T/tl.out")"; V1RC=$TLRC; cp "$T/tl.out" "$T/v1.out"
+TL decision channel beta "$DB"; V2="$(cat "$T/tl.out")"; V2RC=$TLRC; cp "$T/tl.out" "$T/v2.out"
+TL decision channel beta "$DU"; V3="$(cat "$T/tl.out")"; cp "$T/tl.out" "$T/v3.out"
+ok '[ "$V1RC" = 0 ] && [[ "$V1" == "relay — "* ]] && [ "$V2RC" = 0 ] && [ "$V2" = "route: relay — $EXB" ] && [[ "$V3" == "route: pending — the reply cannot be typed in one line" ]] && no_cmd "$T/v1.out" && no_cmd "$T/v2.out" && no_cmd "$T/v3.out"' \
+  "#619 decision channel verb prints the route ($V1 / $V2 / $V3)"
+TL decision channel beta d-999
+ok '[ "$TLRC" = 4 ] && ! grep -q "^route:" "$T/tl.out"' "#619 decision channel refuses an unknown decision ($TLRC $(cat "$T/tl.out"))"
+TL decision open beta --source qa-1-1.json --question "retry it?" --options "continue|close" --recommend continue; DO6="$(did)"
+ok '[ "$TLRC" = 0 ] && [ "$(sed -n 2p "$T/tl.out")" = "route: relay — $WO ${BT}beta $DO6 continue${BT} (odpowiedzi: continue | close)" ]' \
+  "#619 decision open prints the route ($(cat "$T/tl.out"))"
+# a snapshot written before safe_cause existed: its raw cause is never quoted
+cp "$ANC" "$T/anc619"
+jq --arg r "$RUN" --arg c "$T/cc" '.lead_ask_hooks["lid-1"] = {clean: false, digest: "", cause: "user settings.json: PreToolUse (no matcher) bash \"$CLAUDE_PROJECT_DIR/x.sh\"", run: $r, config_dir: $c}' \
+  "$ANC" > "$T/anc" && mv "$T/anc" "$ANC"
+RO="$(rte "$DA")"; TL decision channel beta; cp "$T/tl.out" "$T/old.out"
+cp "$T/anc619" "$ANC"
+ok '[ "$(f1 "$RO")" = relay ] && [ "$(cut -f2 <<<"$RO")" = "launch snapshot unclean (cause recorded for the Supervisor)" ] && no_cmd "$T/old.out" && ! grep -q "x.sh" "$T/old.out"' \
+  "#619 an old snapshot's cause is never quoted ($RO)"
+# what the channel needs
+tlj '.session_id = "lid-x"'; CX="$(chan)"; tlj '.session_id = "lid-1"'
+ok '[ "$(f1 "$CX")" = relay ] && [[ "$CX" == *"not one the anchor records"* ]]' "#619 channel is relay for an unrecorded live id ($CX)"
+tlj 'del(.session_id)'; CX="$(chan)"; tlj '.session_id = "lid-1"'
+ok '[ "$(f1 "$CX")" = pending ]' "#619 channel is pending without a live lead id ($CX)"
+cp "$TD/session.json" "$T/sj619"; jq '.run = "beta-zzz"' "$T/sj619" > "$TD/session.json"; CX="$(chan)"; cp "$T/sj619" "$TD/session.json"
+ok '[ "$(f1 "$CX")" = pending ] && [[ "$CX" == *"not on run"* ]]' "#619 channel is pending when the team's session is on another run ($CX)"
+mv "$MAIN/.agents/team/registry/Supervisor.json" "$T/sreg619"; CX="$(chan)"; mv "$T/sreg619" "$MAIN/.agents/team/registry/Supervisor.json"
+ok '[ "$(f1 "$CX")" = pending ] && [[ "$CX" == *"no Supervisor session"* ]]' "#619 channel is pending without a Supervisor session ($CX)"
+echo "an older lead prompt" > "$RD/lead-1.prompt.md"; CX="$(chan)"; echo "- **Relayed by the Supervisor.** apply it" > "$RD/lead-1.prompt.md"
+ok '[ "$(f1 "$CX")" = pending ] && [[ "$CX" == *"relay rule"* ]]' "#619 channel is pending for a lead prompt without the relay rule ($CX)"
+rm -f "$MAIN/.sup-alive"; CX="$(chan)"; touch "$MAIN/.sup-alive"; CY="$(chan)"
+ok '[ "$(f1 "$CX")" = pending ] && [ "$(f1 "$CY")" = relay ]' "#619 channel recovers when the Supervisor returns ($CX)"
+# every rendered reply, filled, is taken by decision relay and delivered
+SUBF=""
+RA="$(rreply "$DA")"; say_sup uc1 "beta $DA $RA"; SR beta "$DA" --text "beta $DA $RA"
+sub '[ "$SRRC" = 0 ] && [ "$(dfm_t "$DA" answer_outcome)" = allow ]' "permission relayed ($(cat "$T/sr.out"))"
+L a-1 --allow --authority operator --decision "$RD/decisions/$DA.md" --why w; wait "$HPA"
+sub '[ "$LRC" = 0 ] && [ "$(j "$T/c1.out" .hookSpecificOutput.decision.behavior)" = allow ]' "permission delivered ($(cat "$T/l.out"))"
+RC3="$(rreply "$DC")"; say_sup uc3 "beta $DC $RC3"; SR beta "$DC" --text "beta $DC $RC3"
+sub '[ "$SRRC" = 0 ] && [ "$(dfm_t "$DC" answer_value)" = "Remove it" ]' "one question relayed ($(cat "$T/sr.out"))"
+L a-3 --pick "Remove it" --authority operator --decision "$RD/decisions/$DC.md" --why w; wait "$HPC"
+sub '[ "$LRC" = 0 ] && [ "$(j "$T/c3.out" ".hookSpecificOutput.updatedInput.answers[\"Keep the old endpoint?\"]")" = "Remove it" ]' "one question delivered ($(cat "$T/l.out"))"
+RQ="$(rreply "$DQ")"; RQ="${RQ//<etykieta>/JSON}"; say_sup uc4 "beta $DQ $RQ"; SR beta "$DQ" --text "beta $DQ $RQ"
+sub '[ "$SRRC" = 0 ]' "multi-question relayed: $RQ ($(cat "$T/sr.out"))"
+L a-4 --answers '{"Which storage?": "SQLite", "Which outputs?": "JSON"}' --authority operator --decision "$RD/decisions/$DQ.md" --why w; wait "$HPD"
+sub '[ "$LRC" = 0 ] && [ "$(j "$T/c4.out" ".hookSpecificOutput.updatedInput.answers[\"Which outputs?\"]")" = JSON ]' "multi-question delivered ($(cat "$T/l.out"))"
+RF="$(rreply "$DF")"; say_sup uc6 "beta $DF $RF"; SR beta "$DF" --text "beta $DF $RF"; TL pending beta
+sub '[ "$SRRC" = 0 ] && [ "$(dfm_t "$DF" answer_outcome)" = close ] && grep -q "^relayed .*/$DF.md" "$T/tl.out"' "unbound relayed and listed ($(cat "$T/sr.out"))"
+ok '[ -z "$SUBF" ]' "#619 rendered relay replies are accepted by decision relay$SUBF"
+tlj '.session_id = "lid-x"'; TL decision answer beta "$DB" --from-ask --tuning none --why w; tlj '.session_id = "lid-1"'
+ok '[ "$TLRC" = 7 ] && grep -q "$WO ${BT}beta $DB deny: <co zamiast>${BT}" "$T/tl.out" && no_cmd "$T/tl.out" && [ "$(dst "$DB")" = pending ]' \
+  "#619 the from-ask refusal routes an unrecorded live id ($(cat "$T/tl.out"))"
+kill "$HPB" "$HPE" 2>/dev/null; wait "$HPB" "$HPE" 2>/dev/null
+pkill -f "$MAIN/.claude/hooks/team-ask-hook.sh" 2>/dev/null; sleep 0.2
+# the relay in a degraded run: once, and never replayed, stale or from the wrong place. The run id
+# carries its start (2099-01-01 12:00), so the floor is testable; replies are typed after it.
+srun 20990101-120000; new_path; touch "$MAIN/.sup-alive"; rrec; degrade; SUBF=""
+dopen() { TL decision open beta --source qa-1-1.json --question "$1" --options "continue|close" --recommend close; did; }
+sayl() { say_sup "$1" "$2" "${3:-2099-01-01T12:30:00Z}"; }
+DX1="$(dopen "first?")"; TL decision answer beta "$DX1" --from-ask --tuning none --why w
+sub '[ "$TLRC" = 7 ] && grep -q "$WO ${BT}beta $DX1 close${BT}" "$T/tl.out" && no_cmd "$T/tl.out" && [ "$(dst "$DX1")" = pending ]' "from-ask refused with the relay line ($(cat "$T/tl.out"))"
+DX2="$(dopen "second?")"; SR beta "$DX2" --text "beta $DX2 close"
+sub '[ "$SRRC" = 7 ] && [ "$(dst "$DX2")" = pending ]' "no typed Supervisor message ($(cat "$T/sr.out"))"
+DX3="$(dopen "third?")"; sed 's/^created_at: .*/created_at: 2099-06-01T00:00:00Z/' "$RD/decisions/$DX3.md" > "$T/dx" && mv "$T/dx" "$RD/decisions/$DX3.md"
+sayl uX3 "beta $DX3 close" 2099-03-01T00:00:00Z; SR beta "$DX3" --text "beta $DX3 close"
+sub '[ "$SRRC" = 7 ] && [ "$(dst "$DX3")" = pending ]' "a reply typed before the decision opened ($(cat "$T/sr.out"))"
+DX4="$(dopen "fourth?")"; sed 's/^created_at: .*/created_at: 1999-01-01T00:00:00Z/' "$RD/decisions/$DX4.md" > "$T/dx" && mv "$T/dx" "$RD/decisions/$DX4.md"
+sayl uX4 "beta $DX4 close" 2099-01-01T11:00:00Z; SR beta "$DX4" --text "beta $DX4 close"
+sub '[ "$SRRC" = 7 ] && [ "$(dst "$DX4")" = pending ]' "a reply typed before the run started ($(cat "$T/sr.out"))"
+DX5="$(dopen "fifth?")"; sayl uX5a "beta $DX5 continue" 2099-01-01T12:31:00Z; sayl uX5b "beta $DX5 close" 2099-01-01T12:32:00Z
+SR beta "$DX5" --text "beta $DX5 continue"
+sub '[ "$SRRC" = 7 ] && [ "$(dst "$DX5")" = pending ]' "an older reply superseded by a newer one ($(cat "$T/sr.out"))"
+SR beta "$DX5" --text "beta $DX5 close"; R1="$SRRC"; V1="$(dfm_t "$DX5" answered_via)"
+SR beta "$DX5" --text "beta $DX5 close"; R2="$SRRC"; SR beta "$DX5" --text "beta $DX5 continue"; R3="$SRRC"
+sub '[ "$R1" = 0 ] && [ "$V1" = "supervisor-window uX5b" ] && [ "$R2" = 0 ] && [ "$R3" = 4 ] && [ "$(dfm_t "$DX5" answer_outcome)" = close ]' "answered once, a repeat re-rings, another text → 4 ($R1 $R2 $R3 $V1)"
+DX6="$(dopen "sixth?")"; sayl uXdup "beta $DX6 close"; echo '{"uuid": "uXdup"}' > "$RLY/beta-$RUN-d-99.json"
+SR beta "$DX6" --text "beta $DX6 close"; rm -f "$RLY/beta-$RUN-d-99.json"
+sub '[ "$SRRC" = 7 ] && [ "$(dst "$DX6")" = pending ]' "a Supervisor message already pinned for another decision ($(cat "$T/sr.out"))"
+(cd "$MAIN" && bash "$MAIN/.claude/lib/team-lead.sh" decision relay beta "$DX6" --text "beta $DX6 close") > "$T/sr.out" 2>&1; R1=$?
+(cd "$CLONE" && env TEAM_SESSION_ROLE=Supervisor bash "$MAIN/.claude/lib/team-lead.sh" decision relay beta "$DX6" --text "beta $DX6 close") > "$T/sr.out" 2>&1; R2=$?
+sub '[ "$R1" = 3 ] && [ "$R2" = 3 ] && [ "$(dst "$DX6")" = pending ]' "outside the Supervisor role or from a clone → 3 ($R1 $R2)"
+ok '[ -z "$SUBF" ]' "#619 degraded relay answers once and refuses replay, stale and wrong origin$SUBF"
+cp "$T/local.keep" "$CLONE/.claude/settings.local.json"; rm -f "$MAIN/.sup-alive"; : > "$LT"
+
 # ================================================================================================
 # #620 typed replies: only a row a person typed (origin.kind human, promptSource typed|queued),
 # the whole reply, the lead session's launch provenance, the outcome from the Operator's words
 # ================================================================================================
 # The plugin of the provenance cases stays enabled with a PreToolUse hook: switched off here, and
 # the local settings without the project's AskUserQuestion entry (a clean launch snapshot); both
-# restored after the block.
-cp "$T/cc/settings.json" "$T/cc620.keep"; jq '.enabledPlugins = {}' "$T/cc620.keep" > "$T/cc/settings.json"
+# restored after the block. #619's safe-cause case may already have removed the user settings
+# (no file is clean too): then nothing is saved and none is put back.
+rm -f "$T/cc620.keep"
+if [ -f "$T/cc/settings.json" ]; then
+  cp "$T/cc/settings.json" "$T/cc620.keep"; jq '.enabledPlugins = {}' "$T/cc620.keep" > "$T/cc/settings.json"
+fi
 say_row() {  # say_row <file> <uuid> <jq object merged last> <text> — a human typed row, then the fragment
   jq -nc --arg u "$2" --arg t "$4" "{type: \"user\", uuid: \$u, timestamp: \"2099-01-01T00:00:00Z\", origin: {kind: \"human\"},
     promptSource: \"typed\", message: {role: \"user\", content: \$t}} + ($3)" >> "$1"
@@ -1912,7 +2059,8 @@ sleep 4; rm -f "$AD/.lock/pid"; rmdir "$AD/.lock"; kill "$LKP" 2>/dev/null; wait
 wait "$p1"; r1=$?; wait "$p2"; r2=$?
 ok '[ "$((r1 + r2))" = 7 ] && { [ "$r1" = 0 ] || [ "$r2" = 0 ]; } && [ "$(grep -l "^answered_via: teamlead-window uc19$" "$RD"/decisions/*.md | grep -c .)" = 1 ] && { [ "$(dst "$DX")" = pending ] || [ "$(dst "$DY2")" = pending ]; }' "#620 one unaddressed reply cannot answer two decisions at once ($r1 $r2; $(cat "$T/c1.out") / $(cat "$T/c2.out"))"
 
-cp "$T/cc620.keep" "$T/cc/settings.json"; cp "$T/local.keep" "$CLONE/.claude/settings.local.json"; : > "$LT"; : > "$SUPT"
+if [ -f "$T/cc620.keep" ]; then cp "$T/cc620.keep" "$T/cc/settings.json"; else rm -f "$T/cc/settings.json"; fi
+cp "$T/local.keep" "$CLONE/.claude/settings.local.json"; : > "$LT"; : > "$SUPT"
 pkill -f "$MAIN/.claude/hooks/team-ask-hook.sh" 2>/dev/null; sleep 0.2
 
 # ================================================================================================
@@ -2679,7 +2827,7 @@ ok '[ -z "$SUBF" ]' "#517 refusal: a refusal-tier permission or a failed checker
 mrun3 20990101-005701; GL "delegate everything for 7d team all"; qrec qa-1-1.json; tlj '.ask_operator = true'
 SUBF=""
 TL decision open beta --source qa-1-1.json --question "open item AC-13: a manual check" --options "defer|rework" --recommend defer --reason human-only; DE="$(did)"
-say_sup rv2 "revoke delegation" 2099-01-01T13:00:00Z; nstub; : > "$T/nres.log"; runner lead_notify; nrestore
+say_sup rv2 "revoke delegation" 2099-01-01T13:00:00Z; nstub; : > "$T/nres.log"; runner 'lead_notify; lead_unasked_decisions'; nrestore
 OA "$DE" "$DE defer"
 sub '[ "$(dfm_t "$DE" delegate)" = lapsed ] && grep -q "^human_decision .*--decision $DE " "$T/nres.log" && [ "$SDRC" = 7 ]' "a revoke lapses the delegation, notifies the Operator, and a later answer is refused ($(cat "$T/sd.out"))"
 GL "delegate everything for 7d team all"
@@ -3516,7 +3664,7 @@ pf() { (cd "$MAIN" && bash .claude/lib/team-lead.sh preflight beta) > "$T/pf.out
 plug evt; hooksf "$OTHER"; pf
 sub '[ "$PFRC" = 0 ] && grep -qx "ask provenance: clean" "$T/pf.out"' "(a) a clean profile ($(cat "$T/pf.out"))"
 hooksf "$PRE"; pf
-sub '[ "$PFRC" = 3 ] && grep -q "^error: ask provenance unclean — enabled plugin evt@mk: hooks/hooks.json has a PreToolUse hook" "$T/pf.out" && grep -q "^fix: disable that plugin" "$T/pf.out"' "(b) an unclean profile → 3, the cause and the fix ($(cat "$T/pf.out"))"
+sub '[ "$PFRC" = 3 ] && grep -q "^error: ask provenance unclean — enabled plugin evt@mk: hooks/hooks.json has a PreToolUse hook" "$T/pf.out" && grep -q "^fix: the Supervisor disables that plugin" "$T/pf.out" && no_cmd "$T/pf.out"' "(b) an unclean profile → 3, the cause and the fix ($(cat "$T/pf.out"))"
 (cd "$CLONE" && bash "$MAIN/.claude/lib/team-lead.sh" preflight beta) > "$T/pf.out" 2>&1; PFRC=$?
 sub '[ "$PFRC" = 2 ] && grep -q "main checkout" "$T/pf.out"' "(c) not from a clone ($(cat "$T/pf.out"))"
 rm -rf "$PLG"; rm -f "$T/cc/settings.json"; cp "$T/local.keep" "$CLONE/.claude/settings.local.json"
@@ -3661,8 +3809,8 @@ rm -f "$T/fsmon.sh.ran"; pg --new
 sub '[ ! -e "$T/fsmon.sh.ran" ]' "the preflight ran it ($(cat "$T/pg.out"))"
 git -C "$CL3" config --unset core.fsmonitor
 ok '[ -z "$SUBF" ]' "start tree (h) new start: no clone-configured fsmonitor runs$SUBF"
-SUBF=""; RMH="remove that mod's hooks directory"; FX1="$(team_evidence_fix "clone mod x")"; FX2="$(team_evidence_fix "user mod x")"
-sub '[[ "$FX1" != *"$RMH"* ]] && [[ "$FX1" == *"main checkout"* ]]' "clone mod fix ($FX1)"
+SUBF=""; RMH="the Supervisor removes that mod's hooks directory"; FX1="$(team_evidence_fix "clone mod x")"; FX2="$(team_evidence_fix "user mod x")"
+sub '[[ "$FX1" != *"$RMH"* ]] && [[ "$FX1" == *"main checkout"* ]] && [[ "$FX1" == *Supervisor* ]]' "clone mod fix ($FX1)"
 sub '[ "$FX2" = "$RMH" ]' "user mod fix ($FX2)"
 ok '[ -z "$SUBF" ]' "start tree (i) fix lines: a clone mod names making it equal to main's, a user mod is unchanged$SUBF"
 

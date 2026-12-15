@@ -28,6 +28,10 @@
 #     the question and the dialog; the reply `d-<n> allow|deny` (d_batch_reply) sets answer_outcome;
 #     each entry then answers its exact request once, team-ask-hook.sh)
 #   decision revoke <team> d-<n> --why "<line>"       (lead or Supervisor: an answered batch grants no more)
+#   decision channel <team> [d-<n>]   (#619) the run's channel — dialog | relay — <cause> | pending —
+#     <reason> — or that decision's route — route: dialog | route: relay — <the Supervisor-window
+#     line> | route: pending — <reason> (team-lead-lib.sh team_decision_route); open prints the route
+#     after its [d-<n>] line. Read-only.
 # Delegation (team-mandate.sh, team-lead.md §7): open marks an ask-bound decision whose class the
 # Operator's mandate covers `delegate: supervisor` and files it in the Supervisor's inbox; the
 # runner holds its Operator notification while that stands. answer --delegated records the
@@ -70,10 +74,11 @@
 # the lead's own transcript (team-evidence.sh: a dialog equal to ## Dialog, a lead session the
 # anchor records, a clean registration snapshot) and records answered_via `teamlead-ask <uuid>`.
 # open writes the file (status pending), then the escalate verdict with --notify, so the runner
-# notifies the Operator once. answer asks for a human: from a terminal (a TTY, the id typed to
-# confirm), or from the TeamLead window, where the lead's own transcript must hold a typed Operator
-# message (not a doorbell, after created_at) containing the answer text. Both raise the bar; neither
-# is proof (team-lead.md §7, "Limit of the human binding"). A decision bound to an ask (bind_ask)
+# notifies the Operator once. answer asks for a human: from the TeamLead window, where the lead's
+# own transcript must hold a typed Operator message (not a doorbell, after created_at) containing
+# the answer text, or on a TTY (the id typed to confirm) — a maintainer route, never
+# offered to the Operator: a refusal names the decision's route instead (#619, d_route_text). Both
+# raise the bar; neither is proof (team-lead.md §7, "Limit of the human binding"). A decision bound to an ask (bind_ask)
 # is answered by a fixed reply the Operator types — `d-<n> allow` | `d-<n> deny: <what instead>`
 # (permission, plan) or `d-<n> <answer>` (question, text; several questions:
 # `d-<n> <header>: <label>; <header>: <label>`) — and answer derives answer_outcome /
@@ -103,7 +108,43 @@ d_batch_reply() {
   case "$t" in "$1 allow") echo allow ;; "$1 deny"|"$1 deny:"*) echo deny ;; *) return 1 ;; esac
 }
 d_reply_shape() {  # d_reply_shape <a-n> — the reply form of a multi-question ask
-  jq -r '[.payload.tool_input.questions[] | "\(.header // .question): <label>"] | join("; ")' "$ASK_D/$1.json"
+  local k s=""
+  while IFS= read -r k; do s="${s:+$s; }$k: <label>"; done < <(team_reply_keys "$ASK_D/$1.json")
+  printf '%s\n' "$s"
+}
+# d_route_line <decision file> <d-n> → `route: dialog` | `route: relay — <the relay line>` |
+# `route: pending — <reason>`: where the Operator answers that decision now (#619).
+d_route_line() {
+  local rt
+  rt="$(team_decision_route "$MAIN" "${TD%/.agents/team}" "$RUN" "$1")"
+  case "${rt%%$'\t'*}" in
+    dialog) echo "route: dialog" ;;
+    relay) echo "route: relay — $(team_relay_line_of "$(jq -r .team "$TD/team.json")" "$2" "$(cut -f3 <<<"$rt")" "$(cut -f4 <<<"$rt")")" ;;
+    *) echo "route: pending — $(cut -f2 <<<"$rt")" ;;
+  esac
+}
+# d_route_text <decision file> <d-n> → the refusal's pointer to where the Operator answers now:
+# never a command for the Operator (#619).
+d_route_text() {
+  local rt
+  rt="$(team_decision_route "$MAIN" "${TD%/.agents/team}" "$RUN" "$1")"
+  case "${rt%%$'\t'*}" in
+    dialog) echo "the TeamLead's dialog is the channel — raise the decision's dialog again" ;;
+    relay) echo "the Operator answers in the Supervisor window — show the decision card and this line: $(team_relay_line_of "$(jq -r .team "$TD/team.json")" "$2" "$(cut -f3 <<<"$rt")" "$(cut -f4 <<<"$rt")")" ;;
+    *) echo "the decision stays pending until a trusted channel is back ($(cut -f2 <<<"$rt"))" ;;
+  esac
+}
+# decision_channel [d-<n>] — the run's channel (dialog | relay — <cause> | pending — <reason>), or
+# that decision's route; read before every dialog, re-raise or relay line (the open output can be stale).
+decision_channel() {
+  local ch f
+  if [ $# -ge 1 ]; then f="$(d_file "$1")" || return; d_route_line "$f" "$1"; return 0; fi
+  ch="$(team_decision_channel "$MAIN" "${TD%/.agents/team}" "$RUN")"
+  case "${ch%%$'\t'*}" in
+    dialog) echo dialog ;;
+    relay) echo "relay — $(cut -f2 <<<"$ch")" ;;
+    *) echo "pending — $(cut -f2 <<<"$ch")" ;;
+  esac
 }
 d_resolve() {  # d_resolve <file> — its Operator notification is answered or moot (#97); never fails
   [ -n "$(dfm "$1" notify)" ] || return 0
@@ -751,6 +792,8 @@ ask_kind: $kind"
     --from "$(jq -r .team "$TD/team.json")" --ticket "$(jq -r '.ticket // ""' "$TD/team.json")" \
     --run "$RUN" --ref "$f" --message "d-$n: ${q:0:120}" >/dev/null 2>&1 || true
   echo "[d-$n] $q"
+  # Where the Operator answers: only `route: dialog` raises the dialog (#619).
+  [ -n "$dcls" ] || d_route_line "$f" "d-$n"
   [ -z "$reply" ] || echo "${reply//d-<n>/d-$n}"
   echo "file: $f"; echo "verdict: $v"
   if [ -n "$dcls" ]; then
@@ -801,16 +844,16 @@ d_window_used() {
 d_from_ask() {
   local f="$1" id="$2" dlg sid trust clone x cfg t uuid r
   dlg="$(sed -n '/^## Dialog$/{n;p;q;}' "$f")"
-  [ -n "$dlg" ] || d_bad 7 "$id was opened without a dialog — answer from the window or a terminal"
+  [ -n "$dlg" ] || d_bad 7 "$id was opened without a dialog — $(d_route_text "$f" "$id")"
   . "$LIB/team-evidence.sh" 2>/dev/null && command -v team_evidence_provenance >/dev/null 2>&1 \
-    || d_bad 7 "no dialog evidence — this checkout lacks the dialog reader; answer from a terminal"
+    || d_bad 7 "no dialog evidence — this checkout lacks the dialog reader; $(d_route_text "$f" "$id")"
   sid="$(jq -r '.session_id // empty' "$TD/teamlead.json" 2>/dev/null)"
   trust="$(cd "$LIB/../.." && pwd -P)"; clone="${TD%/.agents/team}"
   x="$(team_lead_trusted "$trust" "$clone" "$RUN" "$sid")" && [ -n "$x" ] && [ "$(cut -f3 <<<"$x")" != legacy ] \
-    || d_bad 7 "no dialog evidence — the TeamLead session is not one the anchor records; answer from a terminal"
+    || d_bad 7 "no dialog evidence — the TeamLead session is not one the anchor records; $(d_route_text "$f" "$id")"
   sid="$(cut -f1 <<<"$x")"
   cfg="$(team_evidence_provenance "$trust" "$clone" "$RUN" "$sid")" \
-    || d_bad 7 "no dialog evidence — $cfg. Ask for no typed reply: the Operator answers from a terminal — print this as a line to copy: $(team_evidence_terminal "$(jq -r .team "$TD/team.json")" "$f" "$id") (fix: $(team_evidence_fix "$cfg"))"
+    || d_bad 7 "no dialog evidence — $(team_evidence_cause_safe "$cfg"). Ask for no typed reply: $(d_route_text "$f" "$id") (fix, by the Supervisor: $(team_evidence_fix "$cfg"))"
   t="$(team_role_transcript "$clone" "$sid" "$cfg")"
   uuid="$(team_evidence_dialog_find "$t" "$id" "$(dfm "$f" created_at)" "$dlg")"
   [ -n "$uuid" ] && r="$(team_evidence_dialog_read "$t" "$uuid" "$id" "$(dfm "$f" created_at)" "$dlg")" && [ -n "$r" ] \
@@ -862,7 +905,7 @@ decision_answer() {
   text="$(jq -rn --arg m "$text" '$m | sub("^\\s+"; "") | sub("\\s+$"; "")')"
   # A multi-line dialog answer would not survive the one-line frontmatter: nothing is written.
   if [ -n "$fromask" ]; then
-    one_line "$text" || d_bad 7 "the dialog answer of $id spans several lines — the decision stays pending; ask again, or the Operator types the $id reply"
+    one_line "$text" || d_bad 7 "the dialog answer of $id spans several lines — the decision stays pending; read the route (decision channel) and raise the dialog again on dialog, or follow the route"
   else
     one_line "$text" || d_bad 2 "decision answer needs a one-line --text"
   fi
@@ -960,11 +1003,11 @@ decision_answer() {
     how="terminal"
   else
     local erc=0 nomsg
-    nomsg="no Operator message in the TeamLead window after $(dfm "$f" created_at) contains this answer — answer from a terminal, or relay the Operator's own words"
+    nomsg="no Operator message in the TeamLead window after $(dfm "$f" created_at) contains this answer"
     ev="$(d_evidence "$f" "$text")" || erc=$?
-    [ "$erc" != 3 ] || d_bad 7 "the TeamLead session is not one the runner recorded — answer from a terminal"
-    [ "$erc" != 4 ] || d_bad 7 "$nomsg — ${ev:-launch provenance unverified}"
-    [ -n "$ev" ] || d_bad 7 "$nomsg"
+    [ "$erc" != 3 ] || d_bad 7 "the TeamLead session is not one the runner recorded — $(d_route_text "$f" "$id")"
+    [ "$erc" != 4 ] || d_bad 7 "$nomsg — ${ev:-launch provenance unverified} — $(d_route_text "$f" "$id"), or relay the Operator's own words"
+    [ -n "$ev" ] || d_bad 7 "$nomsg — $(d_route_text "$f" "$id"), or relay the Operator's own words"
     set -- $ev; esid="$1"; wuuid="$2"; how="teamlead-window $2"
     if [ -n "$unbound" ]; then
       [ -z "$outcome" ] || [ "$outcome" = "$po" ] || d_bad 7 "--outcome $outcome does not fit the Operator's answer: ${ans:-$text}"
@@ -1042,7 +1085,7 @@ decision_relay() {
   cfg="$(team_supervisor_home "$MAIN")" || cfg=""
   tx="$(team_role_transcript "$cwd" "$sid" "$cfg")"
   [ -n "$sid" ] && [ -n "$cfg" ] && [ -f "$tx" ] \
-    || d_bad 7 "no Supervisor session recorded — answer from a terminal or in the TeamLead window"
+    || d_bad 7 "no Supervisor session recorded — no trusted channel: the decision stays pending until the Supervisor session is back (or the Operator answers in the TeamLead's dialog)"
   x="$(team_anchor_team "$MAIN" "${TD%/.agents/team}")" && [ "$x" = "$team"$'\t'"$RUN" ] \
     || d_bad 4 "team $team is not on run $RUN"
   floor="$(team_run_floor "$RUN" "$(dfm "$f" created_at)")"
@@ -1562,6 +1605,7 @@ decision_main() {  # decision_main <op> <team> …
     open) decision_open "$@" ;; answer) decision_answer "$@" ;; relay) decision_relay "$@" ;;
     withdraw) decision_withdraw "$@" ;; list) decision_list "$@" ;; handback) decision_handback "$@" ;;
     revoke) decision_revoke "$@" ;;
+    channel) decision_channel "$@" ;;
     *) usage ;;
   esac
 }

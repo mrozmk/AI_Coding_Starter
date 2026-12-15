@@ -382,3 +382,82 @@ test('a bad flag or --criteria with --cut is a usage error', () => {
   assert.equal(res.status, 2);
   assert.match(res.stderr, /usage/);
 });
+
+// Adoption (#468): a Task adopted with client-owned criteria carries no local criterion to cite.
+const ADOPTION_MD = fs.readFileSync(path.join(HERE, 'fixtures/adoption/client/.agents/backlog/adoption.md'), 'utf8');
+/** Bind `task` to `key` in its Jira cell, record it in adoption.md (criteria client) and make the plan owner local. */
+function adopt(dir, task, key) {
+  const p = path.join(dir, BACKLOG);
+  const lines = fs.readFileSync(p, 'utf8').split('\n');
+  const i = lines.findIndex((l) => l.startsWith(`| ${task} |`));
+  assert.ok(i >= 0, `no row ${task}`);
+  const cells = lines[i].split('|');
+  assert.equal(cells[cells.length - 3].trim(), '—', `${task} Jira cell is not empty`);
+  cells[cells.length - 3] = ` ${key} `;
+  lines[i] = cells.join('|');
+  fs.writeFileSync(p, lines.join('\n'));
+  fs.writeFileSync(path.join(dir, '.agents/backlog/adoption.md'), ADOPTION_MD.replace('| E1-1 | PAY_CORE-3 | 2026-12-01 |', `| ${task} | ${key} | 2026-12-01 |`));
+  fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.claude/project-profile.json'), JSON.stringify({ workflow: { backlog_source: 'local' } }));
+}
+const BR1_WARNING = 'BR-1 carried by client-owned criteria of PAY-2 — not checked locally';
+
+test('a criterion obligation carried only by a client-criteria adopted Task warns, not a gap', () => {
+  const dir = copy();
+  adopt(dir, 'E1-2', 'PAY-2');
+  const res = run(dir);
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stdout, /backlog-coverage: 0 gap\(s\)/);
+  assert.ok(res.stdout.includes(`warning: ${BR1_WARNING}`), res.stdout);
+  assert.ok(!/^cite: E1-2 /m.test(res.stdout), res.stdout);
+  const out = json(run(dir, '--json'));
+  assert.ok(out.warnings.includes(BR1_WARNING), JSON.stringify(out.warnings));
+  assert.equal('E1-2' in out.cite, false);
+});
+
+test('a local holder citing the obligation clears the client-criteria warning', () => {
+  const dir = copy();
+  adopt(dir, 'E1-2', 'PAY-2');
+  addTask(dir, 'E1-5', 'Check limits', 'BR-1', 'Given BR-1 applies, when a payment is made, then BR-1 holds.');
+  const res = run(dir);
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.ok(!res.stdout.includes('BR-1 carried by'), res.stdout);
+});
+
+test('a trace-level gap stays a gap with an adopted Task present', () => {
+  const gapLines = (adopted) => {
+    const dir = copy();
+    edit(dir, BACKLOG, '| R-2, R-3, FL-1.A2 |', '| R-3, FL-1.A2 |');
+    if (adopted) adopt(dir, 'E1-2', 'PAY-2');
+    const res = run(dir);
+    assert.equal(res.status, 1, res.stdout + res.stderr);
+    return res.stdout.split('\n').filter((l) => l.startsWith('gap: '));
+  };
+  const plain = gapLines(false);
+  assert.ok(plain.length > 0);
+  assert.deepEqual(gapLines(true), plain);
+});
+
+test('without adoption.md the JSON has exactly the four keys', () => {
+  assert.deepEqual(Object.keys(json(run(copy(), '--json'))).sort(), ['cite', 'excluded', 'gaps', 'skipped']);
+});
+
+test('an adoption.md resolving under .agents/sources is refused before any read', () => {
+  const dir = copy();
+  fs.mkdirSync(path.join(dir, '.agents/sources'));
+  fs.writeFileSync(path.join(dir, '.agents/sources/a.md'), ADOPTION_MD);
+  fs.symlinkSync(path.join(dir, '.agents/sources/a.md'), path.join(dir, '.agents/backlog/adoption.md'));
+  const res = run(dir, '--json');
+  assert.equal(res.status, 2, res.stdout + res.stderr);
+  assert.match(res.stderr, /\.agents\/backlog\/adoption\.md/);
+});
+
+test('an invalid adoption.md on a keyed holder is a gap, not a green report', () => {
+  const dir = copy();
+  adopt(dir, 'E1-2', 'PAY-2');
+  edit(dir, '.agents/backlog/adoption.md', '**Order author:** Dev Lead\n', '');
+  const res = run(dir);
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.ok(res.stdout.split('\n').some((l) => l.startsWith('gap: ') && l.includes('E1-2') && l.includes('adoption.md is invalid — adoption.md line 0: ')), res.stdout);
+  assert.ok(!res.stdout.includes('BR-1 carried by'), res.stdout);
+});

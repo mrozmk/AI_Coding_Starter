@@ -117,6 +117,11 @@ establish **what is already there** for the area the input touches, on four surf
      `withdrawn: true`) — never a `covered by` or `extends` target. `source` names where they live — an approved spec in `Ref`
      outranks the Epic file, and comparing code with an Epic-file criterion a later spec replaced
      yields a false "bug" or "covered".
+     Read `adoption.problems` before `current` (contract:
+     [jira-adoption.md](../../.agents/reference/jira-adoption.md)): present and the Task's `Jira`
+     cell holds a key → STOP: "adoption.md is invalid — <first problem>; repair it first
+     (.agents/reference/jira-adoption.md)" — no verdict rests on that Task's local text. A keyless
+     Task proceeds.
    - `node .claude/lib/backlog-check.mjs --impact <ids>` → protection reasons, dependents, outside
      rows, tracker keys. The reasons are taken as given, with one resolution the checker leaves open
      (it does not read Jira status): a `jira key` reason is resolved by `/update-backlog` →
@@ -177,8 +182,11 @@ establish **what is already there** for the area the input touches, on four surf
         with the input's distinctive terms, synonyms and the client's wording. The file holds keys,
         sources, scope freshness and gaps — no issue text; stdout carries counts only. `capped: true` →
         narrow the terms and rerun candidates with a new --out; still capped → `history · capped` and the hold below.
-     3. *Topic pages as context:* the pages of `topics.used` are read; every claim is `inferred` —
-        a lead, never the basis of a verdict.
+     3. *Topic pages as context:* the pages of `topics.used` are read; a claim marked `inferred` is
+        a lead, never the basis of a verdict. A claim whose line reads
+        `client-confirmed · confirmed <on> (Q-n)` is the client's dated, attributed answer — its
+        `Q-n` line under the page's `## Client answers` — and is cited as that answer (`Q-n`, the
+        date and who), not as an inference (`.agents/reference/tracker-history.md` → Answers).
      4. *Live search per searched project* — every agreed project (the file's `projects`) plus
         `jira.project` — one scoped search as in the scoped read, all dates, no `updated` clause:
         `node .claude/lib/jira-search-read.mjs jql --project <P> --term <t> … [--component <c>] … [--epic <KEY-n>] [--epic-field parent|epic-link]`

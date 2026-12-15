@@ -26,7 +26,11 @@ for K1: does it name an outcome a user or system can observe (not a method, not 
 Criteria that already exist are still graded by every rule. **Detail** (`full` — after
 `/setup:create-backlog` stage 2 details the Epics): every rule, every part. K13 grades the existing current
 criteria in both modes; under structure mode a Task without criteria is judged by its Summary and
-traces.
+traces. **Client-owned** (both modes): a Task the current view lists with `criteria: client-owned
+(<KEY>)` (source `jira:<KEY>`, `.agents/backlog/adoption.md`) has its criteria in the client's Jira
+— the criteria-based rules and parts are not applied to it (never a "no criteria" or K5 finding),
+and a description the record marks client-owned is not graded either; its Summary, traces, size,
+order and Mockups are graded by every rule.
 
 **Trace contract** (decisions D-A15): a `story` traces an active `R-n` and/or `FL-n.Ak`; a `tech`
 Task traces an active `AD-n` and/or `NFR-n` (an `R-n` is allowed too). **Same-story pair**

@@ -1,0 +1,138 @@
+# Reference: adopted Jira rows — each field from its owner
+
+The contract of `.agents/backlog/adoption.md`: a record that binds local backlog Tasks to a client's
+**existing** Jira issues and says, per field, who owns it. It is **not** a slash command — the
+resolver (`.claude/lib/backlog-check.mjs`), the reader (`.claude/lib/jira-criteria.mjs`) and the
+commands below point here and apply it.
+
+**Why it exists.** A local backlog that mirrors a client's Jira used to resolve an adopted row's
+acceptance criteria from the local Epic file — so `/brainstorm`, `/quick-change` and `/qa-verify`
+designed and verified against a local copy while the client kept editing the live issue. The record
+names the owner of each field once; every consumer takes a client-owned field from the live issue
+and refuses to write it from local text.
+
+## When it is read
+
+Only under plan owner `local` or `legacy` (`.agents/reference/plan-owner.md`; no profile reads as
+`legacy`). Under `tracker`, `none` or `invalid` the tracker issue is already the source and the file
+is never read. No file → nothing is adopted and every Task resolves as before, byte for byte.
+
+## The format
+
+```markdown
+# Adoption agreement
+**Agreed with:** Client PO
+**Agreed on:** 2026-12-01
+**Order author:** Dev Lead
+**Record:** meeting note 2026-12-01
+
+## Ownership
+| Field | Owner |
+|-------|-------|
+| criteria | client |
+| description | client |
+| order | local |
+| status | jira |
+
+## Adopted rows
+| Task | Jira | Adopted on |
+|------|------|------------|
+| E1-1 | PAY_CORE-3 | 2026-12-01 |
+```
+
+- Header: `**Agreed with:**`, `**Agreed on:**` (a `YYYY-MM-DD` date), `**Order author:**` (the person
+  who authors order, dependencies and sizes locally) and `**Record:**` (where the agreement is
+  written down) — each once, none empty.
+- `## Ownership` — one row per field. Allowed owners: `criteria` → `client` | `local`;
+  `description` (the Goal, In scope and Out of scope lines) → `client` | `local`; `order` →
+  `local`; `status` → `jira`.
+- `## Adopted rows` — one row per adopted Task: its id, the Jira key (`KEY-n`, the project part may
+  hold digits and `_`), the date. The key must lead that Task's `Jira` cell (a `KEY (unverified)`
+  cell counts by its leading token); one key, one Task.
+
+## Validation
+
+The checker reports each problem as `adoption.md line <n>: <problem>` (line 0 = the file as a
+whole); one problem per row:
+
+- a missing, repeated or empty header line; `**Agreed on:**` not a date;
+- `## Ownership`: an unknown field, a field twice, an owner outside the allowed set, a missing field;
+- `## Adopted rows` missing, a second table under a heading, a table row outside a table, a row of
+  the wrong width;
+- per adopted row: a Task not in the Task table, a key that is not a Jira key, a Task or a key
+  adopted twice, a key that is not the Task's `Jira` cell, a key that also leads another Task's
+  `Jira` cell;
+- the path resolving inside `.agents/sources/` — the backlog never reads the sources.
+
+Any problem → nothing is adopted (the rows are dropped) and `backlog-check.mjs` exits 1.
+
+## The failure contract
+
+An invalid record never silently falls back to local text. A consumer resolving a Task whose `Jira`
+cell holds a key stops with:
+
+```
+adoption.md is invalid — <first problem>; repair it first (.agents/reference/jira-adoption.md)
+```
+
+A keyless Task proceeds — no adoption could apply to it. The regression catalog reports a keyed
+criterion as `criterion <id> not resolvable — adoption.md is invalid — …` (state `stale`), the
+cross-check and `backlog-coverage.mjs` list the Task as an error / an `adoption` gap.
+
+## The resolver
+
+`node .claude/lib/backlog-check.mjs --next-ids [<id>]`:
+
+- an adopted Task carries `adopted: { key, criteria, description }` (the owners);
+- `criteria` `client` → `current: []` and `source: jira:<KEY>`; its `missing` list never holds
+  `criteria`; `description` `client` → `missing` never holds `goal` / `inScope` / `outOfScope`;
+- an invalid record → the JSON carries `adoption: { problems }`.
+
+## The reader — `node .claude/lib/jira-criteria.mjs --issue <file> --key <KEY> [--description-only]`
+
+Reads one saved `jira_get_issue` response (markdown or ADF description, the raw issue, its `fields`
+or a `result` envelope) and prints `{ key, updated, sha, criteria, description, dropped, revision }`:
+
+- `criteria` — the bullets under `## Acceptance` / `## Acceptance Criteria`, normalised (checkbox,
+  code, links and emphasis unwrapped, whitespace collapsed); `description` — the text outside that
+  section; `dropped` — ADF blocks it could not decode.
+- `--description-only` — for local criteria with a client description: only the description is
+  required, the acceptance section may be absent.
+- the agreed revision: `<KEY> rev <updated> · criteria sha <sha12>` — the sha is over the
+  normalised criteria, so a spec can record which client text it was designed against.
+- exit 1 with one line on a missing key, a key mismatch, no `updated`, no description, no
+  acceptance heading or bullet, an undecodable ADF node in the read part. A consumer quotes it and
+  stops — never the local text.
+
+## Consumers
+
+| Consumer | What it does with an adopted Task |
+|---|---|
+| `/brainstorm` Step 0 | live read + reader; spec `Source: <revision> — client-owned (.agents/backlog/adoption.md)` with unnumbered criteria, or `Source: <path> — local-owned (adopted <KEY>)` with ids |
+| `/quick-change` Phase 0 | the same source step before the no-criteria stop; the plan and the review brief carry the `Source:` line |
+| `/brainstorm-ba` Step 1 | reads `adoption.problems` with `--next-ids`: a keyed Task under an invalid record stops with the failure-contract line before any coverage verdict; a keyless Task proceeds |
+| `/qa-verify` item 6 | client criteria from the live issue, stamped with the revision; `criteria changed since design:` when the spec's `criteria sha` differs from the live one |
+| `/setup:create-backlog`, `@backlog-epic-author`, `@backlog-epic-fixer` | client-owned fields are never written; findings on them are `not applied — client-owned` |
+| `/update-backlog` | an intent on a client-owned field is refused; `adoption.md` is a read-only manifest input |
+| `/check-backlog`, `backlog-rubric.md` | `criteria: client-owned (<KEY>)` — not graded locally |
+| `jira` skill (Flow B, send, resync) | a client-owned field is never written to Jira from local text |
+
+## The write guard
+
+`backlog-check.mjs` (and `--candidate`) errors when local text exists for a client-owned field:
+live criteria in the Epic block or an approved `Ref` spec of a Task with client criteria
+(`Task <id>: criteria are client-owned (adoption.md, <KEY>) — remove the live criteria in <path>,
+or record criteria local`), or a Goal / In scope / Out of scope line of a Task with a client
+description. Withdrawn criteria may stay.
+
+## Coverage and regression
+
+`backlog-coverage.mjs` and the regression-tag check cannot see client-owned criteria: an id or a
+flow carried only by such criteria is a warning — `… carried by client-owned criteria of <KEY> —
+not checked locally` — never a gap or an error.
+
+## Boundaries
+
+This contract resolves criteria and descriptions by owner. Detecting drift between the client's
+live issue and the local design, and importing an existing Jira project into a backlog, are
+separate work and not part of it.

@@ -212,6 +212,7 @@ lead_poll() {
   fi
   lead_asks
   lead_attention_deferred
+  lead_degraded_recover || true  # #619: before lead_notify, which skips a decision with a sending marker
   lead_notify
   lead_unasked_decisions || true
 }
@@ -220,7 +221,7 @@ lead_poll() {
 # notify.sh, the only path to the Operator. Its write-once event file (id <project>:<team>:<run>:<d-n>)
 # is the dedup, so a retry is safe: a failed call is retried on the next tick, three tries per verdict
 # per runner process, then one warn:. LEAD_NOTIFIED holds the verdicts done; LEAD_NOTIFY_FAILS one
-# entry per failed try. The decision stays pending either way.
+# entry per failed try. The decision stays pending either way (#619: lead_degraded_skip).
 LEAD_NOTIFIED=" " LEAD_NOTIFY_FAILS=" "
 lead_notify() {
   local f d ev id q rc p h w k n dk
@@ -246,11 +247,11 @@ lead_notify() {
       fi
       [ "$(lfm "$d" delegate)" != supervisor ] || continue
     fi
-    team_channel_names "$root" 2>/dev/null || unset TEAM_CHANNEL_TMUX_PREFIX  # only for the prefix; a broken channel block → the dir slug
+    case "$(lead_degraded_skip "$id" "$d")" in done) LEAD_NOTIFIED="$LEAD_NOTIFIED$k "; continue ;; wait) continue ;; esac
     w="lead"  # every decision is answered in the lead's window
-    h="$(sh_hint "$(sess_name "$w")" 2>/dev/null)" \
-      || h="no $(sess_name "$w") session found — bash .claude/lib/session-host.sh status $(sess_name "$w")"  # no host: say so, never kill the runner
-    p="${TEAM_CHANNEL_TMUX_PREFIX:-$(basename "$root" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9._\n-' '-')}"
+    h="$(sh_hint "$(sess_name "$w")" >/dev/null 2>&1 && echo "okno $(sess_name "$w")")" \
+      || h="no $(sess_name "$w") session found — the Supervisor restores it"  # no host: say so, never kill the runner
+    p="$(lead_project_prefix)"
     rc=0; bash "$root/.claude/lib/notify.sh" "$ev" --project "$p" --team "$TEAM" \
       --ticket "$(team_json ticket)" --run "$RUN" --decision "${id:-$(basename "$f" .json)}" \
       --summary "${q:-$(rec "$f" message)}" --answer "$(sess_name "$w")" \
