@@ -3862,13 +3862,9 @@ test('adoption: a withdrawn adopted Task keeps its history and gets the adopted 
 
 /** A `.agents/.pending-update` candidate of `dir`'s installed set (as /update-backlog builds it), with an optional edit. */
 function adoptionCandidate(dir, { epic = (t) => t, adoption = null } = {}) {
-  const cand = path.join(dir, '.agents', '.pending-update');
-  fs.mkdirSync(path.join(cand, 'backlog'), { recursive: true });
-  fs.writeFileSync(path.join(cand, 'PRD.md'), '# PRD\n');
-  fs.copyFileSync(path.join(dir, '.agents', 'backlog.md'), path.join(cand, 'backlog.md'));
-  fs.writeFileSync(path.join(cand, 'backlog', 'E1-pay.md'), epic(fs.readFileSync(path.join(dir, PAY_EPIC_REL), 'utf8')));
-  if (adoption !== null) fs.writeFileSync(path.join(cand, 'backlog', 'adoption.md'), adoption);
-  return cand;
+  const files = [{ name: 'E1-pay.md', text: epic(fs.readFileSync(path.join(dir, PAY_EPIC_REL), 'utf8')) }];
+  if (adoption !== null) files.push({ name: 'adoption.md', text: adoption });
+  return writeCandidate(dir, fs.readFileSync(path.join(dir, '.agents', 'backlog.md'), 'utf8'), files, '# PRD\n');
 }
 const bytesOf = (...files) => files.map((f) => fs.readFileSync(f, 'utf8'));
 const errorLines = (out) => out.split('\n').filter((l) => l.startsWith('error: '));
@@ -4009,14 +4005,27 @@ test('adoption: a critical flow carried only by client criteria warns, a local P
     return dir;
   };
   const WARN = 'regression tag: FL-3 carried by client-owned criteria of PAY-9 — not checked locally';
-  const only = check(adopt(regProject({ discovery, rows: withRow('E2-1', e21), acs: tagged(true) })));
-  assert.deepEqual(regErrors(only), [], only.errors.join('\n'));
-  assert.ok(only.warnings.includes(WARN), only.warnings.join('\n'));
+  // Through the CLI the user runs; the generated project carries unrelated errors (exit 1), so the
+  // case asserts the regression lines, as regErrors does in-process.
+  const cli = (dir) => {
+    const r = run(dir);
+    assert.ok(r.code === 0 || r.code === 1, r.out);
+    const lines = r.out.split('\n');
+    return {
+      errors: lines.filter((l) => l.startsWith(`error: ${REGRESSION_TAG_PREFIX}`)).map((l) => l.slice('error: '.length)),
+      warnings: lines.filter((l) => l.startsWith('warning: ')).map((l) => l.slice('warning: '.length)),
+      out: r.out,
+    };
+  };
+  const only = cli(adopt(regProject({ discovery, rows: withRow('E2-1', e21), acs: tagged(true) })));
+  assert.deepEqual(only.errors, [], only.out);
+  assert.ok(only.warnings.includes(WARN), only.out);
   const e11 = '| E1-1 | E1 | Sign in | story | M | 4 | E0-2 | MUST | authn | R-1, FL-1.A1, FL-3.A1 | TODO | — | — |';
   const rows = withRow('E2-1', e21).map((r) => (r.startsWith('| E1-1 |') ? e11 : r));
-  const held = check(adopt(regProject({ discovery, rows, acs: tagged(true) })));
-  assert.deepEqual(regErrors(held), [], held.errors.join('\n'));
-  assert.ok(!held.warnings.includes(WARN), held.warnings.join('\n'));
-  const untagged = check(adopt(regProject({ discovery, rows, acs: tagged(false) })));
-  assert.deepEqual(regErrors(untagged), ['regression tag: FL-3 (critical flow): no [reg P0] criterion on the Tasks that trace it (E1-1, E2-1)']);
+  const held = cli(adopt(regProject({ discovery, rows, acs: tagged(true) })));
+  assert.deepEqual(held.errors, [], held.out);
+  assert.ok(!held.warnings.includes(WARN), held.out);
+  const untagged = cli(adopt(regProject({ discovery, rows, acs: tagged(false) })));
+  assert.deepEqual(untagged.errors, ['regression tag: FL-3 (critical flow): no [reg P0] criterion on the Tasks that trace it (E1-1, E2-1)'], untagged.out);
+  assert.ok(!untagged.warnings.includes(WARN), untagged.out);
 });

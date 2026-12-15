@@ -137,7 +137,7 @@ function outsideCodeSpans(s) {
  */
 export function regressionTag(text) {
   const stripped = String(text ?? '').replace(/^\s*[—–\-:.]?\s*/, '');
-  if (/^\(withdrawn\)/i.test(stripped)) return { priority: null, problem: null, withdrawn: true };
+  if (isWithdrawnText(stripped)) return { priority: null, problem: null, withdrawn: true };
   const tokens = outsideCodeSpans(stripped).match(REGRESSION_TAG_TOKEN) ?? [];
   const result = (priority, problem) => ({ priority, problem, withdrawn: false });
   if (!tokens.length) return result(null, null);

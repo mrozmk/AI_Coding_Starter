@@ -484,7 +484,7 @@ export function deltaCheck(root, settings, opts = {}) {
 // ---------------------------------------------------------------------------------------------
 
 /** State lookups of criterion and flow tokens against one backlog and the discovery inventory. */
-function stateLookup(root, backlog, block, blocked = new Map()) {
+function stateLookup(root, backlog, block, blocked) {
   const resolved = new Map();
   // A Task blocked by an invalid adoption record (`blocked`) has no knowable criteria.
   const current = (task) => { if (!resolved.has(task.id)) resolved.set(task.id, blocked.has(task.id) ? [] : resolveTask(root, backlog, task).current); return resolved.get(task.id); };
