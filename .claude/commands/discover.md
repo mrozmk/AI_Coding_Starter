@@ -414,7 +414,7 @@ conflicts it leaves become owned `Q-n` without a new interview.
    | a question about a `term` | `vocabulary` |
    | a question about a `rule`, `integration` or `defect` | `rule` |
 
-   An answer that would change another discovery or PRD section (`coverage.md` §6 item 8) gets route `intent` whatever the claim kind: the reference page or decision entry waits for the full
+   An answer that would change another discovery or PRD section (`coverage.md` §5 item 8) gets route `intent` whatever the claim kind: the reference page or decision entry waits for the full
    `/discover` run that writes the parked answer. Write the round file into the session scratchpad
    (shape: `.agents/reference/tracker-history.md` → Answers), then run
    `node .claude/lib/history-distil.mjs answer --round <file>`. It writes the history `Q-n`

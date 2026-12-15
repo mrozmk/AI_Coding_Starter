@@ -423,7 +423,7 @@ answer with `confirms: []`.
 
 | Route | Writes |
 |---|---|
-| every answer | `- **Q-n** · <on> · "<who>" · <route> · confirms <ids \| none> — "<answer>"` under `## Client answers` on the topic page; each confirmed claim's `inferred` becomes `client-confirmed · confirmed <on> (Q-n)` |
+| every answer | `- **Q-n** · <on> · "<who>" · <route> · confirms <ids \| none> — "<answer>"` under `## Client answers` on the topic page; each confirmed claim's `<state> · inferred` (the state field and the marker together) becomes `client-confirmed · confirmed <on> (Q-n)`, so its state field reads `client-confirmed` |
 | `vocabulary` | `- **<subject>** — "<answer>" · client-confirmed <on> by "<who>" · Q-n · history <topic>` under `## Terms` of `.agents/wiki/reference/client-vocabulary.md`, and its `index.md` line under `## Reference` |
 | `rule` | the same line under `## Rules` of `.agents/wiki/reference/client-rules.md`, and its `index.md` line |
 | `decision` | one entry appended to `.agents/memory/decisions.md` (`## <on> — <subject>`, `**Decision:**`, `**Why:** "<answer>" — client answer to Q-n by "<who>", <on>`, `**Alternatives considered:**`, `**Impact:**`) |
