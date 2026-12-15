@@ -461,9 +461,8 @@ else
 fi
 # A variant answers the same decision elsewhere: its base event stops delivering (a repeat too).
 if [ -n "$VARIANT" ]; then
-  for f in "$OUT"/events/*.json; do
-    [ -f "$f" ] && [ "$(jq -r .id "$f" 2>/dev/null)" = "$P:$TEAM:$RUNID:$DEC" ] && resolve_file "$f" >/dev/null
-  done
+  f="$OUT/events/$(printf '%s' "$P:$TEAM:$RUNID:$DEC" | tr ':/' '__').json"  # the base id's file, as FID
+  [ ! -f "$f" ] || [ "$(jq -r .id "$f" 2>/dev/null)" != "$P:$TEAM:$RUNID:$DEC" ] || resolve_file "$f" >/dev/null
 fi
 # The event is on disk whatever happens now. A busy lock (a flush sending) defers delivery to the
 # next call or the flush job; a flush that sees this event claims it under the lock (dispatching).

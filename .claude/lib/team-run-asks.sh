@@ -109,14 +109,16 @@ lead_project_prefix() {  # the notify.sh project id, as every runner sender comp
   printf '%s\n' "${TEAM_CHANNEL_TMUX_PREFIX:-$(basename "$root" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9._\n-' '-')}"
 }
 
-# lead_degraded_skip <d-n> <decision file> → `done` (its degraded variant was sent or is being
-# sent: never the base event again, whatever the route later — markers survive a restart,
-# LEAD_NOTIFIED does not) | `wait` (an ask_operator dialog decision on the relay route: the
+# lead_degraded_skip <d-n> <decision file> → `done` (its degraded variant was sent: never the base
+# event again, whatever the route later — markers survive a restart, LEAD_NOTIFIED does not) |
+# `wait` (a variant is being sent — lead_degraded_recover finishes it, or drops the marker and the
+# base event goes out on a later poll — or an ask_operator dialog decision on the relay route: the
 # transition's variant is its notification) | nothing (lead_notify sends the base event).
 lead_degraded_skip() {
   local rt dir="$TD/runs/$RUN/decisions"
   [ -n "$1" ] || return 0
-  if [ -e "$dir/.degraded-sending-$1" ] || [ -e "$dir/.degraded-notified-$1" ]; then echo done; return 0; fi
+  if [ -e "$dir/.degraded-notified-$1" ]; then echo done; return 0; fi
+  if [ -e "$dir/.degraded-sending-$1" ]; then echo wait; return 0; fi
   jq -e '.ask_operator == true' "$TD/teamlead.json" >/dev/null 2>&1 && lead_dialog_decision "$2" \
     && command -v team_decision_route >/dev/null 2>&1 || return 0
   rt="$(team_decision_route "$root" "$CLONE" "$RUN" "$2" 2>/dev/null)" || rt=""
@@ -217,7 +219,7 @@ lead_degraded_recover() {
 #   pending — no trusted channel: the ring says the decision waits, nothing else.
 # No ring carries a shell command for the Operator. Always returns 0.
 lead_unasked_decisions() {
-  local f id c oldest="" list="" ch rt cause reason line lid cfg t raised="" grace q dir
+  local f id c oldest="" list="" ch rt cause reason line lid cfg t raised="" grace q dir msg
   jq -e '.ask_operator == true' "$TD/teamlead.json" >/dev/null 2>&1 || return 0
   . "$root/.claude/lib/team-evidence.sh" 2>/dev/null || return 0
   command -v team_evidence_provenance >/dev/null 2>&1 && command -v team_decision_route >/dev/null 2>&1 || return 0
@@ -245,8 +247,7 @@ lead_unasked_decisions() {
     case "${rt%%$'\t'*}" in
       dialog)
         case "$raised" in *" $id "*) continue ;; esac
-        lead_ring_due "$dir/.unasked-$id" $(( $(team_epoch "$(lfm "$f" created_at)") + grace )) || continue
-        team_session_doorbell "$TD" lead "unasked $id: no AskUserQuestion raised yet — run decision list --pending, then raise the ask-operator dialog of $id (team-lead.md §7) — ${q:0:120}" || true ;;
+        msg="no AskUserQuestion raised yet — run decision list --pending, then raise the ask-operator dialog of $id (team-lead.md §7) — ${q:0:120}" ;;
       relay)
         lead_escalated "$id" || continue
         cause="$(cut -f2 <<<"$rt")"
@@ -258,17 +259,17 @@ lead_unasked_decisions() {
         [ -e "$dir/.degraded-notified-$id" ] || degraded_notify "$id" "$line" "$q"
         [ -e "$dir/.degraded-carded-$id" ] || degraded_card "$id" "$cause" "$line"
         [ "$(lfm "$f" status)" = pending ] || continue
-        lead_ring_due "$dir/.unasked-$id" $(( $(team_epoch "$(lfm "$f" created_at)") + grace )) || continue
-        team_session_doorbell "$TD" lead "unasked $id: the dialog is unreliable here ($cause) — show the Operator the decision card (question, options with their effect, your recommendation) and this line, verbatim, no command: $line — ${q:0:120}" || true ;;
+        msg="the dialog is unreliable here ($cause) — show the Operator the decision card (question, options with their effect, your recommendation) and this line, verbatim, no command: $line — ${q:0:120}" ;;
       *)
         reason="$(cut -f2 <<<"$rt")"; cause="$(cut -f3 <<<"$rt")"
         if [ ! -e "$dir/.pending-warned-$id" ]; then
           printf '%s\n' "$reason" > "$dir/.pending-warned-$id"
           echo "warn: $id waits — no trusted channel ($reason)"
         fi
-        lead_ring_due "$dir/.unasked-$id" $(( $(team_epoch "$(lfm "$f" created_at)") + grace )) || continue
-        team_session_doorbell "$TD" lead "unasked $id: the dialog is unreliable here (${cause:-no trusted TeamLead session}) and no trusted channel is open ($reason) — tell the Operator in one line that $id waits; no command, no typed reply" || true ;;
+        msg="the dialog is unreliable here (${cause:-no trusted TeamLead session}) and no trusted channel is open ($reason) — tell the Operator in one line that $id waits; no command, no typed reply" ;;
     esac
+    lead_ring_due "$dir/.unasked-$id" $(( $(team_epoch "$(lfm "$f" created_at)") + grace )) || continue
+    team_session_doorbell "$TD" lead "unasked $id: $msg" || true
   done
   return 0
 }

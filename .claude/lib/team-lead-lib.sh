@@ -209,23 +209,25 @@ team_decision_channel() {
   else cause="the TeamLead session is not one the anchor records"; fi
   cause="$(team_evidence_cause_safe "$cause")"
   team="$(jq -r '.team // empty' "$td/team.json" 2>/dev/null)"
-  team_route_pend() { printf 'pending\t%s\t%s\n' "$1" "$cause"; }   # why the relay is closed, why the dialog is
-  ask_init "$td" && [ "$ASK_RUN" = "$run" ] || { team_route_pend "team $team's session is not on run $run"; return 0; }
+  ask_init "$td" && [ "$ASK_RUN" = "$run" ] || { team_route_pend "team $team's session is not on run $run" "$cause"; return 0; }
   sreg="$main/.agents/team/registry/Supervisor.json"
   sid="$(jq -r '.session_id // empty' "$sreg" 2>/dev/null)"
   cwd="$(jq -r '.cwd // empty' "$sreg" 2>/dev/null)"; cwd="${cwd:-$main}"
   cfg="$(team_supervisor_home "$main" 2>/dev/null)" || cfg=""
   tx="$(team_role_transcript "$cwd" "${sid:--}" "$cfg")"
-  [ -n "$sid" ] && [ -n "$cfg" ] && [ -f "$tx" ] || { team_route_pend "no Supervisor session recorded"; return 0; }
+  [ -n "$sid" ] && [ -n "$cfg" ] && [ -f "$tx" ] || { team_route_pend "no Supervisor session recorded" "$cause"; return 0; }
   bash "$main/.claude/lib/session-host.sh" alive Supervisor --main "$main" >/dev/null 2>&1 \
-    || { team_route_pend "the Supervisor session is not running"; return 0; }
+    || { team_route_pend "the Supervisor session is not running" "$cause"; return 0; }
   x="$(team_anchor_team "$main" "$clone")" && [ "$x" = "$team"$'\t'"$run" ] \
-    || { team_route_pend "the anchor does not hold team $team on run $run"; return 0; }
+    || { team_route_pend "the anchor does not hold team $team on run $run" "$cause"; return 0; }
   pl="$(ls "$td/runs/$run" 2>/dev/null | sed -n 's/^lead-\([0-9]*\)\.prompt\.md$/\1/p' | sort -n | tail -n 1 || true)"
   [ -n "$pl" ] && grep -q 'Relayed by the Supervisor' "$td/runs/$run/lead-$pl.prompt.md" 2>/dev/null \
-    || { team_route_pend "the TeamLead's prompt has no Supervisor relay rule"; return 0; }
+    || { team_route_pend "the TeamLead's prompt has no Supervisor relay rule" "$cause"; return 0; }
   printf 'relay\t%s\n' "$cause"
 }
+
+# team_route_pend <reason> <cause> → a pending route line: why the relay is closed, why the dialog is.
+team_route_pend() { printf 'pending\t%s\t%s\n' "$1" "$2"; }
 
 # team_decision_route <main> <clone> <run> <decision file> [<channel line>] → the route of that
 # decision: `dialog` | `relay<TAB><safe cause><TAB><reply line 1><TAB><forms>` |

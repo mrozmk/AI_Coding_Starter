@@ -1080,6 +1080,13 @@ date +%s > "$DLD/.unasked-$D6"; TEAM_ASK_RERING_SECS=300 poll
 nstub; : > "$WORK/n619.log"; TEAM_ASK_RERING_SECS=300 poll
 [ "$(nl "$D6")" -ge 1 ] && [ -e "$DLD/.degraded-notified-$D6" ] && ! grep -q "^unasked $D6:" "$WORK/bells" || fail "#619 the notify was not retried"
 echo "PASS #619 a failing notify does not stop the card"
+# a variant that never went out, then a dialog route — one runner process: the base event goes out
+nstub 1; : > "$WORK/n619.log"; dopen "Notify fails, then clean?" --options "yes|no" --recommend yes; D15="$D"
+win eval ". '$WORK/poll619.sh'; lead_degraded_recover; lead_notify; lead_unasked_decisions; clean22; nstub; lead_degraded_recover; lead_notify"
+grep -- "--decision $D15 " "$WORK/n619.log" | grep -v -q -- "--variant" && [ ! -e "$DLD/.degraded-sending-$D15" ] \
+  || fail "#619 a failed variant, then a dialog route: no base event: $(cat "$WORK/n619.log")"
+ldec withdraw alfa "$D15" --why "fixture"; degrade22
+echo "PASS #619 a failed variant leaves the base event to a later route"
 dopen "Answered meanwhile (degraded)?" --options "yes|no" --recommend yes; D7="$D"; : > "$WORK/n619.log"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/n619.log"\ncase "$*" in *"--variant degraded"*"--decision %s "*|*"--decision %s "*"--variant degraded"*) sed -i.bak "s/^status: pending$/status: answered/" "%s/%s.md" ;; esac\nexit 0\n' \
   "$WORK" "$D7" "$D7" "$DLD" "$D7" > "$MAIN/.claude/lib/notify.sh"

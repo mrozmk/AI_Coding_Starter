@@ -8,7 +8,7 @@
 # spent. runs/<run>/dialog-<who> holds the decision already sent, so a resumed runner neither sends
 # it again nor forgets to resolve it.
 # Sourced by team-run.sh from the MAIN checkout, never executed; uses the runner's globals (TEAM, RUN,
-# TD, CLONE, root, sess_name, team_json, rp, team_lead_on). Bash 3.2.
+# TD, CLONE, root, sess_name, team_json, rp, team_lead_on, lead_project_prefix). Bash 3.2.
 # Contract: .agents/reference/session-host.md §11
 
 # dialog_screen <address> → trust | mcp | "" — read only while the session reports no status yet
@@ -72,8 +72,7 @@ dialog_tick() {
   esac
   [ -z "$o" ] || return 0
   mkdir -p "$TD/runs/$RUN"
-  team_channel_names "$root" 2>/dev/null || unset TEAM_CHANNEL_TMUX_PREFIX  # the project id, as lead_notify
-  p="${TEAM_CHANNEL_TMUX_PREFIX:-$(basename "$root" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9._\n-' '-')}"
+  p="$(lead_project_prefix)"  # the project id, as lead_notify
   rc=0; bash "$root/.claude/lib/notify.sh" human_decision --project "$p" --team "$TEAM" \
     --ticket "$(team_json ticket)" --run "$RUN" --decision "$3" \
     --summary "$TEAM $1 waits at $(dialog_what "$k") in $(basename "$CLONE") — $(dialog_how "$k")" \
