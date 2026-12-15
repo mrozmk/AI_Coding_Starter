@@ -24,8 +24,7 @@ const HEADING = /^(#{1,6})\s/;
 const MARKER = /^(\s*)(?:[-*+]|\d+[.)])\s+/;
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/;
-// A line standing for an ADF node the reader cannot decode: never a heading, marker or fence.
-const DROPPED = '\u0000';
+const LISTS = new Set(['bulletList', 'orderedList']);
 
 class ReadError extends Error {}
 const fail = (msg) => { throw new ReadError(msg); };
@@ -83,7 +82,7 @@ function listLines(node, depth) {
         const r = inlines(c.content);
         if (r.bad) return r;
         parts.push(r.text);
-      } else if (c.type === 'bulletList') {
+      } else if (LISTS.has(c.type)) {
         const r = listLines(c, depth + 1);
         if (r.bad) return r;
         nested.push(...r.lines);
@@ -100,19 +99,20 @@ function blockLines(node) {
     const level = Math.min(Math.max(Number(node.attrs?.level) || 1, 1), 6);
     return r.bad ? r : { lines: [`${'#'.repeat(level)} ${r.text}`] };
   }
-  if (node.type === 'bulletList') return listLines(node, 0);
+  if (LISTS.has(node.type)) return listLines(node, 0);
   return { bad: node.type ?? 'unknown' };
 }
-/** ADF `doc` → lines; an undecodable block becomes one DROPPED line carrying its node type. */
+/** ADF `doc` → `{ lines, bad }`; an undecodable block becomes an empty line, listed in `bad` by index. */
 function adfLines(doc, key) {
   if (!Array.isArray(doc.content)) fail(`jira-criteria: ${key} has a description that is neither Markdown nor ADF`);
   const lines = [];
+  const bad = [];
   doc.content.forEach((node, i) => {
     if (i) lines.push('');
     const r = blockLines(node ?? {});
-    if (r.bad) lines.push(`${DROPPED}${r.bad}`); else lines.push(...r.lines);
+    if (r.bad) { bad.push({ i: lines.length, type: r.bad }); lines.push(''); } else lines.push(...r.lines);
   });
-  return lines;
+  return { lines, bad };
 }
 
 // ---- criteria ------------------------------------------------------------------------------------
@@ -147,12 +147,17 @@ function criteriaOf(lines, fenced, { start, end }) {
   const top = Math.min(...indents);
   const items = [];
   let cur = null;
+  let blank = false;
   for (const i of idx) {
     const l = lines[i];
-    if (l.trim() === '') continue;
+    if (l.trim() === '') { blank = true; continue; }
+    const afterBlank = blank;
+    blank = false;
     if (!fenced[i] && HEADING.test(l)) { cur = null; continue; }
     const m = fenced[i] ? null : MARKER.exec(l);
     if (m && m[1].length === top) { cur = [l.slice(m[0].length)]; items.push(cur); continue; }
+    // Text at the list's own indent after a blank line is prose that follows the list, not the item.
+    if (afterBlank && !m && l.length - l.trimStart().length <= top) { cur = null; continue; }
     if (cur) cur.push(l.trim().replace(MARKER, ''));
   }
   return items.map((parts) => normalise(parts.join(' '))).filter((c) => c !== '');
@@ -178,16 +183,17 @@ export function readIssue(raw, wantKey, { descriptionOnly = false } = {}) {
   if (!updated) fail(`jira-criteria: ${key} has no updated`);
   const d = issue.description;
   if (d === undefined || d === null || (typeof d !== 'string' && typeof d !== 'object')) fail(`jira-criteria: ${key} has no description`);
-  const lines = typeof d === 'string' ? d.split('\n').map((l) => l.replace(/\r$/, '')) : adfLines(d, key);
+  const { lines, bad } = typeof d === 'string'
+    ? { lines: d.split('\n').map((l) => l.replace(/\r$/, '')), bad: [] }
+    : adfLines(d, key);
   const fenced = fenceMask(lines);
   const section = sectionOf(lines, fenced);
   const inSection = (i) => section !== null && i >= section.start && i < section.end;
-  const bad = lines.map((l, i) => (l.startsWith(DROPPED) ? { i, type: l.slice(1) } : null)).filter(Boolean);
-  const outside = lines.filter((l, i) => !inSection(i) && !l.startsWith(DROPPED));
-  const description = outside.join('\n').trim();
+  const badAt = new Set(bad.map((b) => b.i));
+  const description = lines.filter((l, i) => !inSection(i) && !badAt.has(i)).join('\n').trim();
   const dropped = bad.filter((b) => !inSection(b.i)).map((b) => b.type);
   if (descriptionOnly) {
-    if (bad.length) fail(`jira-criteria: undecodable ADF node ${bad[0].type} in the description`);
+    if (dropped.length) fail(`jira-criteria: undecodable ADF node ${dropped[0]} in the description`);
     if (!description) fail(`jira-criteria: ${key} has no description outside the acceptance section`);
     return { key, updated, description };
   }

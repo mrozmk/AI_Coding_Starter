@@ -135,3 +135,30 @@ test('--description-only fails on dropped or empty framing', () => {
   acOnly.description = acOnly.description.replace('Card payments for the shop.\n\n', '');
   failsWith(read(write(acOnly), '--description-only'), 'no description outside the acceptance section');
 });
+
+test('--description-only ignores an undecodable ADF node inside the acceptance section', () => {
+  const inside = adfIssue();
+  inside.description.content.push(TABLE);
+  const out = ok(read(write(inside), '--description-only'));
+  assert.equal(out.description, 'Card payments for the shop.');
+});
+
+test('prose after the acceptance list is not part of the last criterion', () => {
+  const trailing = mdIssue();
+  trailing.description += '\nNotes: ask the owner before the release.\n\n---\nFooter text\n';
+  const out = ok(read(write(trailing)));
+  assert.deepEqual(out.criteria, CRITERIA);
+  assert.equal(out.sha, SHA);
+  const indented = mdIssue();
+  indented.description = indented.description.replace('the decline reason.\n', 'the decline reason.\n\n  Shown in the checkout.\n');
+  assert.deepEqual(ok(read(write(indented))).criteria, [CRITERIA[0], 'A declined card shows the decline reason. Shown in the checkout.']);
+});
+
+test('an ADF ordered list reads like a bullet list', () => {
+  const ordered = adfIssue();
+  const list = ordered.description.content.find((n) => n.type === 'bulletList');
+  list.type = 'orderedList';
+  const out = ok(read(write(ordered)));
+  assert.deepEqual(out.criteria, CRITERIA);
+  assert.equal(out.sha, SHA);
+});

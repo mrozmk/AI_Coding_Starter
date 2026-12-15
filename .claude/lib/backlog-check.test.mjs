@@ -3801,13 +3801,6 @@ function adoptionCopy(name) {
   fs.cpSync(path.join(ADOPTION_FIX, name), dir, { recursive: true });
   return dir;
 }
-function rewrite468(dir, rel, fn) {
-  const p = path.join(dir, rel);
-  const before = fs.readFileSync(p, 'utf8');
-  const after = fn(before);
-  assert.notEqual(after, before, `${rel}: the edit changed nothing`);
-  fs.writeFileSync(p, after);
-}
 const setOwner = (dir, owner) => fs.writeFileSync(path.join(dir, '.claude', 'project-profile.json'), JSON.stringify({ workflow: { backlog_source: owner } }));
 
 test('adoption: --next-ids resolves client criteria to the Jira source', () => {
@@ -3859,8 +3852,8 @@ test('adoption: a non-local plan owner never reads adoption.md', () => {
 
 test('adoption: a withdrawn adopted Task keeps its history and gets the adopted field', () => {
   const dir = adoptionCopy('local');
-  rewrite468(dir, '.agents/backlog.md', (t) => t.replace('| Pay by card |', '| Pay by card (withdrawn) |'));
-  rewrite468(dir, PAY_EPIC_REL, (t) => t.replace('— Given a card,', '— (withdrawn) Given a card,'));
+  rewrite(dir, '.agents/backlog.md', (t) => t.replace('| Pay by card |', '| Pay by card (withdrawn) |'));
+  rewrite(dir, PAY_EPIC_REL, (t) => t.replace('— Given a card,', '— (withdrawn) Given a card,'));
   const t = runJson(dir, '--next-ids', 'E1-1').tasks['E1-1'];
   assert.equal(t.current[0].withdrawn, true);
   assert.equal(t.source, PAY_EPIC_REL);
@@ -3906,7 +3899,7 @@ test('adoption: the candidate is judged against the installed adoption.md', () =
 
 test('adoption: a local-owned Task with no criterion still errors', () => {
   const dir = adoptionCopy('local');
-  rewrite468(dir, PAY_EPIC_REL, (t) => t.replace(/- \*\*E1-1\.AC1\*\*.*\n/, ''));
+  rewrite(dir, PAY_EPIC_REL, (t) => t.replace(/- \*\*E1-1\.AC1\*\*.*\n/, ''));
   const r = run(dir);
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /Task E1-1: no acceptance criterion/);
@@ -3940,12 +3933,12 @@ test('adoption: each malformed adoption.md problem is an error naming the line',
   };
   for (const [label, fn, re] of cases) {
     const dir = adoptionCopy('client');
-    rewrite468(dir, ADOPTION_REL, fn);
+    rewrite(dir, ADOPTION_REL, fn);
     expectOne(dir, re, label);
   }
   // The key leading another Task's Jira cell.
   const other = adoptionCopy('client');
-  rewrite468(other, '.agents/backlog.md', (t) => t.replace('| TODO | — | — |', '| TODO | PAY_CORE-3 | — |'));
+  rewrite(other, '.agents/backlog.md', (t) => t.replace('| TODO | — | — |', '| TODO | PAY_CORE-3 | — |'));
   expectOne(other, /key PAY_CORE-3 also leads the Jira cell of E1-2/, 'key leads another cell');
   // A record that resolves inside .agents/sources is never read.
   const src = adoptionCopy('client');
@@ -3968,7 +3961,7 @@ test('adoption: a client-owned field written locally is an error and --write lea
   ];
   for (const [label, text, re] of variants) {
     const dir = adoptionCopy('client');
-    rewrite468(dir, PAY_EPIC_REL, underE11(text));
+    rewrite(dir, PAY_EPIC_REL, underE11(text));
     const r = run(dir);
     assert.equal(r.code, 1, `${label}: ${r.out}`);
     assert.match(r.out, re, label);
@@ -3983,7 +3976,7 @@ test('adoption: a client-owned field written locally is an error and --write lea
     assert.deepEqual(bytesOf(...candFiles), candBefore, label);
   }
   const history = adoptionCopy('client');
-  rewrite468(history, PAY_EPIC_REL, underE11('### Acceptance criteria\n- **E1-1.AC1** — (withdrawn) Given a card, when it is charged, then the payment succeeds.\n'));
+  rewrite(history, PAY_EPIC_REL, underE11('### Acceptance criteria\n- **E1-1.AC1** — (withdrawn) Given a card, when it is charged, then the payment succeeds.\n'));
   const h = run(history);
   assert.equal(h.code, 0, h.out);
 });
@@ -3993,7 +3986,7 @@ test('adoption: a client-owned criterion in an approved Ref spec is an error', (
   const spec = '.agents/specs/2026-12-02-pay.md';
   fs.mkdirSync(path.join(dir, '.agents', 'specs'), { recursive: true });
   fs.writeFileSync(path.join(dir, spec), '# Design: pay\n\n**Status:** Approved\n\n## Acceptance Criteria\n\n- **E1-1.AC1** — Given a card, when it is charged, then the payment succeeds.\n');
-  rewrite468(dir, '.agents/backlog.md', (t) => t.replace('| TODO | PAY_CORE-3 (unverified) | — |', `| TODO | PAY_CORE-3 (unverified) | ${spec} |`));
+  rewrite(dir, '.agents/backlog.md', (t) => t.replace('| TODO | PAY_CORE-3 (unverified) | — |', `| TODO | PAY_CORE-3 (unverified) | ${spec} |`));
   const r = run(dir);
   assert.equal(r.code, 1, r.out);
   assert.ok(errorLines(r.out).some((l) => /Task E1-1: criteria are client-owned \(adoption\.md, PAY_CORE-3\)/.test(l) && l.includes(spec)), r.out);
@@ -4012,7 +4005,7 @@ test('adoption: a critical flow carried only by client criteria warns, a local P
   const adopt = (dir) => {
     fs.writeFileSync(path.join(dir, ADOPTION_REL), fs.readFileSync(path.join(ADOPTION_FIX, 'client', ADOPTION_REL), 'utf8')
       .replace('| description | client |', '| description | local |').replace('| E1-1 | PAY_CORE-3 | 2026-12-01 |', '| E2-1 | PAY-9 | 2026-12-01 |'));
-    fs.writeFileSync(path.join(dir, '.claude', 'project-profile.json'), JSON.stringify({ workflow: { backlog_source: 'local' } }));
+    setOwner(dir, 'local');
     return dir;
   };
   const WARN = 'regression tag: FL-3 carried by client-owned criteria of PAY-9 — not checked locally';

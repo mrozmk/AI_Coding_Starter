@@ -174,7 +174,7 @@ answers become **intents** in `/update-backlog`'s model:
 | a soft relation / a chain | `edit` adding `Relates` / `Chain` |
 | a retag (quality-tasks.md → Regression: add, replace or remove a valid leading `[reg P0|P1|P2]` tag — the fingerprint stays) — **backlog-owned** | `retag` — the AC keeps its id and wording; allowed on a protected Task too. A malformed, misplaced or duplicate token changes the fingerprint: it is a "rewrite a criterion" row below |
 | rewrite a criterion — **backlog-owned** (the current view's `source` starts with `.agents/backlog` — an Epic file) | withdraw the AC id + a new id |
-| rewrite or retag a criterion — **spec-owned** (`source` is anything else — an approved spec) | no backlog intent: report "revise `<spec>` — `/brainstorm <Task id>` (new AC id in the spec; a tag is written in the spec too)"; a backlog rewrite would not change the criteria QA verifies |
+| rewrite or retag a criterion — **spec-owned** (`source` is an approved spec path — neither an Epic file nor `jira:<KEY>`) | no backlog intent: report "revise `<spec>` — `/brainstorm <Task id>` (new AC id in the spec; a tag is written in the spec too)"; a backlog rewrite would not change the criteria QA verifies |
 | tie a mockup to a Task | `link` — the Task's `**Mockups:**` line, also on a protected Task |
 | any criterion or description fix — **client-owned** (`source` `jira:<KEY>`, or `adoption.md` records the description `client`) | no backlog intent: listed as `not applied — client-owned (adoption.md, <KEY>)`; the client changes it in Jira |
 

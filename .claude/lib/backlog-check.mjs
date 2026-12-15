@@ -1614,7 +1614,7 @@ function epicFilePath(b, epic) {
  * (`readRegressionState`) switches the regression marker rules on; absent → not adopted, surface
  * `unknown`, so none of them fires.
  */
-export function checkBacklog({ backlog, inventory, system, regression = { adopted: false, surface: 'unknown' }, adoption = { rows: new Map() } }) {
+export function checkBacklog({ backlog, inventory, system, regression = { adopted: false, surface: 'unknown' }, adoption = NO_ADOPTION }) {
   const b = typeof backlog === 'string' ? parseBacklog(backlog) : backlog;
   if (b.legacy) return { errors: [], warnings: [], legacy: true };
   if (b.preScope) return { errors: [PRE_SCOPE_MESSAGE], warnings: [], legacy: false, preScope: true };
