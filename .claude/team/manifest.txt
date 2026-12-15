@@ -316,6 +316,7 @@ own .claude/commands/roles.md
 own .claude/lib/team-lineage.sh
 own .claude/lib/team-mandate.sh
 own .claude/lib/team-delegate.sh
+own .claude/lib/team-delegate-status.sh
 own .claude/commands/delegate.md
 own .claude/team/sessions/Advisor.settings.json
 own .agents/reference/roles/supervisor.md

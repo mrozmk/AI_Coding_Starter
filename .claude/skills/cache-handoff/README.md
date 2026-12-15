@@ -7,6 +7,13 @@ Keeps a long session cheap and its state alive across compactions. Two pieces, o
   the status-line contract documents no environment of its own): the context
   size fed into the last turn (gold → orange at 300k → red at 500k), the prompt-cache warmth
   (`▰▰▰ 58 min` warm, `▰▱▱` cooling in the last sixth of the TTL, `▱▱▱ cold`), and the model.
+  In the registered Supervisor session only, a delegation segment shows the /delegate grant from
+  .claude/lib/team-delegate-status.sh (reads only, safe to poll): its scope and a countdown to its
+  end, a red ⚠ alert when a grant of an earlier Supervisor session is off here, or why there is
+  none (expired, paused, revoked, unknown — never "none" for a history that cannot be read). Render
+  only reads a per-session cache in TMPDIR (claude-delegation-status-<session>.json); a cache older
+  than 20 s starts one detached refresh (lock dir beside it, 30 s timeout), since Claude Code
+  cancels a still-running status command on every update.
 - **`/hc`** — `/compact` with state-keeping instructions, in order of importance: the exact next
   step, the user's standing instructions from this session (quoted), owner decisions, the working
   set per repository (branch, SHAs, uncommitted changes, files mid-edit), running and scheduled
