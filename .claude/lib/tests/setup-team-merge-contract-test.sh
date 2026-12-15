@@ -566,4 +566,61 @@ for in in '{"schema":1,"teams":{"tracker":"jira"},"ba":{"y":2}}' '{"schema":1}';
 done
 check "$ok" "teams: the write block edits the effective Bitbucket block only"
 
+# ---- cases 34-40: the solo PR keys of #611 ----
+ok=0
+printf '%s\n' "$OWN" | jq -e 'index("pr_open") != null and index("solo_merge") != null' > /dev/null || ok=1
+check "$ok" "start: A.3 owns pr_open and solo_merge"
+
+ok=0
+P611='{"schema":1,"workflow":{"preset":"feature-branch","pr_required":true,"pr_open":true,"solo_merge":true}}'
+d="$(fx c35a "$P611")"
+prepare "$d" '{"workflow":{"preset":"trunk","pr_required":false},"commands":{"pr":true}}'
+[ "$PRC" -eq 0 ] && jq -e '.workflow | (has("pr_open") or has("solo_merge")) | not' "$d/$PDIR/candidate.json" > /dev/null || ok=1
+d="$(fx c35b "$P611")"
+prepare "$d" '{"workflow":{"preset":"feature-branch","pr_required":true,"pr_open":false,"solo_merge":true},"commands":{"pr":true}}'
+[ "$PRC" -eq 0 ] && jq -e '.workflow.pr_open == false and .workflow.solo_merge == true' "$d/$PDIR/candidate.json" > /dev/null || ok=1
+check "$ok" "start: a dormant derivation drops pr_open and solo_merge"
+
+ok=0
+has "$START" 'bash .claude/lib/pr-delivery.sh setup --pr-required' || ok=1
+has "$START" '**Kto otwiera PR w pracy solo?** / **Who opens a solo PR?**' || ok=1
+has "$START" '**Kto scala gotowy PR w pracy solo?** / **Who merges a ready solo PR?**' || ok=1
+sed -n '/^allowed-tools:/p' "$ROOT/$START" | grep -qF 'Bash(bash .claude/lib/pr-delivery.sh:*)' || ok=1
+check "$ok" "start: Q12 and Q13 asked from the setup op"
+
+ok=0
+RR="$(section "$START" '^## Re-run' '^## Report')" || ok=1
+printf '%s\n' "$RR" | grep -F 'Solo PR path' | grep -qF 'only a missing or invalid key is asked' || ok=1
+printf '%s\n' "$RR" | grep -F 'Solo PR path' | grep -qF 'even when it prints `keep` for that key' || ok=1
+check "$ok" "start: a rerun asks only a missing or invalid pr key"
+
+ok=0
+has "$START" 'Azure DevOps (Recommended) · GitHub · Bitbucket · GitLab' || ok=1
+has "$START" '→ `azure-devops`' || ok=1
+jq -e '._git_host_doc | test("azure-devops")' "$ROOT/.claude/project-profile.json.example" > /dev/null || ok=1
+check "$ok" "start: Q2 offers Azure DevOps for an Azure origin"
+
+ok=0
+PF="$(section "$START" '^ *\*\*PR follow-up \(Q12, Q13\)\*\*' '^ *12\. \*\*Kto otwiera')" || ok=1
+for s in '"Nowhere yet" is not the PR layer off' 'teams.pr_provider' 'git_origin.py parse --origin'; do
+  printf '%s\n' "$PF" | grep -qF -- "$s" || ok=1
+done
+check "$ok" "start: Nowhere yet falls back to the origin's kind"
+
+ok=0
+extract "$START" '# setup-start:profile-fresh' "$W/fresh.sh" || ok=1
+d="$W/c40"; mkdir -p "$d/.claude/commands/setup" "$d/.claude/lib"
+cp "$ROOT/$TEAMS" "$d/$TEAMS"; cp "$ROOT/.claude/lib/team-profile.sh" "$d/.claude/lib/"
+D40='{"workflow":{"preset":"feature-branch","pr_required":true,"pr_open":true,"solo_merge":false},"git_host":"azure-devops","commands":{"pr":true}}'
+printf '%s\n' "$D40" > "$d/derived.json"
+(cd "$d" && D=derived.json bash "$W/fresh.sh") > /dev/null 2>&1 || ok=1
+prof "$d" | jq -e '.schema == 1 and .workflow.pr_open == true and .workflow.solo_merge == false and .git_host == "azure-devops"' > /dev/null || ok=1
+before="$(prof "$d")"
+start "$d" "$D40"; [ "$SRC" -eq 0 ] && eqj "$(prof "$d")" "$before" || ok=1
+start "$d" '{"workflow":{"preset":"trunk","pr_required":false},"commands":{"pr":true}}'
+[ "$SRC" -eq 0 ] && prof "$d" | jq -e '.workflow | (has("pr_open") or has("solo_merge")) | not' > /dev/null || ok=1
+start "$d" '{"workflow":{"preset":"feature-branch","pr_required":true,"pr_open":false,"solo_merge":true},"commands":{"pr":true}}'
+[ "$SRC" -eq 0 ] && prof "$d" | jq -e '.workflow.pr_open == false and .workflow.solo_merge == true' > /dev/null || ok=1
+check "$ok" "start: a fresh write saves pr_open and solo_merge"
+
 finish

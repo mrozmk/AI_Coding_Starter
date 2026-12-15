@@ -45,7 +45,8 @@ echo README > "$TPL/README"; git -C "$TPL" add README; git -C "$TPL" commit --qu
 mkdir -p "$TPL/.claude/lib/costs" "$TPL/.claude/hooks/lib"
 cp "$ST/.claude/lib/team-profile.sh" "$ST/.claude/lib/team-tracker.sh" "$ST/.claude/lib/subagent-policy.sh" \
   "$ST/.claude/lib/qa-ledger.sh" "$ST/.claude/lib/team-tracker-merged.sh" "$ST/.claude/lib/git_origin.py" \
-  "$TPL/.claude/lib/"
+  "$ST/.claude/lib/pr-delivery.sh" "$TPL/.claude/lib/"
+mkdir -p "$TPL/.claude/commands" && cp "$ST/.claude/commands/pr-merge.md" "$TPL/.claude/commands/"
 mkdir -p "$TPL/.agents/reference" && cp "$ST/.agents/reference/tracker-merged.md" "$TPL/.agents/reference/"
 cp "$ST/.claude/lib/costs/runtime-mark.sh" "$TPL/.claude/lib/costs/"
 cp "$ST/.claude/hooks/lib/guard_destructive_sql.py" "$ST/.claude/hooks/lib/git_address.py" "$TPL/.claude/hooks/lib/"
@@ -537,6 +538,22 @@ setup "$T"
 [ "$RC" = 2 ] && has "core file .agents/reference/tracker-merged.md is missing" && has "sync-from-starter" \
   || fail "20: a missing tracker-merged.md is not refused: $RC"
 [ "$(treehash "$T")" = "$before" ] || fail "20: a refused install (tracker-merged.md) wrote to the target"
+# … the solo merge command and the PR delivery resolver it reads are core since #611
+T=$(mktarget core-pr-merge)
+rm -f "$T/.claude/commands/pr-merge.md"
+before=$(treehash "$T")
+setup "$T"
+[ "$RC" = 2 ] && has "core file .claude/commands/pr-merge.md is missing" && has "sync-from-starter" \
+  || fail "20: a missing pr-merge.md is not refused: $RC"
+[ "$(treehash "$T")" = "$before" ] || fail "20: a refused install (pr-merge.md) wrote to the target"
+T=$(mktarget core-pr-delivery)
+rm -f "$T/.claude/lib/pr-delivery.sh"
+before=$(treehash "$T")
+setup "$T"
+[ "$RC" = 2 ] && has "core file .claude/lib/pr-delivery.sh is missing" && has "sync-from-starter" \
+  || fail "20: a missing pr-delivery.sh is not refused: $RC"
+[ "$(treehash "$T")" = "$before" ] || fail "20: a refused install (pr-delivery.sh) wrote to the target"
+echo "PASS (20) missing pr-merge.md and pr-delivery.sh refused"
 # … the origin parser the gitlab origin binding runs at every team start
 T=$(mktarget core-git-origin)
 rm -f "$T/.claude/lib/git_origin.py"
@@ -621,8 +638,21 @@ set +e; (cd "$D" && node -e "import('./.claude/lib/github-sync.mjs').then(() => 
 # with a `teams` block (team columns, the mandate and clearance lines and the batch-gate rows are
 # dropped without one) — and team-lead.sh for /tasks-status only, while every line naming it there
 # says `only with a `teams` block` (item 2 reads lead-run decisions per team of the snapshot).
-for c in start-task pr-create github-sync tasks-status; do
+# /pr-merge is core since #611: it ships too, and only its presence-guarded team calls may be
+# missing — every line naming one of them (the allowed-tools line aside) says `only when present`.
+[ -f "$D/.claude/commands/pr-merge.md" ] || fail "21: a project without teams lacks /pr-merge"
+[ -f "$D/.claude/lib/pr-delivery.sh" ] || fail "21: a project without teams lacks .claude/lib/pr-delivery.sh"
+for c in start-task pr-create github-sync tasks-status pr-merge push hot-fix; do
+  [ -f "$ST/.claude/commands/$c.md" ] || fail "21: the starter has no /$c"
   for f in $(grep -oE '\.claude/lib/[A-Za-z0-9_.-]+\.(sh|mjs|py)' "$ST/.claude/commands/$c.md" | sort -u); do
+    if [ "$c" = pr-merge ]; then
+      case "$f" in .claude/lib/team-automerge-check.sh|.claude/lib/team-lead.sh|.claude/lib/batch-gate.sh|.claude/lib/team-merge-policy.sh)
+        if grep -F "$f" "$ST/.claude/commands/$c.md" | grep -v '^allowed-tools:' | grep -vF 'only when present' >/dev/null; then
+          fail "21: /$c names $f on a line without its presence guard"
+        fi
+        continue ;;
+      esac
+    fi
     case "$f" in .claude/lib/team-snapshot.sh|.claude/lib/team-pr.sh|.claude/lib/team-mandate.sh|.claude/lib/team-clearance.sh|.claude/lib/batch-gate.sh) continue ;; esac
     if [ "$c" = tasks-status ] && [ "$f" = .claude/lib/team-lead.sh ]; then
       if grep -F '.claude/lib/team-lead.sh' "$ST/.claude/commands/$c.md" | grep -vF 'only with a `teams` block' >/dev/null; then
@@ -633,6 +663,7 @@ for c in start-task pr-create github-sync tasks-status; do
     [ -f "$D/$f" ] || fail "21: /$c names $f, which a project without teams does not get"
   done
 done
+echo "PASS (21) solo tree has /pr-merge and its closure"
 
 # The stage-end step every core pipeline command runs is silent there: exit 0, nothing on stdout or
 # stderr, no file — without $AGENT_COSTS_HOME, and with it but without jq on PATH.

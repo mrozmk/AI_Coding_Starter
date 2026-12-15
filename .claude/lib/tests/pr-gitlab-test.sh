@@ -124,9 +124,10 @@ case "$M $EP" in
     case "$d" in @*) cp "${d#@}" "$FIX/description.out" ;; *) printf '%s' "$d" > "$FIX/description.out" ;; esac
     new="$(jq -c --arg t "$(fv title)" --arg s "$(fv source_branch)" --arg g "$(fv target_branch)" \
       '.title = $t | .draft = ($t | startswith("Draft: ")) | .source_branch = $s | .target_branch = $g' "$FIX/created.json")"
-    jq -c --argjson e "$new" '. + [$e]' "$FIX/list.json" > "$FIX/list.tmp" && mv "$FIX/list.tmp" "$FIX/list.json"
+    # GLAB_STORE_JQ shapes only what the later lookup lists, GLAB_ANSWER_JQ only the POST answer.
+    jq -c --argjson e "$new" ". + [\$e | ${GLAB_STORE_JQ:-.}]" "$FIX/list.json" > "$FIX/list.tmp" && mv "$FIX/list.tmp" "$FIX/list.json"
     [ -z "${GLAB_LOST_ANSWER:-}" ] || { echo "500 Internal Server Error" >&2; exit 1; }
-    printf '%s\n' "$new" ;;
+    printf '%s\n' "$new" | jq -c "${GLAB_ANSWER_JQ:-.}" ;;
   "GET $P/merge_requests/7") mr_get ;;
   "PUT $P/merge_requests/7")
     [ -z "${GLAB_IGNORE_UPDATE:-}" ] || { cat "$FIX/mr.json"; exit 0; }
@@ -269,7 +270,7 @@ printf 'body\n' > "$C/body.md"
 blk "$PRC" '# gitlab-mr:find' "BRANCH=feat/7-x" "DEST=main"
 [ "$RC" -eq 0 ] && jq -e 'length == 1 and .[0].iid == 7' "$C/out" > /dev/null || ok=1
 gl create --source feat/7-x --dest main --title 'Add x' --body-file "$C/body.md"
-[ "$RC" -eq 3 ] && err_has 'already open: !7' && no_post || ok=1
+[ "$RC" -eq 0 ] && jq -e '.iid == 7 and .outcome == "existing"' "$C/out" > /dev/null && no_post || ok=1
 check "$ok" "create: an existing open MR is reported, no second create"
 
 # ---- 4. lost create answer ----
@@ -290,6 +291,55 @@ jq -s '.[0].target_branch = "develop"' "$FIX/mr-opened.json" > "$FIX/list.json"
 gl find --source feat/7-x --dest main --state opened
 [ "$RC" -eq 3 ] && err_has 'develop' || ok=1
 check "$ok" "create: an open MR of the branch to another target refuses"
+
+# ---- 5b. create provenance (#611): only this POST's own answer makes `created` ----
+ok=0
+fresh
+printf 'body\n' > "$C/body.md"
+gl create --source feat/7-x --dest main --title 'Add x' --body-file "$C/body.md"
+[ "$RC" -eq 0 ] && jq -e '.iid == 7 and .outcome == "created" and .draft == false' "$C/out" > /dev/null || { ok=1; echo "  clean: $(cat "$C/out")"; }
+fresh
+printf 'body\n' > "$C/body.md"
+export GLAB_LOST_ANSWER=1
+gl create --source feat/7-x --dest main --title 'Add x' --body-file "$C/body.md"
+unset GLAB_LOST_ANSWER
+[ "$RC" -eq 0 ] && jq -e '.iid == 7 and .outcome == "recovered" and .draft == null' "$C/out" > /dev/null || { ok=1; echo "  lost: $(cat "$C/out")"; }
+if [ "$ok" -eq 0 ]; then N=$((N + 1)); echo "PASS gitlab create outcome created/recovered"
+else check 1 "gitlab create outcome created/recovered"; fi
+
+ok=0
+glo() {  # glo <answer jq> <store jq> <expected outcome> <expected draft json>
+  fresh
+  printf 'body\n' > "$C/body.md"
+  GLAB_ANSWER_JQ="$1" GLAB_STORE_JQ="$2" gl create --source feat/7-x --dest main --title 'Add x' --body-file "$C/body.md"
+  [ "$RC" -eq 0 ] && jq -e --arg o "$3" --argjson d "$4" '.outcome == $o and .draft == $d' "$C/out" > /dev/null \
+    || { ok=1; echo "  [$1 | $2]: rc $RC $(cat "$C/out") $(cat "$C/err")"; }
+}
+glo '.iid = 99' . recovered false
+glo . '.draft = true' created null
+glo '.draft = true' . created null
+glo . 'del(.draft)' created null
+glo 'del(.draft) | .work_in_progress = false' . created false
+glo 'del(.draft)' . created null
+if [ "$ok" -eq 0 ]; then N=$((N + 1)); echo "PASS gitlab create outcome needs the same id and a known draft state"
+else check 1 "gitlab create outcome needs the same id and a known draft state"; fi
+
+ok=0
+fresh
+printf 'Intro\n/draft\n' > "$C/body.md"
+gl create --source feat/7-x --dest main --title 'Add x' --body-file "$C/body.md"
+[ "$RC" -eq 3 ] && grep -q 'quick actions:' "$C/err" && no_post || ok=1
+fresh
+printf 'body\n' > "$C/body.md"
+jq -s '.[0].target_branch = "develop"' "$FIX/mr-opened.json" > "$FIX/list.json"
+gl create --source feat/7-x --dest main --title 'Add x' --body-file "$C/body.md"
+[ "$RC" -eq 3 ] && ! grep -q 'quick actions:' "$C/err" && no_post || { ok=1; echo "  other target: rc $RC $(cat "$C/err")"; }
+fresh
+printf 'body\n' > "$C/body.md"
+jq -s '[.[0], (.[0] | .iid = 8 | .id = 1008)]' "$FIX/mr-opened.json" > "$FIX/list.json"
+gl create --source feat/7-x --dest main --title 'Add x' --body-file "$C/body.md"
+[ "$RC" -eq 3 ] && err_has 'ambiguous' && ! grep -q 'quick actions:' "$C/err" && no_post || { ok=1; echo "  several: rc $RC $(cat "$C/err")"; }
+check "$ok" "create: only the quick-action refusal carries the quick actions: prefix"
 
 # ---- 6. draft publish, pinned squash merge ----
 ok=0

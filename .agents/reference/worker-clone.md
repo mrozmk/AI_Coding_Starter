@@ -211,7 +211,9 @@ script never resets, cleans or deletes branches.
    `release <trunk> --owner sol:<assignment-id>`.
 1. The supervisor runs and reads the mandatory final Validation result, confirms reviews and
    records Stage 6. Commit, push and `/pr-create` run with cwd = the worker clone under their
-   separate authorization; this lifecycle guide does not grant it.
+   separate authorization; this lifecycle guide does not grant it. In the worker clone
+   `bash .claude/lib/pr-delivery.sh` reports `context=worker`: `/pr-create` and `/hot-fix` never
+   hand the PR to `/pr-merge` there — they print the id for item 2.
 2. **`/pr-merge <pr-id>` from the main checkout only**, always with the explicit PR id:
    - without an argument it picks the PR of the invoking checkout's HEAD branch
      (`pr-merge.md` Step 2), which is the wrong PR from the main checkout;

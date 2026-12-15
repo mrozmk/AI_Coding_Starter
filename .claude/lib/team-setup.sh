@@ -176,7 +176,7 @@ for p in .claude/lib/team-profile.sh .claude/lib/team-tracker.sh .claude/lib/cos
          .claude/lib/lockq/lockq.py .claude/lib/subagent-policy.sh \
          .claude/lib/trunk-trust/trunk_trust.py \
          .claude/lib/qa-ledger.sh .claude/lib/team-tracker-merged.sh .agents/reference/tracker-merged.md \
-         .claude/lib/git_origin.py; do
+         .claude/lib/git_origin.py .claude/commands/pr-merge.md .claude/lib/pr-delivery.sh; do
   [ -f "$TARGET/$p" ] || die 2 "core file $p is missing — run /maintain:sync-from-starter first"
   cmp -s "$STARTER/$p" "$TARGET/$p" \
     || die 2 "core file $p differs from the starter's — run /maintain:sync-from-starter first"

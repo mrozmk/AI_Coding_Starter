@@ -208,8 +208,11 @@ case "$method $path" in
       | .draft = ($b[0].draft == true) | .close_source_branch = $b[0].close_source_branch
       | .source.branch.name = $b[0].source.branch.name
       | .destination.branch.name = $b[0].destination.branch.name' "$BB_DIR/created.json" > "$BB_DIR/pr-8.json"
+    # BB_ANSWER_JQ shapes only the POST answer, BB_STORE_JQ only what the later lookup lists.
+    jq "${BB_ANSWER_JQ:-.}" "$BB_DIR/pr-8.json" > "$BB_DIR/answer.json"
+    jq "${BB_STORE_JQ:-.}" "$BB_DIR/pr-8.json" > "$BB_DIR/pr-8.t" && mv "$BB_DIR/pr-8.t" "$BB_DIR/pr-8.json"
     [ -z "${BB_LOSE_ANSWER:-}" ] || { rm -f "$R"; exit 28; }
-    respond 201 "$BB_DIR/pr-8.json" ;;
+    respond 201 "$BB_DIR/answer.json" ;;
   "GET $UB/pullrequests/7")
     g=$(( $(cat "$BB_DIR/prgets" 2>/dev/null || echo 0) + 1 )); echo "$g" > "$BB_DIR/prgets"
     if [ -n "${BB_HEAD_MOVES:-}" ] && [ "$g" -ge "$BB_HEAD_MOVES" ]; then jpr '.source.commit.hash = "0123456789ab"'; fi
@@ -485,6 +488,45 @@ unset BB_LOSE_ANSWER
 [ "$RC" -eq 0 ] && jq -e '.id == 8' "$C/out" > /dev/null || ok=1
 [ "$(grep -c '^curl POST ' "$BB_LOG")" = 1 ] || ok=1
 check "$ok" "create: a lost create answer is found by the second lookup"
+
+# ---- 6b. create provenance (#611): only this POST's own answer makes `created` ----
+ok=0
+fresh
+rm "$BB_DIR/pr-7.json"; printf 'body\n' > "$C/body.md"
+bb create --source feat/7-x --dest main --title 'Add x' --body-file "$C/body.md"
+[ "$RC" -eq 0 ] && jq -e '.id == 8 and .outcome == "created" and .draft == false' "$C/out" > /dev/null || { ok=1; echo "  clean: $(cat "$C/out")"; }
+fresh
+printf 'body\n' > "$C/body.md"
+bb create --source feat/7-x --dest main --title 'Add x' --body-file "$C/body.md"
+[ "$RC" -eq 0 ] && jq -e '.id == 7 and .outcome == "existing"' "$C/out" > /dev/null && no_write || { ok=1; echo "  existing: $(cat "$C/out")"; }
+fresh
+rm "$BB_DIR/pr-7.json"; printf 'body\n' > "$C/body.md"
+export BB_LOSE_ANSWER=1
+bb create --source feat/7-x --dest main --title 'Add x' --body-file "$C/body.md"
+unset BB_LOSE_ANSWER
+[ "$RC" -eq 0 ] && jq -e '.id == 8 and .outcome == "recovered" and .draft == null' "$C/out" > /dev/null || { ok=1; echo "  lost: $(cat "$C/out")"; }
+if [ "$ok" -eq 0 ]; then N=$((N + 1)); echo "PASS bitbucket create outcome created/recovered/existing"
+else check 1 "bitbucket create outcome created/recovered/existing"; fi
+
+ok=0
+bbo() {  # bbo <answer jq> <store jq> <expected outcome> <expected draft json> [--draft]
+  fresh
+  rm "$BB_DIR/pr-7.json"; printf 'body\n' > "$C/body.md"
+  BB_ANSWER_JQ="$1" BB_STORE_JQ="$2" bb create --source feat/7-x --dest main --title 'Add x' --body-file "$C/body.md" ${5:+"$5"}
+  [ "$RC" -eq 0 ] && jq -e --arg o "$3" --argjson d "$4" '.outcome == $o and .draft == $d' "$C/out" > /dev/null \
+    || { ok=1; echo "  [$1 | $2]: rc $RC $(cat "$C/out") $(cat "$C/err")"; }
+}
+bbo '.id = 99' . recovered false
+bbo 'del(.draft)' . recovered null
+bbo '.draft = null' . recovered null
+bbo '.draft = "false"' . recovered null
+bbo . '.draft = true' created null
+bbo '.draft = true' . created null
+bbo . '.draft = false' created null --draft
+bbo . 'del(.draft)' created null
+bbo . . created true --draft
+if [ "$ok" -eq 0 ]; then N=$((N + 1)); echo "PASS bitbucket create outcome needs the same id and a known draft state"
+else check 1 "bitbucket create outcome needs the same id and a known draft state"; fi
 
 # ---- 7. open PR to another target; the lookup trusts only its own filter ----
 ok=0

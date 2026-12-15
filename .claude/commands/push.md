@@ -1,6 +1,6 @@
 ---
 description: Push local commits to origin/<current-branch>
-allowed-tools: Bash(python3 -I .claude/lib/git_origin.py:*)
+allowed-tools: Bash(python3 -I .claude/lib/git_origin.py:*), Bash(bash .claude/lib/pr-delivery.sh:*)
 ---
 
 # /push - Push to GitHub
@@ -56,9 +56,15 @@ Push local commits to `origin/<current-branch>`. Branch is detected dynamically 
 - Confirm: "Push complete. `origin/<branch>` is up to date."
 - When the Branch model says `**Protected push:** pr-only` (read as in step 2) and `<branch>` is not
   protected, end with exactly one line — skipped when this `/push` runs as `/pr-create` Step 5
-  (that command goes on to its own PR step):
-  - `.claude/commands/pr-merge.md` exists → "Next: /pr-create, then /pr-merge."
-  - absent → "Next: /pr-create, then merge the PR on the host."
+  (that command goes on to its own PR step). `/push` only names the next step, it never runs it.
+  Run `bash .claude/lib/pr-delivery.sh` (read-only) and pick the line — `context` first, then `path`:
+  - `context=team` → no line (the team pipeline opens and merges the PR);
+  - `context=worker` → "Next: /pr-create here, then /pr-merge <id> from the main checkout."
+  - `.claude/commands/pr-merge.md` absent → "Next: /pr-create, then merge the PR on the host."
+  - `path=open-merge` → "Next: /pr-create — on "Create and merge after checks" it hands the PR to /pr-merge."
+  - `path=open` → "Next: /pr-create (it opens the PR on Create), then /pr-merge <id> when you decide."
+  - `path=prepare` or `path=merge-deferred` → "Next: /pr-create, open the PR from its link, then /pr-merge <id>."
+  - a resolver error → its line, then "Next: /pr-create, open the PR from its link, then /pr-merge <id>."
 
 ## CRITICAL rules:
 - **Reverting a merge:** `git revert -m 1 <merge>` run on the *base* branch (e.g. develop after a develop→feature merge) removes the base's own commits, not the feature's. Revert on the branch that received the merge, and only with the parent number checked against `git show --format=%P`.

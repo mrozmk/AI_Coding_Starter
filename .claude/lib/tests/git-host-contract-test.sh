@@ -182,6 +182,14 @@ done
 check "$ok" "pr-merge refuses an origin off github.com before any gh call"
 
 ok=0
+d="$(fx c9az '{"git_host":"azure-devops"}' https://dev.azure.com/o/p/_git/r)"
+python3 -I "$CLI" resolve --root "$d" 2>/dev/null | jq -e '.kind == "azure-devops"' > /dev/null || ok=1
+# The profile value alone does not invent the kind: an unknown host stays unresolved.
+d="$(fx c9az2 '{"git_host":"azure-devops"}' https://example.com/o/r.git)"
+python3 -I "$CLI" resolve --root "$d" 2>/dev/null | jq -e '.kind == null' > /dev/null || ok=1
+check "$ok" "git_host azure-devops resolves to kind azure-devops"
+
+ok=0
 L="$(grep -F -- '- `.agents/reference/pr-host-api.md`' "$ROOT/.claude/starter-sync-playbook.md" | head -n 1)"
 for s in 'the `Exit codes:` paragraph of `§1` with the platform paragraph under it' \
          'the platform paragraph are added when missing' \
