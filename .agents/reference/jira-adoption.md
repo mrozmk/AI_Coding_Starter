@@ -110,6 +110,7 @@ or a `result` envelope) and prints `{ key, updated, sha, criteria, description, 
 |---|---|
 | `/brainstorm` Step 0 | live read + reader; spec `Source: <revision> — client-owned (.agents/backlog/adoption.md)` with unnumbered criteria, or `Source: <path> — local-owned (adopted <KEY>)` with ids |
 | `/quick-change` Phase 0 | the same source step before the no-criteria stop; the plan and the review brief carry the `Source:` line |
+| `/brainstorm-ba` Step 1 | reads `adoption.problems` with `--next-ids`: a keyed Task under an invalid record stops with the failure-contract line before any coverage verdict; a keyless Task proceeds |
 | `/qa-verify` item 6 | client criteria from the live issue, stamped with the revision; `criteria changed since design:` when the spec's `criteria sha` differs from the live one |
 | `/setup:create-backlog`, `@backlog-epic-author`, `@backlog-epic-fixer` | client-owned fields are never written; findings on them are `not applied — client-owned` |
 | `/update-backlog` | an intent on a client-owned field is refused; `adoption.md` is a read-only manifest input |

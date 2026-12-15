@@ -10,6 +10,7 @@ ROOT="${1:-$(cd "$(dirname "$0")/../../.." && pwd)}"
 
 JA=.agents/reference/jira-adoption.md
 BS=.claude/commands/brainstorm.md
+BA=.claude/commands/brainstorm-ba.md
 QC=.claude/commands/quick-change.md
 QV=.claude/commands/qa-verify.md
 CR=.claude/commands/setup/create-backlog.md
@@ -69,6 +70,12 @@ step has "$BS" '— local-owned (adopted'
 step has "$BS" "$TOOL"
 step has "$BS" 'comment_limit=50'
 label 'brainstorm: adoption source step and citation'
+
+step in_slice "$BA" '`node .claude/lib/backlog-check.mjs --next-ids <Task ids>`' '`node .claude/lib/backlog-check.mjs --impact <ids>`' 'Read `adoption.problems` before `current`'
+step in_slice "$BA" '`node .claude/lib/backlog-check.mjs --next-ids <Task ids>`' '`node .claude/lib/backlog-check.mjs --impact <ids>`' "$INVALID"
+step in_slice "$BA" '`node .claude/lib/backlog-check.mjs --next-ids <Task ids>`' '`node .claude/lib/backlog-check.mjs --impact <ids>`' 'A keyless'
+step has "$JA" '| `/brainstorm-ba` Step 1 |'
+label 'brainstorm-ba: invalid record stops a keyed Task at --next-ids'
 
 step before "$QC" '**Adopted Task — source step.**' 'has no acceptance criteria yet'
 step has "$QC" "$CLIENT_SRC"

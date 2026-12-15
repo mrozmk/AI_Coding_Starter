@@ -105,6 +105,11 @@ establish **what is already there** for the area the input touches, on four surf
      `withdrawn: true`) — never a `covered by` or `extends` target. `source` names where they live — an approved spec in `Ref`
      outranks the Epic file, and comparing code with an Epic-file criterion a later spec replaced
      yields a false "bug" or "covered".
+     Read `adoption.problems` before `current` (contract:
+     [jira-adoption.md](../../.agents/reference/jira-adoption.md)): present and the Task's `Jira`
+     cell holds a key → STOP: "adoption.md is invalid — <first problem>; repair it first
+     (.agents/reference/jira-adoption.md)" — no verdict rests on that Task's local text. A keyless
+     Task proceeds.
    - `node .claude/lib/backlog-check.mjs --impact <ids>` → protection reasons, dependents, outside
      rows, tracker keys. The reasons are taken as given, with one resolution the checker leaves open
      (it does not read Jira status): a `jira key` reason is resolved by `/update-backlog` →
