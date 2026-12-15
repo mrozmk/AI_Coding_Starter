@@ -179,6 +179,121 @@ own HTTP client, so it runs only as a human `! node .claude/lib/history-index.mj
 prompt. Its gate is its own precondition — no request outside the recorded client agreement —
 which no permission mode bypasses. `.claude/settings.json` carries no entry for it.
 
+## Distillation
+
+`/setup:distil-history` (#465) turns one approved area of the indexed history into a wiki topic
+page of cited, `inferred` claims and owned `Q-n`. The command owns the checkpoint and the
+sequence, the Workflow `.claude/workflows/distil-history.js` reads the issues (readers per 10
+keys, one synthesizer), and `node .claude/lib/history-distil.mjs` owns every check and write:
+
+| Operation | Does | Writes |
+|---|---|---|
+| select | ranks the area's indexed rows by the predicates; `--list-components` lists components and row counts | a new file outside the repository |
+| approve | records the two-party approval, bound to the read set by `read_sha256` | the coverage record |
+| args | rechecks agreement, site, partition, read set and page slot; writes the Workflow input | a new file outside the repository |
+| render | checks every claim against the contract below; builds the page, the routing and the questions | the coverage record, `concepts/<topic>.md`, `index.md`, `log.md` |
+| ledger | appends the ranked business questions as `Q-n`, mirrored into PRD §13 | `docs/discovery.md`, `docs/PRD.md` §13, the coverage record |
+
+Exit codes: 0 ok · 2 usage or refusal, nothing written · 3 a lock held or a symlinked or
+non-regular target · 4 a file changed during the write. stdout carries counts, ids and reason
+codes only — never a statement, a quote or an issue key list.
+
+**Selection.** An item is read when one predicate holds and the cap (default 100) leaves room;
+the age-free predicates rank first, then `recent`. Predicates: `decision` (the type or a label
+matches decision|adr), `integration` (a component, label or type matches
+integration|interface|api|webhook), `incident-cluster` (a defect in a component × month with at
+least 3 defects), `discussed` (comments ≥ max(10, the area's 90th percentile)), `link-hub` (at
+least 5 links), `recent` (updated on or after `--since`, default one year back). `reopened` is
+unavailable: the index records no reopen count. The follow cap (default 20) bounds the links all
+readers follow, shared floor-plus-remainder; a followed key must lie in the agreed projects.
+
+**Approval.** `approve` needs `--approved-by` (the developer) and `--client` (the client's
+approver) and reruns the selection: a proposal that no longer matches is refused. The approved
+read set, modules, allowlist and follow cap are bound by `read_sha256`; `args` and `render` refuse
+when it no longer matches.
+
+**Claim contract.** Every claim is checked in this order; the first failing code refuses it. A
+refused item keeps only its id (a generated `x<n>` when the supplied id is not
+`/^[a-z][a-z0-9_-]{0,31}$/` or matches a secret pattern) and its code:
+
+| Code | Refuses |
+|---|---|
+| `unknown kind` | a kind outside decision, rule, term, integration, defect, or no statement |
+| `state not allowed` | a state outside observed, historical exception, superseded |
+| `uncited` | no citation |
+| `citation incomplete` | a citation without key, version or date |
+| `source unsupported` | a Confluence citation outside the allowlisted spaces |
+| `citation outside the selection` | a key neither read nor followed in this run |
+| `version mismatch` | a version other than the live `updated` the reader saw |
+| `outside the allowlist` | a followed key outside the agreed projects |
+| `follow cap exceeded` | a followed key past the follow cap |
+| `followed from unapproved key` | a follow whose `from` is not an approved key |
+| `no code anchor` | no `{path, sha}` |
+| `code path not at sha` | not a full commit sha, or the path is not one regular file at that commit |
+| `outside the module roots` | a non-canonical path, or one outside the approved modules |
+| `decision without reason` | a decision without a reason (`reason missing` is a reason and a question) |
+| `integration incomplete` | an integration without contract and owner (`unknown` owner is a question) |
+| `defect not recurring` | a defect cited by fewer than two records |
+| `superseded without successor` | a superseded claim without a surviving successor id |
+| `secret pattern` | any text field matching the secret scan |
+| `quote too long` | a quote over 200 characters |
+| `conflict claim refused` | a conflict naming a refused or unknown claim |
+| `PRD quote not found` | a PRD conflict whose quote is not in `docs/PRD.md` |
+| `settled reference not found` | a `settled_by` that does not name a settled record |
+| `question without candidate` | a qualification matching no candidate |
+| `keyword without claim` | a keyword in no surviving statement or the area name |
+
+Fewer than five keywords survive → exit 2, nothing written. Every claim refused → nothing written
+(`notWritten: "nothing survived"`).
+
+**Developer wiki only [D9].** `render` refuses a wiki whose `SCHEMA.md` `## Who reads this wiki`
+names a runtime reader (Scenario B or C): `history pages need a developer-only wiki (Scenario A)`.
+A page is written only into a free slot or over its own last write (`generator: history-distil`,
+sha256 recorded); a hand-edited page blocks the topic.
+
+**Questions [D10].** `render` builds one candidate per `reason missing`, `unknown` owner, claim
+conflict and PRD conflict, keyed `class|claim ids|PRD quote`; the synthesizer only qualifies them
+(subject, `settled_by`, `same_as`, `blocks_reason`). Two qualifications of one candidate → held
+`question qualification ambiguous`; none → held `question unqualified`. Routing: `settled_by` a
+settled record (an active register id, a closed `Q-n`, its defining `file:line`, or the
+`**Chosen**` line of a dated `decisions.md` entry) → settled; `technical` → a handoff on the page;
+`same_as` an open `Q-n` → linked; otherwise the ledger, ranked PRD conflict > conflict > gap, then
+distinct cited keys. Each ledger line carries `ref hq-<12 hex>` (sha256 of topic and candidate),
+so a rerun reuses its id; issue wording rides in quotes and never closes or parks an entry.
+`blocks slice 1: yes` only with a verbatim quote of the PRD's slice-1 scope. `ledger` refuses
+with `deciding records changed since render` when PRD, discovery or decisions changed since
+`render` and the topic wrote no id yet; otherwise it recovers its own ids only.
+
+**Coverage record** `.agents/wiki/meta/history-coverage.json` (committed): per topic the approval
+(`approved_by`, `client`, `approved_on`, area, since, caps, allowlist, `read`, `read_sha256`,
+excluded counts, predicates, estimate, site and partition fingerprints), then after `render`
+`status: distilled`, `page {path, sha256}`, `reads` (counts and per-key status), `refused`
+(`{id, reason}`), `handoffs`, `questions` (`ref, class, claims, text, basis, blocks, routing,
+id, linked, settled_by`), `deciding_sha256` and `measure` (items read, followed, claims,
+refused, tokens, `client_minutes: null`).
+
+**Readiness** (`node .claude/lib/history-readiness.mjs`, the `/prime` knowledge line and the
+`/prime-ba` `OWNER` row; first match wins; no page body, no private store):
+
+| # | State | Line |
+|---|---|---|
+| 1 | no record | `knowledge: wiki present` / `knowledge: no wiki (/setup:createwikillm)` |
+| 2 | record unreadable | `knowledge: history record unreadable — restore it from git or remove it, then /setup:start --rerun` |
+| 3 | `count unknown` | `knowledge: history count unknown · next: /setup:start --rerun (recount)` |
+| 4 | no wiki | `knowledge: history <state> · no wiki · next: /setup:createwikillm` |
+| 5 | no agreement | `… · next: record the client agreement (tracker-history.mjs consent)` |
+| 6 | no topic | `… · next: ! node .claude/lib/history-index.mjs sync, then /setup:distil-history` |
+| 7 | a topic selected | `… · <t> topics, <c> claims (inferred), <q> open questions · next: /setup:distil-history --resume <topic>` |
+| 8 | a ledger question without an id | `… · next: /setup:distil-history --resume <topic> (ledger)` |
+| 9 | an open history `Q-n` never shown | `… · next: /discover --fault-lines` |
+| 9a | every open one shown, unanswered | `… · next: waiting for the client's answer (shown in /discover)` |
+| 10 | only parked ones | `… · next: /discover (a full run writes the parked answers)` |
+| 11 | none open | `… · next: /setup:distil-history <next area>` |
+
+**Honest limit.** The index partition is bound to the account of the sync's `.env`; the
+Workflow readers read through the Jira MCP, which must run under the same account, or the live
+versions will not match and the claims are refused as `version mismatch`.
+
 ## Known limits
 
 - The Jira `comment` field's `total` may be "the number of items returned"; the count is kept as

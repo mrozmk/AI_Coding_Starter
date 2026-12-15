@@ -24,6 +24,9 @@ import { loadInventory, fenceMask, within, realPath, relPosix } from './backlog-
 import {
   fullNoteSources, loadChecker, normPath, readText, sha12, CORRECTION_NAME, COVERAGE_HEADING as HEADING, coverageBounds,
 } from './prime-ba.mjs';
+import { openQuestions } from './discovery-ledger.mjs';
+
+export { openQuestions };
 
 export const KINDS = ['behaviour', 'business-rule', 'constraint', 'data', 'integration', 'exclusion'];
 const TEXT_EXT = new Set(['.md', '.txt', '.csv', '.vtt', '.srt']);
@@ -85,32 +88,6 @@ function parseRecord(text) {
     if (m) rec.stmts.push({ i, key: m[1], path: m[2], loc: m[3], kind: m[4], quote: m[5], disposition: m[6] });
   }
   return rec;
-}
-
-/** The open `Q-n` of `## Open questions` — the predicate of discover.md `open_q()`. */
-export function openQuestions(text) {
-  const lines = text.split('\n');
-  const fenced = fenceMask(lines);
-  const open = new Set();
-  let inSection = false;
-  let id = '';
-  let entry = '';
-  const flush = () => {
-    if (!id) return;
-    const l = entry.replace(/"[^"]*"/g, '');
-    if (!(l.includes(' → D-') || l.includes(' → answered in session ') || l.includes(' → resolved by ') || l.includes('(withdrawn)'))) open.add(`Q-${id}`);
-    id = '';
-  };
-  lines.forEach((l, i) => {
-    if (fenced[i]) { flush(); return; }
-    if (l.startsWith('#')) { flush(); inSection = l === '## Open questions'; return; }
-    if (id && /^[ \t]+[^ \t]/.test(l)) { entry += ` ${l.replace(/^[ \t]+/, '')}`; return; }
-    flush();
-    const m = /^- \*\*Q-(\d+)\*\* — /.exec(l);
-    if (inSection && m) { entry = l; id = m[1]; }
-  });
-  flush();
-  return open;
 }
 
 /** The number of the last `- run <n> ·` line of the first unfenced `**Runs:**` record, else null. */

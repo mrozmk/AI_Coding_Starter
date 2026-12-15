@@ -66,7 +66,7 @@ Full routing of "what to read when" lives in [.agents/memory/index.md](../../.ag
 
 | Role | Commands |
 |------|----------|
-| **Setup** | `/setup:start` (guided bootstrap), `/setup:map-codebase` (existing codebase), `/setup:create-CLAUDE_MD`, `/setup:createwikillm`, `/setup:teams`, `/setup:regression` (switch regression on, foundation check) |
+| **Setup** | `/setup:start` (guided bootstrap), `/setup:map-codebase` (existing codebase), `/setup:distil-history` (tracker history → cited wiki claims and owned questions), `/setup:create-CLAUDE_MD`, `/setup:createwikillm`, `/setup:teams`, `/setup:regression` (switch regression on, foundation check) |
 | **Business analyst** | `/prime-ba`, `/brainstorm-ba`, `/discover`, `/architect`, `/design-ui`, `/setup:create-backlog`, `/check-backlog`, `/setup:delivery-plan`, `/meeting-notes`, `/update-backlog`, `/jira`, `/github-sync`, `/confluence` |
 | **Developer** | `/prime`, `/start-task`, `/tasks-status`, `/create-task`, `/recon`, `/brainstorm`, `/plan-feature`, `/execute`, `/check-implementation`, `/quick-change`, `/hot-fix`, `/commit`, `/push`, `/pull`, `/pr-create`, `/pr-comments`, `/pr-merge`, `/release` |
 | **Review and gates** | `/codex-review`, `/deep-review`, `/architecture-review`, `/gates:verify-implementation`, `/gates:design-quality-check`, `/architecture-doc` |

@@ -62,6 +62,13 @@ export async function loadChecker() {
   try { BC = await import('./backlog-check.mjs'); } catch (e) { BC = null; BC_ERR = e.message.split('\n')[0]; }
 }
 const bcMissing = (layer) => `ERROR\t${layer}\tbacklog-check.mjs not loadable — ${BC_ERR}\n`;
+let RD = null;
+
+/** Load history-readiness.mjs once; on failure the OWNER row keeps the plain wiki line. */
+export async function loadReadiness() {
+  if (RD) return;
+  try { RD = await import('./history-readiness.mjs'); } catch { RD = null; }
+}
 
 // ---------------------------------------------------------------------------------------------
 // Readers and small helpers
@@ -935,7 +942,8 @@ export function buildPlan(root, mode = 'default', { rootArg = null, argsIgnored 
   const backlog = gate.plan ? readText(root, '.agents/backlog.md') : null;
   if (gate.o.owner === 'legacy' && !backlog) missing.push('MISSING\tbacklog\t.agents/backlog.md absent — /setup:create-backlog');
   if (gate.problem) missing.push(`MISSING\tbacklog\t${gate.problem}`);
-  const knowledge = readText(root, '.agents/wiki/index.md') ? 'knowledge: wiki present' : 'knowledge: no wiki (/setup:createwikillm)';
+  const knowledge = RD ? RD.readiness(root)
+    : `${readText(root, '.agents/wiki/index.md') ? 'knowledge: wiki present' : 'knowledge: no wiki (/setup:createwikillm)'} (history readiness unavailable)`;
   const NEXT = {
     tracker: 'next: /brainstorm-ba <input> (work comes from the tracker by key)',
     none: 'next: /brainstorm-ba <input> or /brainstorm <topic> (no plan)',
@@ -1229,6 +1237,7 @@ function printPage(pages, n) {
 
 export async function main(argv = process.argv.slice(2)) {
   await loadChecker();
+  await loadReadiness();
   const [sub, ...rest] = argv;
   if (sub === 'hash') return hashCmd(rest);
   if (sub !== 'plan' && sub !== 'extract') return usage(sub ? `unknown subcommand "${sub}"` : 'missing subcommand');

@@ -74,14 +74,14 @@ const pad = (n) => String(n).padStart(2, '0');
 // JQL date literal, written in UTC: Jira reads it in the account's zone and the 24 h overlap absorbs it.
 const jqlDate = (ms) => { const d = new Date(ms); return `${d.getUTCFullYear()}/${pad(d.getUTCMonth() + 1)}/${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
 
-function keyCmp(a, b) {
+export function keyCmp(a, b) {
   const i = a.lastIndexOf('-'); const j = b.lastIndexOf('-');
   const pa = a.slice(0, i); const pb = b.slice(0, j);
   if (pa !== pb) return pa < pb ? -1 : 1;
   return Number(a.slice(i + 1)) - Number(b.slice(j + 1));
 }
 
-function parseEnv(text) {
+export function parseEnv(text) {
   const env = {};
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
@@ -105,7 +105,7 @@ function insideGit(dir) {
   } catch { return false; }
 }
 
-function nearestExisting(p) {
+export function nearestExisting(p) {
   let cur = p;
   while (!existsSync(cur)) {
     const up = dirname(cur);
@@ -176,7 +176,7 @@ function* jsonlRows(path) {
   }
 }
 
-function loadRows(path) {
+export function loadRows(path) {
   const rows = new Map();
   for (const r of jsonlRows(path)) rows.set(r.id, r);
   return rows;
@@ -663,10 +663,10 @@ async function confluenceSpace(c, part, key, spaceId, red) {
 // ---- preconditions ------------------------------------------------------------------------------
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
-function checkUrl(name, value) {
+function checkUrl(name, value, fail = die) {
   let u;
-  try { u = new URL(value); } catch { return die(`${name} in .env is not a URL`); }
-  if (!(u.protocol === 'https:' || (u.protocol === 'http:' && LOOPBACK.has(u.hostname)))) die(`insecure URL in ${name} — use https`);
+  try { u = new URL(value); } catch { return fail(`${name} in .env is not a URL`); }
+  if (!(u.protocol === 'https:' || (u.protocol === 'http:' && LOOPBACK.has(u.hostname)))) fail(`insecure URL in ${name} — use https`);
   return u;
 }
 
@@ -676,20 +676,43 @@ function authFor(env, prefix) {
   return `Basic ${Buffer.from(`${env[`${prefix}_USERNAME`]}:${env[`${prefix}_API_TOKEN`]}`).toString('base64')}`;
 }
 
+// The agreement half of the precondition (shared with history-distil.mjs): returns the recorded
+// projects; `fail` reports a refusal and never returns.
+function agreement(rec, source, fail) {
+  const wantJira = source !== 'confluence';
+  if (!rec) fail('no tracker-history record — run /setup:start');
+  const projects = rec.scope?.jira_projects;
+  if (wantJira && (!Array.isArray(projects) || !projects.length)) fail('no tracker-history record with Jira projects — run /setup:start');
+  if (!rec.access) fail('no client agreement — run tracker-history.mjs consent');
+  const bad = checkAccess(rec);
+  if (bad) fail(`the client agreement is malformed — ${bad} — record a new consent`);
+  // Every source, Confluence alone included: a changed scope needs a new consent.
+  const a = [...new Set(rec.access.jira_projects)].sort().join(',');
+  const s = [...new Set(projects ?? [])].sort().join(',');
+  if (a !== s) fail('the agreed Jira projects differ from the recorded scope — record a new consent');
+  return projects;
+}
+
+// The agreement plus the agreed `.env` JIRA_URL, read offline (no auth read): {projects, spaces, host, base, env}.
+export function agreedJira(root, rec, fail = die) {
+  const projects = agreement(rec, 'jira', fail);
+  const envPath = join(root, '.env');
+  if (!existsSync(envPath)) fail('missing .env at the repository root');
+  const env = parseEnv(readFileSync(envPath, 'utf8'));
+  if (!env.JIRA_URL) fail('missing JIRA_URL in .env');
+  const u = checkUrl('JIRA_URL', env.JIRA_URL, fail);
+  if (!new Set(rec.access.sites).has(siteFingerprint('jira', env.JIRA_URL))) fail('site not agreed for JIRA_URL — record a new consent');
+  return {
+    projects: [...projects].sort(), spaces: [...rec.access.confluence_spaces], host: u.hostname.toLowerCase(),
+    base: normalizeSite(env.JIRA_URL), env,
+  };
+}
+
 function preconditions(source) {
   const root = repoRoot();
   const rec = readRecord(root);
   const wantJira = source !== 'confluence';
-  if (!rec) die('no tracker-history record — run /setup:start');
-  const projects = rec.scope?.jira_projects;
-  if (wantJira && (!Array.isArray(projects) || !projects.length)) die('no tracker-history record with Jira projects — run /setup:start');
-  if (!rec.access) die('no client agreement — run tracker-history.mjs consent');
-  const bad = checkAccess(rec);
-  if (bad) die(`the client agreement is malformed — ${bad} — record a new consent`);
-  // Every source, Confluence alone included: a changed scope needs a new consent.
-  const a = [...new Set(rec.access.jira_projects)].sort().join(',');
-  const s = [...new Set(projects ?? [])].sort().join(',');
-  if (a !== s) die('the agreed Jira projects differ from the recorded scope — record a new consent');
+  const projects = agreement(rec, source, die);
   const spaces = rec.access.confluence_spaces;
   if (source === 'confluence' && !spaces.length) die('space not agreed — record a consent with --space');
   const wantConf = source !== 'jira' && spaces.length > 0;
@@ -853,33 +876,45 @@ async function sync(args) {
 }
 
 // ---- status -------------------------------------------------------------------------------------
-function status() {
-  const root = repoRoot();
+// The partitions of the `.env` sites, without the network: one entry per partition
+// {name, host, fp, dir, manifest|null}, or {name, host: null|<host>, fp: null} when a site has none
+// (an unparsable URL has no host). A host shared by both URLs is listed once.
+export function findPartitions(root) {
   const envPath = join(root, '.env');
   const env = existsSync(envPath) ? parseEnv(readFileSync(envPath, 'utf8')) : {};
   const home = storeHome();
-  const lines = [];
+  const out = [];
   const done = new Set();
   for (const name of ['JIRA_URL', 'CONFLUENCE_URL']) {
     if (!env[name]) continue;
     let host;
-    try { host = new URL(env[name]).hostname.toLowerCase(); } catch { lines.push(`no index for ${name}`); continue; }
+    try { host = new URL(env[name]).hostname.toLowerCase(); } catch { out.push({ name, host: null, fp: null }); continue; }
     if (done.has(host)) continue;
     done.add(host);
     const hostDir = join(home, host);
     const parts = existsSync(hostDir) ? readdirSync(hostDir).filter((d) => !d.startsWith('.') && existsSync(join(hostDir, d, 'manifest.json'))) : [];
-    if (!parts.length) { lines.push(`no index for ${name}`); continue; }
+    if (!parts.length) { out.push({ name, host, fp: null }); continue; }
     for (const fp of parts.sort()) {
-      let m;
-      try { m = JSON.parse(readFileSync(join(hostDir, fp, 'manifest.json'), 'utf8')); } catch { lines.push(`partition ${fp}: unreadable manifest`); continue; }
-      lines.push(`partition ${fp}:`);
-      for (const [scope, sc] of Object.entries(m.scopes ?? {}).sort()) {
-        const [src, key] = scope.split('/');
-        lines.push(`${src} ${key}: rows=${sc.rows ?? 0} gone=${sc.gone ?? 0} watermark=${sc.watermark ?? 'none'} last=${sc.last_run?.outcome ?? 'none'} swept=${sc.swept_at ? sc.swept_at.slice(0, 10) : 'never'}`);
-      }
-      for (const g of m.gaps ?? []) lines.push(`gap ${g.scope} ${g.kind} ${g.detail}`);
-      lines.push(`redactions: ${(m.redactions ?? []).length}`);
+      let manifest;
+      try { manifest = JSON.parse(readFileSync(join(hostDir, fp, 'manifest.json'), 'utf8')); } catch { manifest = null; }
+      out.push({ name, host, fp, dir: join(hostDir, fp), manifest });
     }
+  }
+  return out;
+}
+
+function status() {
+  const lines = [];
+  for (const { name, fp, manifest: m } of findPartitions(repoRoot())) {
+    if (!fp) { lines.push(`no index for ${name}`); continue; }
+    if (!m) { lines.push(`partition ${fp}: unreadable manifest`); continue; }
+    lines.push(`partition ${fp}:`);
+    for (const [scope, sc] of Object.entries(m.scopes ?? {}).sort()) {
+      const [src, key] = scope.split('/');
+      lines.push(`${src} ${key}: rows=${sc.rows ?? 0} gone=${sc.gone ?? 0} watermark=${sc.watermark ?? 'none'} last=${sc.last_run?.outcome ?? 'none'} swept=${sc.swept_at ? sc.swept_at.slice(0, 10) : 'never'}`);
+    }
+    for (const g of m.gaps ?? []) lines.push(`gap ${g.scope} ${g.kind} ${g.detail}`);
+    lines.push(`redactions: ${(m.redactions ?? []).length}`);
   }
   if (!lines.length) lines.push('no index for JIRA_URL');
   console.log(lines.join('\n'));

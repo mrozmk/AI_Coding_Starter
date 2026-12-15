@@ -979,6 +979,52 @@ test('OWNER row carries the knowledge readiness', () => {
   assert.equal(ownerRows(plan(d))[0]?.[2], 'knowledge: wiki present');
 });
 
+test('OWNER row carries the history readiness line', () => {
+  const d = ownerRepo({ workflow: { backlog_source: 'none' } });
+  write(d, '.agents/wiki/index.md', '# Wiki\n');
+  write(d, '.agents/wiki/SCHEMA.md', '# Schema\n\n## Who reads this wiki\n\nClaude Code during development sessions.\n');
+  const next = ownerRows(plan(d))[0]?.[3];
+  const rec = {
+    schema: 1, tracker: 'jira', threshold: 500, state: 'required', count: 612, bound: 'exact',
+    access: { permitted_by: 'Client CTO', permitted_on: '2026-12-01', jira_projects: ['PROJ'], confluence_spaces: [], sites: ['x'] },
+  };
+  const H = 'knowledge: history required';
+  const cov = (topic) => `${JSON.stringify({ schema: 1, topics: { billing: topic } })}\n`;
+  const states = [
+    ['row 2', () => write(d, '.agents/tracker-history.json', '{'), 'knowledge: history record unreadable — restore it from git or remove it, then /setup:start --rerun'],
+    ['row 3', () => write(d, '.agents/tracker-history.json', JSON.stringify({ ...rec, state: 'count unknown' })), 'knowledge: history count unknown · next: /setup:start --rerun (recount)'],
+    ['row 5', () => write(d, '.agents/tracker-history.json', JSON.stringify({ ...rec, access: undefined })), `${H} · next: record the client agreement (tracker-history.mjs consent)`],
+    ['row 7', () => {
+      write(d, '.agents/tracker-history.json', JSON.stringify(rec));
+      write(d, '.agents/wiki/meta/history-coverage.json', cov({ status: 'selected' }));
+    }, `${H} · 0 topics, 0 claims (inferred), 0 open questions · next: /setup:distil-history --resume billing`],
+    ['row 9', () => {
+      write(d, '.agents/wiki/meta/history-coverage.json', cov({ status: 'distilled', measure: { claims: 4 }, questions: [{ routing: 'ledger', id: 'Q-1' }] }));
+      write(d, 'docs/discovery.md', '# Discovery — X\n\n## Open questions\n\n- **Q-1** — "Which holds?" · basis: history billing 2026-12-15 — gap · ref hq-0123456789ab · owner product owner · blocks slice 1: no\n');
+    }, `${H} · 1 topics, 4 claims (inferred), 1 open questions · next: /discover --fault-lines`],
+  ];
+  for (const [name, set, line] of states) {
+    set();
+    const row = ownerRows(plan(d))[0];
+    assert.equal(row?.[2], line, name);
+    assert.equal(row?.[3], next, name);
+  }
+});
+
+test('OWNER row falls back when history readiness is unavailable', () => {
+  const d = tmpRepo({ git: true });
+  const lib = path.join(d, '.claude', 'lib');
+  fs.mkdirSync(lib, { recursive: true });
+  fs.copyFileSync(SCRIPT, path.join(lib, 'prime-ba.mjs'));
+  for (const f of ['plan-owner.mjs', 'backlog-source.sh']) fs.copyFileSync(path.resolve(HERE, '..', f), path.join(lib, f));
+  frame(d);
+  write(d, '.claude/project-profile.json', `${JSON.stringify({ workflow: { backlog_source: 'none' } })}\n`);
+  const r = run(['plan'], { cwd: d, script: path.join(lib, 'prime-ba.mjs') });
+  assert.equal(r.status, 0, r.stderr);
+  const row = rows(r.stdout, 'OWNER')[0];
+  assert.equal(row?.[2], 'knowledge: no wiki (/setup:createwikillm) (history readiness unavailable)', r.stdout);
+});
+
 test('owner local with an empty or malformed backlog prints MISSING and no backlog layer', () => {
   const d = ownerRepo({ workflow: { backlog_source: 'local' } });
   write(d, '.agents/backlog.md', '');

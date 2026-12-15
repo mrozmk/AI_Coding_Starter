@@ -152,7 +152,7 @@ the PRD or the brief (already in context), no closing summary. Narrate only an a
 - Skipped per reason (`SKIPPED_CAP` / `SKIPPED_MAXLOAD` / `SKIPPED_BUDGET`), naming the skipped items up to `MAXSKIP`
 
 ### Register & backlog — facts
-- First, the `OWNER` row: `Plan owner: <owner> · <knowledge> · <next>` (**Plan owner** — the plan's `OWNER` row is `bash .claude/lib/backlog-source.sh owner` read by `prime-ba.mjs`; rules: `.agents/reference/plan-owner.md`). Under `tracker`, `none` or `invalid` the backlog lines below are replaced by `backlog: not the plan (plan owner <owner>)`
+- First, the `OWNER` row: `Plan owner: <owner> · <knowledge> · <next>` — the knowledge cell is the `history-readiness` line (history state, distilled topics, open history questions, next action); a missing module keeps the wiki line with `(history readiness unavailable)` (**Plan owner** — the plan's `OWNER` row is `bash .claude/lib/backlog-source.sh owner` read by `prime-ba.mjs`; rules: `.agents/reference/plan-owner.md`). Under `tracker`, `none` or `invalid` the backlog lines below are replaced by `backlog: not the plan (plan owner <owner>)`
 - The register header line, the counts per kind and state, the newest `D-n` titles with their `**Approval:**`
 - `backlog-check` output verbatim (errors and warnings), or "clean"
 - `**Detail:**`, `**Last check:**` fresh / stale / none (with the reason) / never checked, `Current` vs `Scope rev` (behind → `/update-backlog`)
