@@ -229,4 +229,23 @@ run jql --project ops_core --all
 [ "$RC" -eq 2 ] || fail "$L: lower-case underscore project must exit 2 (#478), got $RC"
 pass "$L: lower-case underscore project must exit 2 (#478)"
 
+# ---- 12c. jql --key (#467) ---------------------------------------------------------------------
+L='jql --key'
+run jql --project PROJ --term reading --key PROJ-12 --key PROJ-3 --key PROJ-12
+is 'project = "PROJ" AND (text ~ "reading" OR key in (PROJ-12, PROJ-3)) ORDER BY key ASC' 0 "$L"
+run jql --project PROJ --key PROJ-12
+is 'project = "PROJ" AND (key in (PROJ-12)) ORDER BY key ASC' 0 "$L"
+run jql --project PROJ --key OTHER-1
+[ "$RC" -eq 2 ] || fail "$L: a key of another project must exit 2, got $RC"
+case "$OUT" in *'--key must be an issue key of --project'*) ;; *) fail "$L: refusal text: $OUT" ;; esac
+run jql --project PROJ --key proj-1
+[ "$RC" -eq 2 ] || fail "$L: a lower-case key must exit 2, got $RC"
+case "$OUT" in *'--key must be an issue key of --project'*) ;; *) fail "$L: refusal text: $OUT" ;; esac
+KEYS=()
+for i in $(seq 1 51); do KEYS+=(--key "PROJ-$i"); done
+run jql --project PROJ "${KEYS[@]}"
+[ "$RC" -eq 2 ] || fail "$L: 51 keys must exit 2, got $RC"
+case "$OUT" in *'at most 50'*) ;; *) fail "$L: refusal text: $OUT" ;; esac
+pass "$L"
+
 echo "jira-search-read-test: OK ($N checks)"
