@@ -60,9 +60,9 @@ while the Supervisor session that holds it is alive, until `revoke delegation`
 ([roles/supervisor.md](roles/supervisor.md) → Mandate). The usual grant (#437) is the line
 `/delegate` prints — `delegate <questions|permissions|both|everything> for <N>h|<N>d|standing team
 <all|names>` — which the Supervisor records with `team-delegate.sh grant`, both switches at once;
-`everything` (#517) is `both` plus class `operator`, and under it every delegated reply is the
-decision's recommendation (else the Supervisor hands it back), reported to the Operator
-(`team-delegate.sh summary`); `no-human-needed` (#578, `delegate no-human-needed for <N>h|<N>d team
+`everything` (#517, retired from /delegate (#631) and still read from a typed line) is `both` plus
+class `operator`, and under it every delegated reply is the decision's recommendation (else the
+Supervisor hands it back), reported to the Operator (`team-delegate.sh summary`); `no-human-needed` (#578, `delegate no-human-needed for <N>h|<N>d team
 <all|names>`, timed only) is `everything` plus classes `batch`, `merge-policy` and `no-tool`, decided
 freely with no handback and written to the run's decision ledger.
 A pending decision whose class the mandate names (and whose kind its line names) goes to the
@@ -71,17 +71,19 @@ never as the Operator, or hands it back (under `no-human-needed`: decides it, no
 
 ### Scope ladder
 
-The five scopes of the /delegate line, each above the one before it — the one place they are listed:
+The four scopes /delegate offers, in one place. `questions` and `permissions` are two parallel parts; `both` (Questions & permissions, `Q&P` on the status line) joins them, and `no-human-needed` holds all of `both`. Listing order:
 
-`questions < permissions < both < everything < no-human-needed`
+`questions < permissions < both < no-human-needed`
 
-| Scope | Adds | Stays the Operator's |
+| Scope | The Supervisor answers | Still the Operator's |
 |---|---|---|
-| `questions` | the TeamLead's `no-rule` / `lead-unsure` escalations of a question, a plan, a stop and an open item | permissions and clearance, every operator-tier request, deny rules, human-only decisions, plan gates, abandon / stop / close, control verdicts, batch decisions, the merge-policy card |
-| `permissions` | the lead's escalated lead-tier permission asks and the clearance part (stage permission asks of a clearable class) | the questions part and everything `questions` keeps |
-| `both` | both parts | human-only decisions, plan gates, abandon / stop / close, control verdicts, batch decisions, the merge-policy card, deny rules |
-| `everything` (#517) | class `operator`: every decision a TeamLead opens (human-only, plan gate, abandon / stop / close, attention items, control verdicts on its answers), each answered with its recommendation or handed back | the merge-policy card, `--settings-approved`, batch decisions, deny rules, blocked commands, an overlap decision |
-| `no-human-needed` (#578, timed only: at most 7 days, no standing form) | classes `batch`, `merge-policy`, `no-tool` and (#584) `overlap` beside `operator`; any reply the decision's parser takes (the recommendation is recorded, not required); no handback — `decision handback … --unreachable` only after the answer command refused twice on the same binding; every decision and every not-done item in the run's ledger (`<main>/.agents/team/delegated/<team>-<run>.ledger.jsonl`, `team-delegate.sh ledger`), reported first | `--settings-approved` (a tool limit: a terminal-only confirmation), a merge card hit by the `gate`, `settings` or `guards` rule, deny rules and blocked commands (a tool limit, recorded `not done — no tool: …`), an overlap decision under a line typed before #584's scope marker, the hard rules (no force push, no starter history rewrite, no hand push to `main`, no committed secret, no `--force` worktree removal) |
+| `questions` | the TeamLead's `no-rule` / `lead-unsure` escalations of a question, a plan, a stop and an open item — its own answer, or a handback | every permission ask (the lead's lead-tier asks and the clearance part), every operator-tier request, deny rules, human-only decisions, plan gates, abandon / stop / close, control verdicts, batch decisions, the merge-policy card, an overlap decision |
+| `permissions` | the lead's escalated lead-tier permission asks and the clearance part (stage permission asks of a clearable class) — its own answer, or a handback | the escalated questions, plans, stops and open items, every operator-tier request outside the clearance part (a class that is not clearable, or one that falls back to the ordinary ask), deny rules, human-only decisions, plan gates, abandon / stop / close, control verdicts, batch decisions, the merge-policy card, an overlap decision |
+| `both` (Questions & permissions) | the questions part and the permissions part — its own answer, or a handback | every operator-tier request outside the clearance part (a class that is not clearable, or one that falls back to the ordinary ask), deny rules, human-only decisions, plan gates, abandon / stop / close, control verdicts, batch decisions, the merge-policy card, an overlap decision |
+| `no-human-needed` (#578, timed only: at most 7 days, no standing form) | all of `both`, class `operator` (every decision a TeamLead opens: human-only, plan gate, abandon / stop / close, attention items, control verdicts on its answers) and the classes `batch`, `merge-policy`, `no-tool` and (#584) `overlap`; any reply the decision's parser takes (the recommendation is recorded, not required); no handback — `decision handback … --unreachable` only after the answer command refused twice on the same binding; every decision and every not-done item in the run's ledger (`<main>/.agents/team/delegated/<team>-<run>.ledger.jsonl`, `team-delegate.sh ledger`), reported first | `--settings-approved` (a tool limit: a terminal-only confirmation), a merge card hit by the `gate`, `settings` or `guards` rule, deny rules and blocked commands (a tool limit, recorded `not done — no tool: …`), an overlap decision under a line typed before #584's scope marker, the hard rules (no force push, no starter history rewrite, no hand push to `main`, no committed secret, no `--force` worktree removal) |
+
+`everything` (#517) is retired from /delegate (#631) — an older phrase that still works: all of `both` plus class `operator`, every reply the decision's recommendation, else a handback; the merge-policy card, `--settings-approved`, batch decisions, deny rules, blocked commands and an overlap decision stay the Operator's.
+`previous-session`: a grant of an earlier Supervisor session whose history this profile cannot read is judged by its record's term — a revoke typed there cannot be seen.
 
 | Class | Covers | Delegable |
 |---|---|---|

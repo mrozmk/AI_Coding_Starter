@@ -66,6 +66,22 @@ say_sup() {  # say_sup <text> [<seconds from now>] — the Operator types a whol
   jq -nc --arg u "u-op-$umsg" --arg t "$1" --arg ts "$(utc "${2:-0}")" '{type: "user", uuid: $u, timestamp: $ts, message: {role: "user", content: $t}}' >> "$SUPT"
 }
 DG() { (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor bash "$MAIN/.claude/lib/team-delegate.sh" "$@") > "$T/dg.out" 2>&1 < /dev/null; DGRC=$?; }
+# #631 — the Supervisor's session history (session-registry.sh writes it) and fresh histories:
+# addsess <sid> [<secs from now>] appends one session; fresh — no record, no session history, sup-1
+# and sup-2 holding only a start line, sup-3 none, sup-1 registered and typing.
+SESSF="$MAIN/.agents/team/registry/Supervisor.sessions.jsonl"
+addsess() { jq -nc --arg s "$1" --arg at "$(utc "${2:-0}")" '{session_id: $s, at: $at}' >> "$SESSF"; }
+hist() { jq -nc --arg u "u-start-$1" '{type: "user", uuid: $u, timestamp: "2026-01-01T00:00:00Z", message: {role: "user", content: "hello"}}' > "$SUPD/$1.jsonl"; }
+fresh() { rm -f "$MF" "$SESSF" "$SUPD/sup-3.jsonl"; hist sup-1; hist sup-2; setreg sup-1; SUPT="$SUPD/sup-1.jsonl"; }
+# backdate <secs> — the last row of $SUPT moved to <secs> from now, and the record with it when it
+# names that row (granted_at, and expires_at by the same shift).
+backdate() { local u ts; u="$(tail -n 1 "$SUPT" | jq -r .uuid)"; ts="$(utc "$1")"
+  jq -c --arg u "$u" --arg ts "$ts" 'if .uuid == $u then .timestamp = $ts else . end' "$SUPT" > "$T/bd.tmp" && cat "$T/bd.tmp" > "$SUPT"
+  if [ -f "$MF" ] && [ "$(jq -r '.uuid // ""' "$MF")" = "$u" ]; then
+    jq --arg ts "$ts" '((($ts | fromdateiso8601) - (.granted_at | fromdateiso8601))) as $d | .granted_at = $ts
+      | if .expires_at == null then . else .expires_at = ((.expires_at | fromdateiso8601) + $d | todateiso8601) end' "$MF" > "$T/mf.tmp" \
+      && cat "$T/mf.tmp" > "$MF"
+  fi; }
 STPATH=""
 ST() { (cd "$MAIN" && env ${STPATH:+PATH="$STPATH"} TMPDIR="$T/st-tmp" bash .claude/lib/team-delegate-status.sh) > "$T/st.out" 2> "$T/st.err" < /dev/null; STRC=$?; }
 sj() { jq -r "$1" "$T/st.out" 2>/dev/null; }
@@ -111,14 +127,25 @@ if want status; then
     "status active standing" "grant $g6; $(cat "$T/st.out")"
 
   # 7 — revoked
-  say_sup "revoke delegation"; STW; cp "$T/st.out" "$T/out-7"
+  say_sup "revoke delegation"; r7="$(tail -n 1 "$SUPT" | jq -r .timestamp)"; STW; cp "$T/st.out" "$T/out-7"
   ok '[ "$(sj .reason)" = revoked ] && sj .detail | grep -q "revoke delegation"' "status revoked" "$(cat "$T/st.out")"
+  # #631: the end of the grant — the first cancel after the last grant line, never a later one.
+  ok '[ "$(sj .ended_at)" = "$r7" ]' "status revoked carries the revoke time" "want $r7; $(cat "$T/st.out")"
+  cp "$SUPT" "$T/supt.bak"; say_sup "revoke delegation" 120; STW; cp "$T/supt.bak" "$SUPT"
+  ok '[ "$(sj .reason)" = revoked ] && [ "$(sj .ended_at)" = "$r7" ]' "status repeated revoke keeps the first end" "want $r7; $(cat "$T/st.out")"
 
   # 8 — expired: typed 25 h ago, for 24 h
   say_sup "delegate questions for 24h team all" -90000
   x8="$(tail -n 1 "$SUPT" | jq -r '.timestamp | fromdateiso8601 + 86400 | todateiso8601')"; STW
   ok '[ "$(sj .reason)" = expired ] && [ "$(sj .grant.expires_at)" = "$x8" ] && [ "$(sj .grant.session)" = current ] && [ "$(sj .grant.form)" = grant ] && [ "$(sj .grant.scope)" = questions ]' \
     "status expired" "want $x8; $(cat "$T/st.out")"
+  ok '[ "$(sj .ended_at)" = "$x8" ]' "status expired carries ended_at" "want $x8; $(cat "$T/st.out")"
+  # A revoke typed an hour after a 1 h term ran out: the term's end stays the end. Backdated rows
+  # sort before the fixture's recent ones, so the history is set aside for the case.
+  cp "$SUPT" "$T/supt.bak"; head -n 1 "$T/supt.bak" > "$SUPT"
+  say_sup "delegate questions for 1h team all" -10800; x8b="$(tail -n 1 "$SUPT" | jq -r '.timestamp | fromdateiso8601 + 3600 | todateiso8601')"
+  say_sup "revoke delegation" -3600; STW; cp "$T/supt.bak" "$SUPT"
+  ok '[ "$(sj .reason)" = revoked ] && [ "$(sj .ended_at)" = "$x8b" ]' "status revoke after the term keeps the term's end" "want $x8b; $(cat "$T/st.out")"
 
   # 9 — a grant whose time cannot be read
   cp "$SUPT" "$T/supt.bak"
@@ -145,12 +172,26 @@ if want status; then
     "status previous-session unconfirmed" "$(cat "$T/out-12a") / $(cat "$T/out-12b")"
 
   # 13 — the old session's history ends with a revoke
-  say_sup "revoke delegation"; STW
+  say_sup "revoke delegation"; r13="$(tail -n 1 "$SUPT" | jq -r .timestamp)"; STW
   ok '[ "$(sj .reason)" = revoked ] && [ -n "$(sj ".detail // empty")" ]' "status previous session revoked there" "$(cat "$T/st.out")"
+  ok '[ "$(sj .ended_at)" = "$r13" ]' "status previous session revoked there carries its time" "want $r13; $(cat "$T/st.out")"
 
-  # 14 — the previous session's record is past its term
+  # 14 — the previous session's record is past its term, its history ends with the revoke
   jq --arg e "$(utc -7200)" '.expires_at = $e' "$MF" > "$T/mf.tmp" && cat "$T/mf.tmp" > "$MF"; STW
-  ok '[ "$(sj .reason)" = expired ] && [ "$(sj .grant.session)" = previous ]' "status previous record expired" "$(cat "$T/st.out")"
+  ok '[ "$(sj .reason)" = revoked ] && [ "$(sj .grant.session)" = previous ] && [ "$(sj .ended_at)" = "$r13" ]' \
+    "status previous revoke outlives the record's term" "want $r13; $(cat "$T/st.out")"
+  # … and with that history out of reach the record's term decides
+  x14="$(jq -r .expires_at "$MF")"; mv "$SUPT" "$T/sup-1.away"; STW; mv "$T/sup-1.away" "$SUPT"
+  ok '[ "$(sj .reason)" = expired ] && [ "$(sj .grant.session)" = previous ] && [ "$(sj .ended_at)" = "$x14" ]' \
+    "status previous record expired" "want $x14; $(cat "$T/st.out")"
+  # A fresh grant of sup-1, past its term, still governing there; then one replaced there.
+  setreg sup-1; say_sup "delegate questions for 24h team all"; DG grant; setreg sup-2
+  x14b="$(utc -7200)"; jq --arg e "$x14b" '.expires_at = $e' "$MF" > "$T/mf.tmp" && cat "$T/mf.tmp" > "$MF"; STW
+  ok '[ "$(sj .reason)" = expired ] && [ "$(sj .grant.session)" = previous ] && [ "$(sj .ended_at)" = "$x14b" ]' \
+    "status previous record expired with its history" "want $x14b; $(cat "$T/st.out")"
+  setreg sup-1; say_sup "delegate questions for 24h team all"; DG grant; say_sup "delegate permissions for 8h team all"; setreg sup-2; STW
+  ok '[ "$(sj .reason)" = none ]' "status previous grant replaced there is none" "$(cat "$T/st.out")"
+  setreg sup-1
 
   # 15 — no current transcript and no record of another session
   mv "$MF" "$T/mf.aside"; setreg sup-3; STW; cp "$T/st.out" "$T/out-15"; mv "$T/mf.aside" "$MF"; setreg sup-1
@@ -184,7 +225,7 @@ EOF
   STPATH="$T/rot/bin:$PATH"; ST; STPATH=""; cp "$T/st.out" "$T/out-16a"; setreg sup-1
   say_sup "revoke delegation"; cp "$SUPT" "$T/supt.bak"; rm -f "$T/rot/n" "$T/rot/done"; ROT_MODE=cut
   STPATH="$T/rot/bin:$PATH"; ST; STPATH=""; cp "$T/st.out" "$T/out-16b"; cp "$T/supt.bak" "$SUPT"; d16="$([ -e "$T/rot/done" ] && echo cut)"
-  ok '[ "$(jq -r .reason "$T/out-16a")" = unknown ] && jq -r .detail "$T/out-16a" | grep -q "changed during the read" && [ "$(jq -r .reason "$T/out-16b")" = unknown ] && [ "$d16" = cut ]' \
+  ok '[ "$(jq -r .reason "$T/out-16a")" = unknown ] && jq -r .detail "$T/out-16a" | grep -q "changed during the read" && [ "$(jq -r .reason "$T/out-16b")" = unknown ] && [ "$d16" = cut ] && jq -e "has(\"ended_at\") | not" "$T/out-16a" >/dev/null && jq -e "has(\"ended_at\") | not" "$T/out-16b" >/dev/null' \
     "status session change during read is unknown" "$(cat "$T/out-16a") / $(cat "$T/out-16b") / $d16"
 
   # 17 — a team clone is refused
@@ -219,14 +260,57 @@ EOF
   ok '[ "$c20" = 0 ] && [ "$(jq -r .reason "$T/c20.out")" = unknown ] && jq -r .detail "$T/c20.out" | grep -q library && [ "$(jq -r .session_id "$T/c20.out")" = "$(jq -r .session_id "$T/nolib/.agents/team/registry/Supervisor.json")" ] && [ -n "$(jq -r ".at // empty" "$T/c20.out")" ]' \
     "status missing library is unknown" "rc $c20; $(cat "$T/c20.out" "$T/c20.err" | head -c 300)"
 
+  # #631 — the session chain: a revoke typed in another Supervisor session ends the grant, and no
+  # later revoke moves its end. Each case starts from fresh histories.
+  fresh; say_sup "delegate questions for 7d team all"; DG grant; backdate -100000; addsess sup-1
+  setreg sup-2; addsess sup-2; SUPT="$SUPD/sup-2.jsonl"; say_sup "revoke delegation" -90000; ra="$(tail -n 1 "$SUPT" | jq -r .timestamp)"
+  setreg sup-3; addsess sup-3; : > "$SUPD/sup-3.jsonl"; STW
+  ok '[ "$(sj .reason)" = revoked ] && [ "$(sj .grant.session)" = previous ] && [ "$(sj .ended_at)" = "$ra" ]' \
+    "status a revoke in an intervening session ends the grant" "want $ra; $(cat "$T/st.out")"
+
+  fresh; say_sup "delegate questions for 24h team all"; DG grant; backdate -100000
+  xp="$(tail -n 1 "$SUPT" | jq -r '.timestamp | fromdateiso8601 + 86400 | todateiso8601')"
+  DG pause; setreg sup-2; addsess sup-1; addsess sup-2; SUPT="$SUPD/sup-2.jsonl"; say_sup "revoke delegation"; STW
+  ok '[ "$(sj .reason)" = revoked ] && [ "$(sj .ended_at)" = "$xp" ]' "status pause then revoke keeps the grant's end" "want $xp; $(cat "$T/st.out")"
+
+  # slrender <status file> → the status line rendered from that status as a fresh cache, no colour
+  slrender() { local d="$T/slr" s; mkdir -p "$d"; s="$(jq -r .session_id "$1")"
+    jq -c --argjson at "$(( $(date +%s) * 1000 ))" '{at: $at, session_id: .session_id, status: .}' "$1" > "$d/claude-delegation-status-$s.json"
+    jq -nc --arg s "$s" --arg r "$MAIN" '{session_id: $s, workspace: {project_dir: $r}, model: {display_name: "M"}}' \
+      | env TMPDIR="$d" node "$SRC/.claude/skills/cache-handoff/statusline.cjs" 2>/dev/null | sed "s/$(printf '\033')\[[0-9;]*m//g"; }
+  fresh; say_sup "delegate questions for 24h team all"; DG grant
+  jq --arg e "$(utc 3600)" '.expires_at = $e' "$MF" > "$T/mf.tmp" && cat "$T/mf.tmp" > "$MF"
+  hist sup-1; say_sup "revoke delegation" -600; ro="$(tail -n 1 "$SUPT" | jq -r .timestamp)"; setreg sup-2; STW; cp "$T/st.out" "$T/out-ro"
+  so="$(slrender "$T/out-ro")"
+  ok '[ "$(jq -r .reason "$T/out-ro")" = revoked ] && [ "$(jq -r .ended_at "$T/out-ro")" = "$ro" ] && grep -q "grant revoked" <<<"$so"' \
+    "status previous history with only a revoke" "want $ro; $(cat "$T/out-ro"); render: $so"
+
+  fresh; say_sup "delegate questions standing team all"; DG grant; hist sup-1; say_sup "hello"; setreg sup-2; STW
+  ok '[ "$(sj .reason)" = none ]' "status previous history with no instruction is none" "$(cat "$T/st.out")"
+
+  fresh; say_sup "delegate questions for 24h team all"; DG grant; backdate -100000
+  say_sup "revoke delegation" -95000; rf="$(tail -n 1 "$SUPT" | jq -r .timestamp)"; uf="$(tail -n 1 "$SUPT" | jq -r .uuid)"
+  setreg sup-2; SUPT="$SUPD/sup-2.jsonl"; say_sup "revoke delegation"; STW; cp "$T/st.out" "$T/out-f1"
+  jq -c --arg u "$uf" 'select(.uuid != $u)' "$SUPD/sup-1.jsonl" > "$T/f.tmp" && cat "$T/f.tmp" > "$SUPD/sup-1.jsonl"
+  xf="$(utc -93000)"; jq --arg e "$xf" '.expires_at = $e' "$MF" > "$T/mf.tmp" && cat "$T/mf.tmp" > "$MF"; STW
+  ok '[ "$(jq -r .reason "$T/out-f1")" = revoked ] && [ "$(jq -r .ended_at "$T/out-f1")" = "$rf" ] && [ "$(sj .reason)" = revoked ] && [ "$(sj .ended_at)" = "$xf" ]' \
+    "status a fresh revoke in a later session keeps the earlier end" "want $rf then $xf; $(cat "$T/out-f1") / $(cat "$T/st.out")"
+
+  fresh; say_sup "delegate everything for 24h team all"; DG grant; ge="$DGRC"; STW; DG show; cp "$T/dg.out" "$T/show-e"
+  say_sup "delegate both for 24h team all"; DG grant; DG show; cp "$T/dg.out" "$T/show-b"
+  ok '[ "$ge" = 0 ] && [ "$(sj .reason)" = active ] && [ "$(sj .grant.what)" = everything ] && grep -qF "scope everything is retired from /delegate (#631)" "$T/show-e" && grep -qF "human-only: covered — every decision a TeamLead opens (except a batch and an overlap decision)" "$T/show-e" && grep -qF "human-only: off — questions & permissions" "$T/show-b" && ! grep -q retired "$T/show-b"' \
+    "status everything grant still records and show names its retirement" "grant $ge; $(cat "$T/st.out"); $(cat "$T/show-e") / $(cat "$T/show-b")"
+  fresh
+
   # 21 — the JSON shape over several reasons
   shape_ok() { jq -e '(has("reason") and has("at") and has("session_id"))
       and (if .reason == "active" then true else ((.detail | type) == "string" and (.detail | length) > 0) end)
       and (has("confirmed") == (.reason == "previous-session"))
-      and (((.grant | type) == "object") == (.reason as $r | ["active", "paused", "expired", "previous-session"] | index($r) != null))' "$1" >/dev/null 2>&1; }
-  shapes_ok() { local f; for f in 1 3 7 11 15; do shape_ok "$T/out-$f" || return 1; done; }
+      and (((.grant | type) == "object") == (.reason as $r | ["active", "paused", "expired", "previous-session"] | index($r) != null))
+      and (if has("ended_at") then ((.ended_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")) and (.reason == "expired" or .reason == "revoked")) else true end)' "$1" >/dev/null 2>&1; }
+  shapes_ok() { local f; for f in 1 3 7 11 15 16a 16b; do shape_ok "$T/out-$f" || return 1; done; }
   ok 'shapes_ok' "status json shape" \
-    "$(for f in 1 3 7 11 15; do cat "$T/out-$f"; done | head -c 600)"
+    "$(for f in 1 3 7 11 15 16a 16b; do cat "$T/out-$f"; done | head -c 600)"
 
   # 2 — checked last: no STW call changed a byte of the three snapped trees
   ok '[ "$WFAIL" = 0 ] && [ "$STWN" -ge 15 ]' "status writes nothing" "runs $STWN; $(cat "$T"/snap.diff.* 2>/dev/null | head -n 10)"
@@ -256,16 +340,17 @@ EOF
   # at_fmt <tz|""> <epoch> <format> — "" is the host zone (an empty TZ would mean UTC).
   at_fmt() { if [ -n "$1" ]; then TZ="$1" epoch_fmt "$2" "$3"; else epoch_fmt "$2" "$3"; fi; }
   today_in() { if [ -n "$1" ]; then TZ="$1" date +%F; else date +%F; fi; }
-  # ends_of <tz|""> <epoch> — the expected `ends` text: HH:MM, or MM-DD HH:MM on another local date.
-  ends_of() { if [ "$(at_fmt "$1" "$2" +%F)" = "$(today_in "$1")" ]; then at_fmt "$1" "$2" +%H:%M; else at_fmt "$1" "$2" '+%m-%d %H:%M'; fi; }
-  # gt <expires epoch|+secs|-secs|standing> [<teams json>] — a grant (±secs: from now; Bash 3.2
-  # misparses $(( … )) nested in a quoted $( … ), so callers pass the offset);
+  # ends_of <tz|""> <epoch> — the expected end text: HH:MM, or <day> <Mon> HH:MM on another local date.
+  ends_of() { local d; if [ "$(at_fmt "$1" "$2" +%F)" = "$(today_in "$1")" ]; then at_fmt "$1" "$2" +%H:%M
+    else d="$(at_fmt "$1" "$2" +%d)"; d=$((10#$d)); echo "$d $(LC_ALL=C at_fmt "$1" "$2" +%b) $(at_fmt "$1" "$2" +%H:%M)"; fi; }
+  # gt <expires epoch|+secs|-secs|standing> [<teams json>] [<scope word>] — a grant (±secs: from
+  # now; Bash 3.2 misparses $(( … )) nested in a quoted $( … ), so callers pass the offset);
   # mkst <reason> [<grant|null>] [<extra>] — a status of sup-1
   gt() { local e="$1"; case "$e" in [+-]*) e=$(( $(nows) $e )) ;; esac
     if [ "$e" = standing ]; then
-      jq -nc --argjson t "${2:-[]}" '{id: "m-x", form: "grant", what: "questions", scope: "questions", teams: $t, standing: true, expires_at: null, session_id: "sup-1", session: "current"}'
+      jq -nc --argjson t "${2:-[]}" --arg w "${3:-questions}" '{id: "m-x", form: "grant", what: $w, scope: $w, teams: $t, standing: true, expires_at: null, session_id: "sup-1", session: "current"}'
     else
-      jq -nc --argjson e "$e" --argjson t "${2:-[]}" '{id: "m-x", form: "grant", what: "questions", scope: "questions", teams: $t, standing: false, expires_at: ($e | todateiso8601), session_id: "sup-1", session: "current"}'
+      jq -nc --argjson e "$e" --argjson t "${2:-[]}" --arg w "${3:-questions}" '{id: "m-x", form: "grant", what: $w, scope: $w, teams: $t, standing: false, expires_at: ($e | todateiso8601), session_id: "sup-1", session: "current"}'
     fi; }
   mkst() { local x="${3:-}"; [ -n "$x" ] || x='{}'
     jq -nc --arg r "$1" --argjson g "${2:-null}" --argjson x "$x" '{reason: $r, at: "2026-01-01T00:00:00Z", session_id: "sup-1"} + (if $g != null then {grant: $g} else {} end) + $x'; }
@@ -273,7 +358,8 @@ EOF
   newcase() { CT="$T/sl-$1"; TD="$CT/tmp"; mkdir -p "$TD"; CF="$TD/claude-delegation-status-sup-1.json"
     LK="$TD/claude-delegation-status-sup-1.lock"; CTL="$CF.ctl"; RROOT="$R"; RSID=sup-1; PX='{}'
     mkst active "$(gt standing)" > "$CT/stub.json"; }
-  cache_put() {  # cache_put <status json> <age s> [<sid>]
+  cache_put() {  # cache_put <status json> <age s> [<sid>] — a fixture that is no JSON object fails
+    jq -e 'type == "object"' <<<"$1" >/dev/null 2>&1 || { echo "FAIL [fixture $(printf '%s' "$1" | head -c 80)]"; fail=1; }
     jq -nc --argjson s "$1" --argjson at "$(( ($(nows) - $2) * 1000 ))" --arg sid "${3:-sup-1}" '{at: $at, session_id: $sid, status: $s}' \
       > "$TD/claude-delegation-status-${3:-sup-1}.json"; }
   render() {  # render [<VAR=value>…] — raw output → $T/sl.out, without colour → $T/sl.txt
@@ -304,7 +390,7 @@ EOF
   # 3 — a fresh cache renders its countdown and starts no refresh
   newcase 3; E3=$(( $(nows) + 5 * 3600 + 7 * 60 )); X3="$(ends_of Asia/Tokyo "$E3")"
   cache_put "$(mkst active "$(gt "$E3")")" 1; render TZ=Asia/Tokyo; sleep 1
-  ok 'grep -qE "grant questions · 5h(6|7)m left · ends $X3( |$)" "$T/sl.txt" && grep -q tokens "$T/sl.txt" && grep -q " · M" "$T/sl.txt" && [ ! -e "$CT/stub.log" ] && [ ! -e "$LK" ]' \
+  ok 'grep -qE "grant questions · 5h(6|7)m left · ends $X3 · team all( |$)" "$T/sl.txt" && grep -q tokens "$T/sl.txt" && grep -q " · M" "$T/sl.txt" && [ ! -e "$CT/stub.log" ] && [ ! -e "$LK" ]' \
     "fresh cache renders without a refresh" "want ends $X3; $(txt)"
 
   # 4 — the text of every reason, each from a fresh cache
@@ -312,12 +398,13 @@ EOF
   rr() {  # rr <status json> <grep -E pattern> [<must not contain>]
     cache_put "$1" 1; render
     if grep -qE "$2" "$T/sl.txt" && { [ -z "${3:-}" ] || ! grep -qF "$3" "$T/sl.txt"; }; then :; else r4="$r4 [$2: $(txt)]"; fi; }
-  rr "$(mkst active "$(gt standing)")" "grant questions · standing"
-  rr "$(mkst previous-session "$(gt +3600)" '{"confirmed": true, "detail": "x"}')" "⚠ grant ended with an earlier Supervisor session — type it again"
-  rr "$(mkst previous-session "$(gt +3600)" '{"confirmed": false, "detail": "x"}')" "⚠ grant of an earlier Supervisor session is off here — type it again if wanted"
-  rr "$(mkst expired "$(gt -600)" '{"detail": "the grant'"'"'s term ended"}')" "grant expired [0-9]{2}:[0-9]{2}"
+  e4a=$((now4 - 600)); e4b=$((now4 - 60))
+  rr "$(mkst active "$(gt standing)")" "grant questions · standing · team all"
+  rr "$(mkst previous-session "$(gt +3600)" '{"confirmed": true, "detail": "x"}')" "⚠ grant questions ended with an earlier Supervisor session — type it again · team all"
+  rr "$(mkst previous-session "$(gt +3600)" '{"confirmed": false, "detail": "x"}')" "⚠ grant questions of an earlier Supervisor session is off here — type it again if wanted · team all"
+  rr "$(mkst expired "$(gt "$e4a")" '{"detail": "the grant'"'"'s term ended"}')" "grant questions expired $(ends_of "" "$e4a") · team all"
   rr "$(mkst paused "$(gt +3600)" '{"detail": "not recorded"}')" "grant paused"
-  rr "$(mkst paused "$(gt -60)" '{"detail": "not recorded"}')" "grant expired [0-9]{2}:[0-9]{2}" "paused"
+  rr "$(mkst paused "$(gt "$e4b")" '{"detail": "not recorded"}')" "grant questions expired $(ends_of "" "$e4b") · team all" "paused"
   rr "$(mkst revoked null '{"detail": "revoke delegation"}')" "grant revoked"
   rr "$(mkst unknown null '{"detail": "the Supervisor session'"'"'s history cannot be read whole"}')" "grant \? history unreadable"
   rr "$(mkst unknown null '{"detail": "the Supervisor session changed during the read"}')" "grant \? session changed"
@@ -326,8 +413,8 @@ EOF
   rr "$(mkst unknown null '{"detail": "the status call failed"}')" "grant \? failed"
   rr "$(mkst unknown null '{"detail": "the status call timed out"}')" "grant \? timed out"
   rr "$(mkst none null '{"detail": "no grant"}')" "no grant"
-  rr "$(mkst active "$(gt -60)")" "grant expired" "left"
-  rr "$(mkst active "$(gt +1800)")" "grant questions · (30|29)m left"
+  rr "$(mkst active "$(gt "$e4b")")" "grant questions expired $(ends_of "" "$e4b") · team all" "left"
+  rr "$(mkst active "$(gt +1800)")" "grant questions · (30|29)m left · ends [^·]+ · team all"
   ok '[ -z "$r4" ] && [ ! -e "$CT/stub.log" ]' "render reasons" "$r4"
 
   # 5 — no cache: two renders say checking, one refresh runs and its answer lands
@@ -377,7 +464,7 @@ EOF
   say_sup "delegate questions for 24h team all"; DG grant; g10="$DGRC"
   render; t10a="$(txt)"; waitfor "$CF" 30; waitgone "$LK" 10; render; t10b="$(txt)"
   E10="$(jq -r '.expires_at | fromdateiso8601' "$MF" 2>/dev/null)"; X10="$(ends_of "" "${E10:-0}")"
-  ok '[ "$g10" = 0 ] && grep -q "grant ? checking" <<<"$t10a" && grep -qE "grant questions · 23h(59|58)m left · ends $X10( |$)" <<<"$t10b"' \
+  ok '[ "$g10" = 0 ] && grep -q "grant ? checking" <<<"$t10a" && grep -qE "grant questions · 23h(59|58)m left · ends $X10 · team all( |$)" <<<"$t10b"' \
     "real status end to end" "grant $g10; $t10a / $t10b; want ends $X10; cache $(cat "$CF" 2>/dev/null)"
 
   # 11 — the real call after an account switch: the red alert, then a revoke in the old history clears it
@@ -385,7 +472,7 @@ EOF
   setreg sup-2; RSID=sup-2; render; waitfor "$CF2" 30; waitgone "$LK2" 10; render; cp "$T/sl.out" "$T/sl11a.out"
   say_sup "revoke delegation"; rm -f "$CF2"; render; waitfor "$CF2" 30; waitgone "$LK2" 10; render; t11b="$(txt)"
   setreg sup-1
-  ok 'grep -qF "${RED_ESC}⚠ grant ended with an earlier Supervisor session — type it again" "$T/sl11a.out" && grep -q "grant revoked" <<<"$t11b" && ! grep -qF "⚠" <<<"$t11b"' \
+  ok 'grep -qF "${RED_ESC}⚠ grant questions ended with an earlier Supervisor session — type it again" "$T/sl11a.out" && grep -q "grant revoked" <<<"$t11b" && ! grep -qF "⚠" <<<"$t11b"' \
     "real account switch alerts then revoke clears it" "$(cat -v "$T/sl11a.out") / $t11b"
 
   # 12 — the other segments are unchanged around the new one
@@ -444,10 +531,13 @@ EOF
   bad17 "$(jq -nc --argjson s "$(mkst previous-session "$(gt standing)" '{"confirmed": "yes", "detail": "x"}')" --argjson at "$nm" '{at: $at, session_id: "sup-1", status: $s}')"
   bad17 "$(jq -nc --argjson s "$(mkst active "$(gt standing | jq -c '.teams = "a"')")" --argjson at "$nm" '{at: $at, session_id: "sup-1", status: $s}')"
   bad17 "$(jq -nc --argjson s "$(mkst active "$(gt +3600 | jq -c '.expires_at = "bad"')")" --argjson at "$nm" '{at: $at, session_id: "sup-1", status: $s}')"
-  ok '[ -z "$r17" ] && [ "$n17" = 6 ]' "malformed cache is a miss" "$r17"
+  bad17 "$(jq -nc --argjson s "$(mkst expired "$(gt -600)" '{"detail": "x", "ended_at": "bad"}')" --argjson at "$nm" '{at: $at, session_id: "sup-1", status: $s}')"
+  bad17 "$(jq -nc --argjson s "$(mkst expired "$(gt -600)" '{"detail": "x", "ended_at": "0"}')" --argjson at "$nm" '{at: $at, session_id: "sup-1", status: $s}')"
+  bad17 "$(jq -nc --argjson s "$(mkst active "$(gt +3600 | jq -c '.scope = ""')")" --argjson at "$nm" '{at: $at, session_id: "sup-1", status: $s}')"
+  ok '[ -z "$r17" ] && [ "$n17" = 9 ]' "malformed cache is a miss" "$r17"
 
   # 18 — an end on another local date shows that date
-  newcase 18; E18=$(( $(nows) + 2 * 86400 )); X18="$(at_fmt America/New_York "$E18" '+%m-%d %H:%M')"
+  newcase 18; E18=$(( $(nows) + 2 * 86400 )); X18="$(ends_of America/New_York "$E18")"
   cache_put "$(mkst active "$(gt "$E18")")" 1; render TZ=America/New_York
   ok 'grep -qF "ends $X18" "$T/sl.txt"' "ends shows the date past midnight" "want $X18; $(txt)"
 
@@ -460,11 +550,100 @@ EOF
 
   # 20 — a previous-session alert whose grant has ended renders as expired
   newcase 20; r20=""
+  e20=$(( $(nows) - 60 )); X20="$(ends_of "" "$e20")"
   for c20 in true false; do
-    x20="{\"confirmed\": $c20, \"detail\": \"x\"}"; s20="$(mkst previous-session "$(gt -60)" "$x20")"; cache_put "$s20" 1; render
-    grep -qE "grant expired [0-9]{2}:[0-9]{2}" "$T/sl.txt" && ! grep -qF "⚠" "$T/sl.txt" || r20="$r20 [$c20: $(txt)]"
+    x20="{\"confirmed\": $c20, \"detail\": \"x\"}"; s20="$(mkst previous-session "$(gt "$e20")" "$x20")"; cache_put "$s20" 1; render
+    grep -qF "grant questions expired $X20 · team all" "$T/sl.txt" && ! grep -qF "⚠" "$T/sl.txt" || r20="$r20 [$c20: $(txt)]"
   done
   ok '[ -z "$r20" ]' "expired previous-session alert turns to expired" "$r20"
+
+  # #631 — an ended grant keeps its scope, end and teams; 24 h after it ended the line says no grant.
+  newcase 21; e21=$(( $(nows) - 600 )); X21="$(ends_of "" "$e21")"
+  cache_put "$(mkst expired "$(gt "$e21" '["alpha","beta"]' no-human-needed)" '{"detail": "x"}')" 1; render; t21a="$(txt)"
+  cache_put "$(mkst expired "$(gt "$e21" '[]' no-human-needed)" '{"detail": "x"}')" 1; render; t21b="$(txt)"
+  ok 'grep -qF "grant no-human-needed expired $X21 · team alpha,beta" <<<"$t21a" && grep -qF "grant no-human-needed expired $X21 · team all" <<<"$t21b"' \
+    "expired names scope date and teams" "want $X21; $t21a / $t21b"
+
+  # Two zones 12 h apart: an end 12 h ago is on the previous local date in exactly one of them.
+  newcase 22; e22=$(( $(nows) - 43200 )); r22=""
+  for st22 in expired paused true false; do
+    case "$st22" in
+      expired|paused) s22="$(mkst "$st22" "$(gt "$e22")" '{"detail": "x"}')" ;;
+      *) s22="$(mkst previous-session "$(gt "$e22")" "{\"confirmed\": $st22, \"detail\": \"x\"}")" ;;
+    esac
+    m22=0
+    for tz22 in Etc/UTC Etc/GMT-12; do
+      w22="grant questions expired $(ends_of "$tz22" "$e22") · team all"
+      cache_put "$s22" 1; render TZ="$tz22"
+      grep -qF "$w22" "$T/sl.txt" || r22="$r22 [$st22 $tz22: want $w22; $(txt)]"
+      ! grep -qE ' (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ' <<<"$w22" || m22=$((m22 + 1))
+    done
+    [ "$m22" = 1 ] || r22="$r22 [$st22: $m22 dated texts]"
+  done
+  ok '[ -z "$r22" ]' "ended states dated in two zones" "$r22"
+
+  newcase 23; r23=""
+  for c23 in true false; do
+    cache_put "$(mkst previous-session "$(gt +3600 '["alpha"]' everything)" "{\"confirmed\": $c23, \"detail\": \"x\"}")" 1; render
+    if [ "$c23" = true ]; then w23="⚠ grant everything ended with an earlier Supervisor session — type it again · team alpha"
+    else w23="⚠ grant everything of an earlier Supervisor session is off here — type it again if wanted · team alpha"; fi
+    grep -qF "$w23" "$T/sl.txt" || r23="$r23 [$c23: $(txt)]"
+  done
+  ok '[ -z "$r23" ]' "in-term previous-session alerts name scope and teams" "$r23"
+
+  newcase 24; r24=""
+  cache_put "$(mkst active "$(gt +7200 '[]' both)")" 1; render; grep -qF "grant Q&P · " "$T/sl.txt" || r24="$r24 [active: $(txt)]"
+  cache_put "$(mkst expired "$(gt -600 '[]' both)" '{"detail": "x"}')" 1; render; grep -qF "grant Q&P expired " "$T/sl.txt" || r24="$r24 [expired: $(txt)]"
+  cache_put "$(mkst previous-session "$(gt +3600 '[]' both)" '{"confirmed": true, "detail": "x"}')" 1; render
+  grep -qF "⚠ grant Q&P ended with" "$T/sl.txt" || r24="$r24 [previous: $(txt)]"
+  ok '[ -z "$r24" ] && ! grep -q "grant both" "$T/sl.txt"' "both shows as Q&P" "$r24"
+
+  newcase 25; r25=""
+  for w25 in questions permissions no-human-needed everything; do
+    cache_put "$(mkst active "$(gt +7200 '[]' "$w25")")" 1; render; grep -qF "grant $w25 · " "$T/sl.txt" || r25="$r25 [active $w25: $(txt)]"
+    cache_put "$(mkst expired "$(gt -600 '[]' "$w25")" '{"detail": "x"}')" 1; render; grep -qF "grant $w25 expired " "$T/sl.txt" || r25="$r25 [expired $w25: $(txt)]"
+  done
+  ok '[ -z "$r25" ]' "every scope word renders" "$r25"
+
+  # One minute either side of the 24 h boundary (render reads the clock after the fixture).
+  newcase 26; r26=""
+  gone26() {  # gone26 <label> <status json> — the line says no grant and names no grant
+    cache_put "$2" 1; render; grep -q "no grant" "$T/sl.txt" && ! grep -qE "grant (questions|revoked)" "$T/sl.txt" || r26="$r26 [$1: $(txt)]"; }
+  gone26 expired "$(mkst expired "$(gt -86460)" '{"detail": "x"}')"
+  gone26 active "$(mkst active "$(gt -86460)")"
+  gone26 paused "$(mkst paused "$(gt -86460)" '{"detail": "x"}')"
+  gone26 previous "$(mkst previous-session "$(gt -86460)" '{"confirmed": true, "detail": "x"}')"
+  cache_put "$(mkst expired "$(gt -86340)" '{"detail": "x"}')" 1; render; grep -q "grant questions expired" "$T/sl.txt" || r26="$r26 [in 24 h: $(txt)]"
+  cache_put "$(mkst active "$(gt +518400)")" 1; render; grep -q "left" "$T/sl.txt" || r26="$r26 [7 days: $(txt)]"
+  gone26 ended_at "$(mkst expired "$(gt -3600)" "{\"detail\": \"x\", \"ended_at\": \"$(utc -90000)\"}")"
+  ok '[ -z "$r26" ]' "an ended grant leaves the line after 24 hours" "$r26"
+
+  newcase 27; r27=""
+  cache_put "$(mkst revoked null "{\"detail\": \"x\", \"ended_at\": \"$(utc -86460)\"}")" 1; render
+  grep -q "no grant" "$T/sl.txt" && ! grep -q "grant revoked" "$T/sl.txt" || r27="$r27 [a day: $(txt)]"
+  cache_put "$(mkst revoked null "{\"detail\": \"x\", \"ended_at\": \"$(utc -3600)\"}")" 1; render; grep -q "grant revoked" "$T/sl.txt" || r27="$r27 [an hour: $(txt)]"
+  cache_put "$(mkst revoked null '{"detail": "x"}')" 1; render; grep -q "grant revoked" "$T/sl.txt" || r27="$r27 [no end: $(txt)]"
+  ok '[ -z "$r27" ]' "revoked leaves the line 24 hours after the revoke" "$r27"
+
+  newcase 28; cache_put "$(mkst expired null '{"detail": "x"}')" 1; render
+  ok 'grep -qE "(^| · )grant expired · M$" "$T/sl.txt"' "an expired status with no grant renders bare" "$(txt)"
+
+  # The real call: a 24 h grant revoked after 5 000 s, 26 h ago, read from a later Supervisor session.
+  newcase 29; RROOT="$MAIN"; setreg sup-1; SUPT="$SUPD/sup-1.jsonl"; cp "$SUPT" "$T/sl29.bak"; hist sup-1; rm -f "$SUPD/sup-2.jsonl"
+  say_sup "delegate questions for 24h team all"; DG grant; backdate -100000; say_sup "revoke delegation" -95000
+  r29="$(tail -n 1 "$SUPT" | jq -r .timestamp)"
+  jq --arg e "$(utc -3600)" '.expires_at = $e' "$MF" > "$T/mf.tmp" && cat "$T/mf.tmp" > "$MF"
+  setreg sup-2; RSID=sup-2; CF29="$TD/claude-delegation-status-sup-2.json"; LK29="$TD/claude-delegation-status-sup-2.lock"
+  render; waitfor "$CF29" 30; waitgone "$LK29" 10; render; t29="$(txt)"
+  ok '[ "$(jq -r .status.reason "$CF29" 2>/dev/null)" = revoked ] && [ "$(jq -r .status.grant.session "$CF29" 2>/dev/null)" = previous ] && [ "$(jq -r .status.ended_at "$CF29" 2>/dev/null)" = "$r29" ] && grep -q "no grant" <<<"$t29" && ! grep -q "grant revoked" <<<"$t29" && ! grep -q expired <<<"$t29"' \
+    "real early revoke shows no grant in a later session" "want $r29; $t29; cache $(cat "$CF29" 2>/dev/null)"
+  cp "$T/sl29.bak" "$SUPT"; setreg sup-1; RSID=sup-1
+
+  newcase 30; RROOT="$MAIN"; cp "$SUPT" "$T/sl30.bak"; hist sup-1
+  say_sup "delegate questions for 24h team all" -100000; say_sup "revoke delegation" -90000
+  render; waitfor "$CF" 30; waitgone "$LK" 10; render; t30="$(txt)"
+  ok 'grep -q "no grant" <<<"$t30" && ! grep -q "grant revoked" <<<"$t30"' "real revoke a day old shows no grant" "$t30; cache $(cat "$CF" 2>/dev/null)"
+  cp "$T/sl30.bak" "$SUPT"
 fi
 
 if [ "$fail" = 0 ] && [ "$passed" -gt 0 ]; then

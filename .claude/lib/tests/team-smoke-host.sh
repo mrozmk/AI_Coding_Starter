@@ -439,6 +439,27 @@ jq -e '.session_id == "sess-0002-bbbb"' "$REG/Supervisor.json" >/dev/null || fai
 hr "$SR" "$MAIN" sess-0003-cccc $NOV HARNESS_ADDRESS=Fable HARNESS_REGISTRY="$REG"
 [ ! -e "$REG/Fable.json" ] || fail "(24) a record created for an address the driver never started"
 echo "team-smoke-host: (24) session-registry, driver-started OK"
+# #631: the Supervisor's session history — one line per new session id, the last 50, no secret.
+SS="$REG/Supervisor.sessions.jsonl"
+[ -f "$SS" ] || fail "(24) the Supervisor's session history: no $SS"
+[ "$(wc -l < "$SS" | tr -d ' ')" = 2 ] || fail "(24) the Supervisor's session history: $(wc -l < "$SS" | tr -d ' ') lines, want 2"
+[ "$(jq -r .session_id "$SS" | paste -sd' ' -)" = "sess-0001-aaaa sess-0002-bbbb" ] \
+  || fail "(24) the Supervisor's session history: ids $(jq -r .session_id "$SS" | paste -sd' ' -)"
+[ "$(jq -c '(.at // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")' "$SS" | paste -sd' ' -)" = "true true" ] \
+  || fail "(24) the Supervisor's session history: an at off the form"
+[ "$(mode "$SS")" = 600 ] || fail "(24) the Supervisor's session history: mode $(mode "$SS")"
+grep -q 'tok-secret\|cc-socks' "$SS" && fail "(24) the Supervisor's session history: a secret in it"
+hr "$SR" "$MAIN" sess-0002-bbbb $NOV HARNESS_ADDRESS=Supervisor HARNESS_REGISTRY="$REG"
+[ "$(wc -l < "$SS" | tr -d ' ')" = 2 ] || fail "(24) the Supervisor's session history: a resume of the same id added a line"
+hr "$SR" "$MAIN" sess-0003-cccc $NOV HARNESS_ADDRESS=Fable HARNESS_REGISTRY="$REG"
+[ ! -e "$REG/Fable.sessions.jsonl" ] && [ "$(wc -l < "$SS" | tr -d ' ')" = 2 ] \
+  || fail "(24) the Supervisor's session history: another address wrote a session history"
+for i in $(seq -w 1 60); do printf '{"session_id":"sess-old-%s","at":"2026-01-01T00:00:00Z"}\n' "00$i"; done > "$SS"
+hr "$SR" "$MAIN" sess-0005-eeee $NOV HARNESS_ADDRESS=Supervisor HARNESS_REGISTRY="$REG"
+[ "$(wc -l < "$SS" | tr -d ' ')" = 50 ] && [ "$(tail -n 1 "$SS" | jq -r .session_id)" = sess-0005-eeee ] \
+  && [ "$(head -n 1 "$SS" | jq -r .session_id)" = sess-old-0012 ] \
+  || fail "(24) the Supervisor's session history: $(wc -l < "$SS" | tr -d ' ') lines, last $(tail -n 1 "$SS" | jq -r .session_id), not the last 50"
+echo "team-smoke-host: (24) the Supervisor's session history OK"
 
 # ---- (25) session-registry: a team stage in its clone ------------------------------------------------
 echo '{"address":"alfa-coder","backend":"tmux","session_id":"s1"}' > "$REG/alfa-coder.json"

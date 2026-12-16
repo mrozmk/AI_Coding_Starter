@@ -7,6 +7,9 @@
 #     with Claude's messaging socket in the environment, <address>.reg.json (socket, token, pid,
 #     session_id — the doorbell's registration) is written and named in the record's `reg`.
 #     In a team clone the address must be the clone's own active stage (session.json team + role).
+#     The Supervisor's session ids also go to Supervisor.sessions.jsonl ({session_id, at}, the last
+#     50): its one reader is team-delegate-status.sh, which looks there for a revoke typed in an
+#     intervening Supervisor session (#631); it grants nothing and no authority check reads it.
 #   any other Claude session in the main checkout, inside Herdr or tmux, with no role: an ad-hoc
 #     record adhoc-<handle> (handle, name, tab, cwd, session_id, claude pid) so it can be resumed
 #     after a crash (`claude --resume <session_id>`); a plain terminal gets no record.
@@ -196,6 +199,14 @@ if [ -n "${HARNESS_ADDRESS:-}" ]; then
   fi
   put "$f" '.session_id = $sid | .last_seen = $at | (if $r != "" then .reg = $r else . end)' \
     --arg sid "$sid" --arg at "$now" --arg r "$r"
+  # The Supervisor's session history: a new id appends a line (a resume or compaction of the same
+  # session adds nothing), the last 50 are kept.
+  hs="$REG/Supervisor.sessions.jsonl"
+  if [ "$HARNESS_ADDRESS" = Supervisor ] && [ ! -L "$hs" ] \
+    && [ "$(tail -n 1 "$hs" 2>/dev/null | jq -r '.session_id // empty' 2>/dev/null)" != "$sid" ]; then
+    { tail -n 49 "$hs" 2>/dev/null; jq -nc --arg s "$sid" --arg at "$now" '{session_id: $s, at: $at}'; } > "$hs.tmp.$$" 2>/dev/null \
+      && mv "$hs.tmp.$$" "$hs" || rm -f "$hs.tmp.$$"
+  fi
   role_contract
   exit 0
 fi
