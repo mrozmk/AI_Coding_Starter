@@ -61,7 +61,7 @@ ITEM="$(printf '%s' "$ITEM" | python3 -I -c 'import sys; sys.path.insert(0, sys.
 print(touches.mask_value(sys.stdin.read()).replace("\n", " ").replace("\t", " ")[:300], end="")' "$LIB" 2>/dev/null)" \
   && [ -n "$ITEM" ] || ITEM="${TOOL:-tool}"
 
-KEY="$(jq -cS '{tool_name, tool_input, cwd}' <<<"$PAYLOAD" 2>/dev/null | shasum -a 256 2>/dev/null | cut -c1-16)"
+KEY="$(jq -cS '{tool_name, tool_input, cwd}' <<<"$PAYLOAD" 2>/dev/null | team_evidence_sha 2>/dev/null | cut -c1-16)"
 [ -n "$KEY" ] || exit 0
 ROW="$(jq -cn --arg i "$GID-ask-$KEY" --arg at "$(team_utc)" --arg g "$GID" --arg it "$ITEM" \
   '{id: $i, type: "not-done", kind: "ask", at: $at, team: "supervisor", run: $g, ticket: "", mandate: $g, ref: "",
