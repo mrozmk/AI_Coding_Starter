@@ -43,7 +43,9 @@ bash .claude/lib/team-tracker.sh create-issue --marker '<m>' --title '<t>' --bod
 - Exit 4 → stop, report stderr: an ambiguous marker says how many issues carry it (find them by the
   marker text and clean up); a client error
   after the issue may exist says: retry `/create-task '<draft file>'`, which finds it by the marker.
-  Nothing else runs.
+  Nothing else runs. On the Supervisor's path (SKILL.md §4a) the retry line carries the invocation's
+  `--overlap <team> <run> d-<n>` or `--proposal <n> --text "<words>"` as given — without it the gate
+  would turn the retry into a proposal under a no-human-needed grant.
 
 ## 5. Status
 
@@ -89,7 +91,9 @@ visible.
 
 Never retry blindly: report the issue and every failed step, and the retry
 `/create-task '<draft file>'` — it replays the intent line (labels, parent) and refuses when `which`
-now names another tracker or repo than the intent.
+now names another tracker or repo than the intent. Before a confirmed key, the retry line carries the
+invocation's `--overlap` or `--proposal … --text …` reference (SKILL.md §4a); after a confirmed key
+the report prints the repair commands against that key instead (SKILL.md §7).
 
 `started` is a board edit only, no claim — for work started now: create at Todo, then
 `/start-task <n>`.

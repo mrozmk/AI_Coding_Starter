@@ -4,8 +4,8 @@ description: Open one well-formed task in the project's tracker — a GitHub iss
 when_to_use: |
   Triggered by "/create-task …", "open a task / ticket / issue for …", "file this as a task",
   "załóż task", "otwórz ticket". First argument: free text or a draft file path; then flags.
-argument-hint: "<text | draft file> [--type bug|enhancement|none] [--status todo|started] [--label <l>]… [--parent <key>] [--review] [--dry-run]"
-allowed-tools: Bash(bash .claude/lib/team-tracker.sh which), Bash(bash .claude/lib/team-tracker.sh create-issue:*), Bash(bash .claude/lib/team-tracker.sh add-labels:*), Bash(bash .claude/lib/team-tracker.sh set-status:*), Bash(bash .claude/lib/team-tracker.sh add-sub-issue:*), Bash(bash .claude/lib/team-tracker.sh item-status:*), Bash(bash .claude/lib/backlog-source.sh owner), Write, Skill, AskUserQuestion
+argument-hint: "<text | draft file> [--type bug|enhancement|none] [--status todo|started] [--label <l>]… [--parent <key>] [--overlap <team> <run> d-<n>] [--proposal <n> --text \"<words>\"] [--review] [--dry-run]"
+allowed-tools: Bash(bash .claude/lib/team-tracker.sh which), Bash(bash .claude/lib/team-tracker.sh create-issue:*), Bash(bash .claude/lib/team-tracker.sh add-labels:*), Bash(bash .claude/lib/team-tracker.sh set-status:*), Bash(bash .claude/lib/team-tracker.sh add-sub-issue:*), Bash(bash .claude/lib/team-tracker.sh item-status:*), Bash(bash .claude/lib/backlog-source.sh owner), Bash(bash .claude/lib/team-delegate.sh ticket-gate:*), Bash(bash .claude/lib/team-delegate.sh proposal:*), Write, Skill, AskUserQuestion
 ---
 
 # create-task skill
@@ -39,11 +39,17 @@ Each refusal ends the skill: no draft, no adapter call.
 
 - First: free text, or a draft file path.
 - `--type bug|enhancement|none` — default from the content (`references/task-shape.md`); `none` =
-  no type label (a Supervisor / Advisor recommendation, whose labels come only from the profile).
+  no type label (a Supervisor / Advisor recommendation,
+  whose labels come only from the profile — except `operator-start`, added whenever the task
+  shape's Operator start rule marks the task and kept in the saved intent's `labels=`).
 - `--status todo|started` — default `todo`; `started` is a board edit only, no claim — for work
   started now, create at `todo` and run `/start-task <n>`.
 - `--label <l>` — repeatable.
 - `--parent <key>` — github: the new issue becomes its sub-issue; jira: the Epic.
+- `--overlap <team> <run> d-<n>` — the Supervisor's follow-up of a verified merge-with-follow-up
+  overlap answer (§4a).
+- `--proposal <n> --text "<words>"` — the Supervisor creates proposal `<n>` the Operator chose,
+  with the Operator's words verbatim (§4a).
 - `--review` — one `AskUserQuestion` (approve / edit / cancel) before any write.
 - `--dry-run` — draft and print only.
 
@@ -89,6 +95,42 @@ The marker is the last line, github only (`references/github.md` → Marker).
   to ` parent=` and splits at `,` only. On github `--parent` must be an issue number (an optional
   leading `#`), checked before any write — also when it comes from a retried intent.
 
+## 4a. The Supervisor's night gate
+
+Only when this session is the Supervisor (the role contract you run under,
+`.agents/reference/roles/supervisor.md`); any other caller skips this section. After the draft and
+before any tracker write:
+
+```bash
+bash .claude/lib/team-delegate.sh ticket-gate --draft '<draft>' [--overlap <team> <run> d-<n> | --proposal <n> --text '<words>'] [--check]
+```
+
+- Add `--check` under `--dry-run` and before a `--review` approval (it writes nothing); after the
+  approval, run it again without `--check`.
+- Exit 0 (`create: …`) → go on. `create: … — jira: …` → §6's jira note.
+- Exit 7 (`proposed <n> — …`, `would propose — …`, `refused: …`) → print its line and stop; no
+  tracker write.
+- A missing script, or exit 2 or 4 → stop: `the night gate cannot run — nothing created`.
+
+**Creating a proposal the Operator chose.** Work on a copy, never the stored file (the GitHub route
+writes `<draft>.body.md` beside its draft, and the delegated store is guarded):
+`bash .claude/lib/team-delegate.sh proposal copy <n> --to '<scratch>/proposal-<n>.md'` — a plain `cp`
+asks, and the no-wait hook denies it under the grant. GitHub: pass the copy as the draft with
+`--proposal <n> --text '<the Operator's words verbatim>'`. Jira: a saved Jira draft is not
+replayable (§4's retry rule), so pass the proposal's title and body as free text with the same
+`--proposal`/`--text`; the new draft keeps that title, which is what the gate binds. Under a
+no-human-needed grant a Jira create asks and the hook denies it — the Operator revokes or pauses
+the grant first.
+
+**Retries keep the reference — before a key only.** A retry line printed while the creation outcome
+is unknown (no confirmed key — §7, `references/github.md` → Create and Partial failure)
+carries the invocation's `--overlap <team> <run> d-<n>` or `--proposal <n> --text '<words>'` as given; without it
+the gate would turn the retry into a proposal under the grant. The same marker passes the follow-up
+check again and `create-issue` answers `exists` for an issue already made. After a confirmed key (a
+failed label, status or parent step) the report prints the adapter's repair commands against that
+key (`team-tracker.sh add-labels <key> …`, `set-status`, `add-sub-issue`),
+never a `/create-task` replay — the proposal is already closed and the gate would refuse it.
+
 ## 5. Print
 
 Print the title and the published body verbatim — github: the content of `<draft>.body.md` (without
@@ -106,7 +148,11 @@ approve → route; edit → apply, re-print, ask again; cancel → stop, nothing
 
 - `tracker=github` → `references/github.md`.
 - `tracker=jira` → `references/jira.md` — `/jira` Flow A; its confirmation, required fields and
-  permission prompt stay (the no-prompt guarantee is github's).
+  permission prompt stay (the no-prompt guarantee is github's). Under a no-human-needed grant (the
+  gate said `create: overlap answer … — jira: …`) Flow A's confirmation and the create tool's ask are
+  refused by the Supervisor's no-wait hook: run `bash .claude/lib/team-delegate.sh not-done <team>
+  --item "follow-up of overlap <run> d-<n>: <draft path>" --missing "a Jira create needs the
+  Operator" --ref d-<n>`, keep the draft, and leave the overlap unrecorded.
 - `tracker: none` → no write. With `.agents/backlog.md` and `docs/PRD.md`: "run `/update-backlog`
   and state the printed task as the decision in chat"; otherwise: "no tracker — keep the draft,
   start it with `/brainstorm <draft file>`". The backlog branch holds only under plan owner `local`
@@ -121,6 +167,9 @@ approve → route; edit → apply, re-print, ask again; cancel → stop, nothing
 - **jira** — the key `/jira` returned and `created via /jira Flow A`; a failed follow-up step
   (attachment, transition) is reported with what to finish **on that key** — never a retry of the
   draft (it would create a second issue).
+- **A chosen proposal** (`--proposal <n>`) — after the confirmed key run
+  `bash .claude/lib/team-delegate.sh proposal done <n> --key <key> --words '<the words>'`; the
+  report says the proposal is closed.
 
 Never raw `gh` — no `gh` command appears in this skill; `team-tracker.sh` stays the one place the
 harness calls `gh`.

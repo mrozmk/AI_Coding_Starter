@@ -161,6 +161,31 @@ The Advisor and Supervisor templates register the clearance hook for `Permission
 write guard for `PreToolUse` Edit/Write/MultiEdit/NotebookEdit ([security-egress.md](security-egress.md)
 → Supervisor clearance).
 
+**The Supervisor's no-wait hook (#637)** — `.claude/hooks/supervisor-no-wait-hook.sh`. Under a
+verified no-human-needed grant it denies the registered Supervisor session's own permission asks and
+its `AskUserQuestion`, and records each distinct request once as
+`not done — needs the Operator: <masked command>` in the grant's Supervisor ledger; without the grant
+it stays silent and the ask goes to the Operator. Its registration in
+`.claude/team/sessions/Supervisor.settings.json` is held by the Operator (a team session never edits
+a session profile): in a solo session, in the starter first and then here, append after the existing
+clearance entries, as quoted:
+
+```json
+"PreToolUse": [ …the clearance entry…,
+  {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "timeout": 30,
+    "command": "bash \"{{MAIN}}/.claude/hooks/supervisor-no-wait-hook.sh\""}]} ],
+"PermissionRequest": [ …the clearance entry…,
+  {"hooks": [{"type": "command", "timeout": 30,
+    "command": "bash \"{{MAIN}}/.claude/hooks/supervisor-no-wait-hook.sh\""}]} ]
+```
+
+The `PermissionRequest` entry has no matcher (every tool). Then restart the Supervisor with `/roles`
+and check the materialised profile from the main checkout — exit 0 means both entries are in:
+
+```bash
+jq -e --arg m "$PWD" 'def nw: any(.hooks[]?; .timeout == 30 and (.command | type == "string") and (.command | endswith($m + "/.claude/hooks/supervisor-no-wait-hook.sh\""))); any(.hooks.PermissionRequest[]?; (has("matcher") | not) and nw) and any(.hooks.PreToolUse[]?; .matcher == "AskUserQuestion" and nw)' .agents/team/watch/profiles/Supervisor.settings.json
+```
+
 | Role | Denied on top of the project + local rules |
 |---|---|
 | Supervisor | `team-answer.sh`, `notify.sh` |

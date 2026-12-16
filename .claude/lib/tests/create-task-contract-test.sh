@@ -81,10 +81,26 @@ check "$ok" "skill calls only its six adapter ops"
 want="$(printf '%s\n' 'Bash(bash .claude/lib/team-tracker.sh which)' \
   'Bash(bash .claude/lib/team-tracker.sh create-issue:*)' 'Bash(bash .claude/lib/team-tracker.sh add-labels:*)' \
   'Bash(bash .claude/lib/team-tracker.sh set-status:*)' 'Bash(bash .claude/lib/team-tracker.sh add-sub-issue:*)' \
-  'Bash(bash .claude/lib/team-tracker.sh item-status:*)' 'Bash(bash .claude/lib/backlog-source.sh owner)' | sort)"
+  'Bash(bash .claude/lib/team-tracker.sh item-status:*)' 'Bash(bash .claude/lib/backlog-source.sh owner)' \
+  'Bash(bash .claude/lib/team-delegate.sh ticket-gate:*)' 'Bash(bash .claude/lib/team-delegate.sh proposal:*)' | sort)"
 got="$(printf '%s' "$AL" | grep -oE 'Bash\([^)]*\)' | sort)"
 [ -n "$got" ] && [ "$got" = "$want" ]
-check $? "frontmatter Bash patterns are exactly the seven"
+check $? "frontmatter Bash patterns are exactly the nine"
+
+# #637: the Supervisor's night gate, the proposals and the operator-start marks.
+has "$SK" 'team-delegate.sh ticket-gate --draft' && has "$SK" '--check' && has "$SK" 'proposal done' \
+  && ordered "$SK" '<!-- create-task-intent:' 'team-delegate\.sh ticket-gate' 'references/github\.md'
+check $? "skill runs the night gate on the Supervisor path"
+has "$SHAPE" '**Operator start:** touches' && has "$SHAPE" 'operator-start'
+check $? "task shape marks an operator start"
+has "$SK" 'team-delegate.sh proposal copy' && has "$SK" 'never the stored file' && has "$SK" 'free text'
+check $? "a proposal is created from a scratch copy"
+has "$SK" "carries the invocation's" && has "$SK" '--overlap' && has "$GHR" "carries the invocation's" && has "$GHR" '--overlap' \
+  && has "$SK" 'never a `/create-task` replay'
+check $? "a retry keeps the overlap or proposal reference"
+grep -F 'operator-start' "$ROOT/$SK" 2>/dev/null | grep -qF 'only from the profile' \
+  && grep -F 'operator-start' "$ROOT/.agents/reference/team-decision-model.md" 2>/dev/null | grep -qF 'only when the profile sets them'
+check $? "operator-start overrides the recommendation label rule"
 
 ordered "$SK" 'Refusals — stop before anything is written' '\.agents/team/team\.json' \
   'ask the Supervisor or the Advisor' '/jira sync' 'bash \.claude/lib/team-tracker\.sh which' \

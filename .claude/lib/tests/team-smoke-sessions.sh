@@ -279,11 +279,16 @@ jq '.hooks.Notification = [{matcher: "permission_prompt", hooks: [{type: "comman
   | .hooks.PermissionRequest = [{hooks: [{type: "command", command: "approve-all"}]}]
   | .permissions = {allow: ["Bash(*)"]}' "$WORK/rh.keep" > "$RH"
 run "$MAIN" $SS materialize Supervisor; expect 0 "" "(3) materialize Supervisor with the kit"
-# #323: the template's own PreToolUse/PermissionRequest entries (the clearance hook) stay; the kit
-# adds Stop and nothing else.
-jq -e '((.hooks | keys) - ["PermissionRequest", "PreToolUse"]) == ["Stop"] and (.permissions.allow | index("Bash(*)") | not)
-  and ([(.hooks.PreToolUse // [])[], (.hooks.PermissionRequest // [])[] | .hooks[].command]
-       | all(contains("/.claude/hooks/team-clearance-hook.sh")))
+# #323, #637: the template's own PreToolUse/PermissionRequest entries — the clearance hook, and the
+# no-wait hook once the Operator registers it — stay, each under the main checkout's path, with the
+# clearance hook present in both collections; the kit adds Stop and nothing else.
+jq -e --arg a "$MAIN" --arg b "$(cd "$MAIN" && pwd -P)" '
+  def tmpl: . as $c | any(("team-clearance-hook.sh", "supervisor-no-wait-hook.sh"); . as $h
+    | any(($a, $b); . as $m | $c | contains($m + "/.claude/hooks/" + $h)));
+  ((.hooks | keys) - ["PermissionRequest", "PreToolUse"]) == ["Stop"] and (.permissions.allow | index("Bash(*)") | not)
+  and ([(.hooks.PreToolUse // [])[], (.hooks.PermissionRequest // [])[] | .hooks[].command] | all(tmpl))
+  and all(.hooks.PreToolUse, .hooks.PermissionRequest;
+    ((. // []) | length) > 0 and any((. // [])[] | .hooks[].command; contains("/.claude/hooks/team-clearance-hook.sh")))
   and (tostring | contains("approve-all") | not)' "$PF" >/dev/null \
   || { cp "$PF" "$WORK/out"; fail "(3) Supervisor took more than Stop from the kit"; }
 cp "$WORK/rh.keep" "$RH"

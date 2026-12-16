@@ -36,6 +36,21 @@ What the task deliberately leaves.
 - Add the line `Lands in the starter and here.` only when the repo's CLAUDE.md has a both-repos rule
   and the task changes the workflow.
 
+## Operator start
+
+A task whose wanted change writes to an external service or real data — a deploy, a tracker or chat
+write, a production or shared database, a cloud resource (fixture-only tests do not count) — carries
+two marks, for every caller:
+
+- the body line `**Operator start:** touches <what>` (e.g. `**Operator start:** touches the
+  production database`), at the end of `## Wanted`; it is part of the issue body at creation;
+- the label `operator-start` (`--label operator-start`), added by the label step.
+
+The Supervisor's unattended start holds a marked ticket (`/start-team` step 3c) and names it
+`#<key> waits for you — touches <what>`; the Operator starts it in plain words. A repository without
+the label makes the label step a reported, retryable partial failure; the body line still holds the
+start.
+
 ## Type
 
 - A defect — "When <who> runs <what>, <wrong result>", an error, a regression → `bug`.

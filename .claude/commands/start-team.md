@@ -1,7 +1,7 @@
 ---
 description: Start (or resume) a parallel AI team on a ticket — provision or reuse its clone, launch the runner (Herdr: a tab per team, its TeamLead and the working stage; tmux: an attach hint line)
 argument-hint: "<team> [key] [branch] [--mode brainstorm|quick|cli] [--brief \"<text>\" | --brief-file <path>] [--roles <role>=<model>[/<effort>][/<permission>] …] [--permission-mode manual] [--follow-up-of <key>] [--takeover]  (e.g. alfa AB-777 · alfa 7 --mode quick · alfa --brief \"Fix X\" · alfa — resume · alfa AB-787 --roles planner=claude-fable-5-2/high · alfa AB-900 --permission-mode manual)"
-allowed-tools: Bash(bash -c source .claude/lib/team-profile.sh:*), Bash(bash .claude/lib/team-tracker.sh:*), Bash(bash .claude/lib/team-new.sh:*), Bash(bash .claude/lib/team-next.sh:*), Bash(bash .claude/lib/team-lineage.sh:*), Bash(bash .claude/lib/team-brief.sh:*), Bash(bash .claude/lib/team-lead.sh:*), Bash(bash .claude/lib/team-run.sh:*), Bash(bash .claude/lib/session-host.sh:*), Bash(git rev-parse:*), Bash(test:*), mcp__atlassian__jira_get_issue, Bash(bash .claude/lib/costs/runtime-mark.sh:*), Bash(bash .claude/lib/team-claim.sh:*), Bash(bash .claude/lib/team-scope.sh:*), Bash(bash .claude/lib/team-inbox.sh:*), mcp__atlassian__jira_get_transitions, mcp__atlassian__jira_add_comment, mcp__atlassian__jira_transition_issue, AskUserQuestion, Bash(jq:*), Bash(mv:*), Bash(node .claude/lib/tracker-snapshot.mjs:*)
+allowed-tools: Bash(bash -c source .claude/lib/team-profile.sh:*), Bash(bash .claude/lib/team-tracker.sh:*), Bash(bash .claude/lib/team-new.sh:*), Bash(bash .claude/lib/team-next.sh:*), Bash(bash .claude/lib/team-lineage.sh:*), Bash(bash .claude/lib/team-brief.sh:*), Bash(bash .claude/lib/team-lead.sh:*), Bash(bash .claude/lib/team-run.sh:*), Bash(bash .claude/lib/session-host.sh:*), Bash(git rev-parse:*), Bash(test:*), mcp__atlassian__jira_get_issue, Bash(bash .claude/lib/costs/runtime-mark.sh:*), Bash(bash .claude/lib/team-claim.sh:*), Bash(bash .claude/lib/team-scope.sh:*), Bash(bash .claude/lib/team-delegate.sh not-done:*), Bash(bash .claude/lib/team-inbox.sh:*), mcp__atlassian__jira_get_transitions, mcp__atlassian__jira_add_comment, mcp__atlassian__jira_transition_issue, AskUserQuestion, Bash(jq:*), Bash(mv:*), Bash(node .claude/lib/tracker-snapshot.mjs:*)
 ---
 
 # /start-team — run a team on a ticket
@@ -190,7 +190,19 @@ source .claude/lib/team-profile.sh || exit 2; team_profile_load; team_profile_re
    ends cleanly: the TeamLead opens a decision while choosing the mode, and the Operator's
    `close` closes the run before any stage (`.agents/reference/team-lead.md` → Mode choice).
 
-3b. **Claim the ticket** (NEW runs only; after step 3a, before step 4 — no clone and no branch
+3c. **A ticket marked for the Operator's start** (NEW runs only, the Supervisor's unattended start
+   only; after step 3a, before step 3b — nothing is claimed yet, #637).
+   An Operator-ordered start skips 3c (a start the Operator ordered for this ticket in this
+   conversation, as "wystartuj 496").
+   Otherwise `bash .claude/lib/team-scope.sh operator-start <KEY> --ticket-file .agents/team/incoming/<TEAM>/ticket.json`
+   (`jira`: first write `{"labels": [...], "body": "..."}` from the issue read in step 3 to
+   `.agents/team/incoming/<TEAM>/ticket.json` with the Write tool). Exit 0 → go on; exit 3 → print
+   its `held: #<KEY> waits for you — touches <what>` line verbatim and stop before the claim; under
+   a no-human-needed grant also record it:
+   `bash .claude/lib/team-delegate.sh not-done supervisor --item "start of #<KEY>" --missing "waits for you — touches <what>" --kind start`.
+   Any other exit → stop: `the start check failed — #<KEY> not started`.
+
+3b. **Claim the ticket** (NEW runs only; after step 3c, before step 4 — no clone and no branch
    names the ticket until this passes). Another machine or team may be starting the same ticket:
    the first unreleased claim comment wins, and only the winner moves the status. Keep `CLAIM_ID`
    and the printed `previous` for step 4. First: `<CLONE>/.agents/team/team.json` already names
