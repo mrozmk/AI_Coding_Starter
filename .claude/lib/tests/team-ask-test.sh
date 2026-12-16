@@ -24,10 +24,10 @@ printf '[user]\n  name = t\n  email = t@example.invalid\n[init]\n  defaultBranch
   "$T/origin.git" > "$GIT_CONFIG_GLOBAL"
 n=0; fail=0; n322=0
 # A #322 case also prints its PASS line, so the gate can read the #322 cases ran (AC-5/8/9); a
-# #584 case and a #620 case too (their named proofs).
+# #584, #619, #620 and #636 case too (their named proofs).
 ok() { n=$((n + 1)); if ! eval "$1"; then echo "FAIL [$2]"; fail=1
   elif [[ "$2" == "#322"* ]]; then n322=$((n322 + 1)); echo "PASS [$2]"
-  elif [[ "$2" == "#584"* || "$2" == "#619"* || "$2" == "#620"* ]]; then echo "PASS [$2]"; fi; }
+  elif [[ "$2" == "#584"* || "$2" == "#619"* || "$2" == "#620"* || "$2" == "#636"* ]]; then echo "PASS [$2]"; fi; }
 # no_cmd <file> — no command the Operator would be told to run (#619).
 no_cmd() { ! grep -qE 'bash \.claude/|team-lead\.sh|session-host\.sh|tmux attach|hc attach' "$1"; }
 
@@ -1895,6 +1895,19 @@ clean_snap; hwin t620s7d . "grep -v '^answered_session: ' \"\$RD/decisions/\$DN.
 sub 'hno t620s7d' "hook: no answered_session (a legacy answer)"
 clean_snap; hwin t620s7e .; sub '[ "$HW_RC" = 0 ] && hok t620s7e' "clean counterpart"
 ok '[ -z "$SUBF" ]' "#620 typed window: unclean or changed launch snapshot refuses at writer and hook$SUBF"
+
+# #636 the typed-window refusal adds the relay hint only when the decision's route is relay
+r20 t636; rm -f "$MAIN/.sup-alive"; RH="relay the Operator's own words"; DCH="the TeamLead's dialog is the channel"
+anc '.lead_ask_hooks["lid-1"].clean = false'; w620 '{}' "@ allow"; cp "$T/tl.out" "$T/t636p.out"
+sub '[ "$TLRC" = 7 ] && [ "$(f1 "$(rte "$DN")")" = pending ] && [ "$(dst "$DN")" = pending ]' "erc 4, route pending: refused ($(cat "$T/t636p.out"))"
+sub 'grep -q "stays pending until a trusted channel" "$T/t636p.out" && ! grep -q "$RH" "$T/t636p.out"' "erc 4, route pending: no relay hint"
+touch "$MAIN/.sup-alive"; w620 '{}' "@ allow"; cp "$T/tl.out" "$T/t636r.out"
+sub '[ "$TLRC" = 7 ] && [ "$(f1 "$(rte "$DN")")" = relay ]' "erc 4, route relay: refused ($(cat "$T/t636r.out"))"
+sub 'grep -q "$WO" "$T/t636r.out" && grep -q "$RH" "$T/t636r.out"' "erc 4, route relay: relay hint"
+rm -f "$MAIN/.sup-alive"; clean_snap; w620 '{origin: {kind: "plugin", name: "x"}}' "@ allow"; cp "$T/tl.out" "$T/t636d.out"
+sub '[ "$TLRC" = 7 ] && [ "$(f1 "$(rte "$DN")")" = dialog ]' "empty evidence, route dialog: refused ($(cat "$T/t636d.out"))"
+sub 'grep -q "$DCH" "$T/t636d.out" && ! grep -q "$RH" "$T/t636d.out"' "empty evidence, route dialog: no relay hint"
+ok '[ -z "$SUBF" ]' "#636 typed-window refusal carries the relay hint only on route relay$SUBF"
 
 # an empty snapshot config dir: the transcript under $HOME/.claude, never the caller's CLAUDE_CONFIG_DIR
 r20 t620c8; HC="$HOME/.claude"; HLT="$HC/projects/$(basename "$(dirname "$LT")")/lid-1.jsonl"; FC="$T/forged-cc"

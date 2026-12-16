@@ -124,14 +124,14 @@ d_route_line() {
     *) echo "route: pending — $(cut -f2 <<<"$rt")" ;;
   esac
 }
-# d_route_text <decision file> <d-n> → the refusal's pointer to where the Operator answers now:
-# never a command for the Operator (#619).
+# d_route_text <decision file> <d-n> [<relay suffix>] → the refusal's pointer to where the Operator
+# answers now, never a command for the Operator (#619); the suffix is printed only on route relay (#636).
 d_route_text() {
   local rt
   rt="$(team_decision_route "$MAIN" "${TD%/.agents/team}" "$RUN" "$1")"
   case "${rt%%$'\t'*}" in
     dialog) echo "the TeamLead's dialog is the channel — raise the decision's dialog again" ;;
-    relay) echo "the Operator answers in the Supervisor window — show the decision card and this line: $(team_relay_line_of "$(jq -r .team "$TD/team.json")" "$2" "$(cut -f3 <<<"$rt")" "$(cut -f4 <<<"$rt")")" ;;
+    relay) echo "the Operator answers in the Supervisor window — show the decision card and this line: $(team_relay_line_of "$(jq -r .team "$TD/team.json")" "$2" "$(cut -f3 <<<"$rt")" "$(cut -f4 <<<"$rt")")${3:-}" ;;
     *) echo "the decision stays pending until a trusted channel is back ($(cut -f2 <<<"$rt"))" ;;
   esac
 }
@@ -1007,8 +1007,8 @@ decision_answer() {
     nomsg="no Operator message in the TeamLead window after $(dfm "$f" created_at) contains this answer"
     ev="$(d_evidence "$f" "$text")" || erc=$?
     [ "$erc" != 3 ] || d_bad 7 "the TeamLead session is not one the runner recorded — $(d_route_text "$f" "$id")"
-    [ "$erc" != 4 ] || d_bad 7 "$nomsg — ${ev:-launch provenance unverified} — $(d_route_text "$f" "$id"), or relay the Operator's own words"
-    [ -n "$ev" ] || d_bad 7 "$nomsg — $(d_route_text "$f" "$id"), or relay the Operator's own words"
+    [ "$erc" != 4 ] || d_bad 7 "$nomsg — ${ev:-launch provenance unverified} — $(d_route_text "$f" "$id" ", or relay the Operator's own words")"
+    [ -n "$ev" ] || d_bad 7 "$nomsg — $(d_route_text "$f" "$id" ", or relay the Operator's own words")"
     set -- $ev; esid="$1"; wuuid="$2"; how="teamlead-window $2"
     if [ -n "$unbound" ]; then
       [ -z "$outcome" ] || [ "$outcome" = "$po" ] || d_bad 7 "--outcome $outcome does not fit the Operator's answer: ${ans:-$text}"
