@@ -1131,6 +1131,19 @@ expect 0 "" "(H14) start over a replaced record"
 ! grep -qE '^hc (kill|rm|send|keys) ' "$STUB_LOG" && grep -q '^hc run ' "$STUB_LOG" \
   || { cp "$STUB_LOG" "$WORK/out"; fail "(H14) start touched the foreign terminal"; }
 jq -e '.created_ms == "1800000000000"' "$REG/hb-coder.json" >/dev/null || fail "(H14) the new start's created_ms"
+# (H14b) label (#638): the identity guard first, one hc label call, k= removes, tmux does nothing
+hclr; STUB_HC_CREATED=1700000000001 STUB_HC_ADDR=t7a run "$MAIN" $SH label hb-coder x=y; expect 3 "" "(H14b) replaced"
+! grep -q '^hc label ' "$STUB_LOG" || fail "(H14b) labelled a replaced terminal"
+hclr; STUB_HC_ADDR=t7a run "$MAIN" $SH label hb-coder x=y z=w; expect 0 "" "(H14b) label"; line "hc label t7a x=y z=w" "(H14b) one call"
+run "$MAIN" $SH label hb-coder 'X=1'; expect 2 "" "(H14b) malformed"
+hclr; run "$MAIN" $HX $SH start hb-wrapup --kind team --cwd "$CL" --cli claude --label kind=x -- claude; expect 2 "" "(H14b) protected"
+! grep -q '^hc run ' "$STUB_LOG" || fail "(H14b) started with a protected label"
+hclr; STUB_HC_ADDR=t7a run "$MAIN" $SH label hb-coder class=; expect 0 "" "(H14b) removal"; line "hc label t7a class=" "(H14b) removal call"
+jq '.backend = "tmux"' "$REG/hb-coder.json" > "$WORK/r.json" && cp "$REG/hb-coder.json" "$WORK/hbc.bak" && mv "$WORK/r.json" "$REG/hb-coder.json"
+hclr; run "$MAIN" $SH label hb-coder x=y; expect 0 "" "(H14b) tmux"
+[ ! -s "$STUB_LOG" ] || ! grep -q '^hc ' "$STUB_LOG" || fail "(H14b) a tmux label called hc"
+mv "$WORK/hbc.bak" "$REG/hb-coder.json"
+echo 'PASS host: label keeps the identity guard'
 unset STUB_HC_CREATED
 jq 'del(.created_ms)' "$REG/hb-coder.json" > "$WORK/r.json" && mv "$WORK/r.json" "$REG/hb-coder.json"
 STUB_HC_CREATED=1900000000000 STUB_HC_ADDR=t7a run "$MAIN" $SH alive hb-coder; expect 0 "" "(H14) a record without created_ms is not checked"

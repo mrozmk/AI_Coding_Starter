@@ -12,6 +12,8 @@
 #   send <address> <one line> [--reg <registration.json>]   the doorbell
 #   kill <address> [--graceful <secs>]
 #   hint <address>                     one line for a human: how to look at it
+#   label <address> <k=v>…             herdr: set (k= removes) labels of its terminal; else nothing
+#   start … --label <k=v>              an extra label of a new Herdr terminal (not harness/kind/address/team)
 # Common options: --main <main checkout> (else HARNESS_MAIN, else the git toplevel — refused in a
 #   team clone), --team-dir <dir> (a team address without a record), --lock-held <owner> (the
 #   caller holds the target lock), --owner <text> (the lock owner text).
@@ -24,7 +26,7 @@
 #        bash .claude/lib/session-host.sh send alfa-lead "inbox: accepted"
 set -uo pipefail
 
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 command -v jq >/dev/null 2>&1 || { echo "session-host: jq is required" >&2; exit 1; }
 . "$(cd "$(dirname "$0")" && pwd)/session-host-lib.sh"
 
@@ -32,7 +34,7 @@ command -v jq >/dev/null 2>&1 || { echo "session-host: jq is required" >&2; exit
 if [ "$1" = --check-host ]; then shift; sh_check_host "$@"; exit $?; fi
 verb="$1"; shift
 case "$verb" in
-  start|alive|status|read|keys|type|send|kill|hint) ;;
+  start|alive|status|read|keys|type|send|kill|hint|label) ;;
   -h|--help|help) usage ;;
   *) echo "session-host: unknown verb '$verb'" >&2; usage ;;
 esac

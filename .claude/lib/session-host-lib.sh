@@ -764,7 +764,7 @@ sh_herdr_launch_line() {
 # Each verb: sh_<verb> <address> [options]. Common options: --main <dir>, --team-dir <dir>,
 # --lock-held <owner>, --owner <text>.
 
-SH_MAIN="" SH_TD="" SH_HELD="" SH_OWNER="" SH_ARGS=()
+SH_MAIN="" SH_TD="" SH_HELD="" SH_OWNER="" SH_ARGS=() SH_LABELS=()
 # sh_opts <address> <args…> — pulls the common options out; the rest stays in SH_ARGS.
 sh_opts() {
   local a="$1"; shift
@@ -1086,6 +1086,30 @@ sh_hint() {
   echo "$(sh_tmux_env)tmux attach -t $n"
 }
 
+# sh_label_ok <k=v> [start] → 0 for a label pair. label allows an empty value (k= removes the label);
+# a start label needs a value and may not be one the driver sets itself.
+sh_label_ok() {
+  if [ -n "${2:-}" ]; then
+    [[ "$1" =~ ^[a-z][a-z0-9._-]*=[A-Za-z0-9._:-]{1,64}$ ]] || return 1
+    case "${1%%=*}" in harness|kind|address|team) return 1 ;; esac
+  else [[ "$1" =~ ^[a-z][a-z0-9._-]*=[A-Za-z0-9._:-]{0,64}$ ]] || return 1; fi
+}
+
+# label <address> <k=v>… → one `hc label <terminal> k=v…` on the recorded Herdr terminal (k= removes
+# it). tmux, none or no record: nothing, exit 0. 3 when the terminal was replaced — never labelled.
+sh_label() {
+  local a="$1" p h pairs=()
+  shift; sh_opts "$a" "$@" || return 2
+  for p in ${SH_ARGS[@]+"${SH_ARGS[@]}"}; do
+    sh_label_ok "$p" || { sh_err "label: '$p' is not k=v"; return 2; }
+    pairs+=("$p")
+  done
+  [ ${#pairs[@]} -gt 0 ] || { sh_err "label: no k=v given"; return 2; }
+  [ "$(sh_record_get "$SH_MAIN" "$a" backend)" = herdr ] || return 0
+  h="$(sh_herdr_handle "$SH_MAIN" "$a")" || return $?
+  sh_hc label "$h" "${pairs[@]}" >/dev/null 2>&1 || { sh_err "$a: hc label $h failed"; return 1; }
+}
+
 # sh_tmux_env → "TMUX_TMPDIR=<dir> " when the variable is set (quoted only when it needs it), else "".
 sh_tmux_env() {
   [ -n "${TMUX_TMPDIR:-}" ] || return 0
@@ -1213,7 +1237,7 @@ sh_herdr_start_probe() {
 # new terminal (created_ms from the run reply, else from `hc get`; empty when neither gives it).
 # `hc run --bg --no-parent`: no parent to end it with, never kept, labelled for the probe above.
 sh_herdr_run() {
-  local a="$1" k="$2" n="$3" cwd="$4" cli="$5" kv=() lab out h c wsl=""
+  local a="$1" k="$2" n="$3" cwd="$4" cli="$5" kv=() lab out h c wsl="" l
   shift 5
   while [ $# -gt 0 ] && [ "$1" != -- ]; do [ "$1" = -e ] || kv+=("$1"); shift; done
   shift
@@ -1228,6 +1252,8 @@ sh_herdr_run() {
   fi
   lab=(--label "harness=$(sh_prefix "$SH_MAIN")" --label "kind=$k" --label "address=$a")
   [ "$k" != team ] || lab+=(--label "team=${a%-*}")
+  # The caller's extra labels (sh_start --label) come from a global: every word before -- above is an env entry.
+  for l in ${SH_LABELS[@]+"${SH_LABELS[@]}"}; do lab+=(--label "$l"); done
   out="$(sh_hc run --bg --no-parent --json --name "$n" --cwd "$cwd" "${lab[@]}" -- "${SH_LINE[@]}" 2>&1)"
   h="$(jq -r '.address // empty' <<<"$out" 2>/dev/null)"
   [ -n "$h" ] || { sh_err "$a: hc run failed: ${out:0:300}"; return 1; }
@@ -1237,7 +1263,10 @@ sh_herdr_run() {
 }
 
 # start <address> --kind role|team|helper --cwd <dir> --cli claude|codex|script [--env K=V]…
-#   [--claude-home auto] [--program <exe>] [--session-id <id>] [--wait-ready] [--no-probe] -- <argv…>
+#   [--claude-home auto] [--program <exe>] [--session-id <id>] [--wait-ready] [--no-probe]
+#   [--label <k=v>]… -- <argv…>
+# --label: an extra Herdr label of the new terminal (roles.sh: class=Advisor); never harness, kind,
+# address or team, which the driver sets itself. tmux and none ignore it.
 # The backend: the record's while its session lives, else the configured one (sh_pick_host);
 # --host tmux pins tmux (lib only; no shipped caller). Herdr records the terminal's handle.
 # --no-probe: the caller has already decided the session is gone (the runner's own liveness
@@ -1245,6 +1274,7 @@ sh_herdr_run() {
 # caller's, and a live duplicate fails in new-session itself, as a direct call did.
 sh_start() {
   local a="$1" kind="" cwd="" cli="" ch="" prog="" sid="" ready="" probe=1 host="" n k rc be cmd w s h c="" envs=() argv=()
+  SH_LABELS=()
   shift; sh_opts "$a" "$@" || return 2
   set -- ${SH_ARGS[@]+"${SH_ARGS[@]}"}
   while [ $# -gt 0 ]; do
@@ -1261,6 +1291,8 @@ sh_start() {
       --wait-ready) ready=1; shift ;;
       --no-probe) probe=""; shift ;;
       --host) host="${2:-}"; shift 2 ;;
+      --label) sh_label_ok "${2:-}" 1 || { sh_err "start: --label needs k=v (not harness, kind, address, team), got '${2:-}'"; return 2; }
+               SH_LABELS+=("$2"); shift 2 ;;
       --) shift; argv=("$@"); break ;;
       *) sh_err "start: unknown option $1"; return 2 ;;
     esac

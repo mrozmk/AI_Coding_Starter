@@ -4,10 +4,13 @@
 // done/. A click runs the entry's focus action (agent.focus on the answering session); "clear"
 // drops every item (dealt with elsewhere); a resolve marker from notify.sh drops its item; an item
 // older than a day falls off by itself.
-// It touches nothing else: no setting, no sound, no other mod. Logic: spool.js. README.md.
+// Sound is played only through ring.json (notify.sh's copy of the person's alerts.ring, #638): with
+// it, an entry toasts and rings only when its answering pane's class is allowed (else a silent strip
+// item), and agent panes of an allowed class ring when they turn blocked or done. Without it: a
+// toast, no sound, no agent watch. It touches no setting and no other mod. Logic: spool.js. README.md.
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { notify, run, exec, readTextFile, watchFolder, home, theme } from "herdr";
+import { notify, run, exec, readTextFile, watchFolder, home, theme, playSound, terminals, agents } from "herdr";
 import * as fs from "fs/promises";
 import * as spool from "./spool.js";
 
@@ -24,7 +27,31 @@ export default class HarnessNotify extends View {
     this.beat();
     cx.timer.every(30000, (cx) => { this.scan(cx); this.watch(cx); });   // the fallback; restarts the watch
     cx.timer.every(60000, () => this.beat());       // notify.sh --check reads this heartbeat
+    cx.timer.every(3000, () => this.agentTick());
     this.watch(cx);
+  }
+
+  // Agent panes ring by their labels, only with a ring file. ring.json sits beside the watched new/,
+  // so a settings-only change wakes no watcher: the tick reads it itself.
+  async agentTick() {
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      this.ring = spool.ringConfig(await readTextFile(this.d.ring).catch(() => null));
+      if (!this.ring || this.ring.length === 0) { this.seen = null; return; }
+      const list = terminals().filter((x) => x.state === "live").map((x) => ({
+        terminal: x.address, labels: x.labels || {}, status: x.status,
+        focused: !!agents().find((g) => g.address === x.address && g.focused),
+      }));
+      const r = spool.agentAlerts(this.seen ?? null, list, this.ring);
+      this.seen = r.seen;
+      for (const x of r.rings) {
+        playSound(x.sound === "done" ? "done" : "blocked");
+        if (x.toast) notify(spool.agentToast(x));
+      }
+    } catch (e) {
+      console.log(`harness-notify: agent watch — ${e}`);
+    } finally { this.ticking = false; }
   }
 
   // A failed watchFolder (new/ not there yet) ends this loop; the 30 s timer starts it again.
@@ -58,6 +85,7 @@ export default class HarnessNotify extends View {
         try { names = await fs.readdir(this.d.new); } catch { names = []; }
         const now = Date.now();
         const p = spool.plan(names);
+        let t = null; try { t = await readTextFile(this.d.ring); } catch { t = null; } this.ring = spool.ringConfig(t);
         for (const id of p.resolved) {   // answered elsewhere: the item goes, the marker to done/
           this.list = spool.ack(this.list, id);
           await this.move(id, ".resolve");
@@ -71,7 +99,17 @@ export default class HarnessNotify extends View {
           // Move first, toast only on a move that worked: exec resolves on a failed mv too, and a
           // second copy of the strip (another layout or window) loses the race instead of toasting.
           const moved = await this.move(id, ".json");
-          if (moved && !r.error && !r.stale && !quiet) { notify(spool.toast(r.item)); this.list = spool.add(this.list, r.item); }
+          if (moved && !r.error && !r.stale && !quiet) {
+            let lab;
+            try {
+              lab = this.ring === null ? undefined
+                : (terminals().find((x) => x.address === r.item.action?.args?.terminal) || {}).labels;
+            } catch { lab = undefined; }   // a terminal list that cannot be read counts as a gone pane
+            const a = spool.entryAlert(this.ring, lab);
+            if (a.toast) notify(spool.toast(r.item));
+            if (a.sound) playSound("blocked");
+            this.list = spool.add(this.list, r.item);
+          }
         }
         this.list = spool.expire(this.list, now);
       } while (this.again);

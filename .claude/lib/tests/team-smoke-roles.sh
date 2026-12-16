@@ -306,6 +306,11 @@ run "$MAIN" $RS stop Supervisor; expect 0 "Supervisor: stopped" "(8) tmux: stop"
 kill "$HP" 2>/dev/null || true; SPID=""   # the stub's kill-session only removes the file
 # Herdr (step 6): the record's handle is driven through the fake hc like any session
 clr; HC_TERMINAL_ID=t9 run "$MAIN" $RS here Supervisor; expect 0 "" "(8) herdr: here"
+# here labels its Herdr terminal as a started role is labelled (#638): one hc label call; the
+# Supervisor clears a class an Advisor's earlier here on the same terminal left.
+line "hc label t9 harness=" "$STUB_LOG" "(8) herdr: here labels"
+grep -E '^hc label t9 harness=[a-z0-9-]+ kind=role address=Supervisor class=$' "$STUB_LOG" >/dev/null || fail "(8) herdr: here base labels"
+echo 'PASS roles: here labels a Herdr terminal'
 [ "$(jq -r '.backend + " " + .handle' "$REG/Supervisor.json")" = "herdr t9" ] || fail "(8) herdr: record"
 STUB_HC_ADDR=t9 run "$MAIN" $RS status; grep -E '^Supervisor +herdr +alive +idle ' "$WORK/out" >/dev/null || fail "(8) herdr: status"
 clr; STUB_HC_ADDR=t9 run "$MAIN" $RS up Supervisor; expect 0 "Supervisor: already running" "(8) herdr: up"
@@ -314,6 +319,11 @@ rm -f "$WORK/hc-gone"; clr; STUB_HC_ADDR=t9 STUB_HC_GONE_FILE="$WORK/hc-gone" ru
 expect 0 "Supervisor: stopped" "(8) herdr: stop"; line "hc send t9 /exit" "$STUB_LOG" "(8) herdr: /exit"
 line "hc rm t9" "$STUB_LOG" "(8) herdr: rm"
 rm -f "$REG/Supervisor.json" "$WORK/hc-gone"
+# An Advisor's here labels it class=Advisor (#638).
+clr; HC_TERMINAL_ID=t11 run "$MAIN" $RS here Fable; expect 0 "" "(8) herdr: here Fable"
+grep -E '^hc label t11 .* address=Fable class=Advisor$' "$STUB_LOG" >/dev/null || fail "(8) herdr: here Advisor class"
+rm -f "$WORK/hc-gone"; STUB_HC_ADDR=t11 STUB_HC_GONE_FILE="$WORK/hc-gone" run "$MAIN" $RS stop Fable
+expect 0 "Fable: stopped" "(8) herdr: stop Fable"; rm -f "$REG/Fable.json" "$WORK/hc-gone"
 # No UUID generator (no uuidgen, Python refusing uuid4): a claude role is never started with an
 # empty --session-id, and here leaves the record as it was.
 run "$MAIN" $RS up Supervisor; expect 0 "" "(u) start"; run "$MAIN" $RS stop Supervisor; expect 0 "" "(u) stop"
@@ -826,6 +836,32 @@ clr; STUB_HERDR_RC=1 STUB_HC_NONAME=1 STUB_HC_ADDR=t1 STUB_HC_STATUS=null STUB_H
 expect 0 ", inbox 1 waiting — ring deferred (still starting)" "(L12) deferred ring"
 noline "hc send" "$STUB_LOG" "(L12) a send into a starting terminal"
 rm -f "$IB"/*
+
+# (L13) a Herdr start labels an Advisor class=Advisor; the Supervisor and a project role get no class (#638)
+prof '.teams.sessions.Monitor = {cli: "claude", model: "opus", effort: "medium", contract: "docs/roles/monitor.md"}'
+i=0
+for r in Supervisor Fable Astra Monitor; do
+  i=$((i + 1)); rm -f "$REG/$r.json"
+  clr; STUB_HERDR_RC=1 STUB_HC_NONAME=1 STUB_HC_ADDR="t2$i" STUB_HC_STATUS=null STUB_HC_SCREEN="$WORK/blank.scr" \
+    run "$MAIN" $RS up "$r"
+  expect 0 "$r: started" "(L13) $r"
+  grep '^hc run ' "$STUB_LOG" | head -1 > "$WORK/l13"
+  case "$r" in
+    Fable|Astra) grep -qE -- "--label address=$r --label class=Advisor( |$)" "$WORK/l13" || { cp "$WORK/l13" "$WORK/out"; fail "(L13) $r: no class=Advisor"; } ;;
+    *) ! grep -q 'class=' "$WORK/l13" || { cp "$WORK/l13" "$WORK/out"; fail "(L13) $r: a class label"; } ;;
+  esac
+done
+rm -f "$WORK/hc-gone"; STUB_HC_ADDR=t22 STUB_HC_GONE_FILE="$WORK/hc-gone" run "$MAIN" $RS stop Fable
+expect 0 "Fable: stopped" "(L13) stop Fable"; rm -f "$WORK/hc-gone"
+clr; STUB_HERDR_RC=1 STUB_HC_NONAME=1 STUB_HC_ADDR=t25 STUB_HC_STATUS=null STUB_HC_SCREEN="$WORK/blank.scr" \
+  STUB_HC_FG=/bin/sh STUB_HC_FG_NAME=sh STUB_HC_FG_PID=999999 TEAM_ROLES_TRUST_SECS=1 run "$MAIN" $RS resume Fable
+expect 0 "Fable: resumed" "(L13) resume Fable"
+grep '^hc run ' "$STUB_LOG" | head -1 | grep -q -- "--label class=Advisor" || { cp "$STUB_LOG" "$WORK/out"; fail "(L13) resume: no class=Advisor"; }
+for r in Supervisor Fable Astra Monitor; do
+  rm -f "$WORK/hc-gone"; STUB_HC_GONE_FILE="$WORK/hc-gone" run "$MAIN" $RS stop "$r"; rm -f "$REG/$r.json" "$WORK/hc-gone"
+done
+cp "$WORK/prof.bak" "$P"; clr
+echo 'PASS roles: an Advisor gets class=Advisor, Supervisor and Monitor none'
 
 # (L7) no placement ever ended a terminal or touched a layout; (L8) tmux: no herdr-app at all
 ! grep -E 'terminal\.kill|pane\.close|tab\.close|space\.close|layout\.set|layout\.reset|^hc (kill|rm) ' "$WORK/layout-all" \
