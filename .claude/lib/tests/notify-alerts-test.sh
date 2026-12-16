@@ -8,6 +8,7 @@ set -u
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 N="$ROOT/.claude/lib/notify.sh"
 MOD="$ROOT/.claude/team/herdr-mod/harness-notify"
+. "$ROOT/.claude/lib/portable-lib.sh" || { echo "notify-alerts-test: FAIL — portable-lib.sh"; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo "notify-alerts-test: FAIL — jq missing"; exit 1; }
 command -v node >/dev/null 2>&1 || { echo "notify-alerts-test: node missing"; exit 1; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/notify-alerts.XXXXXX") || { echo "notify-alerts-test: FAIL — mktemp"; exit 1; }
@@ -50,7 +51,7 @@ cap() {
   ! grep -qF RCPTOKEN "$T/out" "$T/err" || fail "$(basename "$2" 2>/dev/null || echo "$1"): recipient in output"
 }
 nt() { cap bash "$N" "$@"; }
-perm() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+perm() { file_mode "$1"; }
 OB() { echo "$HOME/.agent-comms/outbox"; }
 RING() { echo "$HOME/.agent-comms/outbox/herdr/ring.json"; }
 # cf <alerts json | -> [herdr on|off]: the switch file, iMessage on, quiet 22:00–07:00 Warsaw.
@@ -87,6 +88,8 @@ nt --check; ok '[ "$RC" = 0 ] && grep -qx "alerts: ring Supervisor,Advisor · su
 cf '{"ring": []}'
 nt list; ok 'jq -e ". == {ring: []}" "$(RING)" >/dev/null' "A2 an empty ring"
 nt --check; ok 'grep -qx "alerts: ring none · supervisor wait 60 min" "$T/out"' "A2 --check says ring none"
+cf '{"supervisor_wait_min": 60.0}'; nt alerts; ok '[ "$(cat "$T/out")" = "state=ok ring= wait=60" ]' "A2 a whole wait written 60.0"
+cf '{"supervisor_wait_min": 1e3}'; nt alerts; ok '[ "$(cat "$T/out")" = "state=ok ring= wait=1000" ]' "A2 a whole wait written 1e3"
 cf -
 nt list; ok '[ ! -e "$(RING)" ]' "A2 no block removes ring.json"
 pass 'alerts: a valid ring writes ring.json mode 600'
@@ -154,6 +157,10 @@ cap env MOD="$MOD" node --input-type=module -e '
     [pane("t1", MON, "blocked"), pane("t2", NONE, "blocked")], all);
   ok(r.rings.length === 0, "B4 panes");
   ok(s.roleClass(LEAD) === "TeamLead" && s.roleClass(STAGE) === "stage" && s.roleClass(ADV) === "Advisor", "B4 classes");
+  const RADV = { ...ADV, address: "mac-mini/Fable" }, RLEAD = { ...LEAD, address: "mac-mini/zeta-lead" };
+  r = s.agentAlerts(s.agentAlerts(null, [pane("mac-mini/t9", RADV, "idle"), pane("mac-mini/t8", RLEAD, "idle")], all).seen,
+    [pane("mac-mini/t9", RADV, "blocked"), pane("mac-mini/t8", RLEAD, "blocked")], all);
+  ok(r.rings.length === 0, "B4 panes of another machine: " + JSON.stringify(r.rings));
   // B5
   const x = { terminal: "t7", address: "Supervisor", harness: "tt", sound: "blocked", toast: true };
   const t = s.agentToast(x);

@@ -117,6 +117,7 @@ export function entryAlert(ring, labels) {
 
 // agentAlerts(seen, list, ring) → { rings, seen }. list: [{terminal, labels, status, focused}]. A pane
 // of an allowed class rings when it changes into blocked or done; the first list seen is the baseline.
+// A terminal of another machine (`<machine>/<id>`) never rings: each machine rings for its own panes.
 export function agentAlerts(seen, list, ring) {
   if (!ring || ring.length === 0) return { rings: [], seen: null };
   const now = {};
@@ -125,6 +126,7 @@ export function agentAlerts(seen, list, ring) {
   const rings = [];
   for (const x of list) {
     if (x.status !== "blocked" && x.status !== "done") continue;
+    if (typeof x.terminal !== "string" || x.terminal.includes("/")) continue;
     if (seen[x.terminal] === x.status || !ring.includes(roleClass(x.labels))) continue;
     const l = x.labels || {};
     rings.push({ terminal: x.terminal, address: l.address, harness: l.harness, sound: x.status, toast: !x.focused });

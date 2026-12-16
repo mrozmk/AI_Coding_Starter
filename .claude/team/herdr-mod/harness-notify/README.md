@@ -35,7 +35,11 @@ With an `alerts.ring` list in `~/.agent-comms/notify.json` (`.claude/team/notify
 copy — never the switch file, which holds the iMessage recipient. A pane's class comes from its
 Herdr labels: `Supervisor` (`kind=role address=Supervisor`), `Advisor` (`kind=role class=Advisor`,
 set by `roles.sh`), `TeamLead` (`kind=team`, an address ending `-lead`), `stage` (any other
-`kind=team`); anything else, a project role or an unlabelled terminal, never rings.
+`kind=team`); anything else, a project role or an unlabelled terminal, never rings. A terminal of
+another machine (an address `<machine>/<id>`) never rings here: each machine rings for its own panes.
+`roles.sh` sets `class=Advisor` when it starts an Advisor (`up`, `resume`, `here`); an Advisor
+already running from before this change stays silent until restarted, or until
+`bash .claude/lib/session-host.sh label <Role> class=Advisor` labels its terminal.
 
 - With `ring.json`: an entry whose answering pane is of an allowed class gets the toast and the
   `blocked` sound; any other entry is a silent strip item (no toast, no sound). An agent pane of an

@@ -63,6 +63,7 @@ OSA="${NOTIFY_OSASCRIPT_BIN:-/usr/bin/osascript}"   # tests: a stub
 JOB="$HOME/Library/LaunchAgents/harness.notify-flush.plist"   # written by the notify kit
 LABELS='{human_decision: "decision", abandon_decision: "abandon?", unrepaired_failure: "failure", release: "release", supervisor_waiting: "waiting"}'
 NOW=""   # --now, else NOTIFY_NOW, else the clock
+HANDLE_RE='^[A-Za-z0-9._-]{1,64}(/[A-Za-z0-9._-]{1,64})?$'   # a Herdr terminal handle (used unquoted in =~)
 
 usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
@@ -85,12 +86,10 @@ al_load() {  # one jq program decides the whole block: an invalid one is ignored
       elif ($a | has("ring")) and ((($a.ring - ["Supervisor", "Advisor", "TeamLead", "stage"]) | length) > 0
              or ($a.ring | unique | length) != ($a.ring | length))
         then "invalid|ring takes distinct classes from Supervisor, Advisor, TeamLead, stage"
-      elif ($a | has("supervisor_wait_min")) and (($a.supervisor_wait_min | type) != "number")
+      elif ($a | has("supervisor_wait_min")) and (($a.supervisor_wait_min | type) != "number"
+             or $a.supervisor_wait_min != ($a.supervisor_wait_min | floor) or $a.supervisor_wait_min < 0)
         then "invalid|supervisor_wait_min is not a whole number >= 0"
-      elif ($a | has("supervisor_wait_min")) and ($a.supervisor_wait_min != ($a.supervisor_wait_min | floor)
-             or $a.supervisor_wait_min < 0)
-        then "invalid|supervisor_wait_min is not a whole number >= 0"
-      else "ok|\(if $a | has("ring") then 1 else 0 end)|\($a.ring // [] | join(","))|\($a.supervisor_wait_min // 60)|\($a.ring // [] | tojson)"
+      else "ok|\(if $a | has("ring") then 1 else 0 end)|\($a.ring // [] | join(","))|\($a.supervisor_wait_min // 60 | floor)|\($a.ring // [] | tojson)"
       end end' "$NOTIFY_CONF" 2>/dev/null)" || return 0
   case "$o" in
     none) ;;
@@ -372,7 +371,7 @@ w_discover() {
   cands="$( { printf '%s' "$ls" | jq -r '.terminals[] | select(.state == "live" and .status == "blocked") | .address // empty'
               for f in "$1"/*.json; do if [ -f "$f" ]; then jq -r '.handle // empty' "$f"; fi; done; } | sort -u)" || return 1
   for t in $cands; do
-    [[ "$t" =~ ^[A-Za-z0-9._-]{1,64}(/[A-Za-z0-9._-]{1,64})?$ ]] || continue
+    [[ "$t" =~ $HANDLE_RE ]] || continue
     [ $(( SECONDS - start )) -lt 60 ] || return 1
     rc=0; g="$(hcq get "$t" --json)" || rc=$?
     case "$rc" in 0) ;; 3|11) continue ;; *) return 1 ;; esac
@@ -604,15 +603,17 @@ FID="$(printf '%s' "$ID" | tr ':/' '__')"
 # The watch names the Herdr terminal itself (--handle, from hc): it reads no checkout.
 BACKEND=tmux; HANDLE="$ANSWER"; RNAME=""
 if [ -n "$WHANDLE" ]; then
-  [[ "$WHANDLE" =~ ^[A-Za-z0-9._-]{1,64}(/[A-Za-z0-9._-]{1,64})?$ ]] || die 2 "--handle '$WHANDLE' is not a terminal handle"
+  [[ "$WHANDLE" =~ $HANDLE_RE ]] || die 2 "--handle '$WHANDLE' is not a terminal handle"
   BACKEND=herdr; HANDLE="$WHANDLE"; RNAME="$(printf '%s' "$WNAME" | tr -d '[:cntrl:]')"
-else MAIN="${MAIN:-$(git rev-parse --show-toplevel 2>/dev/null || true)}"; fi
-rec="$MAIN/.agents/team/registry/$ANSWER.json"
-if [ -z "$WHANDLE" ] && [ -n "$MAIN" ] && [[ "$ANSWER" =~ ^[A-Za-z0-9:_-]+$ ]] && [ -f "$rec" ] \
-  && [ "$(jq -r '.backend // "" | strings' "$rec" 2>/dev/null)" = herdr ]; then
-  h="$(jq -r '.handle // "" | strings' "$rec" 2>/dev/null)"
-  if [[ "$h" =~ ^[A-Za-z0-9._-]{1,64}(/[A-Za-z0-9._-]{1,64})?$ ]]; then
-    BACKEND=herdr; HANDLE="$h"; RNAME="$(jq -r '.name // "" | strings' "$rec" 2>/dev/null | tr -d '[:cntrl:]')"
+else
+  MAIN="${MAIN:-$(git rev-parse --show-toplevel 2>/dev/null || true)}"
+  rec="$MAIN/.agents/team/registry/$ANSWER.json"
+  if [ -n "$MAIN" ] && [[ "$ANSWER" =~ ^[A-Za-z0-9:_-]+$ ]] && [ -f "$rec" ] \
+    && [ "$(jq -r '.backend // "" | strings' "$rec" 2>/dev/null)" = herdr ]; then
+    h="$(jq -r '.handle // "" | strings' "$rec" 2>/dev/null)"
+    if [[ "$h" =~ $HANDLE_RE ]]; then
+      BACKEND=herdr; HANDLE="$h"; RNAME="$(jq -r '.name // "" | strings' "$rec" 2>/dev/null | tr -d '[:cntrl:]')"
+    fi
   fi
 fi
 # A herdr session's hint is always built here, from the record alone: a caller's hint may name a
