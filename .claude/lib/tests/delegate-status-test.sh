@@ -584,7 +584,8 @@ EOF
 
   newcase 23; r23=""
   for c23 in true false; do
-    cache_put "$(mkst previous-session "$(gt +3600 '["alpha"]' everything)" "{\"confirmed\": $c23, \"detail\": \"x\"}")" 1; render
+    x23="{\"confirmed\": $c23, \"detail\": \"x\"}"  # a variable: Bash 3.2 brace-expands it inside "$( … )"
+    cache_put "$(mkst previous-session "$(gt +3600 '["alpha"]' everything)" "$x23")" 1; render
     if [ "$c23" = true ]; then w23="⚠ grant everything ended with an earlier Supervisor session — type it again · team alpha"
     else w23="⚠ grant everything of an earlier Supervisor session is off here — type it again if wanted · team alpha"; fi
     grep -qF "$w23" "$T/sl.txt" || r23="$r23 [$c23: $(txt)]"
@@ -615,13 +616,16 @@ EOF
   gone26 previous "$(mkst previous-session "$(gt -86460)" '{"confirmed": true, "detail": "x"}')"
   cache_put "$(mkst expired "$(gt -86340)" '{"detail": "x"}')" 1; render; grep -q "grant questions expired" "$T/sl.txt" || r26="$r26 [in 24 h: $(txt)]"
   cache_put "$(mkst active "$(gt +518400)")" 1; render; grep -q "left" "$T/sl.txt" || r26="$r26 [7 days: $(txt)]"
-  gone26 ended_at "$(mkst expired "$(gt -3600)" "{\"detail\": \"x\", \"ended_at\": \"$(utc -90000)\"}")"
+  x26="{\"detail\": \"x\", \"ended_at\": \"$(utc -90000)\"}"
+  gone26 ended_at "$(mkst expired "$(gt -3600)" "$x26")"
   ok '[ -z "$r26" ]' "an ended grant leaves the line after 24 hours" "$r26"
 
   newcase 27; r27=""
-  cache_put "$(mkst revoked null "{\"detail\": \"x\", \"ended_at\": \"$(utc -86460)\"}")" 1; render
+  x27="{\"detail\": \"x\", \"ended_at\": \"$(utc -86460)\"}"
+  cache_put "$(mkst revoked null "$x27")" 1; render
   grep -q "no grant" "$T/sl.txt" && ! grep -q "grant revoked" "$T/sl.txt" || r27="$r27 [a day: $(txt)]"
-  cache_put "$(mkst revoked null "{\"detail\": \"x\", \"ended_at\": \"$(utc -3600)\"}")" 1; render; grep -q "grant revoked" "$T/sl.txt" || r27="$r27 [an hour: $(txt)]"
+  x27="{\"detail\": \"x\", \"ended_at\": \"$(utc -3600)\"}"
+  cache_put "$(mkst revoked null "$x27")" 1; render; grep -q "grant revoked" "$T/sl.txt" || r27="$r27 [an hour: $(txt)]"
   cache_put "$(mkst revoked null '{"detail": "x"}')" 1; render; grep -q "grant revoked" "$T/sl.txt" || r27="$r27 [no end: $(txt)]"
   ok '[ -z "$r27" ]' "revoked leaves the line 24 hours after the revoke" "$r27"
 

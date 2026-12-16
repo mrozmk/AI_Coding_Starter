@@ -87,6 +87,16 @@ CFG="$(team_supervisor_home "$MAIN" 2>/dev/null)" || emit unknown "the Superviso
 # rec_ok — mandate.json is a usable record: a regular file, no symlink, a JSON object.
 rec_ok() { [ -f "$MF" ] && [ ! -L "$MF" ] && jq -e 'type == "object"' "$MF" >/dev/null 2>&1; }
 
+# line_term <message> — a grant line's term: `standing` or its hours; rc 1 for a cancel.
+line_term() {
+  local p
+  if delegate_parse "$1" >/dev/null; then echo standing
+  elif p="$(grant_parse "$1")"; then cut -f2 <<<"$p"
+  elif p="$(mandate_parse "$1")"; then cut -f2 <<<"$p"
+  else return 1
+  fi
+}
+
 SESSF="$MAIN/.agents/team/registry/Supervisor.sessions.jsonl"
 
 # chain_sessions — the Supervisor sessions whose histories the revoke end is read from, in order,
@@ -105,11 +115,12 @@ chain_sessions() {
   } | grep -E '^[A-Za-z0-9_-]{1,64}$' | awk '!seen[$0]++'
 }
 
-# load_chain — CHAIN: every mandate instruction of those histories, one {uuid, ts, m, sid} row per
-# line, ordered by time (stable). A history that does not read whole is skipped, never half-read.
+# load_chain — CHAIN: every mandate instruction of those histories, one {uuid, ts, m, sid, h} row
+# per line (h: the line_term, empty for a cancel), ordered by time (stable). A history that does
+# not read whole is skipped, never half-read.
 CHAIN=""; CHAIN_LOADED=""
 load_chain() {
-  local id t rows row out=""
+  local id t rows row m h out=""
   [ -z "$CHAIN_LOADED" ] || return 0
   CHAIN_LOADED=1
   while IFS= read -r id; do
@@ -118,8 +129,10 @@ load_chain() {
     rows="$(mandate_instructions "$MAIN" "$t" 2>/dev/null)" || continue
     while IFS= read -r row; do
       [ -n "$row" ] || continue
-      case " $(mandate_switches "$(jq -r .m <<<"$row")") " in *" mandate "*) ;; *) continue ;; esac
-      out="$out$(jq -c --arg s "$id" '. + {sid: $s}' <<<"$row")"$'\n'
+      m="$(jq -r .m <<<"$row")"
+      case " $(mandate_switches "$m") " in *" mandate "*) ;; *) continue ;; esac
+      h="$(line_term "$m")" || h=""
+      out="$out$(jq -c --arg s "$id" --arg h "$h" '. + {sid: $s, h: $h}' <<<"$row")"$'\n'
     done <<<"$rows"
   done < <(chain_sessions)
   CHAIN="$(printf '%s' "$out" | jq -sc 'sort_by(.ts) | .[]' 2>/dev/null)" || CHAIN=""
@@ -130,18 +143,8 @@ load_chain() {
 # The record's end bounds it too when the record names that grant line. Prints an ISO time or
 # nothing.
 chain_end() {
-  local row m p h rows=""
   load_chain
-  while IFS= read -r row; do
-    [ -n "$row" ] || continue
-    m="$(jq -r .m <<<"$row")"; h=""
-    if delegate_parse "$m" >/dev/null; then h=standing
-    elif p="$(grant_parse "$m")"; then h="$(cut -f2 <<<"$p")"
-    elif p="$(mandate_parse "$m")"; then h="$(cut -f2 <<<"$p")"
-    fi
-    rows="$rows$(jq -c --arg h "$h" '{ts, uuid, h: $h}' <<<"$row")"$'\n'
-  done <<<"$CHAIN"
-  printf '%s' "$rows" | jq -rs --arg ce "${1:-}" --arg cu "${2:-}" "$GRANT_JQ"'. as $r
+  printf '%s' "$CHAIN" | jq -rs --arg ce "${1:-}" --arg cu "${2:-}" "$GRANT_JQ"'. as $r
     | ([range(0; length) | select($r[.].h != "")] | last) as $g
     | (if $g == null then [$r[] | select(.h == "")][0] else [$r[$g + 1:][] | select(.h == "")][0] end) as $c
     | select($c != null)
@@ -156,7 +159,7 @@ chain_end() {
 # after it (an intervening one or this one), then against its own history. Emits, or returns 1
 # when no such record qualifies.
 prev_branch() {
-  local rec osid uuid e ea ga g w ot og past=""
+  local rec osid uuid e ea ga g w ot og past="" conf=""
   rec_ok || return 1
   rec="$(cat "$MF" 2>/dev/null)" || return 1
   printf '%s' "$rec" | jq -e --arg sid "$SID" "$GRANT_JQ"'session_bound and (.paused // false) != true
@@ -173,25 +176,23 @@ prev_branch() {
   load_chain
   g="$(printf '%s' "$CHAIN" | jq -c --arg ga "$ga" --arg o "$osid" 'select(.ts >= $ga and .sid != $o)' 2>/dev/null | tail -n 1)"
   if [ -n "$g" ]; then
-    w="$(jq -r '.m // ""' <<<"$g")"
-    if ! { delegate_parse "$w" >/dev/null || grant_parse "$w" >/dev/null || mandate_parse "$w" >/dev/null; }; then
-      emit revoked "a later Supervisor session revoked it" "$rec" previous "" "$(chain_end "${e#standing}" "$uuid")"
-    fi
+    [ -n "$(jq -r '.h // ""' <<<"$g")" ] \
+      || emit revoked "a later Supervisor session revoked it" "$rec" previous "" "$(chain_end "${e#standing}" "$uuid")"
     [ "$(jq -r '.uuid // ""' <<<"$g")" = "$uuid" ] || emit none "a later Supervisor session typed another grant"
   fi
   ot="$(team_role_transcript "$RCWD" "$osid" "$CFG")"
   if [ -f "$ot" ] && og="$(mandate_governing "$MAIN" mandate "$ot" 2>/dev/null)"; then
     [ -n "$og" ] || emit none "the earlier session's grant was replaced there"
-    if [ "$(printf '%s' "$og" | jq -r '.uuid // ""')" = "$uuid" ]; then
-      [ -z "$past" ] || emit expired "the grant of the earlier Supervisor session $osid has ended" "$rec" previous "" "$ea"
-      emit previous-session "the grant ended with the earlier Supervisor session $osid" "$rec" previous true
+    if [ "$(printf '%s' "$og" | jq -r '.uuid // ""')" != "$uuid" ]; then
+      w="$(printf '%s' "$og" | jq -r '.m // ""')"
+      line_term "$w" >/dev/null \
+        || emit revoked "the earlier session's grant was revoked there: $(printf '%s' "$w" | head -n 1 | cut -c1-80)" "$rec" previous "" "$(chain_end)"
+      emit none "the earlier session's grant was replaced there"
     fi
-    w="$(printf '%s' "$og" | jq -r '.m // ""')"
-    delegate_parse "$w" >/dev/null || grant_parse "$w" >/dev/null || mandate_parse "$w" >/dev/null \
-      || emit revoked "the earlier session's grant was revoked there: $(printf '%s' "$w" | head -n 1 | cut -c1-80)" "$rec" previous "" "$(chain_end)"
-    emit none "the earlier session's grant was replaced there"
+    conf=true
   fi
   [ -z "$past" ] || emit expired "the grant of the earlier Supervisor session $osid has ended" "$rec" previous "" "$ea"
+  [ -z "$conf" ] || emit previous-session "the grant ended with the earlier Supervisor session $osid" "$rec" previous true
   emit previous-session "the grant of the earlier Supervisor session $osid is off here — its history is not found or does not read whole" "$rec" previous false
 }
 
