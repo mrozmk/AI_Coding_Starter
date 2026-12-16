@@ -111,8 +111,8 @@ j() { jq -r "$2" "$1" 2>/dev/null; }
 LT="$T/cc/projects/$(printf '%s' "$CLONE" | sed 's/[^A-Za-z0-9]/-/g')/lid-1.jsonl"
 mkdir -p "$(dirname "$LT")"
 say_row() {  # say_row <file> <uuid> <jq object merged last> <text> — a human typed row, then the fragment
-  jq -nc --arg u "$2" --arg t "$4" "{type: \"user\", uuid: \$u, timestamp: \"2099-01-01T00:00:00Z\", origin: {kind: \"human\"},
-    promptSource: \"typed\", message: {role: \"user\", content: \$t}} + ($3)" >> "$1"
+  jq -nc --arg u "$2" --arg t "$4" '{type: "user", uuid: $u, timestamp: "2099-01-01T00:00:00Z", origin: {kind: "human"},
+    promptSource: "typed", message: {role: "user", content: $t}} + '"($3)" >> "$1"
 }
 say_op() { say_row "$LT" "$1" '{}' "$2"; }  # say_op <uuid> <text> — an Operator message typed in the lead's window
 chk() {  # chk <tool> <tool_input json> <cwd> → the checker's two lines (tier, retry)
