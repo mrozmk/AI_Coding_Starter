@@ -733,20 +733,32 @@ decision in plain text and the Operator types the reply.
   canonical `answer_map`). A given `--outcome` must equal the derived one (7). It asks for a human: from a **terminal** (stdin is a TTY and the id
   is typed to confirm — `answered_via: terminal`; a maintainer route, never offered to the
   Operator: a refusal names the decision's route instead), or from the **lead window**, where the lead's own
-  transcript must hold a typed user message after `created_at`, not a doorbell or `[team-run]` line,
-  that contains the answer text — for an ask decision, equals the reply — (`answered_via:
-  teamlead-window <message uuid>`, plus `answered_session: <lead session id>`); else exit 7. The
+  transcript must hold, at or after `created_at`, one human row whose **whole message** equals
+  `--text` (trimmed, exact — never a substring) (`answered_via: teamlead-window <message uuid>`, plus
+  `answered_session: <lead session id>`); else exit 7. A human row (#620): `origin.kind` is
+  `human`, `promptSource` is `typed` or `queued`, not a sidechain, meta, compact-summary or
+  transcript-only row, not a doorbell, `[team-run]` or other machine line; a non-empty string
+  `uuid`, a UTC ISO `timestamp`, text-only one-line content (no control character but a tab). A
+  plugin, peer, summary or unknown-origin row is never the Operator, whatever its text. The lead
+  session also needs a **clean launch snapshot** whose digest still matches (Provenance guard
+  below) — an unclean, changed or missing one refuses with 7 and the cause; an empty snapshot
+  `config_dir` means `$HOME/.claude`. On an unbound decision (no ask, no batch, not a health
+  decision) the outcome comes only from the Operator's own first word after `d-<n>`, one of
+  `continue`, `close`, `more-revise`, `approve`, `relaunch` (`d-3 continue: one more`); a given
+  `--outcome` must equal that word (7 "does not fit the Operator's answer"). One message answers
+  one decision: the uuid check repeats under the decision lock, so two concurrent answers from one
+  message never both commit. The
   lead session must be one the runner recorded for this run: `launch_lead` writes every lead
   session of the run into the main checkout's anchor (`lead_sessions: {run, ids, current_id,
   config_dir}`, found by the clone's physical path), and both `decision answer` (from the checkout
   it runs from) and the hook (`team_lead_trusted`) read the transcript only from a listed session
   and the anchor's config dir — never from the clone's `teamlead.json` or `lead-<n>.session`. After
-  a relaunch the previous lead's answer still verifies (`answered_session` names it; a decision
-  without one uses `current_id`). A lead id refreshed by `/clear` is not listed: `decision answer`
+  a relaunch the previous lead's answer still verifies (`answered_session` names it; a typed-window
+  decision without one is no evidence — #620). A lead id refreshed by `/clear` is not listed: `decision answer`
   refuses it up front ("the TeamLead session is not one the runner recorded — <the decision's
   route>"), the decision stays pending. A run launched by a runner from before `lead_sessions`
-  (no anchor for the clone, or the anchor names another run) keeps the old evidence from
-  `teamlead.json` and writes no `answered_session`. One
+  (no anchor for the clone, or the anchor names another run) is a legacy session: it gives no
+  typed-window evidence — the refusal names the decision's route. One
   message is evidence for one decision, unless it names the other decision's id too
   (`d-8 yes, d-9 no`). A non-pending decision refuses with exit 4 (a late answer to a withdrawn
   decision is never applied).
@@ -920,9 +932,10 @@ decision in plain text and the Operator types the reply.
   type `<team> d-<n> <reply>` there (the reply exactly as in the lead window), and the Supervisor
   runs, from the main checkout, `team-lead.sh decision relay <team> d-<n> --text "<that exact
   message>"` (role env `Supervisor`, refused with 3 elsewhere). It refuses with 7 unless the newest
-  typed message in the Supervisor's own transcript addressed to `<team> <d-n>` — not a machine or
+  human row (as in **Answer** — #620) in the Supervisor's own transcript addressed to `<team> <d-n>` — not a machine or
   `[peer] ` line, typed no earlier than the decision's `created_at` and never before the run's start
-  (`<team>-<YYYYMMDD>-<HHMMSS>`) — equals the text. The transcript is the registry's
+  (`<team>-<YYYYMMDD>-<HHMMSS>`) — equals the text; a newer addressed human row that is no valid
+  one-line text blocks the older ones. The transcript is the registry's
   `Supervisor.json` session (`session_id`, `cwd`) under the declared `.claude/claude-profile` (else
   `~/.claude`), never the caller's `CLAUDE_CONFIG_DIR`; the main checkout's anchor must name this
   clone and its active run (else 4). One message answers one decision (a uuid another relay pinned
@@ -1230,7 +1243,13 @@ decision in plain text and the Operator types the reply.
   the dialog call is not closed. Whether an attended answer entry can be told apart from one a
   `PreToolUse` hook supplied (`updatedInput.answers`) is a manual check on the attended host
   (TeamLead decision, plan review); a distinguishing field becomes a follow-up that makes it
-  required.
+  required. The typed paths read only human rows (`origin.kind: human`, `promptSource`
+  `typed|queued` — #620), and a mod that rewrites a typed prompt keeps the row's human origin: on
+  the TeamLead window the clean launch snapshot covers that — it proves no user mod, project mods
+  equal to the main checkout's and no code-module plugin at launch, so a prompt handler of a
+  main-checkout mod is trusted (none registers one today); on the Supervisor window it stays a
+  residual — there is
+  no launch snapshot of the Supervisor session.
 - **Limit of the write lock.** The lead's profile denies `tmux send-keys|send|paste-buffer`,
   `hc keys|send|interrupt`, `session-host.sh keys|type` and `session-host.sh send` to a stage
   address, and `guard-teamlead-bash.sh` refuses the same and any command writing a script-owned
@@ -1558,8 +1577,8 @@ a run tracker other than `none`. With the switch off nothing below runs. The con
     appends `— accepted by Operator decision d-<n>` to the `tracker` field and the decision
     becomes `consumed`. The lead opens that decision with
     `--source .agents/team/runs/<run>/<the read> --options "approve|close"`, records the Operator's
-    answer with outcome `approve` or `close` (the dialog's label, or `--outcome approve|close` on a
-    typed reply), and on `close` writes `team-verdict.sh decision close --for <the acked record>
+    answer with outcome `approve` or `close` (the dialog's label, or on a typed reply the
+    Operator's own `d-<n> approve …` / `d-<n> close …` — an `--outcome` must equal that word), and on `close` writes `team-verdict.sh decision close --for <the acked record>
     --decision d-<n> --message "<line>"` (tracker-comments.md §6). An empty MCP list is always
     uncertain (tracker-comments.md §7).
 

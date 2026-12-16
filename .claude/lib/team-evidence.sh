@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # Operator evidence in a supervised session's transcript. Sourced, never executed. Bash 3.2 + jq.
+# The three typed-reply readers accept only human rows (TEAM_EVIDENCE_ROW below, #620); a failed
+# scan yields nothing (fail closed).
 #   team_evidence_match <transcript> <text> <since> <id> <used uuids> [exact]
-#     → the uuid of the newest typed user message at or after <since> that contains <text> (with
-#       `exact`: equals it, both trimmed — an ask-bound decision's whole reply) and is no machine
-#       line (TEAM_EVIDENCE_MACHINE_RE: a doorbell, runner, legacy team-watch (retired), hc or [peer] line); a uuid
+#     → the uuid of the newest human row at or after <since> (fraction dropped) that contains
+#       <text> (with `exact`: equals it, both trimmed — every TeamLead-window answer); a uuid
 #       already used by another answer (space-separated list) counts only when that message names
-#       <id>. Nothing when no match.
+#       <id>. Nothing when no match. The lineage consent reads through it too: human rows only.
 #   team_evidence_latest <transcript> <team> <d-n> <since>
-#     → "<uuid>\t<trimmed message>" of the newest typed, non-machine user message at or after
-#       <since> addressed to that decision (`<team> <d-n>` first); nothing when none. A multi-line
-#       newest message prints an empty text: it still wins, so no older one-line reply matches.
+#     → "<uuid>\t<trimmed message>" of the newest human row at or after <since> addressed to that
+#       decision (`<team> <d-n>` first); nothing when none. A newest addressed row that is not
+#       well-formed or not one-line text prints an empty field: it still wins, so no older reply matches.
+#   team_evidence_msg_at <transcript> <uuid> <since> → the trimmed text of that row when it is a
+#     well-formed, one-line human row at or after <since>; nothing otherwise (the hook's re-check).
 #   team_evidence_machine_line <text> → 0 when the text is a machine line.
 #   team_evidence_tool_call <transcript> <since> <main> <args> → the uuid of the session's newest
 #     own Bash tool call that is the standalone `bash [<main>/].claude/lib/team-lead.sh <args>…"`
@@ -49,31 +52,64 @@ TEAM_EVIDENCE_MACHINE_RE='^(stop |gate |prompt |ask |attention |unasked |inbox:|
 
 team_evidence_machine_line() { [[ "$1" =~ $TEAM_EVIDENCE_MACHINE_RE ]]; }
 
+# The row a typed-reply reader accepts (#620), three parts kept apart. Origin — ishuman: a row the
+# transcript marks as typed by a person at the terminal (origin.kind human, promptSource typed or
+# queued; no sidechain, meta, compaction summary or transcript-only row) and no machine line; any
+# other row is skipped as if absent. Shape — wellformed, onetext: a uuid, a UTC timestamp, text-only
+# content of one line without control characters (a NUL would vanish in Bash's $(…)); a human row
+# off this shape is never evidence. anytext: every string text block, to see whom a row addresses.
+TEAM_EVIDENCE_ROW='
+  def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
+  def anytext: .message.content | if type == "string" then .
+    elif type == "array" then (map(select(type == "object" and .type == "text" and (.text | type) == "string") | .text) | join(" "))
+    else "" end;
+  def ishuman($re): type == "object" and .type == "user" and ((.isSidechain // false) | not) and ((.isMeta // false) | not)
+    and ((.isCompactSummary // false) | not) and ((.isVisibleInTranscriptOnly // false) | not)
+    and ((.origin | type) == "object") and .origin.kind == "human"
+    and (.promptSource == "typed" or .promptSource == "queued")
+    and (anytext | sub("^\\s+"; "") | test($re) | not);
+  def tsok: (.timestamp | type) == "string" and (.timestamp | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"));
+  def wellformed: ((.uuid | type) == "string") and .uuid != "" and tsok;
+  def tetext: .message.content | if type == "string" then .
+    elif type == "array" and length > 0 and all(.[]; type == "object" and .type == "text" and (.text | type) == "string")
+    then (map(.text) | join(" ")) else null end;
+  def onetext: tetext as $m | if $m == null then false
+    else ($m | trim) as $t | $t != "" and ($t | contains("\n") | not) and ($t | explode | all((. >= 32 and . != 127) or . == 9)) end;
+  # a transcript time against a whole-second floor: the fraction dropped first (".5Z" sorts before "Z")
+  def tsn: if type == "string" then sub("\\.[0-9]+Z$"; "Z") else "" end;'
+
+# Every reader scans the whole transcript or prints nothing: a record jq cannot read (a broken line
+# between an older reply and a newer one) must not let the older one through.
 team_evidence_match() {
-  jq -r --arg x "$2" --arg since "$3" --arg id "$4" \
-    --arg used "$5" --arg mode "${6:-}" --arg re "$TEAM_EVIDENCE_MACHINE_RE" '
-    def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
+  local out
+  out="$(jq -r --arg x "$2" --arg since "$3" --arg id "$4" \
+    --arg used "$5" --arg mode "${6:-}" --arg re "$TEAM_EVIDENCE_MACHINE_RE" "$TEAM_EVIDENCE_ROW"'
     ($used | split(" ") | map(select(. != ""))) as $u
-    | select(.type == "user" and ((.isMeta // false) | not) and ((.timestamp // "") >= $since))
-    | (.uuid // "?") as $uid
-    | (.message.content | if type == "string" then .
-        elif type == "array" then (map(select(.type == "text") | .text) | join(" ")) else "" end) as $m
-    | select($m != "" and (if $mode == "exact" then ($m | trim) == ($x | trim) else ($m | contains($x)) end)
-        and ($m | test($re) | not))
+    | select(ishuman($re) and wellformed and onetext and ((.timestamp | tsn) >= $since))
+    | .uuid as $uid | (tetext | trim) as $m
+    | select(if $mode == "exact" then $m == ($x | trim) else ($m | contains($x)) end)
     | select((($u | index($uid)) == null) or ($m | test("(^|[^A-Za-z0-9-])" + $id + "([^0-9]|$)")))
-    | $uid' "$1" 2>/dev/null | tail -n 1
+    | $uid' "$1" 2>/dev/null)" || return 0
+  [ -z "$out" ] || printf '%s\n' "${out##*$'\n'}"
 }
 
 team_evidence_latest() {
-  jq -r --arg team "$2" --arg id "$3" --arg since "$4" --arg re "$TEAM_EVIDENCE_MACHINE_RE" '
-    select(.type == "user" and ((.isMeta // false) | not) and ((.timestamp // "") >= $since))
-    | (.uuid // "?") as $uid
-    | (.message.content | if type == "string" then .
-        elif type == "array" then (map(select(.type == "text") | .text) | join(" ")) else "" end) as $m
-    | select($m != "" and ($m | test($re) | not))
-    | ($m | sub("^\\s+"; "") | sub("\\s+$"; "")) as $t
-    | select($t | test("^" + $team + "[[:space:]]+" + $id + "([[:space:]]|$)"))
-    | "\($uid)\t\(if ($t | contains("\n")) then "" else $t end)"' "$1" 2>/dev/null | tail -n 1
+  local out
+  out="$(jq -r --arg team "$2" --arg id "$3" --arg since "$4" --arg re "$TEAM_EVIDENCE_MACHINE_RE" "$TEAM_EVIDENCE_ROW"'
+    select(ishuman($re))
+    | select(anytext | trim | test("^" + $team + "[[:space:]]+" + $id + "([[:space:]]|$)"))
+    | select((tsok | not) or ((.timestamp | tsn) >= $since))
+    | "\(if wellformed then .uuid else "" end)\t\(if wellformed and onetext then (tetext | trim) else "" end)"' "$1" 2>/dev/null)" \
+    || return 0
+  [ -z "$out" ] || printf '%s\n' "${out##*$'\n'}"
+}
+
+team_evidence_msg_at() {
+  local out
+  out="$(jq -r --arg u "$2" --arg since "$3" --arg re "$TEAM_EVIDENCE_MACHINE_RE" "$TEAM_EVIDENCE_ROW"'
+    select(ishuman($re) and .uuid == $u and wellformed and onetext and ((.timestamp | tsn) >= $since))
+    | tetext | trim' "$1" 2>/dev/null)" || return 0
+  [ -z "$out" ] || printf '%s\n' "${out%%$'\n'*}"
 }
 
 # team_evidence_tool_call <transcript> <since> <main> <args> → the uuid of the newest assistant

@@ -730,7 +730,7 @@ tty_consent 10 10; has "already started on a consent" "$WORK/out" || fail "(34) 
 SUPT="$WORK/supproj"; mkdir -p "$SUPT" "$LM/.agents/team/registry"
 sup() {  # sup <uuid> <timestamp> <text> [isMeta] — one user line in the Supervisor transcript
   jq -cn --arg u "$1" --arg t "$2" --arg m "$3" --argjson meta "${4:-false}" \
-    '{type: "user", isMeta: $meta, uuid: $u, timestamp: $t, message: {role: "user", content: $m}}' >> "$SUPT/s-sup.jsonl"
+    '{type: "user", isMeta: $meta, uuid: $u, timestamp: $t, origin: {kind: "human"}, promptSource: "typed", message: {role: "user", content: $m}}' >> "$SUPT/s-sup.jsonl"
 }
 wlin() { TEAM_DASH_PROJECT_DIR="$SUPT" lin "$@" </dev/null; }
 wlin consent 13 --text "consent 13"; expect 7 "no message typed in the Supervisor window" "(34) no Supervisor record"

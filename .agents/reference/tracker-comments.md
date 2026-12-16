@@ -161,7 +161,9 @@ approve or accept with **exit 10** (`tracker comments not current`).
 `--source .agents/team/runs/<run>[/r<k>]/tracker-<gate>-<n>.json` — the read the gate compares
 (the spelling `decision open` accepts; a bare `runs/<run>/…` is resolved twice and its escalate
 verdict fails) — and `--options "approve|close"`, and records the answer with outcome `approve` or
-`close` (the dialog's label via `--from-ask`, or `--outcome approve|close` on a typed reply).
+`close` (the dialog's label via `--from-ask`, or on a typed reply the Operator's own
+`d-<n> approve …` / `d-<n> close …` — an `--outcome` must equal that word; another control word or
+free wording authorizes nothing, and a new decision is then needed).
 Answered `approve` → `plan approve --decision d-<n>` / `acceptance accept --decision d-<n>` passes,
 the verdict's `tracker` field ends "accepted by Operator decision d-<n>", the decision is consumed;
 answered `close` → `decision close --for <the acked record> --decision d-<n> --message "<line>"`.

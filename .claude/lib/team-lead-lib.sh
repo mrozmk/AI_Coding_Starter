@@ -53,7 +53,8 @@ team_lead_trusted() {
     [ -z "$anc" ] || return 1; anc="$x"
   done
   # A run launched by a runner from before lead_sessions (no anchor here, or another run):
-  # today's evidence — the clone's teamlead.json, marked legacy (no answered_session written).
+  # the clone's teamlead.json, marked legacy. It is no evidence any more (#620): every caller —
+  # the typed window, the dialog, the decision channel, the hook's re-check — refuses a legacy line.
   if [ -z "$anc" ] || ! jq -e --arg r "$3" '.lead_sessions.run == $r' "$anc" >/dev/null 2>&1; then
     jq -er '"\(.session_id)\t\(.claude_config_dir // "")\tlegacy"' "$2/.agents/team/teamlead.json" 2>/dev/null
     return

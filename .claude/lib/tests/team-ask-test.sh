@@ -24,10 +24,10 @@ printf '[user]\n  name = t\n  email = t@example.invalid\n[init]\n  defaultBranch
   "$T/origin.git" > "$GIT_CONFIG_GLOBAL"
 n=0; fail=0; n322=0
 # A #322 case also prints its PASS line, so the gate can read the #322 cases ran (AC-5/8/9); a
-# #584 case too (its named proofs).
+# #584 case and a #620 case too (their named proofs).
 ok() { n=$((n + 1)); if ! eval "$1"; then echo "FAIL [$2]"; fail=1
   elif [[ "$2" == "#322"* ]]; then n322=$((n322 + 1)); echo "PASS [$2]"
-  elif [[ "$2" == "#584"* ]] || [[ "$2" == "#619"* ]]; then echo "PASS [$2]"; fi; }
+  elif [[ "$2" == "#584"* || "$2" == "#619"* || "$2" == "#620"* ]]; then echo "PASS [$2]"; fi; }
 # no_cmd <file> — no command the Operator would be told to run (#619).
 no_cmd() { ! grep -qE 'bash \.claude/|team-lead\.sh|session-host\.sh|tmux attach|hc attach' "$1"; }
 
@@ -87,6 +87,8 @@ newrun() {  # newrun <id> — a fresh run (its own asks dir), the coder stage at
     '{team: "beta", ticket: "1", branch: "feat/x", line: "main", base_sha: $b, clone: $c, run: $r,
       lead_sessions: {run: $r, ids: ["lid-1"], current_id: "lid-1", config_dir: $cc}}' > "$MAIN/.agents/team/anchors/beta.json"
   rm -f "$TD/cancel" "$TD/closing" "$TD/acked"
+  # #620: a typed TeamLead-window answer needs the lead's clean launch snapshot (AUTOSNAP sections).
+  [ -z "${AUTOSNAP:-}" ] || clean_snap
 }
 pl() {  # pl <fixture> [askfile] → $T/p.json with the clone's cwd
   sed -e "s|__CWD__|$CLONE|g" -e "s|__ASKFILE__|${2:-}|g" "$FX/$1.json" > "$T/p.json"
@@ -108,10 +110,11 @@ st() { jq -r .state "$AD/$1.json"; }
 j() { jq -r "$2" "$1" 2>/dev/null; }
 LT="$T/cc/projects/$(printf '%s' "$CLONE" | sed 's/[^A-Za-z0-9]/-/g')/lid-1.jsonl"
 mkdir -p "$(dirname "$LT")"
-say_op() {  # say_op <uuid> <text> — an Operator message typed in the lead's window
-  jq -nc --arg u "$1" --arg t "$2" --arg ts "2099-01-01T00:00:00Z" \
-    '{type: "user", uuid: $u, timestamp: $ts, message: {role: "user", content: $t}}' >> "$LT"
+say_row() {  # say_row <file> <uuid> <jq object merged last> <text> — a human typed row, then the fragment
+  jq -nc --arg u "$2" --arg t "$4" '{type: "user", uuid: $u, timestamp: "2099-01-01T00:00:00Z", origin: {kind: "human"},
+    promptSource: "typed", message: {role: "user", content: $t}} + '"($3)" >> "$1"
 }
+say_op() { say_row "$LT" "$1" '{}' "$2"; }  # say_op <uuid> <text> — an Operator message typed in the lead's window
 chk() {  # chk <tool> <tool_input json> <cwd> → the checker's two lines (tier, retry)
   jq -n --arg t "$1" --argjson i "$2" --arg c "$3" '{tool_name: $t, tool_input: $i, cwd: $c}' > "$T/in.json"
   python3 -I "$MAIN/.claude/lib/team_prompt_check.py" "$CLONE" --input-json "$T/in.json" --main "$MAIN"
@@ -328,9 +331,25 @@ vg "echo x > $AD/a-1.answer.json"; ok '[ "$VRC" = 2 ]' "… and an absolute one"
 vg "bash $MAIN/.claude/lib/team-ask.sh wait a-1 --secs 30"; ok '[ "$VRC" = 0 ]' "the team-ask.sh wait form passes"
 vg "bash .claude/lib/team-answer.sh beta a-1 --allow --authority teamlead --why w"; ok '[ "$VRC" = 2 ]' "a stage's ask-keyed sender call is refused"
 
+# The launch snapshot of a lead session (#620: the typed window needs a clean one, as the dialog).
+. "$MAIN/.claude/lib/team-evidence.sh"
+ANC="$MAIN/.agents/team/anchors/beta.json"
+cp "$CLONE/.claude/settings.local.json" "$T/local.keep"
+snap() {  # snap [sid] [config dir] — the runner's launch snapshot of a lead session, into the anchor
+  local s="${1:-lid-1}" c="${2:-$T/cc}"
+  SNAP="$(team_evidence_ask_hooks "$MAIN" "$CLONE" "$c")"
+  jq --arg s "$s" --arg r "$RUN" --arg c "$c" --argjson o "$(team_evidence_snapshot "$SNAP")" \
+    '.lead_ask_hooks[$s] = ($o + {run: $r, config_dir: $c})' "$ANC" > "$T/anc" && mv "$T/anc" "$ANC"
+}
+clean_snap() {  # clean_snap [sid] [config dir] — new_path's settings and snapshot without ask_operator
+  jq 'del(.hooks.PreToolUse[] | select(.matcher == "AskUserQuestion")) | del(.hooks.PostToolUse[]? | select((.matcher // "") == ""))' "$T/local.keep" > "$CLONE/.claude/settings.local.json"
+  snap "$@"; [ "${SNAP%% *}" = clean ] || { echo "FAIL [fixture: clean_snap — the snapshot is not clean ($SNAP)]"; fail=1; }
+}
+
 # ================================================================================================
 # decisions: the Operator's fixed reply, the relay, the main-checkout re-verification
 # ================================================================================================
+AUTOSNAP=1
 newrun op; pl perm-ssh; HB o1; wf "$AD/a-1.json"
 TL decision open beta --ask a-1 --options "allow|deny" --recommend "deny"
 ok '[ "$TLRC" = 0 ] && grep -q "reply: \"d-1 allow\" | \"d-1 deny: <what instead>\"" "$T/tl.out" && grep -q "^bind_ask: a-1$" "$RD/decisions/d-1.md"' "decision open --ask binds the ask and prints the reply format"
@@ -432,28 +451,28 @@ TL decision answer beta d-1 --text "d-1 Storage: SQLite; Outputs: JSON; and hurr
 ok '[ "$TLRC" = 7 ] && grep -q "^status: pending$" "$RD/decisions/d-1.md"' "a malformed trailing fragment → 7, the decision stays pending"
 kill "$HP" 2>/dev/null; wait "$HP" 2>/dev/null
 newrun prs3; mkdir -p "$RD/decisions"; pl perm-ssh; HB p3; wf "$AD/a-1.json"; say_op uG "d-1 deny: other words"
-printf -- '---\nid: d-1\nstatus: answered\nbind_ask: a-1\nask_kind: permission\nanswer_outcome: deny\nanswer_value: fetch from the mirror\nanswered_via: teamlead-window uG\ncreated_at: 2000-01-01T00:00:00Z\n---\n## Question\nq\n' > "$RD/decisions/d-1.md"
+printf -- '---\nid: d-1\nstatus: answered\nbind_ask: a-1\nask_kind: permission\nanswer_outcome: deny\nanswer_value: fetch from the mirror\nanswered_via: teamlead-window uG\nanswered_session: lid-1\ncreated_at: 2000-01-01T00:00:00Z\n---\n## Question\nq\n' > "$RD/decisions/d-1.md"
 L a-1 --deny "fetch from the mirror" --authority operator --decision "$RD/decisions/d-1.md" --why w; wait "$HP"
 ok 'grep -q "Operator approval could not be verified for a-1" "$T/p3.out"' "a hand-edited decision whose message says other words → the hook denies"
 newrun prs4; mkdir -p "$RD/decisions"; pl perm-ssh; HB p4; wf "$AD/a-1.json"
-jq -nc '{type: "user", uuid: "uH", timestamp: "2000-06-01T00:00:00Z", message: {role: "user", content: "d-1 allow"}}' >> "$LT"
-printf -- '---\nid: d-1\nstatus: answered\nbind_ask: a-1\nask_kind: permission\nanswer_outcome: allow\nanswered_via: teamlead-window uH\ncreated_at: 2001-01-01T00:00:00Z\n---\n## Question\nq\n' > "$RD/decisions/d-1.md"
+say_row "$LT" uH '{timestamp: "2000-06-01T00:00:00Z"}' "d-1 allow"
+printf -- '---\nid: d-1\nstatus: answered\nbind_ask: a-1\nask_kind: permission\nanswer_outcome: allow\nanswered_via: teamlead-window uH\nanswered_session: lid-1\ncreated_at: 2001-01-01T00:00:00Z\n---\n## Question\nq\n' > "$RD/decisions/d-1.md"
 L a-1 --allow --authority operator --decision "$RD/decisions/d-1.md" --why w; wait "$HP"
 ok 'grep -q "Operator approval could not be verified for a-1" "$T/p4.out"' "a message typed before the decision opened → the hook denies"
 # the run's lead sessions (the anchor's lead_sessions): relaunch, forgery, config dir, /clear, legacy
-ANC="$MAIN/.agents/team/anchors/beta.json"; LTD="$(dirname "$LT")"
-sayx() { jq -nc --arg u "$2" --arg t "$3" '{type: "user", uuid: $u, timestamp: "2099-01-01T00:00:00Z", message: {role: "user", content: $t}}' >> "$1"; }
+LTD="$(dirname "$LT")"
+sayx() { say_row "$1" "$2" '{}' "$3"; }
 anc() { jq "$1" "$ANC" > "$T/anc" && mv "$T/anc" "$ANC"; }
 tlj() { jq "$1" "$TD/teamlead.json" > "$T/tlj" && mv "$T/tlj" "$TD/teamlead.json"; }
 opask() { perm "ssh h.example.invalid /$1"; TO=40 HB "$1"; wf "$AD/a-$2.json"; TL decision open beta --ask "a-$2" --options "allow|deny"; }
 relay() { L "a-$1" --allow --authority operator --decision "$RD/decisions/d-$1.md" --why w; wait "$HP"; }
 newrun rel; opask r1 1; sayx "$LT" uR1 "d-1 allow"; TL decision answer beta d-1 --text "d-1 allow" --tuning none --why w
 ok '[ "$TLRC" = 0 ] && grep -qx "answered_session: lid-1" "$RD/decisions/d-1.md"' "decision answer records answered_session ($(cat "$T/tl.out"))"
-tlj '.session_id = "lid-0"'; anc '.lead_sessions.ids += ["lid-0"] | .lead_sessions.current_id = "lid-0"'
+tlj '.session_id = "lid-0"'; anc '.lead_sessions.ids += ["lid-0"] | .lead_sessions.current_id = "lid-0"'; snap lid-0
 relay 1; ok '[ "$LRC" = 0 ] && [ "$(j "$T/r1.out" .hookSpecificOutput.decision.behavior)" = allow ]' "after a relaunch (to an id sorting first) the previous lead's answer is delivered ($(cat "$T/l.out"))"
 opask r2 2; sayx "$LTD/lid-0.jsonl" uR2 "d-2 allow"; TL decision answer beta d-2 --text "d-2 allow" --tuning none --why w
 grep -v '^answered_session: ' "$RD/decisions/d-2.md" > "$T/d2" && mv "$T/d2" "$RD/decisions/d-2.md"
-relay 2; ok '[ "$(j "$T/r2.out" .hookSpecificOutput.decision.behavior)" = allow ]' "a decision without answered_session verifies against the anchor's current_id"
+relay 2; ok 'grep -q "could not be verified for a-2" "$T/r2.out"' "#620 a typed-window decision without answered_session is no evidence (no current_id fallback) → the hook denies"
 opask r3 3; sayx "$LTD/lid-0.jsonl" uR3 "d-3 allow"; TL decision answer beta d-3 --text "d-3 allow" --tuning none --why w
 echo lid-x > "$RD/lead-9.session"; cp "$LTD/lid-0.jsonl" "$LTD/lid-x.jsonl"
 sed 's/^answered_session: .*/answered_session: lid-x/' "$RD/decisions/d-3.md" > "$T/d3" && mv "$T/d3" "$RD/decisions/d-3.md"
@@ -471,17 +490,18 @@ ok '[ "$TLRC" = 7 ] && no_cmd "$T/tl.out" && { grep -q "W oknie Supervisora wpis
 kill "$HP" 2>/dev/null; wait "$HP" 2>/dev/null; tlj '.session_id = "lid-0"'
 opask r6 6; sayx "$LTD/lid-0.jsonl" uR6 "d-6 allow"
 (cd "$CLONE" && env TEAM_SESSION_ROLE=TeamLead TEAM_RUN_TEAM=beta bash .claude/lib/team-lead.sh decision answer beta d-6 --text "d-6 allow" --tuning none --why w) > "$T/tl.out" 2>&1; TLRC=$?
-ok '[ "$TLRC" = 0 ] && ! grep -q "^answered_session:" "$RD/decisions/d-6.md"' "the clone's team-lead.sh (no anchor there) records from teamlead.json, no answered_session ($(cat "$T/tl.out"))"
+ok '[ "$TLRC" = 7 ] && grep -q "^status: pending$" "$RD/decisions/d-6.md"' "#620 the clone's team-lead.sh (no anchor there: a legacy session) gives no typed-window evidence ($(cat "$T/tl.out"))"
+printf -- '---\nid: d-6\nstatus: answered\nbind_ask: a-6\nask_kind: permission\nanswer_outcome: allow\nanswered_via: teamlead-window uR6\nanswered_session: lid-0\ncreated_at: 2000-01-01T00:00:00Z\n---\n## Question\nq\n' > "$RD/decisions/d-6.md"
 anc '.lead_sessions.run = "beta-other"'
-relay 6; ok '[ "$(j "$T/r6.out" .hookSpecificOutput.decision.behavior)" = allow ]' "an anchor of another run → the hook verifies through teamlead.json"
+relay 6; ok 'grep -q "could not be verified for a-6" "$T/r6.out"' "#620 an anchor of another run (a legacy session) → the hook denies the typed window"
 # a doorbell is never the Operator's words
 . "$MAIN/.claude/lib/team-evidence.sh"
-jq -nc '{type: "user", uuid: "bell", timestamp: "2099-01-01T00:00:01Z", message: {role: "user", content: "ask coder a-9: d-7 allow"}}' >> "$LT"
-jq -nc '{type: "user", uuid: "bell2", timestamp: "2099-01-01T00:00:02Z", message: {role: "user", content: "attention coder: d-7 allow"}}' >> "$LT"
+say_row "$LT" bell '{timestamp: "2099-01-01T00:00:01Z"}' "ask coder a-9: d-7 allow"
+say_row "$LT" bell2 '{timestamp: "2099-01-01T00:00:02Z"}' "attention coder: d-7 allow"
 ok '[ -z "$(team_evidence_match "$LT" "d-7 allow" 2000-01-01T00:00:00Z d-7 "")" ]' "an ask or attention doorbell never matches team_evidence_match"
-jq -nc '{type: "user", uuid: "peer1", timestamp: "2099-01-01T00:00:03Z", message: {role: "user", content: "[peer] d-7 allow"}}' >> "$LT"
+say_row "$LT" peer1 '{timestamp: "2099-01-01T00:00:03Z"}' "[peer] d-7 allow"
 ok '[ -z "$(team_evidence_match "$LT" "d-7 allow" 2000-01-01T00:00:00Z d-7 "")" ]' "a [peer] line never matches team_evidence_match"
-jq -nc '{type: "user", uuid: "bell3", timestamp: "2099-01-01T00:00:03Z", message: {role: "user", content: "unasked d-7: d-7 allow"}}' >> "$LT"
+say_row "$LT" bell3 '{timestamp: "2099-01-01T00:00:03Z"}' "unasked d-7: d-7 allow"
 ok '[ -z "$(team_evidence_match "$LT" "d-7 allow" 2000-01-01T00:00:00Z d-7 "")" ]' "an unasked reminder never matches team_evidence_match"
 
 # ================================================================================================
@@ -489,7 +509,7 @@ ok '[ -z "$(team_evidence_match "$LT" "d-7 allow" 2000-01-01T00:00:00Z d-7 "")" 
 # ================================================================================================
 # A lead launched by the new runner (teamlead.json ask_operator) raises the decision's dialog; the
 # Operator's answer entry in its transcript is the evidence, behind the registration snapshot.
-cp "$CLONE/.claude/settings.local.json" "$T/local.keep"
+AUTOSNAP=""; cp "$T/local.keep" "$CLONE/.claude/settings.local.json"
 SUBF=""
 sub() { eval "$1" || SUBF="$SUBF; FAIL $2"; }   # sub <condition> <name> — one sub-check of a case
 hk() { kill "$HP" 2>/dev/null; pkill -f "$MAIN/.claude/hooks/team-ask-hook.sh" 2>/dev/null; wait "$HP" 2>/dev/null; }
@@ -510,12 +530,6 @@ ask_op() {  # ask_op <id> <dialog json> <answers json> [transcript] — the call
     toolUseResult: {questions: $q.questions, answers: $a}}' >> "${4:-$LT}"
 }
 a1() { jq -c --arg v "$2" '{(.questions[0].question): $v}' <<<"$1"; }   # a1 <dialog> <value>
-snap() {  # snap [sid] [config dir] — the runner's launch snapshot of a lead session, into the anchor
-  local s="${1:-lid-1}" c="${2:-$T/cc}"
-  SNAP="$(team_evidence_ask_hooks "$MAIN" "$CLONE" "$c")"
-  jq --arg s "$s" --arg r "$RUN" --arg c "$c" --argjson o "$(team_evidence_snapshot "$SNAP")" \
-    '.lead_ask_hooks[$s] = ($o + {run: $r, config_dir: $c})' "$ANC" > "$T/anc" && mv "$T/anc" "$ANC"
-}
 new_path() {  # an isolated transcript, the local settings without the project's AskUserQuestion
   : > "$LT"   # entry, an ask_operator lead and a clean launch snapshot
   jq 'del(.hooks.PreToolUse[] | select(.matcher == "AskUserQuestion")) | del(.hooks.PostToolUse[]? | select((.matcher // "") == ""))' "$T/local.keep" > "$CLONE/.claude/settings.local.json"
@@ -1098,6 +1112,8 @@ hooksf "$OTHER"; p9 pc; hooksf "$PRE"; a9
 sub '[ "$TLRC" = 7 ] && grep -q "PreToolUse hook" "$T/tl.out"' "(c) a guarded plugin hook added after launch ($(cat "$T/tl.out"))"
 ok '[ -z "$SUBF" ]' "dialog answer: plugin hooks are bound into the launch snapshot$SUBF"
 cp "$T/local.keep" "$CLONE/.claude/settings.local.json"; : > "$LT"
+AUTOSNAP=1   # #620: the runner cases answer in the TeamLead window — each run gets a clean lead snapshot
+cp "$T/cc/settings.json" "$T/ccr.keep"; jq '.enabledPlugins = {}' "$T/ccr.keep" > "$T/cc/settings.json"
 
 # ================================================================================================
 # the runner: lead_asks, lead_attention, lead_close, the base refusal
@@ -1321,6 +1337,7 @@ ok '[ "$LRC" = 0 ] && [ "$(j "$T/ns.out" .hookSpecificOutput.decision.behavior)"
 runner "LINE=main; render_lead_prompt \"$T/lp.md\""
 ok '[ "$RRC" = 0 ] && ! grep -q "bash \.claude/lib/\|node \.claude/lib/" "$T/lp.md" && grep -qF "bash $MAIN/.claude/lib/team-lead.sh pending beta" "$T/lp.md"' "the rendered lead prompt calls only main-checkout tools ($(cat "$T/r.out"))"
 ok '[ "$(. "$MAIN/.claude/lib/team-lead-lib.sh" 2>/dev/null; team_lead_lib_prefix "/a b")" = "'"'"'/a b/.claude/lib/'"'"'" ]' "a main path with a space is quoted"
+AUTOSNAP=""; cp "$T/local.keep" "$CLONE/.claude/settings.local.json"; cp "$T/ccr.keep" "$T/cc/settings.json"
 
 # ================================================================================================
 # closing a run: team_close_safe, the run close verdict, the runner's fence, the team-next receipt
@@ -1496,8 +1513,7 @@ jq -n --arg c "$MAIN" '{address: "Supervisor", session_id: "sup-1", cwd: $c}' > 
 RLY="$MAIN/.agents/team/relays"
 SR() { (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor bash "$MAIN/.claude/lib/team-lead.sh" decision relay "$@") > "$T/sr.out" 2>&1; SRRC=$?; }
 say_sup() {  # say_sup <uuid> <text> [timestamp] — the Operator typed it in the Supervisor window
-  jq -nc --arg u "$1" --arg t "$2" --arg ts "${3:-2099-01-01T00:00:00Z}" \
-    '{type: "user", uuid: $u, timestamp: $ts, message: {role: "user", content: $t}}' >> "$SUPT"
+  say_row "$SUPT" "$1" "{timestamp: \"${3:-2099-01-01T00:00:00Z}\"}" "$2"
 }
 srun() { newrun "$1"; mkdir -p "$RD/decisions"; echo "- **Relayed by the Supervisor.** apply it" > "$RD/lead-1.prompt.md"; : > "$SUPT"; }
 sopask() {  # sopask <name> <n> — a waiting operator-tier permission ask a-<n> and its decision; HP<n>
@@ -1780,6 +1796,263 @@ sub '[ "$SRRC" = 7 ] && [ "$(dst "$DX6")" = pending ]' "a Supervisor message alr
 sub '[ "$R1" = 3 ] && [ "$R2" = 3 ] && [ "$(dst "$DX6")" = pending ]' "outside the Supervisor role or from a clone → 3 ($R1 $R2)"
 ok '[ -z "$SUBF" ]' "#619 degraded relay answers once and refuses replay, stale and wrong origin$SUBF"
 cp "$T/local.keep" "$CLONE/.claude/settings.local.json"; rm -f "$MAIN/.sup-alive"; : > "$LT"
+
+# ================================================================================================
+# #620 typed replies: only a row a person typed (origin.kind human, promptSource typed|queued),
+# the whole reply, the lead session's launch provenance, the outcome from the Operator's words
+# ================================================================================================
+# The plugin of the provenance cases stays enabled with a PreToolUse hook: switched off here, and
+# the local settings without the project's AskUserQuestion entry (a clean launch snapshot); both
+# restored after the block. #619's safe-cause case may already have removed the user settings
+# (no file is clean too): then nothing is saved and none is put back.
+rm -f "$T/cc620.keep"
+if [ -f "$T/cc/settings.json" ]; then
+  cp "$T/cc/settings.json" "$T/cc620.keep"; jq '.enabledPlugins = {}' "$T/cc620.keep" > "$T/cc/settings.json"
+fi
+rerow() {  # rerow <file> <uuid> <jq filter, $d = $DN> — that row rewritten in place (`.` keeps it)
+  jq -c --arg u "$2" --arg d "${DN:-}" "if .uuid == \$u then $3 else . end" "$1" > "$T/rr" && mv "$T/rr" "$1"
+}
+uopen() { rrec; TL decision open beta --source qa-1-1.json --question "${1:-q}"; DN="$(did)"; }  # an unbound decision → DN
+w620() {  # w620 <fragment> <text, @ = the id> → TLRC: a typed-window answer whose only row carries the fragment
+  : > "$LT"; uopen; say_row "$LT" "uw$RANDOM" "$1" "${2//@/$DN}"
+  TL decision answer beta "$DN" --text "${2//@/$DN}" --tuning none --why w
+}
+r620() {  # r620 <fragment> <text, @ = the id> → SRRC: a relay whose only Supervisor row carries the fragment
+  : > "$SUPT"; uopen; say_row "$SUPT" "us$RANDOM" "$1" "beta ${2//@/$DN}"; SR beta "$DN" --text "beta ${2//@/$DN}"
+}
+hwin() {  # hwin <name> <filter> [cmd] — ask, decision, the typed `d-n allow` through the writer (HW_RC), that row
+  : > "$LT"   # rewritten by <filter>, <cmd> evaluated, then the relay: the hook's output in $T/<name>.out
+  NA=$((NA + 1)); opask "$1" "$NA"; DN="$(did)"
+  say_op "uh-$1" "$DN allow"; TL decision answer beta "$DN" --text "$DN allow" --tuning none --why w; HW_RC=$TLRC
+  rerow "$LT" "uh-$1" "$2"; eval "${3:-:}"
+  L "a-$NA" --allow --authority operator --decision "$RD/decisions/$DN.md" --why w; wait "$HP"
+}
+hrel() {  # hrel <name> <filter> — the same through the Supervisor relay (HR_RC), on an srun run
+  : > "$SUPT"; NA=$((NA + 1)); opask "$1" "$NA"; DN="$(did)"
+  say_sup "ur-$1" "beta $DN allow"; SR beta "$DN" --text "beta $DN allow"; HR_RC=$SRRC
+  rerow "$SUPT" "ur-$1" "$2"
+  L "a-$NA" --allow --authority operator --decision "$RD/decisions/$DN.md" --why w; wait "$HP"
+}
+hok() { [ "$(j "$T/$1.out" .hookSpecificOutput.decision.behavior)" = allow ] && ! grep -q "could not be verified" "$T/$1.out"; }
+hno() { grep -q "could not be verified" "$T/$1.out"; }
+r20() { srun "$1"; NA=0; SUBF=""; clean_snap; }   # a fresh relay-ready run with a clean lead snapshot
+
+# characterisation: the Operator's typed reply in a recorded lead session with a clean snapshot
+r20 t620a; hwin t620a .
+ok '[ "$HW_RC" = 0 ] && hok t620a' "#620 a typed Operator reply in the TeamLead window is accepted ($(cat "$T/tl.out"))"
+r20 t620r1; hrel t620r1 .
+ok '[ "$HR_RC" = 0 ] && hok t620r1 && [ -e "$RLY/beta-$RUN-$DN.json" ]' "#620 relay: a typed Supervisor reply is accepted and the hook delivers it ($(cat "$T/sr.out"))"
+
+# origins the writer refuses (the window and the relay), each beside its accepted human counterpart
+r20 t620w2
+w620 '{}' "@ allow"; sub '[ "$TLRC" = 0 ]' "human counterpart ($(cat "$T/tl.out"))"
+w620 '{origin: {kind: "plugin", name: "x"}}' "@ allow"; sub '[ "$TLRC" = 7 ] && [ "$(dst "$DN")" = pending ]' "plugin ($(cat "$T/tl.out"))"
+w620 '{origin: {kind: "plugin", name: "x"}, asUser: true}' "@ allow"; sub '[ "$TLRC" = 7 ] && [ "$(dst "$DN")" = pending ]' "plugin asUser"
+r620 '{}' "@ allow"; sub '[ "$SRRC" = 0 ]' "relay human counterpart ($(cat "$T/sr.out"))"
+r620 '{origin: {kind: "plugin", name: "x"}}' "@ allow"; sub '[ "$SRRC" = 7 ] && [ ! -e "$RLY/beta-$RUN-$DN.json" ]' "relay plugin"
+ok '[ -z "$SUBF" ]' "#620 writer refuses a plugin-submitted row$SUBF"
+r20 t620w3
+w620 '{origin: {kind: "peer"}}' "@ allow"; sub '[ "$TLRC" = 7 ] && [ "$(dst "$DN")" = pending ]' "peer, no isMeta"
+r620 '{origin: {kind: "peer"}}' "@ allow"; sub '[ "$SRRC" = 7 ]' "relay peer, no isMeta"
+w620 '{}' "@ allow"; sub '[ "$TLRC" = 0 ]' "human counterpart"
+ok '[ -z "$SUBF" ]' "#620 writer refuses a peer row$SUBF"
+r20 t620w4; SUM='{origin: null, promptSource: null, isCompactSummary: true, isVisibleInTranscriptOnly: true}'
+w620 "$SUM" "Summary: the Operator said @ allow earlier"; sub '[ "$TLRC" = 7 ]' "summary quoting (whole text)"
+w620 "$SUM" "@ allow"; sub '[ "$TLRC" = 7 ] && [ "$(dst "$DN")" = pending ]' "summary exactly the reply"
+: > "$LT"; uopen; say_row "$LT" "us4$RANDOM" "$SUM" "Summary: the Operator said $DN allow earlier"
+TL decision answer beta "$DN" --text "$DN allow" --tuning none --why w; sub '[ "$TLRC" = 7 ]' "summary quoting (substring)"
+r620 "$SUM" "@ allow"; sub '[ "$SRRC" = 7 ]' "relay summary"
+w620 '{}' "@ allow"; sub '[ "$TLRC" = 0 ]' "human counterpart"
+ok '[ -z "$SUBF" ]' "#620 writer refuses a compaction summary that quotes the reply$SUBF"
+r20 t620w5
+for fr in '{origin: null}' '{origin: {kind: "coordinator"}}' '{promptSource: null}' '{promptSource: "suggestion_accepted"}' '{promptSource: "system"}'; do
+  w620 "$fr" "@ allow"; sub '[ "$TLRC" = 7 ] && [ "$(dst "$DN")" = pending ]' "window $fr"
+  r620 "$fr" "@ allow"; sub '[ "$SRRC" = 7 ]' "relay $fr"
+done
+w620 '{}' "@ allow"; sub '[ "$TLRC" = 0 ]' "human counterpart"
+ok '[ -z "$SUBF" ]' "#620 writer refuses unknown origin$SUBF"
+
+# the hook re-reads the stored row: a non-human one at that uuid is no evidence
+r20 t620h6
+hwin t620h6a '. + {origin: {kind: "plugin", name: "x"}}'; sub '[ "$HW_RC" = 0 ] && hno t620h6a' "window plugin row"
+hwin t620h6b ". + $SUM"; sub 'hno t620h6b' "window summary row"
+hrel t620h6c '. + {origin: {kind: "peer"}}'; sub '[ "$HR_RC" = 0 ] && hno t620h6c' "relay peer row"
+hwin t620h6d .; sub 'hok t620h6d' "window human counterpart"
+ok '[ -z "$SUBF" ]' "#620 hook refuses a non-human row at the stored uuid$SUBF"
+
+# the TeamLead window: the lead session's launch provenance, at the writer and the hook
+r20 t620s7
+anc '.lead_ask_hooks["lid-1"].clean = false'; w620 '{}' "@ allow"; sub '[ "$TLRC" = 7 ] && [ "$(dst "$DN")" = pending ]' "writer: unclean snapshot ($(cat "$T/tl.out"))"
+clean_snap; anc '.lead_ask_hooks["lid-1"].digest = "0000"'; w620 '{}' "@ allow"; sub '[ "$TLRC" = 7 ]' "writer: changed digest"
+anc 'del(.lead_ask_hooks)'; w620 '{}' "@ allow"; sub '[ "$TLRC" = 7 ]' "writer: no snapshot"
+clean_snap; : > "$LT"; uopen; say_row "$LT" "ul7" '{}' "$DN allow"
+(cd "$CLONE" && env TEAM_SESSION_ROLE=TeamLead TEAM_RUN_TEAM=beta bash .claude/lib/team-lead.sh decision answer beta "$DN" --text "$DN allow" --tuning none --why w) > "$T/tl.out" 2>&1; TLRC=$?
+sub '[ "$TLRC" = 7 ] && [ "$(dst "$DN")" = pending ]' "writer: legacy session (the clone's team-lead.sh) ($(cat "$T/tl.out"))"
+hwin t620s7a . "anc '.lead_ask_hooks[\"lid-1\"].clean = false'"; sub '[ "$HW_RC" = 0 ] && hno t620s7a' "hook: unclean snapshot"
+clean_snap; hwin t620s7b . "anc '.lead_ask_hooks[\"lid-1\"].digest = \"0000\"'"; sub 'hno t620s7b' "hook: changed digest"
+clean_snap; hwin t620s7c . "anc 'del(.lead_ask_hooks)'"; sub 'hno t620s7c' "hook: no snapshot"
+clean_snap; hwin t620s7d . "grep -v '^answered_session: ' \"\$RD/decisions/\$DN.md\" > \"\$T/dd\" && mv \"\$T/dd\" \"\$RD/decisions/\$DN.md\""
+sub 'hno t620s7d' "hook: no answered_session (a legacy answer)"
+clean_snap; hwin t620s7e .; sub '[ "$HW_RC" = 0 ] && hok t620s7e' "clean counterpart"
+ok '[ -z "$SUBF" ]' "#620 typed window: unclean or changed launch snapshot refuses at writer and hook$SUBF"
+
+# an empty snapshot config dir: the transcript under $HOME/.claude, never the caller's CLAUDE_CONFIG_DIR
+r20 t620c8; HC="$HOME/.claude"; HLT="$HC/projects/$(basename "$(dirname "$LT")")/lid-1.jsonl"; FC="$T/forged-cc"
+FLT="$FC/projects/$(basename "$(dirname "$LT")")/lid-1.jsonl"; mkdir -p "$(dirname "$HLT")" "$(dirname "$FLT")"; : > "$HLT"; : > "$FLT"
+SNAP="$(team_evidence_ask_hooks "$MAIN" "$CLONE" "")"
+jq --argjson o "$(team_evidence_snapshot "$SNAP")" --arg r "$RUN" '.lead_ask_hooks["lid-1"] = ($o + {run: $r, config_dir: ""})' "$ANC" > "$T/anc" && mv "$T/anc" "$ANC"
+sub '[ "${SNAP%% *}" = clean ]' "fixture: a clean snapshot under \$HOME/.claude ($SNAP)"
+: > "$LT"; perm "ssh h.example.invalid /t620c8"; export CLAUDE_CONFIG_DIR="$FC"; TO=40 HB t620c8; wf "$AD/a-1.json"
+TL decision open beta --ask a-1 --options "allow|deny"; DN="$(did)"
+say_row "$HLT" uc8 '{}' "$DN allow"; say_row "$FLT" uc8 '{}' "$DN deny: forged"
+TL decision answer beta "$DN" --text "$DN deny: forged" --tuning none --why w; R1=$TLRC
+TL decision answer beta "$DN" --text "$DN allow" --tuning none --why w; R2=$TLRC
+L a-1 --allow --authority operator --decision "$RD/decisions/$DN.md" --why w; wait "$HP"; unset CLAUDE_CONFIG_DIR
+sub '[ "$R1" = 7 ] && [ "$R2" = 0 ] && hok t620c8' "the reply read from \$HOME/.claude, the forged copy ignored ($R1 $R2; $(cat "$T/tl.out"))"
+# The label is read verbatim (a quoted heredoc), so its `$HOME` is the text a proof line names.
+IFS= read -r L620C8 <<'EOF'
+#620 typed window: an empty snapshot config dir reads $HOME/.claude, not the caller's CLAUDE_CONFIG_DIR
+EOF
+ok '[ -z "$SUBF" ]' "$L620C8$SUBF"
+
+# the whole reply, one line, no machine line
+r20 t620x9; : > "$LT"; uopen; say_op ux9 "$DN use the old one, and also X"
+TL decision answer beta "$DN" --text "use the old one" --tuning none --why w; R1=$TLRC; P1="$(dst "$DN")"
+TL decision answer beta "$DN" --text "$DN use the old one, and also X" --tuning none --why w
+ok '[ "$R1" = 7 ] && [ "$P1" = pending ] && [ "$TLRC" = 0 ]' "#620 a substring of a longer message no longer answers an unbound decision ($(cat "$T/tl.out"))"
+r20 t620m10
+hwin t620m10a '.message.content = ($d + "\nallow")'; sub '[ "$HW_RC" = 0 ] && hno t620m10a' "hook: a multi-line row at the stored uuid"
+hwin t620m10b .; sub 'hok t620m10b' "hook: one-line counterpart"
+say_row "$LT" um10p '{}' "[peer] d-77 allow"; say_row "$LT" um10q '{}' "d-78 allow"
+sub '[ -z "$(team_evidence_msg_at "$LT" um10p 2000-01-01T00:00:00Z 2>/dev/null)" ] && [ -z "$(team_evidence_match "$LT" "[peer] d-77 allow" 2000-01-01T00:00:00Z d-77 "" exact)" ]' "reader: a human-marked machine line prints nothing"
+sub '[ "$(team_evidence_msg_at "$LT" um10q 2000-01-01T00:00:00Z 2>/dev/null)" = "d-78 allow" ] && [ "$(team_evidence_match "$LT" "d-78 allow" 2000-01-01T00:00:00Z d-78 "" exact)" = um10q ]' "reader: the same row without the [peer] prefix prints"
+ok '[ -z "$SUBF" ]' "#620 hook refuses a machine line and a multi-line row at the stored uuid$SUBF"
+
+# the relay's newest addressed human row decides; one that is no valid one-line text blocks older ones
+r20 t620n11
+uopen; say_sup un11a "beta $DN allow" 2099-01-01T00:00:01Z
+say_row "$SUPT" un11b '{timestamp: "2099-01-01T00:00:02Z"}' "x"; rerow "$SUPT" un11b ".message.content = [{type: \"text\", text: (\"beta \" + \$d + \" deny\")}, {type: \"image\", source: {}}]"
+SR beta "$DN" --text "beta $DN allow"; R1=$SRRC; SR beta "$DN" --text "beta $DN deny"
+sub '[ "$R1" = 7 ] && [ "$SRRC" = 7 ] && [ "$(dst "$DN")" = pending ] && [ ! -e "$RLY/beta-$RUN-$DN.json" ]' "a newer reply with an image ($R1 $SRRC)"
+uopen; say_sup un11c "beta $DN allow" 2099-01-01T00:00:01Z; say_sup un11d "$(printf 'beta %s deny\nmore' "$DN")" 2099-01-01T00:00:02Z
+SR beta "$DN" --text "beta $DN allow"; sub '[ "$SRRC" = 7 ] && [ ! -e "$RLY/beta-$RUN-$DN.json" ]' "a newer multi-line reply"
+uopen; say_sup un11e "beta $DN allow" 2099-01-01T00:00:01Z; say_row "$SUPT" un11f '{uuid: null, timestamp: "2099-01-01T00:00:02Z"}' "beta $DN deny"
+SR beta "$DN" --text "beta $DN allow"; R1=$SRRC; SR beta "$DN" --text "beta $DN deny"
+sub '[ "$R1" = 7 ] && [ "$SRRC" = 7 ] && [ "$(dst "$DN")" = pending ] && [ ! -e "$RLY/beta-$RUN-$DN.json" ]' "a newer reply without a uuid ($R1 $SRRC)"
+ok '[ -z "$SUBF" ]' "#620 relay: a newer human reply with an image or several lines blocks the older one$SUBF"
+
+# malformed rows are never evidence: the writer, the relay and the hook
+r20 t620b12
+w620 '{uuid: null}' "@ allow"; sub '[ "$TLRC" = 7 ] && [ "$(dst "$DN")" = pending ]' "writer: no uuid"
+for fr in '{timestamp: 5}' '{timestamp: "unknown"}' '{timestamp: ""}'; do
+  w620 "$fr" "@ allow"; sub '[ "$TLRC" = 7 ] && [ "$(dst "$DN")" = pending ]' "writer: $fr"
+done
+: > "$LT"; uopen; say_row "$LT" ub12t '{}' "x"; rerow "$LT" ub12t '.message.content = [{type: "text"}, {type: "text", text: ($d + " allow")}]'
+TL decision answer beta "$DN" --text "$DN allow" --tuning none --why w; sub '[ "$TLRC" = 7 ] && [ "$(dst "$DN")" = pending ]' "writer: a text block without text"
+uopen; : > "$SUPT"; say_sup ub12a "beta $DN allow" 2099-01-01T00:00:01Z; say_row "$SUPT" ub12n '{timestamp: "2099-01-01T00:00:02Z"}' "x"
+rerow "$SUPT" ub12n '.message.content = ("beta " + $d + " all\u0000ow")'
+SR beta "$DN" --text "beta $DN allow"; sub '[ "$SRRC" = 7 ] && [ ! -e "$RLY/beta-$RUN-$DN.json" ]' "relay: a newer reply with a NUL blocks the older one ($(cat "$T/sr.out"))"
+uopen; : > "$SUPT"; say_sup ub12c "beta $DN allow" 2099-01-01T00:00:01Z; printf '{"type": "user", broken\n' >> "$SUPT"
+say_sup ub12d "beta $DN deny" 2099-01-01T00:00:02Z
+SR beta "$DN" --text "beta $DN allow"; sub '[ "$SRRC" = 7 ] && [ "$(dst "$DN")" = pending ] && [ ! -e "$RLY/beta-$RUN-$DN.json" ]' "relay: a broken line between an older allow and a newer deny ($(cat "$T/sr.out"))"
+hwin t620b12a '.message.content = ($d + " all\u0000ow")'; sub '[ "$HW_RC" = 0 ] && hno t620b12a' "hook: a NUL in the stored row"
+hwin t620b12b '.timestamp = "unknown"'; sub 'hno t620b12b' "hook: timestamp unknown"
+hwin t620b12c '.message.content = [{type: "text"}, {type: "text", text: ($d + " allow")}]'; sub 'hno t620b12c' "hook: a text block without text"
+hwin t620b12d '.timestamp = 5'; sub 'hno t620b12d' "hook: a numeric timestamp"
+hwin t620b12e .; sub 'hok t620b12e' "hook: well-formed counterpart"
+ok '[ -z "$SUBF" ]' "#620 malformed rows are never evidence$SUBF"
+
+# an unbound typed answer: the outcome only from the Operator's first word after d-<n>
+r20 t620o13
+: > "$LT"; uopen; say_op uo1 "$DN do not approve"; TL decision answer beta "$DN" --text "$DN do not approve" --outcome approve --tuning none --why w
+sub '[ "$TLRC" = 7 ] && [ "$(dst "$DN")" = pending ]' "d-n do not approve + --outcome approve ($(cat "$T/tl.out"))"
+uopen; say_op uo2 "use the old one"; TL decision answer beta "$DN" --text "use the old one" --outcome continue --tuning none --why w
+sub '[ "$TLRC" = 7 ] && [ "$(dst "$DN")" = pending ]' "no id prefix + --outcome continue"
+uopen; say_op uo3 "$DN continue: use the old one"; TL decision answer beta "$DN" --text "$DN continue: use the old one" --tuning none --why w
+sub '[ "$TLRC" = 0 ] && [ "$(dfm_t "$DN" answer_outcome)" = continue ]' "continue: without --outcome ($(cat "$T/tl.out"))"
+uopen; say_op uo4 "$DN continue: use the old one"; TL decision answer beta "$DN" --text "$DN continue: use the old one" --outcome continue --tuning none --why w
+sub '[ "$TLRC" = 0 ] && [ "$(dfm_t "$DN" answer_outcome)" = continue ]' "continue: with --outcome continue"
+uopen; say_op uo5 "$DN  continue: x"; TL decision answer beta "$DN" --text "$DN  continue: x" --tuning none --why w
+sub '[ "$TLRC" = 0 ] && [ "$(dfm_t "$DN" answer_outcome)" = continue ]' "two spaces, without --outcome"
+uopen; say_op uo6 "$DN  continue: x"; TL decision answer beta "$DN" --text "$DN  continue: x" --outcome continue --tuning none --why w
+sub '[ "$TLRC" = 0 ] && [ "$(dfm_t "$DN" answer_outcome)" = continue ]' "two spaces, with --outcome continue"
+uopen; say_op uo7 "$DN  continue: x"; TL decision answer beta "$DN" --text "$DN  continue: x" --outcome close --tuning none --why w
+sub '[ "$TLRC" = 7 ] && [ "$(dst "$DN")" = pending ]' "two spaces, --outcome close"
+uopen; say_op uo8 "$DN yes, ship it"; TL decision answer beta "$DN" --text "$DN yes, ship it" --tuning none --why w
+sub '[ "$TLRC" = 0 ] && [ -z "$(dfm_t "$DN" answer_outcome)" ]' "free text, no --outcome: no outcome"
+ok '[ -z "$SUBF" ]' "#620 an unbound typed answer takes its outcome from the Operator's words$SUBF"
+
+# characterisation: a used message answers another decision only when it names it
+r20 t620u14; : > "$LT"
+uopen; DA="$DN"; uopen; DBB="$DN"; say_op uq1 "$DA go ahead"
+TL decision answer beta "$DA" --text "$DA go ahead" --tuning none --why w; sub '[ "$TLRC" = 0 ]' "d-A answered"
+TL decision answer beta "$DBB" --text "$DA go ahead" --tuning none --why w; sub '[ "$TLRC" = 7 ] && [ "$(dst "$DBB")" = pending ]' "d-B with d-A's message"
+uopen; DC="$DN"; uopen; DD2="$DN"; say_op uq2 "$DC $DD2 yes"
+TL decision answer beta "$DC" --text "$DC $DD2 yes" --tuning none --why w; R1=$TLRC
+TL decision answer beta "$DD2" --text "$DC $DD2 yes" --tuning none --why w
+sub '[ "$R1" = 0 ] && [ "$TLRC" = 0 ]' "a message naming both answers both"
+ok '[ -z "$SUBF" ]' "#620 a message already used by one decision answers another only when it names that decision$SUBF"
+
+# every origin and flag clause, alone, at all four entry points
+r20 t620t15; T15=0
+for fr in '{promptSource: "queued"}' '{isSidechain: true}' '{isMeta: true}' '{isCompactSummary: true}' '{isVisibleInTranscriptOnly: true}' \
+    '{origin: {kind: "plugin", name: "x"}}' '{origin: {kind: "plugin", name: "x"}, asUser: true}' '{origin: {kind: "peer"}}' \
+    "$SUM" '{origin: null}' '{origin: {kind: "coordinator"}}' '{promptSource: null}' '{promptSource: "suggestion_accepted"}' '{promptSource: "system"}'; do
+  T15=$((T15 + 1)); want=7; [ "$fr" != '{promptSource: "queued"}' ] || want=0
+  w620 "$fr" "@ allow"; sub '[ "$TLRC" = "$want" ]' "writer window $fr ($TLRC)"
+  r620 "$fr" "@ allow"; sub '[ "$SRRC" = "$want" ]' "writer relay $fr ($SRRC)"
+  hwin "t620t15w$T15" ". + $fr"; if [ "$want" = 0 ]; then sub 'hok t620t15w$T15' "hook window $fr"; else sub 'hno t620t15w$T15' "hook window $fr"; fi
+  hrel "t620t15r$T15" ". + $fr"; if [ "$want" = 0 ]; then sub 'hok t620t15r$T15' "hook relay $fr"; else sub 'hno t620t15r$T15' "hook relay $fr"; fi
+done
+w620 '{}' "@ allow"; sub '[ "$TLRC" = 0 ]' "writer window human"
+r620 '{}' "@ allow"; sub '[ "$SRRC" = 0 ]' "writer relay human"
+hwin t620t15w0 .; sub 'hok t620t15w0' "hook window human"
+hrel t620t15r0 .; sub 'hok t620t15r0' "hook relay human"
+ok '[ -z "$SUBF" ]' "#620 every origin and flag clause refuses on its own$SUBF"
+
+# the relay: a newer non-human row addressed to the decision does not hide the Operator's reply
+r20 t620p16; T16=0
+for fr in '{origin: {kind: "peer"}, isMeta: true}' '{origin: {kind: "plugin", name: "x"}}' "$SUM"; do
+  T16=$((T16 + 1)); : > "$SUPT"; NA=$((NA + 1)); opask "t620p16$T16" "$NA"; DN="$(did)"
+  say_sup "up16a$T16" "beta $DN allow" 2099-01-01T00:00:01Z; say_row "$SUPT" "up16b$T16" "$fr + {timestamp: \"2099-01-01T00:00:02Z\"}" "beta $DN deny"
+  SR beta "$DN" --text "beta $DN allow"; R1=$SRRC
+  L "a-$NA" --allow --authority operator --decision "$RD/decisions/$DN.md" --why w; wait "$HP"
+  sub '[ "$R1" = 0 ] && [ -e "$RLY/beta-$RUN-$DN.json" ] && hok "t620p16$T16"' "a newer $fr row ($R1; $(cat "$T/sr.out"))"
+done
+ok '[ -z "$SUBF" ]' "#620 relay: a newer non-human row does not hide the Operator's reply$SUBF"
+
+# a reply in the decision's creation second (a fraction after the whole second)
+r20 t620s17
+hwin t620s17a '.timestamp = "2099-01-01T00:00:00.500Z"' "sed 's/^created_at: .*/created_at: 2099-01-01T00:00:00Z/' \"\$RD/decisions/\$DN.md\" > \"\$T/dd\" && mv \"\$T/dd\" \"\$RD/decisions/\$DN.md\""
+sub 'hok t620s17a' "hook: .500Z in the creation second"
+: > "$LT"; NA=$((NA + 1)); opask t620s17b "$NA"; DN="$(did)"
+sed 's/^created_at: .*/created_at: 2099-01-01T00:00:00Z/' "$RD/decisions/$DN.md" > "$T/dd" && mv "$T/dd" "$RD/decisions/$DN.md"
+say_row "$LT" us17b '{timestamp: "2098-12-31T23:59:59.900Z"}' "$DN allow"; TL decision answer beta "$DN" --text "$DN allow" --tuning none --why w; R1=$TLRC
+say_row "$LT" us17c '{timestamp: "2099-01-01T00:00:00.500Z"}' "$DN allow"; TL decision answer beta "$DN" --text "$DN allow" --tuning none --why w; R2=$TLRC
+sub '[ "$R1" = 7 ] && [ "$R2" = 0 ]' "writer: .900Z the second before → 7, .500Z in it → 0 ($R1 $R2; $(cat "$T/tl.out"))"
+L "a-$NA" --allow --authority operator --decision "$RD/decisions/$DN.md" --why w; wait "$HP"; sub 'hok t620s17b' "hook: accepted"
+hwin t620s17c '.timestamp = "2098-12-31T23:59:59.900Z"' "sed 's/^created_at: .*/created_at: 2099-01-01T00:00:00Z/' \"\$RD/decisions/\$DN.md\" > \"\$T/dd\" && mv \"\$T/dd\" \"\$RD/decisions/\$DN.md\""
+sub 'hno t620s17c' "hook: the second before is denied"
+ok '[ -z "$SUBF" ]' "#620 a reply in the decision's creation second is accepted$SUBF"
+
+# the relay: a tab after the team name, at the writer and the hook
+r20 t620tab18; : > "$SUPT"; NA=$((NA + 1)); opask t620tab18 "$NA"; DN="$(did)"
+say_sup ut18 "$(printf 'beta\t%s allow' "$DN")"; SR beta "$DN" --text "$(printf 'beta\t%s allow' "$DN")"; R1=$SRRC
+L "a-$NA" --allow --authority operator --decision "$RD/decisions/$DN.md" --why w; wait "$HP"
+ok '[ "$R1" = 0 ] && hok t620tab18' "#620 relay: a tab after the team name is accepted at the writer and the hook ($R1; $(cat "$T/sr.out"))"
+
+# one unaddressed reply, two decisions answered at once: the second commit is refused under the lock
+r20 t620c19; : > "$LT"; uopen; DX="$DN"; uopen; DY2="$DN"; say_op uc19 "go ahead"
+mkdir -p "$AD/.lock"; sleep 30 & LKP=$!; echo "$LKP" > "$AD/.lock/pid"
+(cd "$CLONE" && env TEAM_SESSION_ROLE=TeamLead TEAM_RUN_TEAM=beta bash "$MAIN/.claude/lib/team-lead.sh" decision answer beta "$DX" --text "go ahead" --tuning none --why w) > "$T/c1.out" 2>&1 & p1=$!
+(cd "$CLONE" && env TEAM_SESSION_ROLE=TeamLead TEAM_RUN_TEAM=beta bash "$MAIN/.claude/lib/team-lead.sh" decision answer beta "$DY2" --text "go ahead" --tuning none --why w) > "$T/c2.out" 2>&1 & p2=$!
+sleep 4; rm -f "$AD/.lock/pid"; rmdir "$AD/.lock"; kill "$LKP" 2>/dev/null; wait "$LKP" 2>/dev/null
+wait "$p1"; r1=$?; wait "$p2"; r2=$?
+ok '[ "$((r1 + r2))" = 7 ] && { [ "$r1" = 0 ] || [ "$r2" = 0 ]; } && [ "$(grep -l "^answered_via: teamlead-window uc19$" "$RD"/decisions/*.md | grep -c .)" = 1 ] && { [ "$(dst "$DX")" = pending ] || [ "$(dst "$DY2")" = pending ]; }' "#620 one unaddressed reply cannot answer two decisions at once ($r1 $r2; $(cat "$T/c1.out") / $(cat "$T/c2.out"))"
+
+if [ -f "$T/cc620.keep" ]; then cp "$T/cc620.keep" "$T/cc/settings.json"; else rm -f "$T/cc/settings.json"; fi
+cp "$T/local.keep" "$CLONE/.claude/settings.local.json"; : > "$LT"; : > "$SUPT"
+pkill -f "$MAIN/.claude/hooks/team-ask-hook.sh" 2>/dev/null; sleep 0.2
 
 # ================================================================================================
 # the Operator's mandate and the Supervisor's delegated answer (team-mandate.sh, team-lead.md §7)

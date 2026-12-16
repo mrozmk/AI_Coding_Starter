@@ -105,7 +105,8 @@ rung() { grep -qsF -- "$1" "$STUB_LOG" "$TD/send-lead.log"; }   # a doorbell to 
 said_to() { grep -qsF -- "send-keys -t =smk-alfa-$1: -l -- $2" "$STUB_LOG"; }
 play() { run "$CLONE" bash .claude/lib/team-record.sh "$@"; }     # the stage session's record
 V() { run "$CLONE" env TEAM_SESSION_ROLE=TeamLead bash .claude/lib/team-verdict.sh "$@"; }
-ldec() { run "$CLONE" env TEAM_SESSION_ROLE=TeamLead bash .claude/lib/team-lead.sh decision "$@"; }
+# The main checkout's script, as the runner's lead runs it: its trust comes from the main's anchor.
+ldec() { run "$CLONE" env TEAM_SESSION_ROLE=TeamLead bash "$MAIN/.claude/lib/team-lead.sh" decision "$@"; }
 sj() { jq -r --arg f "$1" '.[$f] // empty' "$TD/session.json" 2>/dev/null || true; }
 on_stage() { wait_for "$1 session" "[ \"\$(sj role)\" = $1 ] && [ \"\$(sj round)\" = ${2:-1} ]"; }
 pr_at() { pr_json "$1" "$2"; pr_set --arg b "refs/heads/$BR" '.sourceRefName = $b'; }
@@ -126,7 +127,7 @@ brief() {  # brief <dir> — the blind check, then the acceptance brief written 
 lead_said() {  # lead_said <text> <uuid> — the Operator typed it into the lead window
   local t; t="$(transcript "$(jq -r .session_id "$TD/teamlead.json")")"; mkdir -p "$(dirname "$t")"
   jq -cn --arg x "$1" --arg u "$2" --arg ts "$(epoch_fmt -u "$(( $(date +%s) + 1 ))" +%Y-%m-%dT%H:%M:%SZ)" \
-    '{type: "user", uuid: $u, timestamp: $ts, message: {role: "user", content: $x}}' >> "$t"
+    '{type: "user", uuid: $u, timestamp: $ts, origin: {kind: "human"}, promptSource: "typed", message: {role: "user", content: $x}}' >> "$t"
 }
 events() { grep -h '^event: ' "$SUP"/* 2>/dev/null | sed 's/^event: //' | sort | tr '\n' ' ' || true; }
 notified() { ls "$OB/events" 2>/dev/null | grep -c '\.json$' || true; }  # notify.sh events (fixture HOME)
@@ -295,7 +296,7 @@ expect 0 "[d-1]" "gamma abandon decision"
 V acceptance abandon-recommended --for qa-1-1.json --decision d-1 --message "budget spent"; expect 0 "" "gamma abandon-recommended"
 wait_for "gamma notification" "[ \"\$(notified)\" -ge 1 ]"
 lead_said "d-1 close it" u-op-gamma
-ldec answer alfa d-1 --text "close it" --outcome close --tuning TeamLead --why "the lead could have stopped at the plan gate"
+ldec answer alfa d-1 --text "d-1 close it" --outcome close --tuning TeamLead --why "the lead could have stopped at the plan gate"
 expect 0 "answered: d-1 (close)" "gamma Operator answer"
 ls "$OB/state" 2>/dev/null | grep -q "_alfa_${RUN_ID}_d-1[.]resolved$" || fail "gamma: the answered decision's notification is not resolved"
 V decision close --for qa-1-1.json --decision d-1 --message "Operator: close it"; expect 0 "" "gamma decision close"
