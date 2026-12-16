@@ -131,8 +131,53 @@ description. Withdrawn criteria may stay.
 flow carried only by such criteria is a warning — `… carried by client-owned criteria of <KEY> —
 not checked locally` — never a gap or an error.
 
+## Adopting a named slice
+
+One Jira Epic and its children become adopted rows in two steps, with the order author deciding in
+between (#469):
+
+- **Stage** — `/jira adopt <EPIC-KEY>` (the `jira` skill's Flow J,
+  `.claude/skills/jira/references/adopt-pattern.md`) reads the Epic, its children and their links
+  read-only and runs `node .claude/lib/jira-adopt.mjs stage`, which writes the **staging file**
+  `.agents/backlog/adoption/<EPIC-KEY>.md` (outside the Epic-file pattern, so no backlog reader
+  takes it for one). Its `## Candidates` table holds one row per child: the facts are the script's
+  (`Key`, the immutable `Id`, `Jira type`, `Jira status`, `Updated`, `Rule`, `Task`); the decisions
+  are the order author's (`Disposition`, `Title`, `Epic`, `Type`, `Size`, `Scope`, `Depends on`,
+  `Node`, `Traces`, `Reason`) together with the header's `**Local Epic:**` / `**New Epic:**` and
+  every edge's `resolution:`. A rerun keeps the author's cells by id, follows a moved key and marks
+  a vanished id `left the slice`; the `## Published` section is history, copied byte for byte.
+- **Rules** — pre-filled `outside`, and `check` refuses `adopt` on them: `done` (status category
+  Done), `defect` (`Bug`, `Defect`), `support` (`Support`, `Service Request`, `Incident`,
+  `Problem`), `subtask` (a subtask type in the project's type list), `duplicate of <KEY>`
+  (resolution Duplicate or a Duplicate link). Unplanned work has no Jira marker: it is the author's
+  `outside` with the reason `unplanned`.
+- **Edges** — every link of an adoptable child is one directed edge, never dropped: a Done target is
+  `resolved — Done`; any other edge with an `adopt` endpoint needs the dependent's `Depends on` (both
+  ends adopted) or the author's resolution (`external — owner <who>`, `not a dependency — <why>`,
+  `adopt in a later slice`). `node .claude/lib/jira-adopt.mjs check` lists every gap.
+- **Publish** — `/update-backlog <staging file>` (→ Adoption source): fresh identity reads, then
+  `jira-adopt.mjs verify` (same ids, keys, project, membership, not Done, not rule-excluded, no key
+  already in the plan, no id bound under another key — a moved key is #470), `jira-adopt.mjs build`
+  (the Task rows, the slice Epic's `Jira` cell, recomputed `Pts`, the Epic-file headings, appended
+  rows of this file's `## Adopted rows`, the receipt), the checker with `--candidate … --adoption`
+  (a candidate may only add adopted rows), and the install through
+  `node .claude/lib/backlog-install.mjs install` — `adoption.md` and the receipt last, so an
+  installed record never names a Task the table lacks.
+- **Replay** — a published staging file has nothing to adopt: `verify` reports `already adopted`
+  per row and the run ends without a write.
+- **Interruption** — Phase 0 runs `backlog-install.mjs recover` before any adoption precondition:
+  it rolls a partly installed candidate forward to the candidate state, even when the installed
+  `adoption.md` is ahead of the table.
+- **One key, one row** — a Jira key leads the `Jira` cell of at most one row (Epic map and Task
+  table, withdrawn rows included); the checker errors otherwise.
+- **Bindings** — `node .claude/lib/jira-adopt.mjs bound --json` lists every published Task and Epic
+  binding of every receipt. `/jira sync` creates no link on an adopted row (`skipped (adopted — no
+  links on the client's issues)`), and `/jira send` writes no Epic scope onto an adopted Epic
+  (`skipped (adopted Epic — its description is the client's)`).
+
 ## Boundaries
 
-This contract resolves criteria and descriptions by owner. Detecting drift between the client's
-live issue and the local design, and importing an existing Jira project into a backlog, are
-separate work and not part of it.
+This contract resolves criteria and descriptions by owner, and adopts one named slice at a time
+(the section above). Detecting drift between the client's live issue and the local design,
+re-binding a moved key and taking in new client tickets are separate work (#470) and not part of
+it.

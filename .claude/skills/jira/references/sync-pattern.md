@@ -274,6 +274,12 @@ Independent of what this run created, so a rerun after a partial failure complet
 
 For every `Depends on` pair where **both** Tasks now have Jira keys:
 
+First read `node .claude/lib/backlog-check.mjs --next-ids` once: a `Depends on` or `Relates` pair
+with an endpoint whose Task carries `adopted` (a row of `.agents/backlog/adoption.md` — the client's
+issue) is dropped, whatever the other side, and reported
+`skipped (adopted — no links on the client's issues)`; an `adoption` entry with `problems` → stop with its failure line
+(`adoption.md is invalid — …`).
+
 1. Read the dependent's existing links:
 
    ```
@@ -345,7 +351,7 @@ skipped.
 **Zweryfikowane:** 7/8 · **Oflagowane `(unverified)`:** PROJ-245 (brak parent)
 **Adoptowane w Step 0:** E1-3 → PROJ-239 (label match)
 **Linki:** 1 utworzony · 2 już istniały · 1 odroczony (E2-1 bez klucza)
-**Linki Relates:** 1 utworzony · 0 już istniało · 0 odroczonych · 1 pominięty (withdrawn)
+**Linki Relates:** 1 utworzony · 0 już istniało · 0 odroczonych · 1 pominięty (withdrawn) · 1 pominięty (adopted)
 **Estimates:** off (project profile) | timetracking | <field id>
 **Pominięte (miały już klucz):** E0-1, E0-2
 **Błędy:**

@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "limit": 50,
+  "max_keys": 500,
+  "mode": "offset",
+  "next_start": 0,
+  "first_total": null,
+  "pages": 0,
+  "tokens": [],
+  "keys": [],
+  "overlap": 0,
+  "final": {
+    "line": "incomplete reason=connector error page=0 keys=0",
+    "code": 3,
+    "status": "incomplete",
+    "reason": "connector error"
+  }
+}

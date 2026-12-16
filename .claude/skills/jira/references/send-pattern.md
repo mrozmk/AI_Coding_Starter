@@ -100,6 +100,13 @@ refuse with "adoption.md is invalid — <first problem>; repair it first
 `adopted.description` `client`) → refuse that operation, Jira untouched, naming the conflicting
 local file. Status, comments and links proceed.
 
+**Adopted Epic — every mode** (this step, Step 10 and `--ops-only`): an Epic whose key is a
+published Epic binding (`node .claude/lib/jira-adopt.mjs bound --json` → `epics`; `adoption.md`
+records Tasks only, so the receipts hold the slice Epic's binding) gets `epic_scope_links: waived`,
+reported `skipped (adopted Epic — its description is the client's)`; an unreadable receipt (exit 1)
+stops the send before any Epic write. New Tasks under that Epic are still created with it as
+`parent`.
+
 **Recovery results are staged in memory**, shown in the Step 6 confirm, and written (backlog cells,
 frontmatter) only after `y` — `n` leaves every file unchanged (the staged recovery changes only — the review gate's skip field stays); the next run recovers the same facts
 again.
@@ -159,7 +166,8 @@ The Step 3 **client-owned guard** runs before each description-changing operatio
   (`[KEY]($JIRA_URL/browse/KEY)`), add rows for Tasks new to the Epic, keep every other byte; mirror
   the cells in `_epic.md`; `jira_update_issue` (components re-asserted). Table missing or its rows
   do not match the Task ids → keep `pending` and ask — never overwrite the live description with the
-  local file.
+  local file. Skipped for an adopted Epic (`jira-adopt.mjs bound --json`, Step 3): `waived`, never
+  fetched or written.
 - **`attachments`** — relative image links in the draft body (`![alt](screenshots/<f>.png)`, files
   inside the draft folder): `upload` per [attachments.md](attachments.md) (stage into
   `.jira-attachments/` → `jira_update_issue(fields="{}", attachments=…)` → verify `uploaded[]` /
@@ -212,7 +220,8 @@ the draft, `[internal]` spans stripped from anything that will be sent), and Ste
 created; each pending op is previewed (an open-questions comment shows its reconstructed text) before
 it runs; the files are moved when their ops finish. Step 1's adopted-row check and Step 3's
 client-owned guard apply here too: `adoption.md is invalid —` stops, a client-owned field's
-description-changing op is refused.
+description-changing op is refused, and a pending `epic_scope_links` of an adopted Epic is waived,
+as in Step 3.
 
 ## Invariants
 

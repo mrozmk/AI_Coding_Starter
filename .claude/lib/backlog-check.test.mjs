@@ -12,7 +12,7 @@ import {
   PRE_DETAIL_MESSAGE, EPIC_DIR, readBacklogFiles, backlogFingerprint, epicSlug, epicFileName,
   renderMeta, renderEpicFile, checkAgainstRoot, fenceScanner, QUALITY_MARKERS, regressionTag,
   REGRESSION_TAG_PREFIX, reviewFingerprint, reviewState, reviewGateMessage, recordUnchecked, skipReview,
-  resolveTask, collidingPlaces,
+  resolveTask, collidingPlaces, readAdoption,
 } from './backlog-check.mjs';
 
 const SCRIPT = fileURLToPath(import.meta.url).replace(/\.test\.mjs$/, '.mjs');
@@ -4042,4 +4042,126 @@ test('adoption: a critical flow carried only by client criteria warns, a local P
   const untagged = cli(adopt(regProject({ discovery, rows, acs: tagged(false) })));
   assert.deepEqual(untagged.errors, ['regression tag: FL-3 (critical flow): no [reg P0] criterion on the Tasks that trace it (E1-1, E2-1)'], untagged.out);
   assert.ok(!untagged.warnings.includes(WARN), untagged.out);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Adoption of a named Jira slice (#469): one key one row, --candidate --adoption
+// ---------------------------------------------------------------------------------------------
+
+const SLICE_REPO = path.join(path.dirname(SCRIPT), 'tests', 'fixtures', 'adoption-slice', 'repo');
+/** A scratch copy of the #469 pilot project (its real path, outside every git tree). */
+function sliceCopy() {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'adoption-slice-')));
+  fs.cpSync(SLICE_REPO, dir, { recursive: true });
+  return dir;
+}
+/** `md` with the Jira cell of the Epic-map row (last cell) or Task row (before Ref) `id` set to `cell`. */
+const setJira = (md, id, cell) => md.split('\n').map((l) => {
+  if (!l.startsWith(`| ${id} |`)) return l;
+  const parts = l.split('|');
+  parts[/^E\d+$/.test(id) ? parts.length - 2 : parts.length - 3] = ` ${cell} `;
+  return parts.join('|');
+}).join('\n');
+/** The candidate set of a slice copy under `.agents/.pending-update`: the installed files, passed through the edits. */
+function sliceCandidate(dir, { backlog = (t) => t, adoption = (t) => t } = {}) {
+  const cand = path.join(dir, '.agents', '.pending-update');
+  fs.mkdirSync(path.join(cand, 'backlog'), { recursive: true });
+  fs.copyFileSync(path.join(dir, 'docs', 'PRD.md'), path.join(cand, 'PRD.md'));
+  fs.writeFileSync(path.join(cand, 'backlog.md'), backlog(fs.readFileSync(path.join(dir, '.agents', 'backlog.md'), 'utf8')));
+  for (const f of ['E1-payments.md', 'E2-quality-upkeep.md']) fs.copyFileSync(path.join(dir, EPIC_DIR, f), path.join(cand, 'backlog', f));
+  fs.writeFileSync(path.join(cand, 'backlog', 'adoption.md'), adoption(fs.readFileSync(path.join(dir, ADOPTION_REL), 'utf8')));
+  return cand;
+}
+const ADDED_ROW = '| E1-1 | PAY-8 | 2026-12-15 |';
+const appendRow = (row) => (t) => `${t}${row}\n`;
+const CANDIDATE_CHANGED = 'adoption candidate changes the agreement —';
+const ONLY_ADD = 'a candidate may only add adopted rows';
+
+test('adoption: one Jira key in two rows is an error', () => {
+  const dir = sliceCopy();
+  rewrite(dir, '.agents/backlog.md', (t) => setJira(setJira(t, 'E1-1', 'PAY-8'), 'E1-2', 'PAY-8 (unverified)').replace('| Payment receipt |', '| Payment receipt (withdrawn) |'));
+  let r = run(dir);
+  assert.equal(r.code, 1, r.out);
+  assert.ok(errorLines(r.out).includes('error: Jira key PAY-8 leads the Jira cells of E1-1 and E1-2 (one key, one row)'), r.out);
+  const other = sliceCopy();
+  rewrite(other, '.agents/backlog.md', (t) => setJira(setJira(t, 'E1', 'PAY-8'), 'E1-1', 'PAY-8'));
+  r = run(other);
+  assert.equal(r.code, 1, r.out);
+  assert.ok(errorLines(r.out).includes('error: Jira key PAY-8 leads the Jira cells of E1 and E1-1 (one key, one row)'), r.out);
+});
+
+test('adoption: parseBacklog gives each Epic its Jira cell', () => {
+  const md = fs.readFileSync(path.join(SLICE_REPO, '.agents', 'backlog.md'), 'utf8');
+  const p = parseBacklog(setJira(md, 'E1', 'PAY-7'));
+  assert.equal(p.epics[0].jira, 'PAY-7');
+  assert.equal(p.epics[1].jira, null);
+});
+
+test('adoption: --candidate --adoption accepts a candidate that only adds adopted rows', () => {
+  const dir = sliceCopy();
+  sliceCandidate(dir, { backlog: (t) => setJira(t, 'E1-1', 'PAY-8'), adoption: appendRow(ADDED_ROW) });
+  const r = run(dir, '--candidate', '.agents/.pending-update', '--adoption');
+  assert.equal(r.code, 0, r.out);
+  assert.ok(!r.out.includes('adoption candidate'), r.out);
+});
+
+test('adoption: --candidate --adoption refuses a candidate that changes the agreement or an installed row', () => {
+  const refuses = (dir, line) => {
+    const r = run(dir, '--candidate', '.agents/.pending-update', '--adoption');
+    assert.equal(r.code, 1, r.out);
+    const hit = errorLines(r.out).find((l) => l.includes(CANDIDATE_CHANGED));
+    assert.ok(hit && hit.includes(ONLY_ADD) && hit.includes(`line ${line} differs from the installed record`), r.out);
+  };
+  let dir = sliceCopy();
+  sliceCandidate(dir, { adoption: (t) => t.replace('| criteria | client |', '| criteria | local |') });
+  refuses(dir, 10);
+  dir = sliceCopy();
+  sliceCandidate(dir, { adoption: (t) => t.replace('**Agreed with:** Client PO', '**Agreed with:** Client CTO') });
+  refuses(dir, 2);
+  dir = sliceCopy();
+  rewrite(dir, '.agents/backlog.md', (t) => setJira(t, 'E1-1', 'PAY-8'));
+  rewrite(dir, ADOPTION_REL, appendRow(ADDED_ROW));
+  sliceCandidate(dir, { adoption: (t) => t.replace(`${ADDED_ROW}\n`, '') });
+  refuses(dir, 18);
+});
+
+test('adoption: --candidate without --adoption judges by the installed record', () => {
+  const dir = sliceCopy();
+  sliceCandidate(dir, { adoption: (t) => t.replace('| criteria | client |', '| criteria | local |') });
+  const r = run(dir, '--candidate', '.agents/.pending-update');
+  assert.equal(r.code, 0, r.out);
+  assert.ok(!r.out.includes('adoption candidate'), r.out);
+});
+
+test('adoption: --candidate --adoption feeds the candidate record to every nested check', () => {
+  const discovery = DISCOVERY.replace('## Business rules', '### FL-3 — Pay\n\n**Critical:** yes\n\n- **FL-3.A1** — Pay the order\n\n## Business rules');
+  const e21 = '| E2-1 | E2 | Report view | story | H | 8 | E1-2 | MUST | reporting | FL-2.A1, FL-3.A1, BR-1 | TODO | PAY-9 | — |';
+  const acs = regAcs({ 'E1-1.AC1': lead('[reg P0]'), 'E1-2.AC1': lead('[reg P0]') }).split('\n').filter((l) => !l.startsWith('- **E2-1.AC')).join('\n');
+  const dir = regProject({ discovery, rows: withRow('E2-1', e21), acs });
+  const agreement = fs.readFileSync(path.join(ADOPTION_FIX, 'client', ADOPTION_REL), 'utf8').replace('| description | client |', '| description | local |');
+  const installed = agreement.replace('| E1-1 | PAY_CORE-3 | 2026-12-01 |\n', '');
+  assert.notEqual(installed, agreement);
+  fs.writeFileSync(path.join(dir, ADOPTION_REL), installed);
+  setOwner(dir, 'local');
+  const backlogPath = path.join(dir, '.agents', 'backlog.md');
+  const { md, epicFiles } = readBacklogFiles(backlogPath);
+  const cand = writeCandidate(dir, md, epicFiles);
+  fs.writeFileSync(path.join(cand, 'backlog', 'adoption.md'), `${installed}| E2-1 | PAY-9 | 2026-12-01 |\n`);
+  const lines = (r) => r.out.split('\n');
+  const regErr = (r) => lines(r).filter((l) => l.startsWith(`error: ${REGRESSION_TAG_PREFIX}`));
+  const withRecord = run(dir, '--candidate', '.agents/.pending-update', '--adoption');
+  assert.deepEqual(regErr(withRecord), [], withRecord.out);
+  assert.ok(lines(withRecord).includes('warning: regression tag: FL-3 carried by client-owned criteria of PAY-9 — not checked locally'), withRecord.out);
+  assert.ok(!withRecord.out.includes('Task E2-1: no acceptance criterion'), withRecord.out);
+  const installedRecord = run(dir, '--candidate', '.agents/.pending-update');
+  assert.deepEqual(regErr(installedRecord), ['error: regression tag: FL-3 (critical flow): no [reg P0] criterion on the Tasks that trace it (E2-1)'], installedRecord.out);
+  const rec = readAdoption(dir, parseBacklog(md, { epicFiles }));
+  assert.equal(rec.owners.criteria, 'client');
+  assert.equal(rec.rows.size, 0);
+});
+
+test('adoption: --adoption without --candidate is a usage error', () => {
+  const r = run(sliceCopy(), '--adoption');
+  assert.equal(r.code, 2, r.out);
+  assert.ok(r.out.includes('--adoption needs --candidate'), r.out);
 });

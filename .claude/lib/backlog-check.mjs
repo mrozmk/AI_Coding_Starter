@@ -266,6 +266,8 @@ export function parseTables(md) {
 const findTable = (tables, ...needed) => tables.find((t) => needed.every((h) => t.header.includes(h)));
 /** The Task table is the one carrying these key columns — whatever else its header holds. */
 export const findTaskTable = (tables) => findTable(tables, 'ID', 'Epic', 'Size', 'Pts');
+/** The Epic map, located the same way. */
+export const findEpicTable = (tables) => findTable(tables, 'Epic', 'Title', 'Pts');
 
 // Every column the checker reads. A table located by its key columns must carry all of them — a
 // renamed `Depends on` would otherwise silently turn every dependency into an empty list.
@@ -474,7 +476,8 @@ export function parseBacklog(md, { epicFiles = [] } = {}) {
   const taskTable = requireTable('Task table', keyed, TASK_COLUMNS);
 
   const epics = (epicTable?.rows ?? []).map((r) => ({
-    id: cleanId(r.Epic), title: cleanId(r.Title), pts: Number(cleanId(r.Pts)), deps: listCell(r['Depends on']), line: r._line,
+    id: cleanId(r.Epic), title: cleanId(r.Title), pts: Number(cleanId(r.Pts)), deps: listCell(r['Depends on']),
+    jira: isNone(r.Jira) ? null : cleanId(r.Jira), line: r._line,
   })).filter((e) => e.id !== '');
 
   // A withdrawn Task keeps its row (ids are append-only) but is no longer planned work.
@@ -1121,10 +1124,17 @@ export function skipReview(root, backlogPath, command) {
 
 export const readIfExists = (p) => (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null);
 
+const TMP_SUFFIX = '.tmp.';
+/** True when directory entry `name` is a temp file `writeAtomic(file, …)` left behind. */
+export const isAtomicTempOf = (file, name) => {
+  const prefix = `${path.basename(file)}${TMP_SUFFIX}`;
+  return name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length));
+};
+
 /** Write through a temp file + rename, creating the directory: a reader never sees a half-written file. */
 export function writeAtomic(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp.${process.pid}`;
+  const tmp = `${file}${TMP_SUFFIX}${process.pid}`;
   fs.writeFileSync(tmp, text);
   fs.renameSync(tmp, file);
 }
@@ -1714,6 +1724,16 @@ export function checkBacklog({ backlog, inventory, system, regression = { adopte
     else if (e.pts !== sum) errors.push(`Epic ${e.id}: Pts ${e.pts} ≠ ${sum} (sum of its Tasks)`);
   }
 
+  // --- one Jira key, one row: Epic map and Task table together, withdrawn rows included (a
+  // withdrawn row still owns its issue); create-only sync is idempotent by the row's cell
+  const keyRow = new Map();
+  for (const row of [...b.epics, ...b.tasks]) {
+    const key = jiraKeyOf(row);
+    if (!key) continue;
+    if (keyRow.has(key)) errors.push(`Jira key ${key} leads the Jira cells of ${keyRow.get(key)} and ${row.id} (one key, one row)`);
+    else keyRow.set(key, row.id);
+  }
+
   // --- Epic files: one per Epic, a block per live Task in its own Epic's file
   const { detail, files, details } = b;
   if (!DETAILS.includes(detail)) errors.push('backlog header: **Detail:** must be `structure` or `full`');
@@ -2276,21 +2296,22 @@ const ADOPTION_HEADER_LINE = new RegExp(`^\\*\\*(${ADOPTION_HEADER_FIELDS.join('
 const OWNERSHIP_FIELDS = { criteria: ['client', 'local'], description: ['client', 'local'], order: ['local'], status: ['jira'] };
 const OWNERSHIP_HEADING = /^##\s+Ownership\s*$/i;
 const ADOPTED_HEADING = /^##\s+Adopted rows\s*$/i;
-const NO_ADOPTION = Object.freeze({ present: false, problems: [], rows: new Map() });
+const NO_ADOPTION = Object.freeze({ present: false, problems: [], rows: new Map(), owners: Object.freeze({}) });
 
 /**
- * `.agents/backlog/adoption.md` of `root`, validated against `backlog`'s Task table:
- * `{ present, problems, rows }` — `rows` a Map of Task id → `{ key, criteria, description, line }`,
- * empty whenever there is a problem. Read only under plan owner `local` / `legacy`; a record that
- * resolves inside `.agents/sources` is a problem, never read. Validated line by line, so a row cut
- * off its table (a blank line before it) is a problem, not a silently dropped row.
+ * `.agents/backlog/adoption.md` of `root` (or `file` — a candidate's record), validated against
+ * `backlog`'s Task table: `{ present, problems, rows, owners }` — `rows` a Map of Task id →
+ * `{ key, criteria, description, line }`, empty whenever there is a problem; `owners` the valid
+ * `## Ownership` rows, whatever the rows table holds. Read only under plan owner `local` /
+ * `legacy`; a record that resolves inside `.agents/sources` is a problem, never read. Validated
+ * line by line, so a row cut off its table (a blank line before it) is a problem, not a silently
+ * dropped row.
  */
-export function readAdoption(root, backlog) {
-  const file = path.join(root, ADOPTION_FILE);
+export function readAdoption(root, backlog, file = path.join(root, ADOPTION_FILE)) {
   if (!fs.existsSync(file) || !backlogIsPlan(planOwner(root).owner)) return NO_ADOPTION;
   const realRoot = realPath(root) ?? path.resolve(root);
   if (inSources(sourcesRoot(realRoot), realPath(file))) {
-    return { present: true, problems: ['adoption.md line 0: resolves inside .agents/sources — the backlog never reads the sources'], rows: new Map() };
+    return { present: true, problems: ['adoption.md line 0: resolves inside .agents/sources — the backlog never reads the sources'], rows: new Map(), owners: {} };
   }
   const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
   const problems = [];
@@ -2350,7 +2371,6 @@ export function readAdoption(root, backlog) {
   else {
     width(adopted, 3);
     const tasks = new Map(backlog.tasks.map((t) => [t.id, t]));
-    const cellKey = (t) => JIRA_CELL_KEY.exec(t?.jira ?? '')?.[1] ?? null;
     const seen = new Set();
     const keys = new Set();
     const issueKey = new RegExp(`^${JIRA_ISSUE_KEY_SOURCE}$`);
@@ -2359,19 +2379,61 @@ export function readAdoption(root, backlog) {
       const id = cleanId(r.cells[0]);
       const key = cleanId(r.cells[1]);
       const task = tasks.get(id);
-      const other = backlog.tasks.find((t) => t.id !== id && cellKey(t) === key);
+      const other = backlog.tasks.find((t) => t.id !== id && jiraKeyOf(t) === key);
       if (!task) at(r.line, `Task ${id || '(empty)'} not in the Task table`);
       else if (!issueKey.test(key)) at(r.line, `${key || '(empty)'} is not a Jira key (KEY-n)`);
       else if (seen.has(id)) at(r.line, `Task ${id} adopted twice`);
       else if (keys.has(key)) at(r.line, `key ${key} adopted twice`);
-      else if (cellKey(task) !== key) at(r.line, `key ${key} is not the Jira cell of ${id} (${cellKey(task) ?? '—'})`);
+      else if (jiraKeyOf(task) !== key) at(r.line, `key ${key} is not the Jira cell of ${id} (${jiraKeyOf(task) ?? '—'})`);
       else if (other) at(r.line, `key ${key} also leads the Jira cell of ${other.id} (one key, one Task)`);
       else rows.set(id, { key, criteria: owners.criteria, description: owners.description, line: r.line });
       seen.add(id);
       keys.add(key);
     }
   }
-  return { present: true, problems, rows: problems.length ? new Map() : rows };
+  return { present: true, problems, rows: problems.length ? new Map() : rows, owners };
+}
+
+/**
+ * The `## Adopted rows` table of an adoption.md split into `lines`: `{ head, end }` — the index of
+ * its header line and the index right after its last row (where appended rows go) — or null with
+ * no such heading. The header is looked for up to the next `## ` heading.
+ */
+export function adoptedRowsSpan(lines) {
+  const heading = lines.findIndex((l) => ADOPTED_HEADING.test(l));
+  if (heading === -1) return null;
+  let head = heading + 1;
+  while (head < lines.length && !lines[head].trim().startsWith('|') && !/^##\s/.test(lines[head])) head += 1;
+  let end = head;
+  while (end < lines.length && lines[end].trim().startsWith('|')) end += 1;
+  return { head, end };
+}
+
+/**
+ * Why `<dir>/backlog/adoption.md` (a candidate's record) is more than the installed record plus
+ * rows appended right after its `## Adopted rows` table's last row: `[]`, or the one problem
+ * `adoption candidate changes the agreement — <what>; a candidate may only add adopted rows`.
+ */
+export function adoptionCandidateProblems(root, dir) {
+  const fail = (what) => [`adoption candidate changes the agreement — ${what}; a candidate may only add adopted rows`];
+  const installed = readIfExists(path.join(root, ADOPTION_FILE));
+  const candidate = readIfExists(path.join(dir, 'backlog', 'adoption.md'));
+  if (installed === null) return candidate === null ? [] : fail('no installed adoption.md');
+  if (candidate === null) return fail('no backlog/adoption.md in the candidate');
+  const I = installed.split('\n');
+  const C = candidate.split('\n');
+  // k = the line count up to the installed table's last row: appended rows go right after it.
+  const k = adoptedRowsSpan(I)?.end ?? I.length;
+  const added = C.length - I.length;
+  for (let i = 0; i < Math.max(C.length, I.length); i += 1) {
+    if (added > 0 && i >= k && i < k + added) {
+      if (!(C[i] ?? '').trim().startsWith('|')) return fail(`line ${i + 1} differs from the installed record`);
+      continue;
+    }
+    const expected = i < k ? I[i] : I[i - Math.max(added, 0)];
+    if (C[i] !== expected) return fail(`line ${i + 1} differs from the installed record`);
+  }
+  return [];
 }
 
 const adoptionMemo = new WeakMap();
@@ -2382,6 +2444,11 @@ export function adoptionFor(root, backlog) {
   if (!byRoot) { byRoot = new Map(); adoptionMemo.set(backlog, byRoot); }
   if (!byRoot.has(key)) byRoot.set(key, readAdoption(key, backlog));
   return byRoot.get(key);
+}
+/** Make `record` the one `adoptionFor(root, backlog)` returns (a candidate's record, `--adoption`). */
+function seedAdoption(root, backlog, record) {
+  if (!adoptionMemo.has(backlog)) adoptionMemo.set(backlog, new Map());
+  adoptionMemo.get(backlog).set(path.resolve(root), record);
 }
 
 /** True when the record is invalid and `task`'s Jira cell leads with a key. */
@@ -2503,13 +2570,21 @@ function nfrReservations(root, prdPath) {
   return out.filter((id) => NFR_ID.test(id));
 }
 
+/** The next free Epic id of a parsed backlog (`E<max + 1>`). */
+export const nextEpicId = (backlog) => `E${maxNum(backlog.epics.map((e) => e.id), /^E(\d+)$/) + 1}`;
+/** The next `count` free Task ids of Epic `epicId`, in order. */
+export function nextTaskIds(backlog, epicId, count) {
+  const n = maxNum(backlog.tasks.filter((t) => t.epic === epicId).map((t) => t.id), /^E\d+-(\d+)$/);
+  return Array.from({ length: count }, (_, i) => `${epicId}-${n + i + 1}`);
+}
+
 /** Next free register / decision / Epic / Task ids, and every Task's resolved AC. */
 export function nextIds(root, backlog, inventory) {
   const ids = [...inventory.ids.keys(), ...nfrReservations(root, inventory.prdPath)];
   const next = Object.fromEntries(['G', 'R', 'NFR', 'D'].map((p) => [p, `${p}-${maxNum(ids, new RegExp(`^${p}-(\\d+)$`)) + 1}`]));
-  next.epic = `E${maxNum(backlog.epics.map((e) => e.id), /^E(\d+)$/) + 1}`;
+  next.epic = nextEpicId(backlog);
   const taskNext = {};
-  for (const e of backlog.epics) taskNext[e.id] = `${e.id}-${maxNum(backlog.tasks.filter((t) => t.epic === e.id).map((t) => t.id), /^E\d+-(\d+)$/) + 1}`;
+  for (const e of backlog.epics) taskNext[e.id] = nextTaskIds(backlog, e.id, 1)[0];
   const tasks = Object.fromEntries(backlog.tasks.map((t) => [t.id, resolveTask(root, backlog, t)]));
   const { problems } = adoptionFor(root, backlog);
   return { next, taskNext, tasks, ...(problems.length ? { adoption: { problems } } : {}) };
@@ -2780,7 +2855,7 @@ export function impactOf(ids, backlog, prdMd) {
 // CLI
 // ---------------------------------------------------------------------------------------------
 
-const BOOL_FLAGS = new Set(['write', 'json', 'system-only', 'chains', 'next-ids', 'fingerprint', 'help', 'unchecked', 'mockups', 'mapped', 'record-review', 'review-snapshot', 'carry-capture', 'carry-review']);
+const BOOL_FLAGS = new Set(['write', 'json', 'system-only', 'chains', 'next-ids', 'fingerprint', 'help', 'unchecked', 'mockups', 'mapped', 'record-review', 'review-snapshot', 'carry-capture', 'carry-review', 'adoption']);
 const VALUE_FLAGS = new Set(['root', 'prd', 'impact', 'candidate', 'review-gate', 'dir', 'mode', 'scope', 'verdict', 'design', 'tasks', 'snapshot', 'by', 'out', 'from', 'kinds']);
 const RECORD_FLAGS = ['mode', 'scope', 'verdict', 'design', 'tasks', 'snapshot', 'by'];
 const REVIEW_SCOPE_VALUE = /^(all|E\d+|since D-\d+)$/;
@@ -2824,7 +2899,7 @@ function parseArgs(argv) {
   return args;
 }
 
-const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--chains] [--next-ids] [--impact <ids>] [--candidate <dir>] [--fingerprint] [--review-gate <command> [--unchecked]] [--mockups [--dir <path>]] [--mapped]
+const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] [--json] [--system-only] [--chains] [--next-ids] [--impact <ids>] [--candidate <dir> [--adoption]] [--fingerprint] [--review-gate <command> [--unchecked]] [--mockups [--dir <path>]] [--mapped]
        backlog-check.mjs [--root <dir>] --review-snapshot [--dir <path>] --out <file>
        backlog-check.mjs [--root <dir>] --record-review --mode structure|detail --scope all|E<n>|"since D-<k>" --verdict ship|revise|rethink --design skipped|ran:<n> [--tasks <ids>] [--dir <path>] --snapshot <file> --by <command>
        backlog-check.mjs [--root <dir>] --carry-capture --out <file>
@@ -2838,6 +2913,7 @@ const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] 
   --next-ids     print { next, taskNext, tasks: { <id>: { current, source, nextAc, summary, missing, mockups, publicMockups } } } as JSON — next free ids + the AC resolver; optional Task ids as positionals filter tasks (read-only); runs without a backlog (next ids only)
   --impact       print the impact of changing the comma-separated ids (R-/G-/NFR-/AD-/BR-/FL-/Task/X-) as JSON — goals, flows, rules, requirements, tasks (with via), dependents, outside, scopes, epics, jira (read-only)
   --candidate    validate <dir>/PRD.md + <dir>/backlog.md + <dir>/backlog/E*.md instead of the repo's (also checks the storymap region and renders it in memory); with --write, renders inside <dir> only
+  --adoption     with --candidate: judge <dir>/backlog/adoption.md — only the installed record plus appended adopted rows (an adoption run, /update-backlog); anything else is the error "adoption candidate changes the agreement — …"
   --fingerprint  print the review sha256 (12 hex) of .agents/backlog.md (minus its **Last check:** line, the Task table's Status/Jira/Ref and the Epic map's Jira cells) + the Epic files, then exit 0 — any backlog generation; refused with --candidate
   --review-gate <command> [--unchecked]  print "backlog review: <none|stale|fresh> — <reason>"; refuse (exit 1) a backlog without a fresh review baseline (${REVIEW_BASELINE}), naming the recovery command (/setup:create-backlog on a **Detail:** structure backlog, else /check-backlog); fresh → exit 0; --unchecked proceeds and records " · unchecked: <date> by <who> via <command>" on that line; legacy / pre-Scope / pre-detail / a live COULD Task → their message, exit 1, never writes; <command> is one of ${REVIEW_CONSUMERS.join(', ')}; takes only --root and --unchecked
   --mockups [--dir <path>]  print the design set { dir, mockups: [{ path, tasks }], external: [{ locator, tasks }], rejected: [{ task, path, reason }], skipped } as JSON — every ${MOCKUP_EXT.join(' ')} regular file under <path> (default ${MOCKUP_DIR}) and every path a live Task ties on its **Mockups:** line, all inside the repo and outside .agents/sources (read-only); a tie <file>.pdf#page=<n> is a PDF page, a Figma link with node-id goes to external (canonical, never read), a "none — <reason>" line ties nothing; with --candidate adds "changed" — the mockups of Tasks the candidate changes; refused with --next-ids, --impact, --write, --fingerprint, --chains, --review-gate
@@ -2846,7 +2922,7 @@ const USAGE = `usage: backlog-check.mjs [--root <dir>] [--prd <path>] [--write] 
   --carry-capture  write the pre-write state of a light write (baseline hash, mockup dir, the backlog set's texts, units, review state, every Task's criteria) as JSON to --out <file>, then exit 0
   --carry-review   after a light write (a Status / Ref sync, a leading criterion tag, a **Mockups:** line) of the named Tasks, keep a fresh detail review fresh: checks the baseline against the capture, the byte delta, the review inputs and (kind ref) the effective criteria, then stores the new units with baseline.maintained; prints "Review: carried (light: …)" (exit 0) or "Review: not carried — <reason>" (exit 1, nothing written); refused while an /update-backlog is pending
   --mapped       print { epics, tasks, reason } as JSON — the Epic-map and Task rows of .agents/backlog.md whose Jira cell holds a key (KEY, #n, either with " (unverified)"); reads backlog.md only, never the Epic files; null + reason when the backlog is legacy, pre-Scope, pre-detail or has no table with a Jira column; takes only --root (read-only)
-.agents/backlog/adoption.md (plan owner local / legacy only) binds adopted Jira rows: --next-ids adds "adopted" { key, criteria, description } to such a Task (client criteria → current [], source jira:<KEY>) and "adoption" { problems } for an invalid record; the check refuses a client-owned field written locally (.agents/reference/jira-adoption.md)
+.agents/backlog/adoption.md (plan owner local / legacy only) binds adopted Jira rows: --next-ids adds "adopted" { key, criteria, description } to such a Task (client criteria → current [], source jira:<KEY>) and "adoption" { problems } for an invalid record; the check refuses a client-owned field written locally (.agents/reference/jira-adoption.md); one Jira key leads at most one row (Epic map and Task table, withdrawn included)
 a pre-Scope backlog (Wave / Slice columns) or one with criteria still in .agents/backlog.md exits 1 in every mode until it is migrated (backlog-migrate.mjs)
 Scope is CORE or MUST; a live COULD Task is an error (retired — /update-backlog migrates it), a withdrawn COULD row is history; --next-ids, --impact and --mockups still answer
 exit 0 = no errors · 1 = errors · 2 = usage / missing input`;
@@ -2869,13 +2945,21 @@ function report(result, { json, notes = [] }) {
  * (`regressionTagChecks`), and the shared-place rules (`placeChecks`). Returns the `checkBacklog`
  * result plus `inventory`.
  */
-export function checkAgainstRoot(root, parsed, inventory = loadInventory(root, parsed.sourcePrd ?? 'docs/PRD.md')) {
+export function checkAgainstRoot(root, parsed, inventory = loadInventory(root, parsed.sourcePrd ?? 'docs/PRD.md'), { adoptionDir = null } = {}) {
   const errors = [];
   let system = null;
   try { system = loadSystem(root); } catch (err) { errors.push(err.message); }
   const regression = readRegressionState(root);
   const wellFormed = !parsed.legacy && !parsed.preScope && !parsed.preDetail && !(parsed.problems ?? []).length;
-  // The installed record judges a candidate too: a candidate never brings its own agreement.
+  // The installed record judges a candidate too: a candidate never brings its own agreement. With
+  // `adoptionDir` (an adoption run, `--adoption`) the candidate's record judges it, once it is the
+  // installed record plus appended rows; seeded into the memo, so every nested `adoptionFor` caller
+  // (`resolveTask`, `regressionTagChecks`) reads the same record.
+  if (wellFormed && adoptionDir) {
+    const changed = adoptionCandidateProblems(root, adoptionDir);
+    errors.push(...changed);
+    if (!changed.length) seedAdoption(root, parsed, readAdoption(root, parsed, path.join(adoptionDir, 'backlog', 'adoption.md')));
+  }
   const adoption = wellFormed ? adoptionFor(root, parsed) : NO_ADOPTION;
   const res = checkBacklog({ backlog: parsed, inventory, system, regression, adoption });
   // Under `full` every live Task resolves to ≥ 1 active criterion — from its Epic file or from the
@@ -2926,6 +3010,8 @@ function reviewGate(root, backlogPath, md, epicFiles, command, unchecked) {
 
 /** A Jira key leading a Task's `Jira` cell (`APP2-17`, `PAY_CORE-3 (unverified)`) — never a GitHub `#n`. */
 export const JIRA_CELL_KEY = new RegExp(`^(${JIRA_ISSUE_KEY_SOURCE})(?: \\(unverified\\))?`);
+/** The Jira key leading a row's `Jira` cell (Epic map or Task table), or null. */
+export const jiraKeyOf = (row) => JIRA_CELL_KEY.exec(row?.jira ?? '')?.[1] ?? null;
 
 // A tracker key in a Jira cell: KEY-n or #n, optionally " (unverified)" (github-sync.mjs CELL + the Jira form).
 const MAPPED = new RegExp(`^(?:${JIRA_ISSUE_KEY_SOURCE}|#\\d+)(?: \\(unverified\\))?$`);
@@ -2982,6 +3068,7 @@ function carryMain(args) {
 export function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   if (!args || args.help || (args._.length && !args['next-ids'])) { console.error(USAGE); return 2; }
+  if (args.adoption && !args.candidate) { console.error('backlog-check: --adoption needs --candidate <dir>'); return 2; }
   // R6 (.agents/reference/plan-owner.md): every write that can reach the installed backlog needs a
   // local (or legacy) owner — refused here, before any other check, and again right before the write.
   const root = path.resolve(args.root ?? process.cwd());
@@ -3108,7 +3195,7 @@ export function main(argv = process.argv.slice(2)) {
   const warnings = [];
   if (!inventory.prdExists) warnings.push(`PRD not found at ${prdPath} — requirement coverage not checked`);
   if (inventory.architectureDraft) warnings.push('docs/architecture.md is draft — AD ids not loaded');
-  const res = checkAgainstRoot(root, parsed, inventory);
+  const res = checkAgainstRoot(root, parsed, inventory, { adoptionDir: args.adoption ? candidate : null });
   res.warnings.unshift(...warnings);
   if (!candidate) res.warnings.push(...staleTaskWarnings(parsed.tasks, loadPlanTasks(root)));
 
