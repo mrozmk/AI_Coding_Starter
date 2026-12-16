@@ -48,6 +48,8 @@ const REASONS = ['active', 'paused', 'expired', 'revoked', 'previous-session', '
 const CACHE_TTL_MS = 20_000; // older → one refresh
 const STALE_MS = 120_000; // older → "stale": refreshes keep failing to land
 const LOCK_STALE_MS = 60_000; // a refresh lock older than this is taken over
+const ENDED_SHOW_MS = 86_400_000; // an ended grant shows this long, then "no grant"
+const ISO_Z = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 const safeSid = (s) => String(s).replace(/[^A-Za-z0-9_-]/g, '_');
 const cacheFile = (sid) => path.join(os.tmpdir(), `claude-delegation-status-${safeSid(sid)}.json`);
@@ -186,6 +188,7 @@ function readCache(file, sid, now) {
     const needsGrant = s.reason === 'active' || s.reason === 'previous-session';
     if ((needsGrant || (s.grant !== undefined && s.grant !== null)) && !grantOk(s.grant)) return null;
     if (s.reason === 'previous-session' && typeof s.confirmed !== 'boolean') return null;
+    if (s.ended_at !== undefined && !(typeof s.ended_at === 'string' && ISO_Z.test(s.ended_at) && Number.isFinite(Date.parse(s.ended_at)))) return null;
     return c;
   } catch {
     return null;
@@ -360,12 +363,17 @@ function refresh(root, sid, token) {
 const pad2 = (n) => String(n).padStart(2, '0');
 const hhmm = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 function endsText(end, now) {
   const d = new Date(end);
   const n = new Date(now);
   const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
-  return sameDay ? hhmm(d) : `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${hhmm(d)}`;
+  return sameDay ? hhmm(d) : `${d.getDate()} ${MONTHS[d.getMonth()]} ${hhmm(d)}`;
 }
+
+// The line word `both` is Questions & permissions; on the status line Q&P.
+const scopeName = (s) => (s === 'both' ? 'Q&P' : s);
 
 function countdown(ms) {
   const s = Math.floor(ms / 1000);
@@ -380,29 +388,36 @@ function renderDelegation(cache, now) {
   if (now - cache.at >= STALE_MS) return `${YELLOW}grant ? stale${RESET}`;
   const s = cache.status;
   const g = s.grant;
-  const teams = g && g.teams.length ? ` · team ${g.teams.join(',')}` : '';
-  const expired = () =>
-    `${ORANGE}grant expired${g && g.expires_at ? ` ${hhmm(new Date(Date.parse(g.expires_at)))}` : ''}${RESET}`;
+  const label = g && g.scope ? `grant ${scopeName(g.scope)}` : 'grant';
+  const teams = g ? ` · team ${g.teams.length ? g.teams.join(',') : 'all'}` : '';
+  const endOf = () =>
+    typeof s.ended_at === 'string' ? Date.parse(s.ended_at) : g && g.expires_at ? Date.parse(g.expires_at) : NaN;
+  const expired = () => {
+    const endMs = endOf();
+    if (Number.isFinite(endMs) && now - endMs >= ENDED_SHOW_MS) return `${DIM}no grant${RESET}`;
+    return `${ORANGE}${label} expired${Number.isFinite(endMs) ? ` ${endsText(endMs, now)}` : ''}${teams}${RESET}`;
+  };
   const ended = () => g && !g.standing && now >= Date.parse(g.expires_at);
   switch (s.reason) {
     case 'active': {
-      if (g.standing) return `${GREEN}grant ${g.scope} · standing${teams}${RESET}`;
+      if (g.standing) return `${GREEN}${label} · standing${teams}${RESET}`;
       if (ended()) return expired();
       const end = Date.parse(g.expires_at);
       const left = end - now;
-      return `${left <= 3_600_000 ? ORANGE : GREEN}grant ${g.scope} · ${countdown(left)} left · ends ${endsText(end, now)}${teams}${RESET}`;
+      return `${left <= 3_600_000 ? ORANGE : GREEN}${label} · ${countdown(left)} left · ends ${endsText(end, now)}${teams}${RESET}`;
     }
     case 'previous-session':
       if (ended()) return expired();
       return s.confirmed === true
-        ? `${RED}⚠ grant ended with an earlier Supervisor session — type it again${RESET}`
-        : `${RED}⚠ grant of an earlier Supervisor session is off here — type it again if wanted${RESET}`;
+        ? `${RED}⚠ ${label} ended with an earlier Supervisor session — type it again${teams}${RESET}`
+        : `${RED}⚠ ${label} of an earlier Supervisor session is off here — type it again if wanted${teams}${RESET}`;
     case 'expired':
       return expired();
     case 'paused':
       if (ended()) return expired();
       return `${ORANGE}grant paused${RESET}`;
     case 'revoked':
+      if (typeof s.ended_at === 'string' && now - Date.parse(s.ended_at) >= ENDED_SHOW_MS) return `${DIM}no grant${RESET}`;
       return `${DIM}grant revoked${RESET}`;
     case 'unknown': {
       const d = typeof s.detail === 'string' ? s.detail : '';

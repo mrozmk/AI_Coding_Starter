@@ -278,8 +278,9 @@ show_grant() {
     jq -r "$GRANT_JQ"'"delegation \(.id): \(.what) \(term) team \(team_names)"
       + "\nquestions: " + ([.kinds[] | select(. != "permission")] | if length == 0 then "off" else "covered — " + join(", ") end)
       + "\npermissions: " + (if (.kinds | index("permission")) != null then "lead-tier asks covered" else "off" end)
-      + "\n" + (if .what == "everything" then "human-only: covered — every decision a TeamLead opens (except a batch), answered with its recommendation"
+      + "\n" + (if .what == "everything" then "human-only: covered — every decision a TeamLead opens (except a batch and an overlap decision), answered with its recommendation\nscope everything is retired from /delegate (#631) — this line still works until it ends; /delegate offers no-human-needed or questions & permissions"
         elif .what == "no-human-needed" then "human-only: covered — every decision a TeamLead opens, batch decisions, the merge-policy card and the overlap decision of a ready run included, decided freely — no handback; an overlap answer is acted on only after team-delegate.sh overlap verifies it\nledger: .agents/team/delegated/<team>-<run>.ledger.jsonl — shown first\ntool boundary: what needs a tool this session lacks is recorded not done — no tool"
+        elif .what == "both" then "human-only: off — questions & permissions"
         else "human-only: off" end)' <<<"$m"
     if c="$(clearance_verified "$MAIN" 2> "$WHY")"; then
       if [ "$(jq -r .uuid <<<"$c")" = "$(jq -r .uuid <<<"$m")" ]; then

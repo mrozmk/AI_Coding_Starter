@@ -392,10 +392,10 @@ Operator. A failed start stays in the denominator with its row and reason, on bo
   `no-human-needed`: there you decide, see below).
 - **Never yours**, under `questions`, `permissions` or `both`: an operator-tier request, a deny
   rule, a human-only decision, a plan gate, abandon / stop / close and every control verdict, the
-  merge-policy question — the Operator's. Under `everything` (#517) the list shrinks to the
-  merge-policy card, the `--settings-approved` confirmation, a batch decision and deny rules (with
-  blocked commands): every other decision a TeamLead opens is yours, answered with its
-  recommendation or handed back.
+  merge-policy question — the Operator's. Under `everything` (#517; retired from /delegate in #631,
+  an older line still works) the list shrinks to the merge-policy card, the `--settings-approved`
+  confirmation, a batch decision, an overlap decision and deny rules (with blocked commands): every
+  other decision a TeamLead opens is yours, answered with its recommendation or handed back.
 - **Under `no-human-needed` (#578)** you decide every decision a TeamLead opens — the merge-policy
   card, batch decisions and (#584) a ready run's overlap decision included — with any reply its
   parser takes, and you hand nothing back; an overlap answer you act on only after
@@ -418,17 +418,19 @@ they grant it; you both keep to it.
 Only a `delegate no-human-needed …` line (#578) covers the merge-policy question (Merge-policy card
 above); no other mandate, standing delegation or `/delegate` line does.
 
-- **The /delegate line (#437) — the usual grant.** `/delegate` asks the Operator what (questions,
-  permissions, both), how long (`<N>h|<N>d`, at most 7 days, or standing) and which teams (all of
-  this machine, or named), and prints one line; the Operator types it as a whole message:
-  `delegate <questions|permissions|both> for <N>h|<N>d team <all|name[,name…]>` or
-  `delegate <questions|permissions|both> standing team <all|name[,name…]>`. **Record it** with
+- **The /delegate line (#437) — the usual grant.** `/delegate` asks the Operator what — Questions
+  & permissions, No human needed, Questions only, Permissions only, printed as `both`,
+  `no-human-needed`, `questions`, `permissions` (no-human-needed timed only, at most 7 days) — how
+  long (`<N>h|<N>d`, at most 7 days, or standing) and which teams (all of this machine, or named),
+  and prints one line; the Operator types it as a whole message:
+  `delegate <questions|permissions|both|everything|no-human-needed> for <N>h|<N>d team <all|name[,name…]>` or
+  `delegate <questions|permissions|both|everything> standing team <all|name[,name…]>`. **Record it** with
   `bash .claude/lib/team-delegate.sh grant` — it writes both parts at once (the mandate part and,
   for permissions / both, the clearance switch: no Operator `team-clearance.sh grant`, no shadow
   line) and shows them back; `team-mandate.sh grant` and `team-clearance.sh grant` refuse that line
   (exit 7). Its mandate part covers classes `no-rule` and `lead-unsure` for the kinds its what
   names — questions: a question, a plan, a stop (text) ask, a decision bound to no ask;
-  permissions: a lead-tier permission ask; both: all — on the active run of each team it names
+  permissions: a lead-tier permission ask; both (Questions & permissions): all — on the active run of each team it names
   (runs started after it too), while you are the registered, live Supervisor session that holds
   it and before its expiry. `… show` prints the grant in force (or `no delegation in force — run
   /delegate`), `… pause` removes both records (reversible); the durable end is the Operator's

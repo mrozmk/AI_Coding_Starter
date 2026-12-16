@@ -10,7 +10,9 @@ Keeps a long session cheap and its state alive across compactions. Two pieces, o
   In the registered Supervisor session only, a delegation segment shows the /delegate grant from
   .claude/lib/team-delegate-status.sh (reads only, safe to poll): its scope and a countdown to its
   end, a red ⚠ alert when a grant of an earlier Supervisor session is off here, or why there is
-  none (expired, paused, revoked, unknown — never "none" for a history that cannot be read). Render
+  none (expired, paused, revoked, unknown — never "none" for a history that cannot be read). An
+  expired grant keeps its scope (Q&P for both), teams and end — with the date when not today — and
+  a revoked one reads "grant revoked"; 24 hours after either ended the segment reads "no grant". Render
   only reads a per-session cache in TMPDIR (claude-delegation-status-<session>.json); a cache older
   than 20 s starts one detached refresh (lock dir beside it, 30 s timeout), since Claude Code
   cancels a still-running status command on every update.
