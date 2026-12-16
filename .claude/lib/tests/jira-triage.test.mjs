@@ -627,7 +627,7 @@ test('triage refuses tracker none invalid owners invalid adoption and a pending 
   });
 });
 
-test('a run on one slice keeps the other slice\'s ledger', () => {
+test("a run on one slice keeps the other slice's ledger", () => {
   const dir = copy();
   edit(dir, '.agents/backlog.md', (t) => t.replace('| TODO | PAY-20 |', '| TODO | PAY-31 |'));
   edit(dir, '.agents/backlog/adoption.md', (t) => `${t}| E1-6 | PAY-31 | 2026-12-12 |\n`);

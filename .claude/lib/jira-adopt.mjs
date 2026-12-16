@@ -45,7 +45,7 @@ export const NONE = '—';
 export const DONE_RESOLUTION = 'resolved — Done';
 const STAGE_TITLE = /^# Adoption stage: (\S+)\s*$/;
 const SLICE_LINE = /^(\S+) · id (\S+) · /;
-const ISSUE_KEY = new RegExp(`^${JIRA_ISSUE_KEY_SOURCE}$`);
+export const ISSUE_KEY = new RegExp(`^${JIRA_ISSUE_KEY_SOURCE}$`);
 export const EDGE_LINE = new RegExp(`^- \\[link ([^\\]]+)\\] (${JIRA_ISSUE_KEY_SOURCE}) (.+) (${JIRA_ISSUE_KEY_SOURCE}) \\((.*), (in the slice|outside the slice|unreadable)\\) — resolution: (.*)$`);
 const NEW_EPIC = /^(.+?) · Outcome: (.+?) · Key assumption: (.+)$/;
 const RESERVED_TITLE = /\(withdrawn\)|^\[(?:audit|upkeep|regression):/i;
@@ -67,11 +67,11 @@ export const ADOPTION_DIR = '.agents/backlog/adoption';
 export const PENDING = '.agents/.pending-update';
 export const VERIFIED_REL = `${PENDING}/adoption-verified.json`;
 
-class Exit extends Error {
+export class Exit extends Error {
   constructor(code, lines) { super(lines[0]); this.code = code; this.lines = lines; }
 }
 const usage = (msg = USAGE) => { throw new Exit(2, [msg]); };
-const refuse = (lines) => { throw new Exit(1, [...new Set(lines)]); };
+export const refuse = (lines) => { throw new Exit(1, [...new Set(lines)]); };
 
 // ---------------------------------------------------------------------------------------------
 // Inputs
@@ -122,7 +122,7 @@ export function readState(file) {
   return st;
 }
 export const issuesOf = (pages) => pages.flatMap((p) => (Array.isArray(p?.issues) ? p.issues : []));
-export const sameSet =(a, b) => { const x = new Set(a); const y = new Set(b); return x.size === y.size && [...x].every((k) => y.has(k)); };
+export const sameSet = (a, b) => { const x = new Set(a); const y = new Set(b); return x.size === y.size && [...x].every((k) => y.has(k)); };
 /** Each key once: the pager accepts a page that partly repeats an earlier one. A key read with two ids is a problem. */
 export function uniqueByKey(issues, problems) {
   const byKey = new Map();
@@ -221,10 +221,10 @@ export function edgeOf(issue, link) {
 // The staging file
 // ---------------------------------------------------------------------------------------------
 
-export const esc = (v) => { const s = String(v ?? '').replace(/\r?\n/g, ' ').trim().replace(/\|/g, '\\|'); return s === '' ? NONE : s; };
+const esc = (v) => { const s = String(v ?? '').replace(/\r?\n/g, ' ').trim().replace(/\|/g, '\\|'); return s === '' ? NONE : s; };
 const unesc = (v) => String(v ?? '').replace(/\\\|/g, '|').trim();
 export const renderRow = (cells) => `| ${cells.map(esc).join(' | ')} |`;
-export const separator =(cols) => `|${cols.map((c) => '-'.repeat(c.length + 2)).join('|')}|`;
+export const separator = (cols) => `|${cols.map((c) => '-'.repeat(c.length + 2)).join('|')}|`;
 const EMPTY_PUBLISHED = `## Published\n${headerLine(PUBLISHED_COLUMNS)}\n${separator(PUBLISHED_COLUMNS)}\n`;
 const edgeLine = (e) => `- [link ${e.link}] ${e.src} ${e.phrase} ${e.tgt} (${e.status}, ${e.where}) — resolution: ${e.resolution || NONE}`;
 

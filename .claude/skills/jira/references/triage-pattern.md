@@ -69,7 +69,7 @@ to `done`** — a finished state is never reused. `<fields>` =
 node .claude/lib/jira-triage.mjs triage --types <P>=<scratch>/types-<P>.json \
   --batch <scratch>/batch-1-state.json --page <scratch>/batch-1.json [--batch …] \
   [--issue <KEY>=<file>]… [--missing <KEY>=<reason>]… \
-  --slice <EPIC-KEY>=<scratch>/children-state.json --page <scratch>/children-1.json [--slice …] \
+  [--slice <EPIC-KEY>=<scratch>/children-state.json --page <scratch>/children-1.json]… \
   [--rank <EPIC-KEY>=<scratch>/rank-state.json --page <scratch>/rank-1.json] \
   --baseline-sha <from keys> --now <UTC> --out .agents/jira/triage/<UTC>.md
 ```

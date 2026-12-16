@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 import {
   NONE, DONE_RESOLUTION, TASK_ROW, EPIC_ROW, receipts, contained, readProblem, uniqueByKey, idOf, parentOf,
   updatedOf, linksOf, resolutionOf, summaryOf, statusOf, localStatus, typeIndex, ruleOf, edgeOf, planKeys, typeName,
-  readText, readJson, readState, issuesOf, sameSet, projectOfKey, renderRow, separator,
+  readText, readJson, readState, issuesOf, sameSet, projectOfKey, renderRow, separator, Exit, refuse, ISSUE_KEY,
 } from './jira-adopt.mjs';
 import { extract } from './jira-criteria.mjs';
 import {
@@ -44,8 +44,7 @@ const USAGE = `usage: jira-triage.mjs keys --json [--slice <EPIC>]… [--root <d
 export const BASELINE_REL = '.agents/backlog/adoption-reviewed.json';
 const LOCK_REL = '.agents/backlog/.adoption-reviewed.lock';
 const TRIAGE_DIR = '.agents/jira/triage';
-const FENCE = 'triage-observations';
-const ISSUE_KEY = new RegExp(`^${JIRA_ISSUE_KEY_SOURCE}$`);
+const FENCE_OPEN = '```triage-observations';
 const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 const CANCELLATION = new Set(["won't do", "won't fix", 'cancelled', 'canceled', 'declined', 'duplicate', 'rejected']);
 const LABEL = {
@@ -60,11 +59,7 @@ const PROTECTED = '/update-backlog — protected: decide at its Phase 3 (delta-l
 const STOP = new Set('the and for with from into onto this that when then are was were has have not but per via'.split(' '));
 const CONTROL = ['backlog_row', 'summary', 'parent_epic_key', 'held_by', 'duplicate_waivers', 'jira_key'];
 
-class Exit extends Error {
-  constructor(code, lines) { super(lines[0]); this.code = code; this.lines = lines; }
-}
 const usage = (msg = USAGE) => { throw new Exit(2, [msg]); };
-const refuse = (lines) => { throw new Exit(1, [...new Set(lines)]); };
 
 // ---------------------------------------------------------------------------------------------
 // Inputs
@@ -480,15 +475,16 @@ function cmdTriage(a, root) {
   const deps = [];
   const baseDeps = new Map(B.deps.map((d) => [`${d.dependent}>${d.target}`, d]));
   const unobservedTargets = new Set();
+  const idByKey = new Map([...obsById.values()].map((o) => [o.key, o.id]));
   for (const d of inv.planned.deps) {
-    const dependentId = obsById.size ? [...obsById.values()].find((o) => o.key === d.dependent)?.id : undefined;
+    const dependentId = idByKey.get(d.dependent);
     if (!dependentId) continue;
-    const want = baseDeps.get(`${d.dependent}>${d.target}`)?.target_id ?? m.bindings.get(d.target)?.id ?? null;
+    const bd = baseDeps.get(`${d.dependent}>${d.target}`);
+    const want = bd?.target_id ?? m.bindings.get(d.target)?.id ?? null;
     const gotId = targetId.get(d.target);
     if (gotId === undefined || !targetDone.has(d.target)) { unobservedTargets.add(`${dependentId}:${d.target}`); continue; }
     if (want && gotId !== want) { notes.push(`${d.target} identity mismatch — dependency not observed`); unobservedTargets.add(`${dependentId}:${d.target}`); continue; }
     const done = targetDone.get(d.target);
-    const bd = baseDeps.get(`${d.dependent}>${d.target}`);
     deps.push({ dependent: d.dependent, dependent_id: dependentId, target: d.target, target_id: gotId, relation: bd?.relation ?? d.relation, source: bd?.source ?? d.source, status_done: done });
     const reopened = bd ? bd.status_done === true && !done : d.firstDone === true && !done;
     const o = obsById.get(dependentId);
@@ -745,7 +741,7 @@ function renderReport(r) {
     '## Not observed',
     ...(r.notes.length ? r.notes.map((x) => `- ${x}`) : ['none']),
     '',
-    `\`\`\`${FENCE}`,
+    FENCE_OPEN,
     JSON.stringify(canon(payload), null, 2),
     '```',
     '',
@@ -760,8 +756,8 @@ function renderReport(r) {
 /** The report's payload and its sha; an unreadable or malformed payload is a usage error. */
 function readPayload(file) {
   const text = readText(file, 'report');
-  const mm = new RegExp(`\`\`\`${FENCE}\\n([\\s\\S]*?)\\n\`\`\``).exec(text);
-  if (!mm) usage(`unreadable report payload — ${file} has no \`\`\`${FENCE} block`);
+  const mm = new RegExp(`${FENCE_OPEN}\\n([\\s\\S]*?)\\n\`\`\``).exec(text);
+  if (!mm) usage(`unreadable report payload — ${file} has no ${FENCE_OPEN} block`);
   let p;
   try { p = JSON.parse(mm[1]); } catch { return usage(`unreadable report payload — ${file}`); }
   const str = (v) => typeof v === 'string';
@@ -1066,10 +1062,9 @@ export function main(argv = process.argv.slice(2)) {
     cmd(a, path.resolve(a.root ?? process.cwd()));
     return 0;
   } catch (err) {
-    // jira-adopt's own refusals carry `lines` and `code` too.
-    if (!Array.isArray(err?.lines)) throw err;
+    if (!(err instanceof Exit)) throw err;
     for (const line of err.lines) console.error(`jira-triage: ${line}`);
-    return err.code ?? 1;
+    return err.code;
   }
 }
 
