@@ -492,4 +492,34 @@ R="${H%/.claude/hooks/guard-destructive-sql.sh}"
 run none "syntax check of the lead runner naming the lead guard" "bash -n .claude/lib/team-run-lead.sh" "$R"
 run none "syntax check of the lead guard"                        "bash -n .claude/hooks/guard-teamlead-bash.sh" "$R"
 run none "direct run of the lead guard"                          "bash .claude/hooks/guard-teamlead-bash.sh" "$R"
+# --- #635: a local run of a harness test is no SQL client call
+T635="$R/.claude/lib/tests"
+mkdir -p "$D/wt/.claude/lib/tests"
+for t in team-ask-test.sh delegate-status-test.sh; do
+  if [ -f "$T635/$t" ]; then cp "$T635/$t" "$D/wt/.claude/lib/tests/$t"
+  else echo 'FAIL #635 a pinned harness test is missing'; fail=1; fi
+done
+if cmp -s "$T635/team-ask-test.sh" "$D/wt/.claude/lib/tests/team-ask-test.sh" \
+  && cmp -s "$T635/delegate-status-test.sh" "$D/wt/.claude/lib/tests/delegate-status-test.sh"; then
+  echo 'PASS #635 starter-worktree-shaped copies match'
+else echo 'FAIL #635 starter-worktree-shaped copies differ'; fail=1; fi
+run_none '#635 team-ask-test relative' 'bash .claude/lib/tests/team-ask-test.sh' "$R"
+run_none '#635 team-ask-test absolute' "bash \"$T635/team-ask-test.sh\"" "$R"
+run_none '#635 team-ask-test with fixture HOME and TMPDIR, output to a file' \
+  "HOME=\"\$(mktemp -d)\" TMPDIR=\"\$(mktemp -d)\" bash \"$T635/team-ask-test.sh\" > \"\$TMPDIR/o.log\" 2>&1" "$R"
+run_none '#635 team-ask-test in a starter-worktree-shaped root' "bash \"$D/wt/.claude/lib/tests/team-ask-test.sh\"" "$R"
+run_none '#635 delegate-status-test relative' 'bash .claude/lib/tests/delegate-status-test.sh' "$R"
+run_none '#635 delegate-status-test absolute' "bash \"$T635/delegate-status-test.sh\"" "$R"
+run_none '#635 delegate-status-test with fixture HOME and TMPDIR, output to a file' \
+  "HOME=\"\$(mktemp -d)\" TMPDIR=\"\$(mktemp -d)\" bash \"$T635/delegate-status-test.sh\" > \"\$TMPDIR/o.log\" 2>&1" "$R"
+run_none '#635 delegate-status-test in a starter-worktree-shaped root' "bash \"$D/wt/.claude/lib/tests/delegate-status-test.sh\"" "$R"
+# --- #635: no path relief: an unparsable harness-test-shaped script that writes still asks
+printf '%s\nsqlcmd -S s -Q "DELETE FROM dbo.X"\n' "$U" > "$D/wt/.claude/lib/tests/uw-delete.sh"
+printf '%s\nsqlcmd -S s <<EOF\nUPDATE dbo.X SET A=1\nEOF\n' "$U" > "$D/wt/.claude/lib/tests/uw-stdin.sh"
+printf '%s\nS=sqlcmd; "$S" -Q "UPDATE dbo.X SET A=1"\n' "$U" > "$D/wt/.claude/lib/tests/uw-var.sh"
+printf '%s\nsqlcmd -S s -Q "DROP TABLE dbo.X"\n' "$U" > "$D/wt/.claude/lib/tests/uw-drop.sh"
+run ask '#635 unparsable harness-test-shaped script with a DELETE asks' 'bash .claude/lib/tests/uw-delete.sh' "$D/wt"
+run ask '#635 unparsable harness-test-shaped script with a stdin-fed UPDATE asks' 'bash .claude/lib/tests/uw-stdin.sh' "$D/wt"
+run ask '#635 unparsable harness-test-shaped script with a variable-held client asks' 'bash .claude/lib/tests/uw-var.sh' "$D/wt"
+run deny '#635 unparsable harness-test-shaped script with a DROP is denied' 'bash .claude/lib/tests/uw-drop.sh' "$D/wt"
 exit $fail
