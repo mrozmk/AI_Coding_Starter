@@ -125,7 +125,7 @@ d_route_line() {
   esac
 }
 # d_route_text <decision file> <d-n> [<relay suffix>] → the refusal's pointer to where the Operator
-# answers now; the suffix only on route relay: never a command for the Operator (#619, #636).
+# answers now, never a command for the Operator (#619); the suffix is printed only on route relay (#636).
 d_route_text() {
   local rt
   rt="$(team_decision_route "$MAIN" "${TD%/.agents/team}" "$RUN" "$1")"
