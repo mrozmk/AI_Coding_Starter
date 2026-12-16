@@ -498,6 +498,68 @@ test('receipt-less rows and moved epics', () => {
   assert.match(stale.stderr, /baseline changed since keys/);
 });
 
+test('adopted rows without a receipt are triaged with no slice read', () => {
+  const dir = copy();
+  fs.rmSync(at(dir, RECEIPT));
+  dropBaseline(dir);
+  const k = JSON.parse(ok(run('keys', '--json', '--root', dir)).stdout);
+  assert.deepEqual(k.slices, []);
+  assert.deepEqual(k.projects.PAY.batches.flat().sort(), ['PAY-10', 'PAY-15', 'PAY-8']);
+  const t = triage(dir, { batch: ['PAY-8', 'PAY-10', 'PAY-15'], ops: false, slices: {} });
+  assert.match(section(t.text, 'First read'), /PAY-8 \(10008, E1-3\) — id from this read/);
+  assert.match(section(t.text, 'Intake'), /^none/);
+  ok(record(dir, t.report));
+  assert.deepEqual(Object.keys(baseline(dir).keys).sort(), ['10008', '10010', '10015']);
+});
+
+test('a moved receipt-less row keeps its identity check after the ack', () => {
+  const dir = copy();
+  edit(dir, '.agents/backlog.md', (t) => t.replace('| MUST | — | R-1 | TODO | — | — |', '| MUST | — | R-1 | TODO | PAY-5 | — |'));
+  edit(dir, '.agents/backlog/adoption.md', (t) => `${t}| E1-1 | PAY-5 | 2026-12-10 |\n`);
+  const I = issues();
+  I['PAY-5'] = { ...structuredClone(I['PAY-10']), id: '10005', key: 'PAY-5', summary: 'Pay by card' };
+  ok(record(dir, triage(dir, { I, batch: ['PAY-5', ...BATCH] }).report));
+  const t = triage(dir, { I, batch: BATCH, issue: { 'PAY-5': { ...I['PAY-5'], key: 'PAY-50' } }, now: LATER });
+  assert.equal(decisions(t.text).get('10005:moved').Now, 'PAY-50');
+  ok(record(dir, t.report));
+  ok(close(dir, t.report, '10005:moved', { ref: 'ack: moved' }));
+  assert.equal(baseline(dir).keys['10005'].key, 'PAY-5');
+  const other = triage(dir, { I, batch: BATCH, issue: { 'PAY-5': { ...I['PAY-5'], key: 'PAY-50', id: '99999' } }, now: '2026-12-18T12:00:00Z' });
+  assert.ok(decisions(other.text).has('10005:identity'));
+});
+
+test('unreadable criteria keep the reviewed criteria sha', () => {
+  const dir = copy();
+  const before = baseline(dir).keys['10010'].criteria_sha;
+  assert.match(before, /^[0-9a-f]{12}$/);
+  const I = issues();
+  I['PAY-10'].description = I['PAY-10'].description.replace(/## Acceptance Criteria[\s\S]*$/, 'No criteria here.');
+  const t = triage(dir, { I });
+  assert.ok(decisions(t.text).has('10010:criteria-unreadable'));
+  ok(record(dir, t.report));
+  assert.equal(baseline(dir).keys['10010'].criteria_sha, before);
+  const again = triage(dir, { now: LATER });
+  assert.equal(decisions(again.text).has('10010:criteria'), false);
+});
+
+test('an open closed decision is not reverted by a read without a status', () => {
+  const dir = copy();
+  const I = issues();
+  I['PAY-10'].status = ST.done;
+  I['PAY-10'].resolution = { name: "Won't Do" };
+  const t1 = triage(dir, { I });
+  assert.ok(decisions(t1.text).has('10010:closed'));
+  ok(record(dir, t1.report));
+  const J = issues();
+  J['PAY-10'] = structuredClone(I['PAY-10']);
+  delete J['PAY-10'].status;
+  const t2 = triage(dir, { I: J, now: LATER });
+  assert.match(decisions(t2.text).get('10010:closed').Now, /Won't Do/);
+  ok(record(dir, t2.report));
+  ok(close(dir, t2.report, '10010:closed', { ref: 'ack' }));
+  assert.equal(baseline(dir).keys['10010'].status_done, false);
+});
+
 // ---------------------------------------------------------------------------------------------
 // triage — intake · order · refusals · report path
 // ---------------------------------------------------------------------------------------------

@@ -23,7 +23,9 @@ rank is evidence for the Order author, never adopted (`adoption.md` → `order |
    `local` and `legacy` go on.
 2. `node .claude/lib/backlog-check.mjs --next-ids` — any `adoption.problems` → stop with
    `adoption.md is invalid — <first problem>; repair it first (.agents/reference/jira-adoption.md)`.
-3. `node .claude/lib/jira-adopt.mjs bound --json` — no binding → `nothing adopted — nothing to triage`.
+3. `node .claude/lib/jira-adopt.mjs bound --json` (the receipts' bindings) and the `## Adopted rows`
+   of `.agents/backlog/adoption.md` — neither a binding nor a row → `nothing adopted — nothing to
+   triage`. Rows without a receipt are triaged too; they have no slice to read.
 4. No `.agents/.pending-update/` — an install in flight changes the bindings; finish
    `/update-backlog` first.
 
@@ -55,7 +57,8 @@ to `done`** — a finished state is never reused. `<fields>` =
    [--epic-field epic-link]` (the receipt's `**Epic field:**`), same fields, its own state, paged to
    `done` → `--slice <EPIC-KEY>=<state> --page <file>…`. The complete membership read the intake
    uses. A slice Epic answered under another key needs no children read: pass `--slice <EPIC-KEY>`
-   alone and its intake and order read `unavailable — Epic moved to <KEY>`.
+   alone and its intake and order read `unavailable — Epic moved to <KEY>`. No receipt (adopted
+   rows only) → no `--slice` group.
 6. **Board order (evidence only)** — the same JQL with `--order rank`, its own state →
    `--rank <EPIC-KEY>=<state> --page <file>…`. Jira or the connector rejects it →
    `--rank-unavailable <EPIC-KEY>=<reason>`; the run goes on.

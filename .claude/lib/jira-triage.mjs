@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import {
   NONE, DONE_RESOLUTION, TASK_ROW, EPIC_ROW, receipts, contained, readProblem, uniqueByKey, idOf, parentOf,
   updatedOf, linksOf, resolutionOf, summaryOf, statusOf, localStatus, typeIndex, ruleOf, edgeOf, planKeys, typeName,
+  readText, readJson, readState, issuesOf, sameSet, projectOfKey, renderRow, separator,
 } from './jira-adopt.mjs';
 import { extract } from './jira-criteria.mjs';
 import {
@@ -33,7 +34,7 @@ import {
 import { planOwner, backlogIsPlan, refuseUnlessLocal } from './plan-owner.mjs';
 
 const USAGE = `usage: jira-triage.mjs keys --json [--slice <EPIC>]… [--root <dir>]
-       jira-triage.mjs triage --types <P>=<f>… --batch <state> --page <f>…[ --batch …] [--issue <KEY>=<f>]… [--missing <KEY>=<reason>]… --slice <EPIC>=<state> --page <f>…[ --slice …] [--rank <EPIC>=<state> --page <f>…] [--rank-unavailable <EPIC>=<reason>] [--baseline-sha <sha>] --now <UTC> --out <file> [--root <dir>]
+       jira-triage.mjs triage --types <P>=<f>… --batch <state> --page <f>…[ --batch …] [--issue <KEY>=<f>]… [--missing <KEY>=<reason>]… [--slice <EPIC>=<state> --page <f>…]… [--rank <EPIC>=<state> --page <f>…] [--rank-unavailable <EPIC>=<reason>] [--baseline-sha <sha>] --now <UTC> --out <file> [--root <dir>]
        jira-triage.mjs accept --report <f> (--record | --decision <id> --by <name> --ref <ref> --now <UTC>) [--root <dir>]
        jira-triage.mjs seeded --slice <EPIC> [--root <dir>]
        jira-triage.mjs stats --now <UTC> [--root <dir>]
@@ -52,6 +53,8 @@ const LABEL = {
   'new-prerequisite': 'new prerequisite', 'reopened-dependency': 'reopened dependency', moved: 'moved', identity: 'identity', unreadable: 'unreadable',
 };
 const TARGETED = new Set(['new-prerequisite', 'reopened-dependency']);
+/** A decision id `<issue id>:<slug>[:<target key>]` taken apart. */
+const idParts = (id) => { const [iid, slug, ...t] = id.split(':'); return { iid, slug, target: t.join(':') }; };
 const PROTECTED = '/update-backlog — protected: decide at its Phase 3 (delta-linked)';
 // The compare stop list (spec §6): fixed, never tuned per project.
 const STOP = new Set('the and for with from into onto this that when then are was were has have not but per via'.split(' '));
@@ -102,28 +105,6 @@ function parseArgs(argv) {
 const need = (a, flags) => { if (flags.some((f) => a[f] === undefined)) usage(); };
 const needNow = (v) => { if (!UTC.test(v ?? '')) usage('--now must be a UTC time (YYYY-MM-DDTHH:MM:SSZ)'); return v; };
 
-function readText(file, what) {
-  try { return fs.readFileSync(path.resolve(file), 'utf8'); } catch { return usage(`${what} ${file} is not readable`); }
-}
-/** An MCP result as saved: a JSON value, a JSON string, or a `{ "result": "<json>" }` envelope. */
-function unwrap(x) {
-  let v = x;
-  if (typeof v === 'string') v = JSON.parse(v);
-  if (v && typeof v === 'object' && !Array.isArray(v) && typeof v.result === 'string') v = JSON.parse(v.result);
-  return v;
-}
-function readJson(file, what) {
-  const text = readText(file, what);
-  try { return unwrap(JSON.parse(text)); } catch { return usage(`${what} ${file} is not readable JSON`); }
-}
-function readState(file) {
-  const st = readJson(file, 'state');
-  if (!st || st.v !== 1 || !Array.isArray(st.keys)) usage(`state ${file} is not a jira-search-read state`);
-  return st;
-}
-const issuesOf = (pages) => pages.flatMap((p) => (Array.isArray(p?.issues) ? p.issues : []));
-const projectOfKey = (key) => key.slice(0, key.lastIndexOf('-'));
-const sameSet = (a, b) => { const x = new Set(a); const y = new Set(b); return x.size === y.size && [...x].every((k) => y.has(k)); };
 /** Every object with its keys sorted, so equal data always serialises to equal bytes. */
 function canon(v) {
   if (Array.isArray(v)) return v.map(canon);
@@ -297,7 +278,10 @@ function linkSig(issue, link) {
   const selfSrc = e.src.key === String(issue.key);
   return `${String(link?.type?.name ?? '').toLowerCase()}:${selfSrc ? 'in' : 'out'}:${selfSrc ? e.tgt.key : e.src.key}`;
 }
-const prereqTargets = (links) => links.filter((l) => l.startsWith('blocks:in:')).map((l) => l.slice('blocks:in:'.length));
+/** The link signature of an inbound `blocks` link (the issue is blocked by `target`). */
+const BLOCKED_BY = 'blocks:in:';
+const blockedBySig = (target) => `${BLOCKED_BY}${target}`;
+const prereqTargets = (links) => links.filter((l) => l.startsWith(BLOCKED_BY)).map((l) => l.slice(BLOCKED_BY.length));
 
 /** The criteria sha the Task's newest approved spec records for `key` (its `Source:` line in `## Acceptance Criteria`), or null. */
 function specSha(root, task, key) {
@@ -402,25 +386,25 @@ function sliceReads(a, m, movedEpics) {
 function routesOf(o, ctx) {
   const T = o.row;
   const task = ctx.m.tasks.get(T);
-  const obs = ctx.obsById.get(o.id.split(':')[0]);
+  const { iid, slug, target } = idParts(o.id);
+  const obs = ctx.obsById.get(iid);
   const live = obs?.local ?? null;
   const prot = !!task && (rowProtected(task) || live !== 'TODO');
-  switch (o.signal) {
+  switch (slug) {
     case 'criteria':
       return ctx.owners.criteria === 'client'
         ? [`/brainstorm ${T}`, 'ack: no impact', 'defer']
         : [prot ? PROTECTED : `/update-backlog — withdraw the changed criterion of ${T} and add a new id (D-n)`, 'ack: no impact', 'defer'];
     case 'parent': return [`/update-backlog move-outside ${T} or withdraw-task ${T}`, `ack: stays in our plan under ${task?.epic ?? 'its Epic'}`, 'defer'];
     case 'closed': return o.context?.cancellation ? [`/update-backlog withdraw-task ${T}`, 'ack', 'defer'] : ['ack: done (the status refresh marks it)', 'defer'];
-    case 'new prerequisite': {
-      const target = o.id.split(':').slice(2).join(':');
+    case 'new-prerequisite': {
       const bound = ctx.m.bindings.get(target);
       const first = bound?.kind === 'task'
         ? (prot ? PROTECTED : `/update-backlog Depends on edit of ${T} (add ${bound.row})`)
         : `/update-backlog outside-add — Needed by ${T}`;
       return [first, 'ack: not a dependency — <why>', 'defer'];
     }
-    case 'reopened dependency': return [prot ? PROTECTED : `/update-backlog re-sequence ${T} (Depends on edit) or outside-add — Needed by ${T}`, 'ack', 'defer'];
+    case 'reopened-dependency': return [prot ? PROTECTED : `/update-backlog re-sequence ${T} (Depends on edit) or outside-add — Needed by ${T}`, 'ack', 'defer'];
     case 'moved': return [`ack: moved to ${o.now} (rebinding is a follow-up)`, 'defer'];
     default: return ['ask the client (permission, key or text)', 'ack', 'defer'];
   }
@@ -435,8 +419,10 @@ function cmdTriage(a, root) {
   if (a['baseline-sha'] && a['baseline-sha'] !== base.sha) refuse(['baseline changed since keys — run /jira triage again']);
   const B = base.data;
   const select = [...new Set(a.groups.filter((g) => g.kind === 'slice').map((g) => g.epic))];
-  if (!select.length) usage('triage needs a --slice group per covered slice');
   const m = model(root, pre, B, select);
+  // adoption.md rows without a slice receipt need no children read; a receipt does.
+  if (!select.length && m.slices.length) usage('triage needs a --slice group per covered slice');
+  const inProgress = (row) => { const t = m.tasks.get(row); return !!t && (t.status === 'WIP' || !!t.ref); };
   const outAbs = reportPath(root, a.out);
   const types = new Map(a.types.map(([p, f]) => [p, typeIndex(readJson(f, 'types'))]));
   for (const s of m.chosen) if (!types.has(s.project)) usage(`--types ${s.project}=<file> is required`);
@@ -507,19 +493,20 @@ function cmdTriage(a, root) {
     const reopened = bd ? bd.status_done === true && !done : d.firstDone === true && !done;
     const o = obsById.get(dependentId);
     if (reopened) {
-      raised.push({ id: `${dependentId}:reopened-dependency:${d.target}`, signal: LABEL['reopened-dependency'], key: d.dependent, row: o.row, was: 'Done', now: ans.get(d.target).issue ? statusOf(ans.get(d.target).issue).name : 'not Done', context: {}, in_progress: false });
+      raised.push({ id: `${dependentId}:reopened-dependency:${d.target}`, signal: LABEL['reopened-dependency'], key: d.dependent, row: o.row, was: 'Done', now: ans.get(d.target).issue ? statusOf(ans.get(d.target).issue).name : 'not Done', context: {}, in_progress: inProgress(o.row) });
     } else if (bd && bd.status_done !== done) refresh.push(`dep ${d.dependent} → ${d.target} ${bd.status_done ? 'Done' : 'not Done'} → ${done ? 'Done' : 'not Done'}`);
   }
   const depKeysOf = (k) => new Set(inv.planned.deps.filter((d) => d.dependent === k).map((d) => d.target));
   for (const o of obsById.values()) {
     const prev = B.keys[o.id];
     const task = m.tasks.get(o.row);
+    const wip = inProgress(o.row);
     const s = m.bindings.get(o.key).slice;
     if (prev && prev.prose_sha !== o.prose_sha) refresh.push(`${o.key} prose ${prev.prose_sha} → ${o.prose_sha}${o.prose_partial ? ' (partial)' : ''}`);
     if (o.kind === 'epic') continue;
     const push = (signal, was, now, extra = {}) => raised.push({
       id: `${o.id}:${signal}${extra.target ? `:${extra.target}` : ''}`, signal: LABEL[signal], key: o.key, row: o.row, was, now,
-      context: extra.context ?? {}, in_progress: !!task && (task.status === 'WIP' || !!task.ref), base: extra.base,
+      context: extra.context ?? {}, in_progress: wip, base: extra.base,
     });
     // criteria
     if (o.criteria_error) {
@@ -555,13 +542,13 @@ function cmdTriage(a, root) {
       }
     } else notes.push(`${o.key} status unavailable`);
     // new prerequisite
-    const known = prev ? new Set([...prev.links, ...B.deps.filter((d) => d.dependent === o.key).map((d) => `blocks:in:${d.target}`)]) : null;
+    const known = prev ? new Set([...prev.links, ...B.deps.filter((d) => d.dependent === o.key).map((d) => blockedBySig(d.target))]) : null;
     const receiptEdges = new Set(m.slices.flatMap((x) => x.stage.edges).filter((e) => e.src === o.key && isBlockedBy(e.phrase)).map((e) => e.tgt));
     const local = depKeysOf(o.key);
     const raisedLinks = new Set();
     for (const t of prereqTargets(o.links)) {
-      const isNew = prev ? !known.has(`blocks:in:${t}`) : !receiptEdges.has(t) && !local.has(t);
-      if (isNew) { push('new-prerequisite', NONE, t, { target: t, base: { link: `blocks:in:${t}` } }); raisedLinks.add(`blocks:in:${t}`); }
+      const isNew = prev ? !known.has(blockedBySig(t)) : !receiptEdges.has(t) && !local.has(t);
+      if (isNew) { push('new-prerequisite', NONE, t, { target: t, base: { link: blockedBySig(t) } }); raisedLinks.add(blockedBySig(t)); }
     }
     if (prev) {
       const add = o.links.filter((l) => !prev.links.includes(l) && !raisedLinks.has(l));
@@ -569,7 +556,6 @@ function cmdTriage(a, root) {
       if (add.length || gone.length) refresh.push(`${o.key} links ${[...add.map((l) => `+${l}`), ...gone.map((l) => `−${l}`)].join(' ')}`);
     }
   }
-  for (const r of raised) if (r.signal === LABEL['reopened-dependency']) { const t = m.tasks.get(r.row); r.in_progress = !!t && (t.status === 'WIP' || !!t.ref); }
 
   // Occurrences: suppress acknowledged values, carry open ones, number new ones.
   const ledger = B.decisions;
@@ -592,12 +578,21 @@ function cmdTriage(a, root) {
       history, observed: true, reverted: false, base: o ? o.base ?? null : r.base ?? null,
     });
   }
+  // Whether this read evaluated the signal at all: an unknown status, unreadable criteria or a moved
+  // slice Epic leave an open occurrence as it was, never "as reviewed".
+  const evaluated = (iid, slug, target) => {
+    const ob = obsById.get(iid);
+    if (!ob) return false;
+    if (slug === 'reopened-dependency') return !unobservedTargets.has(`${iid}:${target}`);
+    if (slug === 'closed') return ob.status_done !== null;
+    if (slug === 'criteria') return !ob.criteria_error;
+    if (slug === 'parent') return !(ob.slice && movedEpics.has(ob.slice));
+    return true;
+  };
   for (const o of open.values()) {
-    const iid = o.id.split(':')[0];
+    const { iid, slug, target } = idParts(o.id);
     if (seen.has(o.id) || !observedIds.has(iid)) continue;
-    const slug = o.id.split(':')[1];
-    const target = o.id.split(':').slice(2).join(':');
-    const classified = obsById.has(iid) && !(slug === 'reopened-dependency' && unobservedTargets.has(`${iid}:${target}`));
+    const classified = evaluated(iid, slug, target);
     occurrences.push({
       id: o.id, occurrence: o.occurrence, key: o.key, row: o.row, signal: o.signal, was: o.was, now: o.now, context: o.context ?? {},
       in_progress: o.in_progress, raised_at: o.raised_at, history: o.history ?? [o.now], observed: false,
@@ -711,9 +706,7 @@ function orderOf(m, reads, a, movedEpics) {
   return out;
 }
 
-const cell = (v) => { const s = String(v ?? '').replace(/\r?\n/g, ' ').trim().replace(/\|/g, '\\|'); return s === '' ? NONE : s; };
-const row = (cells) => `| ${cells.map(cell).join(' | ')} |`;
-const table = (head, rows) => [row(head), `|${head.map((h) => '-'.repeat(h.length + 2)).join('|')}|`, ...rows.map(row)];
+const table = (head, rows) => [renderRow(head), separator(head), ...rows.map(renderRow)];
 
 function renderReport(r) {
   const { a, author, base, payload } = r;
@@ -825,14 +818,16 @@ function applyRecord(data, p, rel, sha) {
       openById.set(o.id, fresh);
     }
   }
-  const openOf = (iid) => [...openById.values()].filter((d) => d.id.split(':')[0] === iid);
+  const openOf = (iid) => [...openById.values()].filter((d) => idParts(d.id).iid === iid);
   for (const [id, o] of Object.entries(p.keys)) {
     const prev = data.keys[id];
     const next = Object.fromEntries(FIELDS.map((f) => [f, o[f]]));
     next.key = prev ? prev.key : o.key;
     if (o.status_done === null && prev) { next.status = prev.status; next.status_done = prev.status_done; next.resolution = prev.resolution; }
+    // Unreadable criteria observe nothing: the reviewed sha stays.
+    if (o.criteria_error && prev) next.criteria_sha = prev.criteria_sha;
     for (const d of openOf(id)) {
-      const slug = d.id.split(':')[1];
+      const { slug } = idParts(d.id);
       if (slug === 'criteria') next.criteria_sha = prev ? prev.criteria_sha : d.base?.criteria_sha ?? null;
       else if (slug === 'closed') Object.assign(next, prev ? { status: prev.status, status_done: prev.status_done, resolution: prev.resolution } : d.base ?? {});
       else if (slug === 'parent' && prev) next.parent = prev.parent;
@@ -841,7 +836,7 @@ function applyRecord(data, p, rel, sha) {
     if (prev && FIELDS.every((f) => same(prev[f], next[f]))) continue;
     data.keys[id] = { ...next, reviewed_at: p.read_at, ref: prev ? `refresh ${rel}` : 'first read' };
   }
-  const openDep = new Set([...openById.values()].filter((d) => d.id.split(':')[1] === 'reopened-dependency').map((d) => `${d.id.split(':')[0]}:${d.id.split(':').slice(2).join(':')}`));
+  const openDep = new Set([...openById.values()].map((d) => idParts(d.id)).filter((x) => x.slug === 'reopened-dependency').map((x) => `${x.iid}:${x.target}`));
   for (const d of p.deps) {
     if (openDep.has(`${d.dependent_id}:${d.target}`)) continue;
     upsertDep(data, d, p.read_at);
@@ -852,7 +847,7 @@ function applyRecord(data, p, rel, sha) {
   const lastById = new Map();
   for (const d of data.decisions) lastById.set(d.id, d);
   for (const d of lastById.values()) {
-    if (d.closed_at && !d.superseded && classified.has(d.id.split(':')[0]) && !raised.has(d.id)) d.superseded = true;
+    if (d.closed_at && !d.superseded && classified.has(idParts(d.id).iid) && !raised.has(d.id)) d.superseded = true;
   }
 }
 
@@ -865,20 +860,19 @@ function upsertDep(data, d, at) {
 }
 
 function applyDecision(data, p, o, a) {
-  const iid = o.id.split(':')[0];
-  const slug = o.id.split(':')[1];
-  const target = o.id.split(':').slice(2).join(':');
+  const { iid, slug, target } = idParts(o.id);
   const occ = data.decisions.find((d) => d.id === o.id && !d.closed_at);
   Object.assign(occ, { closed_at: a.now, by: a.by, ref: a.ref, accepted: o.reverted ? 'as reviewed' : o.now, context: o.context });
   const obs = p.keys[iid];
   const entry = data.keys[iid];
   if (!obs || !entry) return;
-  if (slug === 'criteria') entry.criteria_sha = obs.criteria_sha;
-  else if (slug === 'closed') Object.assign(entry, { status: obs.status, status_done: obs.status_done, resolution: obs.resolution });
+  // A field this read did not observe (unreadable criteria, unknown status) keeps its reviewed value.
+  if (slug === 'criteria' && !obs.criteria_error) entry.criteria_sha = obs.criteria_sha;
+  else if (slug === 'closed' && obs.status_done !== null) Object.assign(entry, { status: obs.status, status_done: obs.status_done, resolution: obs.resolution });
   else if (slug === 'parent') entry.parent = obs.parent;
-  else if (slug === 'new-prerequisite' && obs.links.includes(`blocks:in:${target}`) && !entry.links.includes(`blocks:in:${target}`)) entry.links = [...entry.links, `blocks:in:${target}`].sort(byIdAsc);
+  else if (slug === 'new-prerequisite' && obs.links.includes(blockedBySig(target)) && !entry.links.includes(blockedBySig(target))) entry.links = [...entry.links, blockedBySig(target)].sort(byIdAsc);
   else if (slug === 'reopened-dependency') { const d = p.deps.find((x) => x.dependent_id === iid && x.target === target); if (d) upsertDep(data, d, a.now); }
-  else if (slug === 'moved') entry.key = obs.live_key;
+  // `moved` keeps the bound key: the binding (adoption.md, receipt) still names it until rebinding.
   else return;
   Object.assign(entry, { reviewed_at: a.now, ref: a.ref });
 }

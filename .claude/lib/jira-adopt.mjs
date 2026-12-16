@@ -104,7 +104,7 @@ const need = (a, flags) => { if (flags.some((f) => a[f] === undefined)) usage();
 function readBytes(file, what) {
   try { return fs.readFileSync(path.resolve(file)); } catch { return usage(`${what} ${file} is not readable`); }
 }
-const readText = (file, what) => readBytes(file, what).toString('utf8');
+export const readText = (file, what) => readBytes(file, what).toString('utf8');
 /** An MCP result as saved: a JSON value, a JSON string, or a `{ "result": "<json>" }` envelope. */
 function unwrap(x) {
   let v = x;
@@ -112,7 +112,7 @@ function unwrap(x) {
   if (v && typeof v === 'object' && !Array.isArray(v) && typeof v.result === 'string') v = JSON.parse(v.result);
   return v;
 }
-function readJson(file, what) {
+export function readJson(file, what) {
   const text = readText(file, what);
   try { return unwrap(JSON.parse(text)); } catch { return usage(`${what} ${file} is not readable JSON`); }
 }
@@ -121,8 +121,8 @@ export function readState(file) {
   if (!st || st.v !== 1 || !Array.isArray(st.keys)) usage(`state ${file} is not a jira-search-read state`);
   return st;
 }
-const issuesOf = (pages) => pages.flatMap((p) => (Array.isArray(p?.issues) ? p.issues : []));
-const sameSet = (a, b) => { const x = new Set(a); const y = new Set(b); return x.size === y.size && [...x].every((k) => y.has(k)); };
+export const issuesOf = (pages) => pages.flatMap((p) => (Array.isArray(p?.issues) ? p.issues : []));
+export const sameSet =(a, b) => { const x = new Set(a); const y = new Set(b); return x.size === y.size && [...x].every((k) => y.has(k)); };
 /** Each key once: the pager accepts a page that partly repeats an earlier one. A key read with two ids is a problem. */
 export function uniqueByKey(issues, problems) {
   const byKey = new Map();
@@ -152,7 +152,7 @@ export const updatedOf = (i) => String(i?.updated ?? fieldsOf(i).updated ?? '');
 export const linksOf = (i) => { const l = i?.issuelinks ?? fieldsOf(i).issuelinks; return Array.isArray(l) ? l : []; };
 export const resolutionOf = (i) => String(i?.resolution?.name ?? fieldsOf(i).resolution?.name ?? '');
 export const summaryOf = (i) => String(i?.summary ?? fieldsOf(i).summary ?? '');
-const projectOfKey = (key) => key.slice(0, key.lastIndexOf('-'));
+export const projectOfKey = (key) => key.slice(0, key.lastIndexOf('-'));
 export function statusOf(i) {
   const s = i?.status ?? fieldsOf(i).status;
   if (!s) return null;
@@ -221,10 +221,10 @@ export function edgeOf(issue, link) {
 // The staging file
 // ---------------------------------------------------------------------------------------------
 
-const esc = (v) => { const s = String(v ?? '').replace(/\r?\n/g, ' ').trim().replace(/\|/g, '\\|'); return s === '' ? NONE : s; };
+export const esc = (v) => { const s = String(v ?? '').replace(/\r?\n/g, ' ').trim().replace(/\|/g, '\\|'); return s === '' ? NONE : s; };
 const unesc = (v) => String(v ?? '').replace(/\\\|/g, '|').trim();
-const renderRow = (cells) => `| ${cells.map(esc).join(' | ')} |`;
-const separator = (cols) => `|${cols.map((c) => '-'.repeat(c.length + 2)).join('|')}|`;
+export const renderRow = (cells) => `| ${cells.map(esc).join(' | ')} |`;
+export const separator =(cols) => `|${cols.map((c) => '-'.repeat(c.length + 2)).join('|')}|`;
 const EMPTY_PUBLISHED = `## Published\n${headerLine(PUBLISHED_COLUMNS)}\n${separator(PUBLISHED_COLUMNS)}\n`;
 const edgeLine = (e) => `- [link ${e.link}] ${e.src} ${e.phrase} ${e.tgt} (${e.status}, ${e.where}) — resolution: ${e.resolution || NONE}`;
 
