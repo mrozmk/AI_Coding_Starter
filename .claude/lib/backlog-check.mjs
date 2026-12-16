@@ -2267,7 +2267,7 @@ function outboundText(lines) {
 }
 
 /** The existing `.md` files a Task's `Ref` cell names, in cell order: `{ path, bytes, md }` — each read once. */
-function refSpecs(root, task) {
+export function refSpecs(root, task) {
   return (task.ref ?? '').split(',').map((s) => cleanId(s)).filter((p) => p.endsWith('.md')).map((p) => {
     const abs = path.resolve(root, p);
     const bytes = fs.existsSync(abs) ? fs.readFileSync(abs) : null;
@@ -2276,7 +2276,7 @@ function refSpecs(root, task) {
 }
 
 /** The approved, dated specs with an `## Acceptance Criteria` section, by filename date (a stable sort: same-day specs keep `Ref` order, the last one wins). */
-function approvedSpecs(specs) {
+export function approvedSpecs(specs) {
   const day = (s) => SPEC_DATE.exec(s.path)[1];
   return specs
     .filter((s) => /^\*\*Status:\*\*\s*Approved/im.test(s.md) && /^##\s+Acceptance criteria\b/im.test(s.md) && SPEC_DATE.test(s.path))
@@ -2296,7 +2296,7 @@ const ADOPTION_HEADER_LINE = new RegExp(`^\\*\\*(${ADOPTION_HEADER_FIELDS.join('
 const OWNERSHIP_FIELDS = { criteria: ['client', 'local'], description: ['client', 'local'], order: ['local'], status: ['jira'] };
 const OWNERSHIP_HEADING = /^##\s+Ownership\s*$/i;
 const ADOPTED_HEADING = /^##\s+Adopted rows\s*$/i;
-const NO_ADOPTION = Object.freeze({ present: false, problems: [], rows: new Map(), owners: Object.freeze({}) });
+const NO_ADOPTION = Object.freeze({ present: false, problems: [], rows: new Map(), owners: Object.freeze({}), orderAuthor: null });
 
 /**
  * `.agents/backlog/adoption.md` of `root` (or `file` — a candidate's record), validated against
@@ -2311,7 +2311,7 @@ export function readAdoption(root, backlog, file = path.join(root, ADOPTION_FILE
   if (!fs.existsSync(file) || !backlogIsPlan(planOwner(root).owner)) return NO_ADOPTION;
   const realRoot = realPath(root) ?? path.resolve(root);
   if (inSources(sourcesRoot(realRoot), realPath(file))) {
-    return { present: true, problems: ['adoption.md line 0: resolves inside .agents/sources — the backlog never reads the sources'], rows: new Map(), owners: {} };
+    return { present: true, problems: ['adoption.md line 0: resolves inside .agents/sources — the backlog never reads the sources'], rows: new Map(), owners: {}, orderAuthor: null };
   }
   const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
   const problems = [];
@@ -2391,7 +2391,8 @@ export function readAdoption(root, backlog, file = path.join(root, ADOPTION_FILE
       keys.add(key);
     }
   }
-  return { present: true, problems, rows: problems.length ? new Map() : rows, owners };
+  const orderAuthor = header.get('Order author')?.value || null;
+  return { present: true, problems, rows: problems.length ? new Map() : rows, owners, orderAuthor };
 }
 
 /**

@@ -116,6 +116,8 @@ or a `result` envelope) and prints `{ key, updated, sha, criteria, description, 
 | `/update-backlog` | an intent on a client-owned field is refused; `adoption.md` is a read-only manifest input |
 | `/check-backlog`, `backlog-rubric.md` | `criteria: client-owned (<KEY>)` — not graded locally |
 | `jira` skill (Flow B, send, resync) | a client-owned field is never written to Jira from local text |
+| `/jira triage` (Flow K) | compares the adopted bindings with the client's live issues against the reviewed baseline; drift becomes a refresh or a decision for the Order author (below) |
+| `/jira send` (compare) | with `adoption.md` present, compares each Task draft with fresh client children of its Epic before the create; a possible duplicate is held (`held_by`) |
 
 ## The write guard
 
@@ -175,9 +177,50 @@ between (#469):
   links on the client's issues)`), and `/jira send` writes no Epic scope onto an adopted Epic
   (`skipped (adopted Epic — its description is the client's)`).
 
+## Triage after adoption
+
+The client keeps editing its tickets after a slice is adopted. `/jira triage [<EPIC-KEY>…]`
+(Flow K, [triage-pattern.md](../../.claude/skills/jira/references/triage-pattern.md)) reads every
+binding (the receipts' `## Published` rows and every `adoption.md` row), the dependencies it
+watches and each slice's children — read-only toward Jira — and
+`node .claude/lib/jira-triage.mjs triage` writes a dated report `.agents/jira/triage/<UTC>.md`
+(gitignored; never overwritten).
+
+**The reviewed baseline** `.agents/backlog/adoption-reviewed.json` (committed; written only by
+`jira-triage.mjs accept`, under the plan-owner re-check, a lock and a compare-and-swap) holds, keyed
+by the issue's immutable id, what the Order author has reviewed: key, status and its Done flag,
+resolution, parent, criteria and prose shas, links; the watched dependencies (`deps`); and the
+decision ledger. A decision id is `<issue id>:<signal>` (`:<target key>` for a dependency signal);
+each change of the observed value opens an **occurrence**, re-raised with its first `raised_at`
+until the Order author closes it (`accept --decision … --by <Order author>`); a closed occurrence
+suppresses the same observation later, and a recovered one is superseded so a recurrence is raised
+again. A team role session never closes a decision.
+
+| Signal | Class |
+|---|---|
+| `prose`, `status`, `links` | refresh — the baseline advances, nothing local is rewritten |
+| `criteria` (vs the baseline or the newest approved spec's `Source:` sha), `criteria unreadable` | decision |
+| `parent` (not its slice Epic), `closed` (Done or a cancellation resolution) | decision |
+| `new prerequisite` (a new inbound blocker), `reopened dependency` | decision |
+| `moved`, `identity`, `unreadable` (never "deleted") | decision |
+
+**Intake.** A child of a covered slice whose key leads no backlog `Jira` cell, is no binding and no
+receipt candidate is listed with its age and queue: `ad-hoc — <rule>` (the adoption rules), or
+`pending — <Order author>` → `/jira adopt <EPIC>`. **Order.** Board rank is shown beside the local
+order as evidence; the rule stays `order | local` — never a decision, never adopted.
+
+**Comparison before create.** With `adoption.md` present, `/jira send` compares each Task draft
+with a fresh read of its Epic's children (`jira-triage.mjs compare`, a deterministic token match)
+before the confirm and again before each create; a possible duplicate is held — `held_by: "<KEY>"`
+in the draft — until its key is in the draft's `duplicate_waivers` or the row is withdrawn.
+
+**Restage precondition.** A restage of a slice with published bindings rewrites `## Edges` from
+live links, so `/jira adopt` first needs `jira-triage.mjs seeded --slice <EPIC>` to exit 0 (the
+baseline holds the slice's bindings and dependencies).
+
 ## Boundaries
 
-This contract resolves criteria and descriptions by owner, and adopts one named slice at a time
-(the section above). Detecting drift between the client's live issue and the local design,
-re-binding a moved key and taking in new client tickets are separate work (#470) and not part of
-it.
+This contract resolves criteria and descriptions by owner, adopts one named slice at a time and
+triages drift and intake on the adopted rows (the two sections above). The rebinding of a moved key — a
+structural write of the Task table, `adoption.md` and the receipt — remains open work; until then
+the id-keyed baseline keeps a moved key traceable.

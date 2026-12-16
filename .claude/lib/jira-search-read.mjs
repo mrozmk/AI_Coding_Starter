@@ -6,7 +6,7 @@
 // and holds keys and tokens only — never an issue's text.
 //
 //   node jira-search-read.mjs jql --project <KEY> [--term <t>]… [--component <c>]… [--epic <KEY-n>]
-//        [--epic-field parent|epic-link] [--key <KEY-n>]… [--all]
+//        [--epic-field parent|epic-link] [--key <KEY-n>]… [--all] [--order key|rank]
 //   node jira-search-read.mjs page --state <file> --page <result.json> [--limit 50] [--max-keys 500]
 //   node jira-search-read.mjs fail --state <file> --reason <text>
 //   node jira-search-read.mjs summary --state <file>
@@ -59,9 +59,12 @@ function jql(args) {
   }
   if (keys.length > 50) die('--key takes at most 50 keys per call');
   if (keys.length) clauses.push(`key in (${keys.join(', ')})`);
+  const order = flag(args, '--order') ?? 'key';
+  if (order !== 'key' && order !== 'rank') die('--order is key or rank');
+  const by = order === 'rank' ? 'ORDER BY Rank ASC' : 'ORDER BY key ASC';
   const scope = `project = "${project}"`;
-  if (clauses.length) console.log(`${scope} AND (${clauses.join(' OR ')}) ORDER BY key ASC`);
-  else if (args.includes('--all')) console.log(`${scope} ORDER BY key ASC`);
+  if (clauses.length) console.log(`${scope} AND (${clauses.join(' OR ')}) ${by}`);
+  else if (args.includes('--all')) console.log(`${scope} ${by}`);
   else die('no narrowing clause — pass --term/--component/--epic, or --all for the whole project');
 }
 

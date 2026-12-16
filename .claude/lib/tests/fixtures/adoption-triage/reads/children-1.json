@@ -1,0 +1,414 @@
+{
+  "total": 10,
+  "start_at": 0,
+  "max_results": 50,
+  "issues": [
+    {
+      "id": "10008",
+      "key": "PAY-8",
+      "summary": "Retry a failed checkout",
+      "issue_type": {
+        "name": "Story"
+      },
+      "status": {
+        "name": "In Progress",
+        "category": "In Progress",
+        "color": "yellow"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "parent": {
+        "id": "10007",
+        "key": "PAY-7",
+        "fields": {
+          "summary": "Checkout",
+          "status": {
+            "name": "In Progress",
+            "category": "In Progress",
+            "color": "yellow"
+          },
+          "issuetype": {
+            "name": "Epic"
+          }
+        }
+      },
+      "issuelinks": [
+        {
+          "id": "20010",
+          "type": {
+            "name": "Blocks",
+            "inward": "is blocked by",
+            "outward": "blocks"
+          },
+          "inward_issue": {
+            "id": "30004",
+            "key": "OPS-4",
+            "fields": {
+              "summary": "Open the payment gateway port",
+              "status": {
+                "name": "In Progress",
+                "category": "In Progress",
+                "color": "yellow"
+              }
+            }
+          }
+        },
+        {
+          "id": "20011",
+          "type": {
+            "name": "Blocks",
+            "inward": "is blocked by",
+            "outward": "blocks"
+          },
+          "inward_issue": {
+            "id": "10011",
+            "key": "PAY-11",
+            "fields": {
+              "summary": "Card form",
+              "status": {
+                "name": "Done",
+                "category": "Done",
+                "color": "green"
+              }
+            }
+          }
+        }
+      ],
+      "updated": "2026-12-01 10:00:00 UTC",
+      "created": "2026-11-21 09:00:00 UTC",
+      "description": "A shopper whose card was declined can try again.\n\n## Acceptance Criteria\n- A declined checkout can be retried.\n- A retried checkout keeps the cart."
+    },
+    {
+      "id": "10009",
+      "key": "PAY-9",
+      "summary": "Rounding in cart",
+      "issue_type": {
+        "name": "Bug"
+      },
+      "status": {
+        "name": "Open",
+        "category": "To Do",
+        "color": "blue-gray"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "parent": {
+        "id": "10007",
+        "key": "PAY-7",
+        "fields": {
+          "summary": "Checkout",
+          "status": {
+            "name": "In Progress",
+            "category": "In Progress",
+            "color": "yellow"
+          },
+          "issuetype": {
+            "name": "Epic"
+          }
+        }
+      },
+      "issuelinks": [],
+      "updated": "2026-12-01 10:00:00 UTC",
+      "created": "2026-11-22 09:00:00 UTC",
+      "description": "Totals round the wrong way."
+    },
+    {
+      "id": "10010",
+      "key": "PAY-10",
+      "summary": "Show the retry count",
+      "issue_type": {
+        "name": "Story"
+      },
+      "status": {
+        "name": "To Do",
+        "category": "To Do",
+        "color": "blue-gray"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "parent": {
+        "id": "10007",
+        "key": "PAY-7",
+        "fields": {
+          "summary": "Checkout",
+          "status": {
+            "name": "In Progress",
+            "category": "In Progress",
+            "color": "yellow"
+          },
+          "issuetype": {
+            "name": "Epic"
+          }
+        }
+      },
+      "issuelinks": [],
+      "updated": "2026-12-01 10:00:00 UTC",
+      "created": "2026-11-21 10:00:00 UTC",
+      "description": "The shopper sees how many retries are left.\n\n## Acceptance Criteria\n- The retry count is shown after a decline.\n- No retry is offered after the limit."
+    },
+    {
+      "id": "10011",
+      "key": "PAY-11",
+      "summary": "Card form",
+      "issue_type": {
+        "name": "Story"
+      },
+      "status": {
+        "name": "Done",
+        "category": "Done",
+        "color": "green"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "parent": {
+        "id": "10007",
+        "key": "PAY-7",
+        "fields": {
+          "summary": "Checkout",
+          "status": {
+            "name": "In Progress",
+            "category": "In Progress",
+            "color": "yellow"
+          },
+          "issuetype": {
+            "name": "Epic"
+          }
+        }
+      },
+      "issuelinks": [],
+      "resolution": {
+        "name": "Done"
+      },
+      "updated": "2026-12-01 10:00:00 UTC",
+      "created": "2026-11-20 10:00:00 UTC",
+      "description": "The card entry form.\n\n## Acceptance Criteria\n- The form takes a card number.\n- The form validates the expiry date."
+    },
+    {
+      "id": "10012",
+      "key": "PAY-12",
+      "summary": "Gift wrap",
+      "issue_type": {
+        "name": "Story"
+      },
+      "status": {
+        "name": "To Do",
+        "category": "To Do",
+        "color": "blue-gray"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "parent": {
+        "id": "10007",
+        "key": "PAY-7",
+        "fields": {
+          "summary": "Checkout",
+          "status": {
+            "name": "In Progress",
+            "category": "In Progress",
+            "color": "yellow"
+          },
+          "issuetype": {
+            "name": "Epic"
+          }
+        }
+      },
+      "issuelinks": [],
+      "updated": "2026-12-01 10:00:00 UTC",
+      "created": "2026-11-22 10:00:00 UTC",
+      "description": "Gift wrapping at checkout.\n\n## Acceptance Criteria\n- A shopper can add gift wrap.\n- Gift wrap shows on the receipt."
+    },
+    {
+      "id": "10015",
+      "key": "PAY-15",
+      "summary": "Email a payment receipt",
+      "issue_type": {
+        "name": "Story"
+      },
+      "status": {
+        "name": "Done",
+        "category": "Done",
+        "color": "green"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "parent": {
+        "id": "10007",
+        "key": "PAY-7",
+        "fields": {
+          "summary": "Checkout",
+          "status": {
+            "name": "In Progress",
+            "category": "In Progress",
+            "color": "yellow"
+          },
+          "issuetype": {
+            "name": "Epic"
+          }
+        }
+      },
+      "issuelinks": [],
+      "resolution": {
+        "name": "Done"
+      },
+      "updated": "2026-12-01 10:00:00 UTC",
+      "created": "2026-11-23 09:00:00 UTC",
+      "description": "A receipt goes out after payment.\n\n## Acceptance Criteria\n- A paid order sends a receipt email.\n- The receipt lists every line."
+    },
+    {
+      "id": "10016",
+      "key": "PAY-16",
+      "summary": "Save a card for later",
+      "issue_type": {
+        "name": "Story"
+      },
+      "status": {
+        "name": "To Do",
+        "category": "To Do",
+        "color": "blue-gray"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "parent": {
+        "id": "10007",
+        "key": "PAY-7",
+        "fields": {
+          "summary": "Checkout",
+          "status": {
+            "name": "In Progress",
+            "category": "In Progress",
+            "color": "yellow"
+          },
+          "issuetype": {
+            "name": "Epic"
+          }
+        }
+      },
+      "issuelinks": [],
+      "updated": "2026-12-01 10:00:00 UTC",
+      "created": "2026-12-12 09:00:00 UTC",
+      "description": "Stored cards.\n\n## Acceptance Criteria\n- A shopper can save a card.\n- A saved card can be removed."
+    },
+    {
+      "id": "10020",
+      "key": "PAY-20",
+      "summary": "Refund notes",
+      "issue_type": {
+        "name": "Task"
+      },
+      "status": {
+        "name": "To Do",
+        "category": "To Do",
+        "color": "blue-gray"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "parent": {
+        "id": "10007",
+        "key": "PAY-7",
+        "fields": {
+          "summary": "Checkout",
+          "status": {
+            "name": "In Progress",
+            "category": "In Progress",
+            "color": "yellow"
+          },
+          "issuetype": {
+            "name": "Epic"
+          }
+        }
+      },
+      "issuelinks": [],
+      "updated": "2026-12-01 10:00:00 UTC",
+      "created": "2026-12-11 09:00:00 UTC",
+      "description": "Notes on a refund.\n\n## Acceptance Criteria\n- A refund carries a note.\n- The note shows in the order history."
+    },
+    {
+      "id": "10021",
+      "key": "PAY-21",
+      "summary": "Checkout retry backoff",
+      "issue_type": {
+        "name": "Story"
+      },
+      "status": {
+        "name": "To Do",
+        "category": "To Do",
+        "color": "blue-gray"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "parent": {
+        "id": "10007",
+        "key": "PAY-7",
+        "fields": {
+          "summary": "Checkout",
+          "status": {
+            "name": "In Progress",
+            "category": "In Progress",
+            "color": "yellow"
+          },
+          "issuetype": {
+            "name": "Epic"
+          }
+        }
+      },
+      "issuelinks": [],
+      "updated": "2026-12-01 10:00:00 UTC",
+      "created": "2026-12-14 09:30:00 UTC",
+      "description": "Wait between retries.\n\n## Acceptance Criteria\n- A retry waits longer each time.\n- The wait is capped."
+    },
+    {
+      "id": "10022",
+      "key": "PAY-22",
+      "summary": "Receipt total off by one",
+      "issue_type": {
+        "name": "Bug"
+      },
+      "status": {
+        "name": "Open",
+        "category": "To Do",
+        "color": "blue-gray"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "parent": {
+        "id": "10007",
+        "key": "PAY-7",
+        "fields": {
+          "summary": "Checkout",
+          "status": {
+            "name": "In Progress",
+            "category": "In Progress",
+            "color": "yellow"
+          },
+          "issuetype": {
+            "name": "Epic"
+          }
+        }
+      },
+      "issuelinks": [],
+      "updated": "2026-12-01 10:00:00 UTC",
+      "created": "2026-12-15 08:00:00 UTC",
+      "description": "The receipt total is one cent off."
+    }
+  ]
+}

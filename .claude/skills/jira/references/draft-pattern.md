@@ -65,6 +65,8 @@ draft_created_at: "2026-11-04T10:15:00Z"
 last_error: ""
 ops: {}                          # per-operation intents — written by send only
 ac_waivers: []                   # AC ids whose Jira wording may differ — written by resync only
+held_by: ""                      # set by send after a hold (adoption projects)
+duplicate_waivers: []            # keys a hold may create past — written by hand
 ---
 ```
 

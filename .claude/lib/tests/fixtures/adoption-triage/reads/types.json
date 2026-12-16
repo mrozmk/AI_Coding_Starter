@@ -1,0 +1,38 @@
+[
+  {
+    "id": "1",
+    "name": "Epic",
+    "description": "A big body of work",
+    "subtask": false
+  },
+  {
+    "id": "2",
+    "name": "Story",
+    "description": "A user story",
+    "subtask": false
+  },
+  {
+    "id": "3",
+    "name": "Task",
+    "description": "A task",
+    "subtask": false
+  },
+  {
+    "id": "4",
+    "name": "Bug",
+    "description": "A defect",
+    "subtask": false
+  },
+  {
+    "id": "5",
+    "name": "Support",
+    "description": "A support request",
+    "subtask": false
+  },
+  {
+    "id": "6",
+    "name": "Sub-task",
+    "description": "A piece of a parent issue",
+    "subtask": true
+  }
+]

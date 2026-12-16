@@ -48,6 +48,9 @@ op) — an update with only `fields` wipes them.
   `summary`, Node, `relates`, `chain` match the row (else "re-draft (`/jira draft E<n>`) first");
   duplicate `backlog_row` → stop (the reference/snapshot `_epic.md` pair is not a duplicate); a Task
   file with no `_epic.md` in `inprogress/E<n>/` **and** none in `sent/E<n>/` → stop.
+- **Holds** (adoption projects): `duplicate_waivers` must be a list of Jira keys and `held_by` one
+  Jira key or empty, else stop naming the draft. A draft whose `held_by` key is not in its
+  `duplicate_waivers` is never created — it stays `held — possible duplicate of <KEY>` (Step 5b).
 - **Full Task** — only for an **unkeyed Task draft** (`issue_type: Task`, no `jira_key` yet: the
   send that creates an issue for it): the machine-owned `## Summary`, `## Goal`, `## Scope` and
   `## Decisions` sections must exist and equal the backlog (Summary, Goal, the scope lines, the
@@ -132,12 +135,39 @@ where known (ids in `## Chain`, the Epic Scope cell and AC ids are exempt — St
 
 sync Step 4 for Epic and Task; estimates per the Step 2 resolver (`jira.estimates`).
 
+### 5b. Client-ticket comparison (only when `.agents/backlog/adoption.md` exists)
+
+Without `.agents/backlog/adoption.md` neither this step nor the Step 9 compare runs — every send step
+stays as it was. With it, a client that edits its own Jira may already hold a ticket for a Task we
+are about to create. Per Epic group whose Epic has a key (Tasks only):
+
+1. Read the Epic's children fresh: `node .claude/lib/jira-search-read.mjs jql --project <P> --epic
+   <EPIC-KEY> [--epic-field epic-link]` — the relationship is the Epic's receipt `**Epic field:**`
+   when it has one (`.agents/backlog/adoption/<EPIC-KEY>.md`), else `parent`; then `jira_search`
+   with fields `summary,created,issuetype,status,resolution,parent`, its own new state file, each
+   page fed to `jira-search-read.mjs page` until `done`. Results Written to the scratchpad, never
+   printed.
+2. `node .claude/lib/jira-triage.mjs compare --drafts <the group's Task drafts> --state <state>
+   --page <page>… [--epic-key <KEY>] [--recovered <row>=<KEY>]…` — `--epic-key` stands for an empty
+   `parent_epic_key` resolved in Step 3, `--recovered` for each row Step 3 recovered in memory. One
+   line per draft: `create <row>`, `hold <row> <KEY> — <summary> (created <date>)`, `hold <row>
+   <KEY> — held_by` (a durable hold), or `unresolved <row>` (the read was incomplete, out of scope
+   or missing a summary — nothing of that group is created); the last line `unmatched <n> —
+   /jira triage`.
+3. Held and unresolved rows are shown in the Step 6 confirm and **never created** in this run.
+
 ### 6. Confirm (HARD-GATE invariant 1)
 
 Per Epic group (≤20 rows; larger groups in tens): the field table (Type · Summary · Parent · Labels
 · Estimate), the file list (path, size, AC count, `[internal]` spans stripped), and the **exact
 outgoing text** of every section that will leave. `n` → nothing created, no file changed (a skip field the review gate recorded stays). `edit` →
 apply, re-print, re-ask.
+
+With Step 5b, the confirm also lists every `held — possible duplicate of <KEY>` row (with the
+client ticket's summary and created date) and every `unresolved` row; neither is created. After
+`y`, each held draft gets its durable hold: `node .claude/lib/jira-triage.mjs hold --draft <file>
+--key <KEY>` writes `held_by: "<KEY>"` into its frontmatter (`n` writes nothing; the next send
+recomputes the hold).
 
 ### 7. Create the Epic (create-epic branch only)
 
@@ -154,6 +184,24 @@ The Epic key into every Task's `parent_epic_key`.
 The sync Step 6 primitive per file: backlog `Jira` cell + frontmatter `KEY (unverified)` → verify →
 `KEY`, `status: sent`, `sent_at`. A 4xx stops that row (`last_error`); the user decides whether to
 continue. **Never `jira_batch_create_issues`.**
+
+**Comparison before each create** — only when `.agents/backlog/adoption.md` exists: immediately
+before each Task create (the continuation after a failed create included, and under an Epic
+created in Step 7), repeat Step 5b for that one draft — a fresh children read with a new state file
+and `node .claude/lib/jira-triage.mjs compare --drafts <file> …`. `hold` → skip the row, write the
+hold with `node .claude/lib/jira-triage.mjs hold --draft <file> --key <KEY>`, report it
+`held after confirm — possible duplicate of <KEY>`; `unresolved` → the row is not created,
+reported `unresolved`. The remaining window is the single create call itself; `/jira triage` intake picks up
+anything that slips through.
+
+**Release of a hold** (printed in the Step 13 report per held row): *different work* → add the key
+to the draft's `duplicate_waivers`; the next send replaces `held_by` and creates the row. *Same work,
+the client ticket adoptable* → `/jira adopt <EPIC>` stages it, the order author gives it the local
+row's `Traces` and `Depends on`, `/update-backlog <staging file>` publishes it, then
+`/update-backlog withdraw-task <row>` withdraws the local row and the owner deletes the held draft
+(the hold keeps it from being sent in between). *Same work, the client ticket rule-excluded* (a Bug,
+support, Done) → keep the local row and its hold, or withdraw the local row when it is not the only
+tracer of an active requirement, and leave the client issue ad-hoc.
 
 **Plan owner** — `bash .claude/lib/backlog-source.sh owner` (rules: `.agents/reference/plan-owner.md`), run again after step 6's `y` and before each sequential write-back of a key into the backlog (R6): write only under `local` or `legacy`; any other owner → stop, write nothing more (no further create, no cell), report `Backlog: plan owner <owner> — no backlog write` and list every issue already created in this run (key + row id) for recovery.
 
@@ -209,7 +257,9 @@ closes another key's marker.
 
 The sync Step 8 shape plus: an ops table (issue × op: done / pending / waived), the `Estimates:`
 line, refresh markers closed / still pending, and the skipped / deferred / failed buckets — always
-printed, `0` included.
+printed, `0` included. With Step 5b: the held rows (with their release paths), the unresolved
+rows, and per Epic `<n> new client tickets under <KEY> — /jira triage` (`<n>` from compare's
+`unmatched` line).
 
 ---
 

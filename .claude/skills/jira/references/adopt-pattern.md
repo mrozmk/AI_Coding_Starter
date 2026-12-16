@@ -25,6 +25,11 @@ flow — the order author is a person.
    [jira-adoption.md → The format](../../../../.agents/reference/jira-adoption.md), with an empty
    `## Adopted rows` table when nothing is adopted yet); an invalid one; a full-detail backlog with
    local criteria; an `.agents/.pending-update/` of another run.
+3. **A restage of a slice with published bindings** (its receipt exists and `## Published` holds
+   rows): `node .claude/lib/jira-triage.mjs seeded --slice <EPIC-KEY>` must exit 0 — the triage
+   baseline holds every binding of the slice and its dependencies, because a restage rewrites
+   `## Edges` from live links. Exit 1 → stop, quoting it (`run /jira triage <EPIC-KEY> first: a
+   restage rewrites ## Edges`). A first stage of a new slice is unaffected.
 
 ## Reads
 

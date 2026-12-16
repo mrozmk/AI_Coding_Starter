@@ -38,7 +38,7 @@ code are compared byte for byte; `+` vs `and` is always a content change.
    `adoption.problems` present → report "adoption.md is invalid — <first problem>; repair it first
    (.agents/reference/jira-adoption.md)", leave every `sent/` snapshot and its `ops` unchanged, and
    stop. Rows adopted from a client's issue (`.agents/backlog/adoption.md`, `adopted` in the JSON)
-   are not compared — their client-owned fields live in Jira, and their drift is a later report —
+   are not compared — their client-owned fields live in Jira, and their drift is `/jira triage` —
    and no `ac_repair` is queued for a client-owned adopted key.
 1. **Fetch** — `jira_get_issue` for the Epic and each keyed file: `description`, `issuelinks`,
    `labels`, `status`, `components`, `parent`. Not found → "not found in Jira" in the report; the file

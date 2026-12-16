@@ -1,0 +1,219 @@
+{
+  "total": 5,
+  "start_at": 0,
+  "max_results": 50,
+  "issues": [
+    {
+      "id": "10007",
+      "key": "PAY-7",
+      "summary": "Checkout",
+      "issue_type": {
+        "name": "Epic"
+      },
+      "status": {
+        "name": "In Progress",
+        "category": "In Progress",
+        "color": "yellow"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "issuelinks": [],
+      "updated": "2026-12-01 10:00:00 UTC",
+      "created": "2026-11-20 09:00:00 UTC",
+      "description": "Everything a shopper needs to pay for an order."
+    },
+    {
+      "id": "10008",
+      "key": "PAY-8",
+      "summary": "Retry a failed checkout",
+      "issue_type": {
+        "name": "Story"
+      },
+      "status": {
+        "name": "In Progress",
+        "category": "In Progress",
+        "color": "yellow"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "parent": {
+        "id": "10007",
+        "key": "PAY-7",
+        "fields": {
+          "summary": "Checkout",
+          "status": {
+            "name": "In Progress",
+            "category": "In Progress",
+            "color": "yellow"
+          },
+          "issuetype": {
+            "name": "Epic"
+          }
+        }
+      },
+      "issuelinks": [
+        {
+          "id": "20010",
+          "type": {
+            "name": "Blocks",
+            "inward": "is blocked by",
+            "outward": "blocks"
+          },
+          "inward_issue": {
+            "id": "30004",
+            "key": "OPS-4",
+            "fields": {
+              "summary": "Open the payment gateway port",
+              "status": {
+                "name": "In Progress",
+                "category": "In Progress",
+                "color": "yellow"
+              }
+            }
+          }
+        },
+        {
+          "id": "20011",
+          "type": {
+            "name": "Blocks",
+            "inward": "is blocked by",
+            "outward": "blocks"
+          },
+          "inward_issue": {
+            "id": "10011",
+            "key": "PAY-11",
+            "fields": {
+              "summary": "Card form",
+              "status": {
+                "name": "Done",
+                "category": "Done",
+                "color": "green"
+              }
+            }
+          }
+        }
+      ],
+      "updated": "2026-12-01 10:00:00 UTC",
+      "created": "2026-11-21 09:00:00 UTC",
+      "description": "A shopper whose card was declined can try again.\n\n## Acceptance Criteria\n- A declined checkout can be retried.\n- A retried checkout keeps the cart."
+    },
+    {
+      "id": "10010",
+      "key": "PAY-10",
+      "summary": "Show the retry count",
+      "issue_type": {
+        "name": "Story"
+      },
+      "status": {
+        "name": "To Do",
+        "category": "To Do",
+        "color": "blue-gray"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "parent": {
+        "id": "10007",
+        "key": "PAY-7",
+        "fields": {
+          "summary": "Checkout",
+          "status": {
+            "name": "In Progress",
+            "category": "In Progress",
+            "color": "yellow"
+          },
+          "issuetype": {
+            "name": "Epic"
+          }
+        }
+      },
+      "issuelinks": [],
+      "updated": "2026-12-01 10:00:00 UTC",
+      "created": "2026-11-21 10:00:00 UTC",
+      "description": "The shopper sees how many retries are left.\n\n## Acceptance Criteria\n- The retry count is shown after a decline.\n- No retry is offered after the limit."
+    },
+    {
+      "id": "10011",
+      "key": "PAY-11",
+      "summary": "Card form",
+      "issue_type": {
+        "name": "Story"
+      },
+      "status": {
+        "name": "Done",
+        "category": "Done",
+        "color": "green"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "parent": {
+        "id": "10007",
+        "key": "PAY-7",
+        "fields": {
+          "summary": "Checkout",
+          "status": {
+            "name": "In Progress",
+            "category": "In Progress",
+            "color": "yellow"
+          },
+          "issuetype": {
+            "name": "Epic"
+          }
+        }
+      },
+      "issuelinks": [],
+      "resolution": {
+        "name": "Done"
+      },
+      "updated": "2026-12-01 10:00:00 UTC",
+      "created": "2026-11-20 10:00:00 UTC",
+      "description": "The card entry form.\n\n## Acceptance Criteria\n- The form takes a card number.\n- The form validates the expiry date."
+    },
+    {
+      "id": "10015",
+      "key": "PAY-15",
+      "summary": "Email a payment receipt",
+      "issue_type": {
+        "name": "Story"
+      },
+      "status": {
+        "name": "Done",
+        "category": "Done",
+        "color": "green"
+      },
+      "project": {
+        "key": "PAY",
+        "name": "Payments"
+      },
+      "parent": {
+        "id": "10007",
+        "key": "PAY-7",
+        "fields": {
+          "summary": "Checkout",
+          "status": {
+            "name": "In Progress",
+            "category": "In Progress",
+            "color": "yellow"
+          },
+          "issuetype": {
+            "name": "Epic"
+          }
+        }
+      },
+      "issuelinks": [],
+      "resolution": {
+        "name": "Done"
+      },
+      "updated": "2026-12-01 10:00:00 UTC",
+      "created": "2026-11-23 09:00:00 UTC",
+      "description": "A receipt goes out after payment.\n\n## Acceptance Criteria\n- A paid order sends a receipt email.\n- The receipt lists every line."
+    }
+  ]
+}
