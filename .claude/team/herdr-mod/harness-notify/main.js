@@ -37,14 +37,14 @@ export default class HarnessNotify extends View {
     if (this.ticking) return;
     this.ticking = true;
     try {
-      const ring = await this.readRing();
-      if (!ring || ring.length === 0) { this.seen = null; return; }
+      this.ring = await this.readRing();
+      if (!this.ring || this.ring.length === 0) { this.seen = null; return; }
       const ag = agents();
       const list = terminals().filter((x) => x.state === "live").map((x) => ({
         terminal: x.address, labels: x.labels || {}, status: x.status,
         focused: !!ag.find((g) => g.address === x.address && g.focused),
       }));
-      const r = spool.agentAlerts(this.seen ?? null, list, ring);
+      const r = spool.agentAlerts(this.seen ?? null, list, this.ring);
       this.seen = r.seen;
       for (const x of r.rings) {
         playSound(x.sound);   // agentAlerts gives only "blocked" or "done"
@@ -93,7 +93,7 @@ export default class HarnessNotify extends View {
         try { names = await fs.readdir(this.d.new); } catch { names = []; }
         const now = Date.now();
         const p = spool.plan(names);
-        const ring = await this.readRing();
+        this.ring = await this.readRing();
         for (const id of p.resolved) {   // answered elsewhere: the item goes, the marker to done/
           this.list = spool.ack(this.list, id);
           await this.move(id, ".resolve");
@@ -110,10 +110,10 @@ export default class HarnessNotify extends View {
           if (moved && !r.error && !r.stale && !quiet) {
             let lab;
             try {
-              lab = ring === null ? undefined
+              lab = this.ring === null ? undefined
                 : (terminals().find((x) => x.address === r.item.action?.args?.terminal) || {}).labels;
             } catch { lab = undefined; }   // a terminal list that cannot be read counts as a gone pane
-            const a = spool.entryAlert(ring, lab);
+            const a = spool.entryAlert(this.ring, lab);
             if (a.toast) notify(spool.toast(r.item));
             if (a.sound) playSound("blocked");
             this.list = spool.add(this.list, r.item);

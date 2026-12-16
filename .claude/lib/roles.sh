@@ -67,9 +67,9 @@ codex_home() {
   printf '%s\n' "${c:-${rp:-}}"
 }
 standing() { roles_list --standing | grep -qxF "$1"; }
-# role_class <Role> → Advisor for a role on the Advisor contract, else nothing. Its Herdr terminal
-# carries class=<it>, which the harness-notify mod reads to ring for it (#638).
-role_class() { [ "$(roles_cfg "$1" contract 2>/dev/null)" != .agents/reference/roles/advisor.md ] || echo Advisor; }
+# An Advisor follows the Advisor contract; its Herdr terminal carries class=Advisor, which the
+# harness-notify mod reads to ring for it (#638).
+is_advisor() { [ "$(roles_cfg "$1" contract 2>/dev/null)" = .agents/reference/roles/advisor.md ]; }
 
 # materialize <role…> — each Claude role with a settings template gets its own profile
 # (.agents/team/watch/profiles/<Role>.settings.json, env role = the role), then one profile check;
@@ -315,7 +315,7 @@ adhoc_lines() {  # one paste-ready resume line per gone ad-hoc conversation
 }
 
 up() {
-  local only="${1:-}" list r rc=0 st todo="" res="" out err cli sid ch="" rch cmd name trust="" wait="" panes mw cls
+  local only="${1:-}" list r rc=0 st todo="" res="" out err cli sid ch="" rch cmd name trust="" wait="" panes mw lb
   sh_pick_host "$MAIN" >/dev/null || exit $?
   roles_validate || exit 2
   # Environment pool (local-env-pool.md §4): synchronous, before the roles lock — a stop may outlast
@@ -353,9 +353,9 @@ up() {
     cli="$(roles_cfg "$r" cli)"; sid=""; rch="$ch"
     if [ "$cli" = claude ]; then sid="$(new_uuid)" || { res="$res$r: failed: no session id (new_uuid)"$'\n'; rc=1; continue; }; rch="${ch:-${CODEX_HOME:-}}"; fi
     cmd="$(launch_cmd "$r" "$sid")" || { res="$res$r: failed: bad model or effort"$'\n'; rc=1; continue; }
-    cls="$(role_class "$r")"
+    lb=(); ! is_advisor "$r" || lb=(--label class=Advisor)
     if name="$(sh_start "$r" --main "$MAIN" --kind role --cwd "$MAIN" --cli "$cli" \
-         --env "TEAM_SESSION_ROLE=$r" ${rch:+--env "CODEX_HOME=$rch"} ${cls:+--label "class=$cls"} \
+         --env "TEAM_SESSION_ROLE=$r" ${rch:+--env "CODEX_HOME=$rch"} ${lb[@]+"${lb[@]}"} \
          ${sid:+--session-id "$sid" --program claude --claude-home auto} -- "$cmd" 2>"$err")"; then
       res="$res$r: started"$'\n'; wait="$wait $r:$name:$cli"
     else
@@ -504,7 +504,7 @@ stop() {
 # here <Role> — this terminal's own handle goes into the record: Herdr's terminal id, the tmux
 # session, or (a plain terminal) this shell's pid and start time, which `exec` keeps for the CLI.
 here() {
-  local r="${1:-}" be h="" name="" hcm="" cli m e s c t sid="" ch="" w="" pa flags="${TEAM_SESSIONS_CLAUDE_FLAGS:-}"
+  local cl r="${1:-}" be h="" name="" hcm="" cli m e s c t sid="" ch="" w="" pa flags="${TEAM_SESSIONS_CLAUDE_FLAGS:-}"
   [ -n "$r" ] || usage
   if [ "${CLAUDECODE:-}" = 1 ]; then
     echo "refused: a running Claude session cannot take a role — open a new terminal and run: bash .claude/lib/roles.sh here $r" >&2
@@ -548,7 +548,8 @@ here() {
     --arg sid "$sid" || { echo "error: the registry record could not be written" >&2; exit 1; }
   # The labels a started role gets; class= removes an Advisor class an earlier here left on this terminal.
   if [ "$be" = herdr ]; then
-    sh_label "$r" "harness=$(sh_prefix "$MAIN")" kind=role "address=$r" "class=$(role_class "$r")" --main "$MAIN" \
+    cl=class=; ! is_advisor "$r" || cl=class=Advisor
+    sh_label "$r" "harness=$(sh_prefix "$MAIN")" kind=role "address=$r" "$cl" --main "$MAIN" \
       || echo "warn: $r: labels not set" >&2
   fi
   # exec replaces this process, so no EXIT trap would run: the CLI must not hold the lock for life.
@@ -594,7 +595,7 @@ resume_ring() {
 
 # resume <Role> — a gone Claude role on its previous conversation, started like `up` otherwise.
 resume() {
-  local r="${1:-}" sid name cmd ch err rc=0 cls
+  local r="${1:-}" sid name cmd ch err rc=0 lb
   [ -n "$r" ] || usage
   roles_validate || exit 2
   standing "$r" || { echo "error: $r is not a standing, enabled role of teams.sessions" >&2; exit 2; }
@@ -614,10 +615,10 @@ resume() {
   materialize "$r" || exit 1
   cmd="$(launch_cmd "$r" "$sid" resume)" || exit 2
   err="$(mktemp "${TMPDIR:-/tmp}/roles-start.XXXXXX")"
-  cls="$(role_class "$r")"
+  lb=(); ! is_advisor "$r" || lb=(--label class=Advisor)
   # --session-id: the record keeps the conversation's id until the live session's hook confirms it.
   if name="$(sh_start "$r" --main "$MAIN" --kind role --cwd "$MAIN" --cli claude \
-       --env "TEAM_SESSION_ROLE=$r" ${ch:+--env "CODEX_HOME=$ch"} ${cls:+--label "class=$cls"} --program claude --claude-home auto \
+       --env "TEAM_SESSION_ROLE=$r" ${ch:+--env "CODEX_HOME=$ch"} ${lb[@]+"${lb[@]}"} --program claude --claude-home auto \
        --session-id "$sid" -- "$cmd" 2>"$err")"; then
     echo "$r: resumed $sid$(held_word "$r" "$(needs_trust "$r:$name:claude")")$(resume_ring "$r")"
     layout_place_roles "$MAIN"
