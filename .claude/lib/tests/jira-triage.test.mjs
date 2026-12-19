@@ -560,6 +560,75 @@ test('an open closed decision is not reverted by a read without a status', () =>
   assert.equal(baseline(dir).keys['10010'].status_done, false);
 });
 
+test('a first-read reopened dependency survives a status refresh after its record', () => {
+  const dir = copy();
+  dropBaseline(dir);
+  const J = issues();
+  J['PAY-15'].status = ST.todo;
+  delete J['PAY-15'].resolution;
+  const t1 = triage(dir, { I: J });
+  assert.ok(decisions(t1.text).has('10010:reopened-dependency:PAY-15'), t1.text);
+  ok(record(dir, t1.report));
+  edit(dir, '.agents/backlog.md', (t) => t.replace('| MUST | — | — | DONE | PAY-15 |', '| MUST | — | — | WIP | PAY-15 |'));
+  const t2 = triage(dir, { I: J, now: LATER });
+  const row = decisions(t2.text).get('10010:reopened-dependency:PAY-15');
+  assert.ok(row, t2.text);
+  assert.equal(row.Now, 'To Do');
+});
+
+test('a status first seen after an unavailable one raises closed', () => {
+  const dir = copy();
+  dropBaseline(dir);
+  const I = issues();
+  I['PAY-10'].status = { name: 'Parked', category: '', color: '' };
+  ok(record(dir, triage(dir, { I }).report));
+  assert.equal(baseline(dir).keys['10010'].status_done, null);
+  I['PAY-10'].status = ST.done;
+  I['PAY-10'].resolution = { name: "Won't Do" };
+  const row = decisions(triage(dir, { I, now: LATER }).text).get('10010:closed');
+  assert.ok(row);
+  assert.match(row.Now, /Won't Do/);
+});
+
+test('an accepted outside blocker is watched as a dependency', () => {
+  const dir = copy();
+  const I = issues();
+  I['PAY-10'].issuelinks.push(blockedBy('20090', 'OPS-9', '30009', ST.done));
+  const t1 = triage(dir, { I });
+  ok(record(dir, t1.report));
+  ok(close(dir, t1.report, '10010:new-prerequisite:OPS-9', { ref: 'D-9' }));
+  const ops9 = (status) => ({ ...structuredClone(I['OPS-4']), id: '30009', key: 'OPS-9', status });
+  const t2 = triage(dir, { I, now: LATER, issue: { 'OPS-9': ops9(ST.done) } });
+  ok(record(dir, t2.report));
+  assert.equal(baseline(dir).deps.find((d) => d.dependent === 'PAY-10' && d.target === 'OPS-9')?.status_done, true);
+  const t3 = triage(dir, { I, now: '2026-12-18T12:00:00Z', issue: { 'OPS-9': ops9(ST.prog) } });
+  assert.ok(decisions(t3.text).has('10010:reopened-dependency:OPS-9'), t3.text);
+});
+
+test('an unreadable criteria read does not reopen an acknowledged criteria change', () => {
+  const dir = copy();
+  const I = issues();
+  setCriteria(I['PAY-8'], 'A declined checkout can be retried twice.', 'A retried checkout keeps the cart.');
+  const t1 = triage(dir, { I });
+  ok(record(dir, t1.report));
+  ok(close(dir, t1.report, '10008:criteria'));
+  const U = structuredClone(I);
+  U['PAY-8'].description = U['PAY-8'].description.replace(/## Acceptance Criteria[\s\S]*$/, 'No criteria here.');
+  ok(record(dir, triage(dir, { I: U, now: LATER }).report));
+  const t3 = triage(dir, { I, now: '2026-12-18T12:00:00Z' });
+  assert.equal(decisions(t3.text).has('10008:criteria'), false, t3.text);
+  assert.deepEqual(occurrences(dir, '10008:criteria').map((o) => o.occurrence), [1]);
+});
+
+test('a new blocker adopted in another slice routes to a Depends on edit', () => {
+  const dir = copy();
+  const I = addSecondSlice(dir);
+  I['PAY-10'].issuelinks.push(blockedBy('20092', 'PAY-31', '10031'));
+  const row = decisions(triage(dir, { I }).text).get('10010:new-prerequisite:PAY-31');
+  assert.ok(row);
+  assert.match(row.Routes, /Depends on edit of E1-4 \(add E1-6\)/);
+});
+
 // ---------------------------------------------------------------------------------------------
 // triage — intake · order · refusals · report path
 // ---------------------------------------------------------------------------------------------
@@ -627,8 +696,8 @@ test('triage refuses tracker none invalid owners invalid adoption and a pending 
   });
 });
 
-test("a run on one slice keeps the other slice's ledger", () => {
-  const dir = copy();
+/** A second published slice PAY-30 with one Task E1-6 bound to PAY-31 (id 10031); returns the issues with PAY-31. */
+function addSecondSlice(dir) {
   edit(dir, '.agents/backlog.md', (t) => t.replace('| TODO | PAY-20 |', '| TODO | PAY-31 |'));
   edit(dir, '.agents/backlog/adoption.md', (t) => `${t}| E1-6 | PAY-31 | 2026-12-12 |\n`);
   const second = read(at(dir, RECEIPT))
@@ -639,7 +708,13 @@ test("a run on one slice keeps the other slice's ledger", () => {
   fs.writeFileSync(at(dir, '.agents/backlog/adoption/PAY-30.md'), second);
   const I = issues();
   I['PAY-31'] = { ...structuredClone(I['PAY-20']), id: '10031', key: 'PAY-31', parent: { id: '10030', key: 'PAY-30' } };
-  const all = { I, batch: [...BATCH, 'PAY-31'], slices: { 'PAY-7': CHILDREN, 'PAY-30': ['PAY-31'] } };
+  return I;
+}
+
+test("a run on one slice keeps the other slice's ledger", () => {
+  const dir = copy();
+  const I = addSecondSlice(dir);
+  const all ={ I, batch: [...BATCH, 'PAY-31'], slices: { 'PAY-7': CHILDREN, 'PAY-30': ['PAY-31'] } };
   ok(record(dir, triage(dir, { ...all, now: '2026-12-16T09:00:00Z' }).report));
   setCriteria(I['PAY-31'], 'A refund note is required.', 'The note shows in the order history.');
   setCriteria(I['PAY-8'], 'A declined checkout can be retried twice.', 'A retried checkout keeps the cart.');

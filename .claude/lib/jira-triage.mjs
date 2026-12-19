@@ -178,7 +178,10 @@ function model(root, pre, base, select) {
   }
   const anyBinding = slices.some((s) => s.stage.published.length) || pre.adoption.rows.size > 0;
   if (!anyBinding) refuse(['nothing adopted — nothing to triage']);
-  return { slices, chosen, bindings, tasks: new Map(pre.parsed.tasks.map((t) => [t.id, t])) };
+  // Every adopted Task, selected slice or not: a route to a blocker bound elsewhere is a Depends on edit.
+  const boundTasks = new Map([...bindings].filter(([, b]) => b.kind === 'task'));
+  for (const s of slices) for (const p of s.stage.published) if (TASK_ROW.test(p.row) && !boundTasks.has(p.key)) boundTasks.set(p.key, { key: p.key, row: p.row, kind: 'task' });
+  return { slices, chosen, bindings, boundTasks, tasks: new Map(pre.parsed.tasks.map((t) => [t.id, t])) };
 }
 
 const isBlockedBy = (phrase) => /^is blocked by$/i.test(String(phrase).trim());
@@ -201,6 +204,15 @@ function plannedDeps(m, base) {
         continue;
       }
       add({ dependent: e.src, target: e.tgt, target_id: null, relation: 'blocks:in', source: `receipt ${s.name}`, firstDone: e.resolution === DONE_RESOLUTION });
+    }
+  }
+  // A reviewed inward blocking link is a dependency too, unless the owner acknowledged it as none.
+  const rejected = new Set((base.decisions ?? []).filter((d) => d.closed_at && /^ack: not a dependency/i.test(d.ref ?? '')).map((d) => d.id));
+  const edgeNotDep = new Set(m.slices.flatMap((s) => s.stage.edges).filter((e) => notADependency(e.resolution)).map((e) => `${e.src}>${e.tgt}`));
+  for (const [id, e] of Object.entries(base.keys ?? {})) {
+    if (m.bindings.get(e.key)?.kind !== 'task') continue;
+    for (const t of prereqTargets(e.links ?? [])) {
+      if (!rejected.has(`${id}:new-prerequisite:${t}`) && !edgeNotDep.has(`${e.key}>${t}`)) add({ dependent: e.key, target: t, target_id: null, relation: 'blocks:in', source: 'reviewed link', firstDone: null });
     }
   }
   for (const b of m.bindings.values()) {
@@ -393,7 +405,7 @@ function routesOf(o, ctx) {
     case 'parent': return [`/update-backlog move-outside ${T} or withdraw-task ${T}`, `ack: stays in our plan under ${task?.epic ?? 'its Epic'}`, 'defer'];
     case 'closed': return o.context?.cancellation ? [`/update-backlog withdraw-task ${T}`, 'ack', 'defer'] : ['ack: done (the status refresh marks it)', 'defer'];
     case 'new-prerequisite': {
-      const bound = ctx.m.bindings.get(target);
+      const bound = ctx.m.boundTasks.get(target);
       const first = bound?.kind === 'task'
         ? (prot ? PROTECTED : `/update-backlog Depends on edit of ${T} (add ${bound.row})`)
         : `/update-backlog outside-add — Needed by ${T}`;
@@ -532,7 +544,8 @@ function cmdTriage(a, root) {
         closed = (o.status_done && !prev.status_done) || (cancel && o.resolution !== prev.resolution);
         if (closed) push('closed', statusText(prev), statusText(o), { context: { cancellation: cancel }, base: { status: prev.status, status_done: prev.status_done, resolution: prev.resolution } });
         else if (o.status !== prev.status || o.status_done !== prev.status_done) refresh.push(`${o.key} status ${prev.status} → ${o.status}${prev.status_done && !o.status_done ? ' (reviewed Done flag reset)' : ''}`);
-      } else if (!prev) {
+      } else {
+        // First status seen (no entry, or one recorded while the status was unavailable).
         closed = o.status_done && (cancel || task?.status !== 'DONE');
         if (closed) push('closed', `local ${task?.status ?? NONE}`, statusText(o), { context: { cancellation: cancel }, base: { status: null, status_done: false, resolution: '' } });
       }
@@ -834,16 +847,29 @@ function applyRecord(data, p, rel, sha) {
   }
   const openDep = new Set([...openById.values()].map((d) => idParts(d.id)).filter((x) => x.slug === 'reopened-dependency').map((x) => `${x.iid}:${x.target}`));
   for (const d of p.deps) {
-    if (openDep.has(`${d.dependent_id}:${d.target}`)) continue;
+    if (openDep.has(`${d.dependent_id}:${d.target}`)) {
+      // An open reopened dependency keeps its reviewed Done; raised on a first read, that Done is written now.
+      if (!data.deps.some((x) => x.dependent === d.dependent && x.target === d.target)) upsertDep(data, { ...d, status_done: true }, p.read_at);
+      continue;
+    }
     upsertDep(data, d, p.read_at);
   }
-  // A closed signal whose observation is gone (recovered) no longer suppresses its next occurrence.
+  // A closed signal whose observation is gone (recovered) no longer suppresses its next occurrence —
+  // only when this read observed that signal's field.
   const raised = new Set([...p.occurrences.map((o) => o.id), ...p.suppressed]);
-  const classified = new Set(Object.keys(p.keys));
+  const observedSignal = (id) => {
+    const { iid, slug, target } = idParts(id);
+    const o = p.keys[iid];
+    if (!o) return false;
+    if (slug === 'criteria') return !o.criteria_error;
+    if (slug === 'closed') return o.status_done !== null;
+    if (slug === 'reopened-dependency') return p.deps.some((d) => d.dependent_id === iid && d.target === target);
+    return true;
+  };
   const lastById = new Map();
   for (const d of data.decisions) lastById.set(d.id, d);
   for (const d of lastById.values()) {
-    if (d.closed_at && !d.superseded && classified.has(idParts(d.id).iid) && !raised.has(d.id)) d.superseded = true;
+    if (d.closed_at && !d.superseded && !raised.has(d.id) && observedSignal(d.id)) d.superseded = true;
   }
 }
 
