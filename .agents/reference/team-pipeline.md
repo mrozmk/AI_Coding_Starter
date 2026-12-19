@@ -80,10 +80,12 @@ decision that needs you notifies you (`notify.sh`, opt-in channels — below). A
 - **One window for all teams:** Herdr: one tab per team (its name), each with the team's TeamLead
   and the stage running now; a team may not be named like the roles tab `Supervisor`. tmux: `tmux attach`, then `Ctrl-b s` lists every session — arrows + Enter switch.
   `bash .claude/lib/team-run.sh alfa status` peeks without attaching.
-- **Notifications** reach you for four events only (a human decision, an abandon decision, an
-  unrepaired failure, a release step), through `.claude/lib/notify.sh`, on the channels you switch
-  on in `~/.agent-comms/notify.json` (Herdr, iMessage; both off by default). With both off, what
-  waits for you shows in `/tasks-status`. Prompts, waits, "ready" and stops never notify.
+- **Notifications** reach you for four producer events (a human decision, an abandon decision, an
+  unrepaired failure, a release step), plus `supervisor_waiting` from the notify kit's opt-in
+  Supervisor watch (`alerts.supervisor_wait_min`), through `.claude/lib/notify.sh`, on the channels
+  you switch on in `~/.agent-comms/notify.json` (Herdr, iMessage; both off by default). With both
+  off, what waits for you shows in `/tasks-status`. Prompts, "ready" and stops never notify; a wait
+  notifies only through the opt-in Supervisor watch.
 - **The supervisor session is not notified.** `/start-team` returns after
   launching; ask it for "status alfa", "show alfa coder" or "merge alfa" when you want.
 - **`/tasks-status`** is the Supervisor's on-demand report: what waits for the Operator's decision

@@ -323,11 +323,15 @@ their materialised profiles).
 
 The single sender `.claude/lib/notify.sh` (notification model, epic E2) writes every Operator event
 — `human_decision`, `abandon_decision` (runner, from TeamLead verdicts), `unrepaired_failure`,
-`release` (`operator-record.sh`) — once into `~/.agent-comms/outbox/` and fans it out to the
+`release` (`operator-record.sh`), and `supervisor_waiting` (the notify kit's opt-in watch, `notify.sh
+watch`: a Supervisor whose Herdr pane stays blocked past `alerts.supervisor_wait_min`) — once into
+`~/.agent-comms/outbox/` and fans it out to the
 channels switched on in `~/.agent-comms/notify.json`. The Herdr channel (#39) writes a spool entry
 for the opt-in `harness-notify` mod (`.claude/team/herdr-mod/`) when the answering session's registry
 record says `herdr`; the mod shows it once as a toast that jumps to that session, and keeps it in a
-strip until clicked. The iMessage channel (#40, any backend, macOS) sends one message per event,
+strip until clicked. With an `alerts.ring` list (mirrored into `ring.json`) the toast and its sound
+come only for the allowed role classes; other entries stay silent strip items. A waiting event's
+iMessage is sent only by the watch (its state `watch`, which no flush acts on). The iMessage channel (#40, any backend, macOS) sends one message per event,
 holds events during quiet hours and sends them as one message after `quiet.end`; the opt-in
 `.claude/team/notify-kit/` installs the launchd job that runs that flush. `notify.sh --check` shows
 the switches, whether the mod was seen and the flush job's state; `notify.sh list` shows the events. It is the only path to the Operator.

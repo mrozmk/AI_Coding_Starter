@@ -1,9 +1,11 @@
 # notify-kit — the iMessage channel's flush job
 
-The harness notifies the Operator about four events only (a human decision, an abandon decision,
-an unrepaired failure, a release step that waits for the Operator). There is one sender,
-`.claude/lib/notify.sh`, and two opt-in channels. This kit is the iMessage channel's one moving
-part outside the repo: a per-user launchd job that runs `notify.sh flush` when quiet hours end.
+The harness's producers notify the Operator about four events (a human decision, an abandon
+decision, an unrepaired failure, a release step that waits for the Operator); the opt-in watch below
+adds a fifth, `supervisor_waiting`. There is one sender, `.claude/lib/notify.sh`, and two opt-in
+channels. This kit is the iMessage channel's one moving part outside the repo: a per-user launchd
+job that runs `notify.sh flush` when quiet hours end — or, with the watch on, `notify.sh watch`
+every 5 minutes as well.
 
 ## How the channel works
 
@@ -63,6 +65,48 @@ bash .claude/team/notify-kit/install.sh --rollback  # unload and remove (only th
 - **Re-run the installer** after you change `quiet.end` or move the checkout. `--check` then says
   `stale time` or `stale path`.
 - **Without the job,** held events go out with the next event's call.
+
+## Alerts: which panes ring, and a waiting Supervisor
+
+An optional, per-person `alerts` block in the same switch file. Without it, everything works as
+described above.
+
+```json
+"alerts": { "ring": ["Supervisor", "Advisor"], "supervisor_wait_min": 60 }
+```
+
+- **`ring`** — the role classes whose Herdr panes may ring: `Supervisor`, `Advisor`, `TeamLead`,
+  `stage`. `[]` means none rings (every notification stays a silent strip item); no `ring` key means
+  ringing as before. `notify.sh` mirrors it into `~/.agent-comms/outbox/herdr/ring.json` for the
+  `harness-notify` mod (`.claude/team/herdr-mod/harness-notify/README.md`), which classes a pane by
+  its Herdr labels, not its name. Turn Herdr's own alert off (Settings > Alerts), or every pane
+  still rings through Herdr itself; `notify.sh --check` warns while it is on.
+- **`supervisor_wait_min`** — a whole number of minutes, default 60 when the block exists, `0`
+  turns the watch off. Then a Supervisor whose Herdr pane stays `blocked` that long raises one
+  `supervisor_waiting` event: `[<prefix>] waiting — Supervisor waits for you for <n> min — answer:
+  herdr: <terminal> (lista agentów)`. One per waiting episode; it is resolved (the strip item goes,
+  a held message is dropped) when the pane moves on, is replaced or is gone.
+- An invalid block (not an object, an unknown class, a minute value that is not a whole number ≥ 0)
+  is ignored as a whole, and `notify.sh --check` says why. `notify.sh alerts` prints the effective
+  setting.
+
+**The watch** is `notify.sh watch`, run by this kit's job:
+- **Herdr only.** It finds Supervisors through `hc` alone — a terminal labelled `kind=role
+  address=Supervisor`, whatever its name — and reads nothing from a checkout. A Supervisor in tmux,
+  or by `roles.sh here` in a plain terminal, is not watched.
+- **An installed copy.** launchd may not read `~/Desktop` (macOS TCC), so with a positive wait the
+  installer copies this checkout's `notify.sh` to `~/.agent-comms/bin/notify.sh` (mode 700), points
+  the job at that copy's `watch`, adds `StartInterval` 300 beside the `quiet.end` entry and puts the
+  directory of `hc` on the job's `PATH` (it warns when no `hc` is found). Re-run the installer
+  after updating the checkout: `--check` says `stale copy`, `stale (supervisor wait set; …)` or
+  `stale (no hc on the job's PATH)`. `--rollback` removes the copy as well.
+- **Only the watch sends it.** A waiting event's iMessage starts in the state `watch`, which no
+  flush acts on — older copies of `notify.sh` in other checkouts included. The watch sends it itself
+  outside quiet hours, after checking the pane still waits; during quiet hours it stays held and is
+  sent (or dropped, when the pane moved on) by the first watch after `quiet.end`.
+- **Labels stay.** A terminal adopted by `roles.sh here` keeps its role labels after that CLI
+  exits, until the next `here` on it or `hc label <t> kind= address= class=`; an agent you start
+  there meanwhile rings and is watched as that role.
 
 ## Manual check (the owner, once)
 

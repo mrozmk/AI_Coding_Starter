@@ -176,8 +176,9 @@ appended once per run to the main checkout's `.agents/team/teamlead-log.md` at m
 
 ## 5. The route to the Operator
 
-**Per-run TeamLead:** the Operator receives exactly four event types, all through
-`.claude/lib/notify.sh`. The runner sends two — `human_decision` (a pending decision) and
+**Per-run TeamLead:** the Operator receives the four producer event types below, all through
+`.claude/lib/notify.sh`, plus the opt-in notify-kit watch's `supervisor_waiting` (a Supervisor
+blocked past the person's `alerts.supervisor_wait_min`), which no TeamLead or runner sends. The runner sends two — `human_decision` (a pending decision) and
 `abandon_decision` (the lead recommends abandoning a run past its rework budget), each once per
 verdict, answered in the lead's dialog or, through the Supervisor's relay, in the Supervisor window.
 Where the dialog turns unreliable the decision's event becomes a degraded variant addressed to the

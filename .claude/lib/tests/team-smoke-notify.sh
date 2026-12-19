@@ -295,7 +295,7 @@ if command -v node >/dev/null 2>&1; then
   [ "$(grep -c 'exec(' "$MOD/main.js")" = 2 ] && grep -q 'exec("touch", \[this.d.alive\])' "$MOD/main.js" \
     && grep -q 'spool.moveArgs(home(), id, ext)' "$MOD/main.js" \
     && grep -q 'this.scan(cx); this.watch(cx);' "$MOD/main.js" \
-    && [ "$(grep -o 'readTextFile([^)]*)\|readdir([^)]*)' "$MOD/main.js" | grep -vc 'this.d.new')" = 0 ] \
+    && [ "$(grep -o 'readTextFile([^)]*)\|readdir([^)]*)' "$MOD/main.js" | grep -v 'this.d.new' | grep -vc 'this.d.ring')" = 0 ] \
     || fail "(k) main.js reaches a path or a program outside the spool"
   echo "team-smoke-notify: (k) mod logic OK"
 else

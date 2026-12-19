@@ -1,9 +1,11 @@
 # harness-notify — the Herdr channel of the harness's Operator notifications
 
-The harness tells the Operator about four events only: a TeamLead decision, an abandon question, a
-failure the Supervisor could not repair, and a release step waiting for them. `.claude/lib/notify.sh`
-is the only sender. With `herdr.enabled: true` in `~/.agent-comms/notify.json`, it writes one entry
-per event into `~/.agent-comms/outbox/herdr/new/`, but only when the answering session runs in Herdr.
+The harness's producers tell the Operator about four events: a TeamLead decision, an abandon
+question, a failure the Supervisor could not repair, and a release step waiting for them. The
+notify kit's opt-in watch adds a fifth, `supervisor_waiting` (the Supervisor waits for you,
+`.claude/team/notify-kit/README.md`). `.claude/lib/notify.sh` is the only sender. With
+`herdr.enabled: true` in `~/.agent-comms/notify.json`, it writes one entry per event into
+`~/.agent-comms/outbox/herdr/new/`, but only when the answering session runs in Herdr.
 
 ## What this mod does
 
@@ -26,11 +28,34 @@ per event into `~/.agent-comms/outbox/herdr/new/`, but only when the answering s
 - Every 60 seconds it touches `~/.agent-comms/outbox/herdr/.mod-alive`, so `notify.sh --check` can
   say whether a mod is watching.
 
+### Which panes ring (`alerts.ring`)
+
+With an `alerts.ring` list in `~/.agent-comms/notify.json` (`.claude/team/notify-kit/README.md`),
+`notify.sh` keeps a copy in `~/.agent-comms/outbox/herdr/ring.json`, and the mod reads only that
+copy — never the switch file, which holds the iMessage recipient. A pane's class comes from its
+Herdr labels: `Supervisor` (`kind=role address=Supervisor`), `Advisor` (`kind=role class=Advisor`,
+set by `roles.sh`), `TeamLead` (`kind=team`, an address ending `-lead`), `stage` (any other
+`kind=team`); anything else, a project role or an unlabelled terminal, never rings. A terminal of
+another machine (an address `<machine>/<id>`) never rings here: each machine rings for its own panes.
+`roles.sh` sets `class=Advisor` when it starts an Advisor (`up`, `resume`, `here`); an Advisor
+already running from before this change stays silent until restarted, or until
+`bash .claude/lib/session-host.sh label <Role> class=Advisor` labels its terminal.
+
+- With `ring.json`: an entry whose answering pane is of an allowed class gets the toast and the
+  `blocked` sound; any other entry is a silent strip item (no toast, no sound). An agent pane of an
+  allowed class rings when it turns `blocked` or `done`: the matching sound, and a toast
+  `[<prefix>] <address> needs you` unless the pane is focused. Each change rings once; what the mod
+  sees first, or when the file appears, is the baseline and rings nothing. `ring: []` silences all.
+- Without `ring.json`: a toast and no sound per entry, and no agent watch — as before.
+- For the filter to mean anything, turn Herdr's own alert off (**Settings > Alerts**,
+  `sounds.enabled: false`): Herdr otherwise rings for every pane itself. The harness never changes
+  that setting; `notify.sh --check` warns while it is on.
+
 ## What it does not do
 
 - It does not replace the `toast` mod, so Herdr's own alerts look and behave as before.
-- It changes no Herdr setting or other mod, and it turns on no sound. A layout changes only when
-  you dock the strip with `--dock <layout>` (below).
+- It changes no Herdr setting or other mod. A layout changes only when you dock the strip with
+  `--dock <layout>` (below).
 - It reads and moves files only under `~/.agent-comms/outbox/herdr/`. File names are checked before
   any `mv`, and nothing from an entry's text reaches a path or a command.
 - It runs no other program and makes no network call.

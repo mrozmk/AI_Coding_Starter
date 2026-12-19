@@ -53,7 +53,10 @@ path into a session; the socket it writes to is described in [Socket wire format
 - **Herdr labels** on every terminal the driver starts: `harness=<prefix>`, `kind=<kind>`,
   `address=<address>`, plus `team=<team>` for a team address. `hc run --name <name>` names the
   terminal. After start, a Herdr session is addressed by its record's `handle` (`t7`): names are
-  unique only among live terminals.
+  unique only among live terminals. These four are the driver's own: `start --label` may add others,
+  never one of them. `roles.sh` adds `class=Advisor` to a role that follows the Advisor contract
+  (at `up`, `resume` and `here`), and `here` gives its terminal the base labels through `label`; the
+  `harness-notify` mod rings by these labels (#638).
 - **Pane title (Herdr):** Herdr's pane header shows the terminal title the program set. A shell
   launch line first sets that title to the address (OSC 2). Claude Code replaces it at once with its
   own title `Claude Code` (checked live, 2026-11-15), so the header shows the role's address only
@@ -120,7 +123,7 @@ Exit codes: `0` ok · `2` usage · `3` gone · `4` state not as required (`--if-
 
 | Verb | Contract | tmux | Herdr |
 |---|---|---|---|
-| `start --kind role\|team\|helper --cwd <dir> --cli claude\|codex\|script [--env K=V]… [--claude-home auto] [--program <exe>] [--session-id <id>] [--wait-ready] [--no-probe] -- <argv…>` | Start the address if it is not running; write the registry record; print the name. `1` when it is already running (with its hint) or the name belongs to another checkout | `new-session -d -s <name> -c <cwd>` with `-e` words. The caller's `CLAUDECODE*` and messaging variables are dropped. `CLAUDE_CONFIG_DIR` is unset unless `--claude-home auto` passes one | `hc run --bg --no-parent --json --name <name> --cwd <cwd>` with the labels. Every variable is a word for `/usr/bin/env`, because an hc terminal gets the login session's environment, not the caller's. The record keeps `handle` and `created_ms` |
+| `start --kind role\|team\|helper --cwd <dir> --cli claude\|codex\|script [--env K=V]… [--claude-home auto] [--program <exe>] [--session-id <id>] [--wait-ready] [--no-probe] [--label <k=v>]… -- <argv…>` | Start the address if it is not running; write the registry record; print the name. `1` when it is already running (with its hint) or the name belongs to another checkout. `--label`: an extra Herdr label (`2` for a malformed pair or one of `harness`, `kind`, `address`, `team`); tmux and `none` ignore it | `new-session -d -s <name> -c <cwd>` with `-e` words. The caller's `CLAUDECODE*` and messaging variables are dropped. `CLAUDE_CONFIG_DIR` is unset unless `--claude-home auto` passes one | `hc run --bg --no-parent --json --name <name> --cwd <cwd>` with the labels. Every variable is a word for `/usr/bin/env`, because an hc terminal gets the login session's environment, not the caller's. The record keeps `handle` and `created_ms` |
 | `alive` | `0` alive · `3` gone · `1` the probe failed. With a recorded `program`, alive also means that program runs in the foreground: a role's `; read` shell left after an exit is gone; a session it cannot classify is `1`, never gone | `has-session`; then in any pane of the session (`list-panes -s`) the program is `pane_current_command` or runs in that `pane_pid`'s process group (Linux names a pane after its group leader, the `bash -c '…; read'` wrapper); unclassifiable → `1`; a `roles.sh here` record: the recorded pid + start time | `hc get`: state `live`, and the program is `foreground.argv[0]`/`.name` or in the foreground process group; under Herdr for Windows, a WSL process of the program with the terminal's marker |
 | `status` | One JSON line `{state, kind, msg, source}`. `state`: `starting · idle · working · done · blocked · error · unknown · gone` | Claude: the hook's state file (§8). A permission prompt's `msg` is `<tool>: <detail>` from the transcript's open tool call. Codex and script: `unknown` while alive | The program's own status (`status.state/kind/msg`), Codex included; `null` → `starting`. The screen is never read for this |
 | `read [--lines N \| --history N]` | The last non-empty lines, or screen plus scrollback | `capture-pane` | `hc read`. While working, blocked or in error, `--history` returns the screen only; hc's note line after it (`[hc] only its screen: …`) is dropped |
@@ -129,6 +132,7 @@ Exit codes: `0` ok · `2` usage · `3` gone · `4` state not as required (`--if-
 | `send <one line> [--reg <file>]` | The doorbell (§12). `0` delivered · `3` gone · `9` blocked or starting · `10` skipped. Refused for `adhoc-*` (`3`) and script sessions (`2`) | Socket, else typed on an idle empty input | Socket, else `hc send` under the target lock, never forced |
 | `kill [--graceful <secs>]` | `0` ended (or never ran) · `1` still alive. Graceful: `/exit` only on an idle input and under the target lock, then a kill | `send-keys /exit Enter`, then `kill-session` | `/exit` through `hc send` with `HC_TERMINAL_ID` unset, only on an `idle` or `done` status; then always `hc kill` and `hc rm` |
 | `hint` | One line for a person: how to look at the session | `tmux attach -t <name>`, prefixed `TMUX_TMPDIR=<dir>` when the hinting process has one | `hc attach <handle> · herdr: <name> (in the agent list once placed)`; a replaced terminal: "nothing to attach" |
+| `label <k=v>…` | Set labels of the recorded terminal; `k=` removes one. `2` for a malformed pair · `3` replaced (never labelled) · `1` the call failed | Nothing, `0` (also `none` and no record) | One `hc label <handle> <k=v…>` after the identity guard |
 
 - **Backend `none`** (a plain terminal from `roles.sh here`):
   - `read`, `keys` and `type` refuse with `1` ("no screen to read or type into");
@@ -150,6 +154,7 @@ Sourced callers use these; they are not CLI verbs.
 | `sh_inbox_session <main> <inbox address>` | The session an inbox write rings: a role → itself; a team → `<team>-lead` |
 | `sh_alive_addr`, `sh_read_addr` | `alive` / `read` with the record's backend, for the `team-lib.sh` wrappers |
 | `--host tmux` on `start` | Pins tmux (no shipped caller) |
+| `sh_label_ok <k=v> [start]` | The label-pair check of `label` and `start --label` |
 
 ## 6. Locks
 
