@@ -36,8 +36,9 @@ GID="$(jq -r '.id // empty' <<<"$m" 2>/dev/null)"
 [ -n "$GID" ] && [ "$(jq -r '.session_id // ""' <<<"$m" 2>/dev/null)" = "$SID" ] || exit 0
 
 # bash_head <command> — at most the program and one more word, stopping earlier at an option, an
-# assignment or an operator, then `…` when anything was left out: neither a flag value
-# (`--body <secret>`) nor a positional one (`redis-cli AUTH <secret>`) reaches the row.
+# assignment or an operator, then `…` when anything was left out: no flag value (`--body <secret>`)
+# and no word after the second (`redis-cli AUTH <secret>`) reaches the row; the second word itself
+# does (`echo <secret> | …`), left to the masking below.
 bash_head() {
   local w out="" cut="" k=0
   set -f
