@@ -402,11 +402,11 @@ EOF
   rr "$(mkst active "$(gt standing)")" "grant questions · standing · team all"
   rr "$(mkst previous-session "$(gt +3600)" '{"confirmed": true, "detail": "x"}')" "⚠ grant questions ended with an earlier Supervisor session — type it again · team all"
   rr "$(mkst previous-session "$(gt +3600)" '{"confirmed": false, "detail": "x"}')" "⚠ grant questions of an earlier Supervisor session is off here — type it again if wanted · team all"
-  rr "$(mkst expired "$(gt "$e4a")" '{"detail": "the grant'"'"'s term ended"}')" "grant questions expired $(ends_of "" "$e4a") · team all"
+  rr "$(mkst expired "$(gt "$e4a")" '{"detail": "the grant\u0027s term ended"}')" "grant questions expired $(ends_of "" "$e4a") · team all"
   rr "$(mkst paused "$(gt +3600)" '{"detail": "not recorded"}')" "grant paused"
   rr "$(mkst paused "$(gt "$e4b")" '{"detail": "not recorded"}')" "grant questions expired $(ends_of "" "$e4b") · team all" "paused"
   rr "$(mkst revoked null '{"detail": "revoke delegation"}')" "grant revoked"
-  rr "$(mkst unknown null '{"detail": "the Supervisor session'"'"'s history cannot be read whole"}')" "grant \? history unreadable"
+  rr "$(mkst unknown null '{"detail": "the Supervisor session\u0027s history cannot be read whole"}')" "grant \? history unreadable"
   rr "$(mkst unknown null '{"detail": "the Supervisor session changed during the read"}')" "grant \? session changed"
   rr "$(mkst unknown null '{"detail": "the history changed during the read"}')" "grant \? history changed" "session changed"
   rr "$(mkst unknown null '{"detail": "the record matches but verification failed"}')" "grant \? record unverified" "? failed"
@@ -477,7 +477,7 @@ EOF
 
   # 12 — the other segments are unchanged around the new one
   newcase 12; PX="$(jq -nc --argjson e "$(( $(nows) + 1800 ))" '{prompt_cache: {caching_observed: true, warm: true, ttl: "1h", expires_at: $e}}')"
-  cache_put "$(mkst none null '{"detail": "no grant in the Supervisor session'"'"'s history"}')" 1; render
+  cache_put "$(mkst none null '{"detail": "no grant in the Supervisor session\u0027s history"}')" 1; render
   ok 'grep -qE "^[0-9.k]+ tokens · ▰▰▰ (29|30) min · no grant · M$" "$T/sl.txt" && grep -qF "${DIM_ESC}no grant" "$T/sl.out"' \
     "other segments unchanged" "$(txt) / $(cat -v "$T/sl.out")"
 
