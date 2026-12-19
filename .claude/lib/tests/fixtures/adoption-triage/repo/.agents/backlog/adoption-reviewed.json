@@ -1,0 +1,103 @@
+{
+  "decisions": [],
+  "deps": [
+    {
+      "dependent": "PAY-8",
+      "relation": "blocks:in",
+      "reviewed_at": "2026-12-15T09:00:00Z",
+      "source": "receipt PAY-7.md",
+      "status_done": false,
+      "target": "OPS-4",
+      "target_id": "30004"
+    },
+    {
+      "dependent": "PAY-8",
+      "relation": "blocks:in",
+      "reviewed_at": "2026-12-15T09:00:00Z",
+      "source": "receipt PAY-7.md",
+      "status_done": true,
+      "target": "PAY-11",
+      "target_id": "10011"
+    },
+    {
+      "dependent": "PAY-10",
+      "relation": "depends on",
+      "reviewed_at": "2026-12-15T09:00:00Z",
+      "source": "E1-4 Depends on E1-3",
+      "status_done": false,
+      "target": "PAY-8",
+      "target_id": "10008"
+    },
+    {
+      "dependent": "PAY-10",
+      "relation": "depends on",
+      "reviewed_at": "2026-12-15T09:00:00Z",
+      "source": "E1-4 Depends on E1-5",
+      "status_done": true,
+      "target": "PAY-15",
+      "target_id": "10015"
+    }
+  ],
+  "keys": {
+    "10007": {
+      "criteria_sha": null,
+      "key": "PAY-7",
+      "links": [],
+      "parent": "",
+      "prose_sha": "cc325d822a55",
+      "ref": "first read",
+      "resolution": "",
+      "reviewed_at": "2026-12-15T09:00:00Z",
+      "row": "E1",
+      "status": "In Progress",
+      "status_done": false,
+      "updated": "2026-12-01 10:00:00 UTC"
+    },
+    "10008": {
+      "criteria_sha": "e444c43aa547",
+      "key": "PAY-8",
+      "links": [
+        "blocks:in:OPS-4",
+        "blocks:in:PAY-11"
+      ],
+      "parent": "PAY-7",
+      "prose_sha": "74a2298c2a86",
+      "ref": "first read",
+      "resolution": "",
+      "reviewed_at": "2026-12-15T09:00:00Z",
+      "row": "E1-3",
+      "status": "In Progress",
+      "status_done": false,
+      "updated": "2026-12-01 10:00:00 UTC"
+    },
+    "10010": {
+      "criteria_sha": "b8a69e7bd862",
+      "key": "PAY-10",
+      "links": [],
+      "parent": "PAY-7",
+      "prose_sha": "df3d800d01c7",
+      "ref": "first read",
+      "resolution": "",
+      "reviewed_at": "2026-12-15T09:00:00Z",
+      "row": "E1-4",
+      "status": "To Do",
+      "status_done": false,
+      "updated": "2026-12-01 10:00:00 UTC"
+    },
+    "10015": {
+      "criteria_sha": "c7bab93230c1",
+      "key": "PAY-15",
+      "links": [],
+      "parent": "PAY-7",
+      "prose_sha": "29d59dd8efca",
+      "ref": "first read",
+      "resolution": "Done",
+      "reviewed_at": "2026-12-15T09:00:00Z",
+      "row": "E1-5",
+      "status": "Done",
+      "status_done": true,
+      "updated": "2026-12-01 10:00:00 UTC"
+    }
+  },
+  "v": 1
+}

@@ -207,3 +207,38 @@ test('an ADF ordered list reads like a bullet list', () => {
   assert.deepEqual(out.criteria, CRITERIA);
   assert.equal(out.sha, SHA);
 });
+
+// ---- extract (#470): prose and criteria apart, never a throw for content -------------------------
+const { extract } = await import('../jira-criteria.mjs');
+const sha12 = (lines) => crypto.createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 12);
+
+test('extract keeps criteria when prose has an undecodable node', () => {
+  const issue = adfIssue();
+  issue.description.content.unshift({ type: 'paragraph', content: [{ type: 'mediaInline', attrs: { id: 'x' } }] });
+  const x = extract(issue, KEY);
+  assert.equal(x.prose.partial, true);
+  assert.match(x.prose.sha, /^[0-9a-f]{12}$/);
+  assert.equal(x.criteria.sha, sha12(CRITERIA));
+  assert.deepEqual(x.criteria.criteria, CRITERIA);
+});
+
+test('extract reports a criteria error without throwing', () => {
+  const issue = mdIssue();
+  issue.description = 'Card payments for the shop.\n\nNo section here.';
+  const x = extract(issue, KEY);
+  assert.match(x.criteria.error, /no acceptance heading/);
+  assert.match(x.prose.sha, /^[0-9a-f]{12}$/);
+  assert.equal(x.prose.partial, false);
+});
+
+test('extract prose sha changes with the summary only', () => {
+  const a = mdIssue();
+  const b = mdIssue();
+  a.summary = 'Pay by card';
+  b.summary = 'Pay by card or wallet';
+  const xa = extract(a, KEY);
+  const xb = extract(b, KEY);
+  assert.notEqual(xa.prose.sha, xb.prose.sha);
+  assert.equal(xa.criteria.sha, xb.criteria.sha);
+  assert.equal(xa.criteria.sha, SHA);
+});

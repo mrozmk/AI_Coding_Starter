@@ -1,0 +1,28 @@
+{
+  "total": 1,
+  "start_at": 0,
+  "max_results": 50,
+  "issues": [
+    {
+      "id": "30004",
+      "key": "OPS-4",
+      "summary": "Open the payment gateway port",
+      "issue_type": {
+        "name": "Task"
+      },
+      "status": {
+        "name": "In Progress",
+        "category": "In Progress",
+        "color": "yellow"
+      },
+      "project": {
+        "key": "OPS",
+        "name": "Operations"
+      },
+      "issuelinks": [],
+      "updated": "2026-12-01 10:00:00 UTC",
+      "created": "2026-11-15 09:00:00 UTC",
+      "description": "Firewall change for the gateway."
+    }
+  ]
+}

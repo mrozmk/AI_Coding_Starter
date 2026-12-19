@@ -248,4 +248,16 @@ run jql --project PROJ "${KEYS[@]}"
 case "$OUT" in *'at most 50'*) ;; *) fail "$L: refusal text: $OUT" ;; esac
 pass "$L"
 
+# ---- 12d. jql --order rank (#470) --------------------------------------------------------------
+L='jql --order rank orders by Rank'
+run jql --project PAY --epic PAY-7 --order rank
+is 'project = "PAY" AND (parent = PAY-7) ORDER BY Rank ASC' 0 "$L"
+run jql --project PAY --epic PAY-7 --order key
+is 'project = "PAY" AND (parent = PAY-7) ORDER BY key ASC' 0 "$L"
+run jql --project PAY --epic PAY-7
+is 'project = "PAY" AND (parent = PAY-7) ORDER BY key ASC' 0 "$L"
+run jql --project PAY --epic PAY-7 --order other
+[ "$RC" -eq 2 ] || fail "$L: --order other must exit 2, got $RC"
+pass "$L"
+
 echo "jira-search-read-test: OK ($N checks)"

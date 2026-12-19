@@ -41,12 +41,12 @@ const COLUMNS = ['Key', 'Id', 'Jira type', 'Jira status', 'Updated', 'Rule', 'Di
 const AUTHOR = ['Disposition', 'Title', 'Epic', 'Type', 'Size', 'Scope', 'Depends on', 'Node', 'Traces', 'Reason'];
 const PUBLISHED_COLUMNS = ['Key', 'Id', 'Row', 'D-n'];
 const HEADER_FIELDS = ['Project', 'Slice', 'Staged on', 'Epic field', 'Local Epic', 'New Epic', 'Moved since last stage', 'Published'];
-const NONE = '—';
-const DONE_RESOLUTION = 'resolved — Done';
+export const NONE = '—';
+export const DONE_RESOLUTION = 'resolved — Done';
 const STAGE_TITLE = /^# Adoption stage: (\S+)\s*$/;
 const SLICE_LINE = /^(\S+) · id (\S+) · /;
-const ISSUE_KEY = new RegExp(`^${JIRA_ISSUE_KEY_SOURCE}$`);
-const EDGE_LINE = new RegExp(`^- \\[link ([^\\]]+)\\] (${JIRA_ISSUE_KEY_SOURCE}) (.+) (${JIRA_ISSUE_KEY_SOURCE}) \\((.*), (in the slice|outside the slice|unreadable)\\) — resolution: (.*)$`);
+export const ISSUE_KEY = new RegExp(`^${JIRA_ISSUE_KEY_SOURCE}$`);
+export const EDGE_LINE = new RegExp(`^- \\[link ([^\\]]+)\\] (${JIRA_ISSUE_KEY_SOURCE}) (.+) (${JIRA_ISSUE_KEY_SOURCE}) \\((.*), (in the slice|outside the slice|unreadable)\\) — resolution: (.*)$`);
 const NEW_EPIC = /^(.+?) · Outcome: (.+?) · Key assumption: (.+)$/;
 const RESERVED_TITLE = /\(withdrawn\)|^\[(?:audit|upkeep|regression):/i;
 const DUPLICATE_DISPOSITION = new RegExp(`^duplicate ${JIRA_ISSUE_KEY_SOURCE}$`);
@@ -67,11 +67,11 @@ export const ADOPTION_DIR = '.agents/backlog/adoption';
 export const PENDING = '.agents/.pending-update';
 export const VERIFIED_REL = `${PENDING}/adoption-verified.json`;
 
-class Exit extends Error {
+export class Exit extends Error {
   constructor(code, lines) { super(lines[0]); this.code = code; this.lines = lines; }
 }
 const usage = (msg = USAGE) => { throw new Exit(2, [msg]); };
-const refuse = (lines) => { throw new Exit(1, [...new Set(lines)]); };
+export const refuse = (lines) => { throw new Exit(1, [...new Set(lines)]); };
 
 // ---------------------------------------------------------------------------------------------
 // Inputs
@@ -104,7 +104,7 @@ const need = (a, flags) => { if (flags.some((f) => a[f] === undefined)) usage();
 function readBytes(file, what) {
   try { return fs.readFileSync(path.resolve(file)); } catch { return usage(`${what} ${file} is not readable`); }
 }
-const readText = (file, what) => readBytes(file, what).toString('utf8');
+export const readText = (file, what) => readBytes(file, what).toString('utf8');
 /** An MCP result as saved: a JSON value, a JSON string, or a `{ "result": "<json>" }` envelope. */
 function unwrap(x) {
   let v = x;
@@ -112,19 +112,19 @@ function unwrap(x) {
   if (v && typeof v === 'object' && !Array.isArray(v) && typeof v.result === 'string') v = JSON.parse(v.result);
   return v;
 }
-function readJson(file, what) {
+export function readJson(file, what) {
   const text = readText(file, what);
   try { return unwrap(JSON.parse(text)); } catch { return usage(`${what} ${file} is not readable JSON`); }
 }
-function readState(file) {
+export function readState(file) {
   const st = readJson(file, 'state');
   if (!st || st.v !== 1 || !Array.isArray(st.keys)) usage(`state ${file} is not a jira-search-read state`);
   return st;
 }
-const issuesOf = (pages) => pages.flatMap((p) => (Array.isArray(p?.issues) ? p.issues : []));
-const sameSet = (a, b) => { const x = new Set(a); const y = new Set(b); return x.size === y.size && [...x].every((k) => y.has(k)); };
+export const issuesOf = (pages) => pages.flatMap((p) => (Array.isArray(p?.issues) ? p.issues : []));
+export const sameSet = (a, b) => { const x = new Set(a); const y = new Set(b); return x.size === y.size && [...x].every((k) => y.has(k)); };
 /** Each key once: the pager accepts a page that partly repeats an earlier one. A key read with two ids is a problem. */
-function uniqueByKey(issues, problems) {
+export function uniqueByKey(issues, problems) {
   const byKey = new Map();
   for (const i of issues) {
     const k = String(i?.key ?? '');
@@ -135,7 +135,7 @@ function uniqueByKey(issues, problems) {
   return [...byKey.values()];
 }
 /** Why a saved read cannot be used (`<label> read <status> — nothing <verb>`, pages not the state's keys), or null. */
-function readProblem(state, issues, { label, verb, pron = 'its' }) {
+export function readProblem(state, issues, { label, verb, pron = 'its' }) {
   const status = state.final?.status ?? 'in-progress';
   if (status !== 'complete') return `${label} read ${status} — nothing ${verb}`;
   if (!sameSet(issues.map((i) => String(i?.key ?? '')), state.keys)) return `${label} pages do not match ${pron} read state — nothing ${verb}`;
@@ -144,32 +144,32 @@ function readProblem(state, issues, { label, verb, pron = 'its' }) {
 
 // Issue facts — mcp-atlassian 0.23.1 simplified shape, REST `fields` as a fallback.
 const fieldsOf = (i) => (i && typeof i.fields === 'object' && i.fields) || {};
-const idOf = (i) => (i?.id === undefined || i?.id === null ? '' : String(i.id));
-const typeName = (i) => String(i?.issue_type?.name ?? i?.issuetype?.name ?? fieldsOf(i).issuetype?.name ?? '');
-const projectOf = (i) => String(i?.project?.key ?? fieldsOf(i).project?.key ?? '');
-const parentOf = (i) => i?.parent ?? fieldsOf(i).parent ?? null;
-const updatedOf = (i) => String(i?.updated ?? fieldsOf(i).updated ?? '');
-const linksOf = (i) => { const l = i?.issuelinks ?? fieldsOf(i).issuelinks; return Array.isArray(l) ? l : []; };
-const resolutionOf = (i) => String(i?.resolution?.name ?? fieldsOf(i).resolution?.name ?? '');
-const summaryOf = (i) => String(i?.summary ?? fieldsOf(i).summary ?? '');
-const projectOfKey = (key) => key.slice(0, key.lastIndexOf('-'));
-function statusOf(i) {
+export const idOf = (i) => (i?.id === undefined || i?.id === null ? '' : String(i.id));
+export const typeName = (i) => String(i?.issue_type?.name ?? i?.issuetype?.name ?? fieldsOf(i).issuetype?.name ?? '');
+export const projectOf = (i) => String(i?.project?.key ?? fieldsOf(i).project?.key ?? '');
+export const parentOf = (i) => i?.parent ?? fieldsOf(i).parent ?? null;
+export const updatedOf = (i) => String(i?.updated ?? fieldsOf(i).updated ?? '');
+export const linksOf = (i) => { const l = i?.issuelinks ?? fieldsOf(i).issuelinks; return Array.isArray(l) ? l : []; };
+export const resolutionOf = (i) => String(i?.resolution?.name ?? fieldsOf(i).resolution?.name ?? '');
+export const summaryOf = (i) => String(i?.summary ?? fieldsOf(i).summary ?? '');
+export const projectOfKey = (key) => key.slice(0, key.lastIndexOf('-'));
+export function statusOf(i) {
   const s = i?.status ?? fieldsOf(i).status;
   if (!s) return null;
   if (typeof s === 'string') return { name: s, category: '', color: '' };
   return { name: String(s.name ?? ''), category: String(s.category ?? s.statusCategory?.name ?? ''), color: String(s.color ?? s.statusCategory?.colorName ?? '') };
 }
 /** Done by color first (green), then by category. */
-const isDone = (s) => !!s && (s.color ? s.color === 'green' : s.category ? /^done$/i.test(s.category) : /^done$/i.test(s.name));
+export const isDone = (s) => !!s && (s.color ? s.color === 'green' : s.category ? /^done$/i.test(s.category) : /^done$/i.test(s.name));
 /** The /brainstorm a′ mapping: color first, then category; null when neither maps. */
-function localStatus(s) {
+export function localStatus(s) {
   if (!s) return null;
   const byColor = { green: 'DONE', yellow: 'WIP', 'blue-gray': 'TODO' }[s.color];
   return byColor ?? { done: 'DONE', 'in progress': 'WIP', 'to do': 'TODO' }[s.category.toLowerCase()] ?? null;
 }
 
 /** Issue type name → its subtask flag (the project's type list is the only source); a name listed with two flags is dropped. */
-function typeIndex(list) {
+export function typeIndex(list) {
   const arr = Array.isArray(list) ? list : [];
   const map = new Map();
   const clash = new Set();
@@ -191,7 +191,7 @@ function duplicateOf(issue) {
 }
 
 /** The rule that keeps an issue outside (spec §7), first match wins, else `—`. */
-function ruleOf(issue, types) {
+export function ruleOf(issue, types) {
   const dup = duplicateOf(issue);
   if (dup) return `duplicate of ${dup}`;
   if (dup === '') return 'duplicate';
@@ -206,7 +206,7 @@ function ruleOf(issue, types) {
 const prefill = (issue, rule) => { const dup = duplicateOf(issue); return dup ? [`duplicate ${dup}`, 'duplicate'] : PREFILL[rule]; };
 
 /** One link of `issue` as a directed edge `<src> <inward phrase> <tgt>` — both endpoint views of a link give the same edge. */
-function edgeOf(issue, link) {
+export function edgeOf(issue, link) {
   const id = link?.id === undefined || link?.id === null ? '' : String(link.id);
   const inward = link?.type?.inward;
   const ref = link?.inward_issue ?? link?.outward_issue;
@@ -223,8 +223,8 @@ function edgeOf(issue, link) {
 
 const esc = (v) => { const s = String(v ?? '').replace(/\r?\n/g, ' ').trim().replace(/\|/g, '\\|'); return s === '' ? NONE : s; };
 const unesc = (v) => String(v ?? '').replace(/\\\|/g, '|').trim();
-const renderRow = (cells) => `| ${cells.map(esc).join(' | ')} |`;
-const separator = (cols) => `|${cols.map((c) => '-'.repeat(c.length + 2)).join('|')}|`;
+export const renderRow = (cells) => `| ${cells.map(esc).join(' | ')} |`;
+export const separator = (cols) => `|${cols.map((c) => '-'.repeat(c.length + 2)).join('|')}|`;
 const EMPTY_PUBLISHED = `## Published\n${headerLine(PUBLISHED_COLUMNS)}\n${separator(PUBLISHED_COLUMNS)}\n`;
 const edgeLine = (e) => `- [link ${e.link}] ${e.src} ${e.phrase} ${e.tgt} (${e.status}, ${e.where}) — resolution: ${e.resolution || NONE}`;
 
@@ -372,7 +372,7 @@ function preflight(root, cmd, { pending = false } = {}) {
 }
 
 /** Jira key → the row id whose `Jira` cell it leads (Epic map, Task table), then `adoption.md` rows. */
-function planKeys(parsed, adoption) {
+export function planKeys(parsed, adoption) {
   const plan = new Map();
   for (const x of [...parsed.epics, ...parsed.tasks]) { const k = jiraKeyOf(x); if (k && !plan.has(k)) plan.set(k, x.id); }
   for (const [id, a] of adoption?.rows ?? []) if (!plan.has(a.key)) plan.set(a.key, id);

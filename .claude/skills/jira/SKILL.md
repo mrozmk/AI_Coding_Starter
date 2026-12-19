@@ -2,9 +2,9 @@
 name: jira
 description: Create, edit, search, comment, link, and transition Jira Cloud Epics, Tasks, and Bugs via mcp-atlassian. Use when the user mentions Jira, a PROJ-XXX issue key, or asks to create/update/search/comment/transition tasks, epics, or bugs. Supports bulk creation under a parent Epic, and `/jira sync` to mirror .agents/backlog.md (Epics/Tasks) into Jira.
 when_to_use: |
-  Triggered by phrases in Polish or English like "stwórz task", "create epic", "edytuj bug", "zaktualizuj", "dodaj komentarz", "add comment", "pokaż moje bugi", "show my bugs", "zmień status", "transition", "zablokuj przez", "blocked by", "powiąż z", "link to", or any reference to a Jira issue key (regex [A-Z]+-\d+). Also via explicit /jira invocation with optional subcommand as first argument: /jira bulk, /jira sync, /jira search, /jira transition, /jira comment, /jira link, /jira create, /jira update, /jira adopt. Handles Epic / Task / Bug only — no sub-tasks.
+  Triggered by phrases in Polish or English like "stwórz task", "create epic", "edytuj bug", "zaktualizuj", "dodaj komentarz", "add comment", "pokaż moje bugi", "show my bugs", "zmień status", "transition", "zablokuj przez", "blocked by", "powiąż z", "link to", or any reference to a Jira issue key (regex [A-Z]+-\d+). Also via explicit /jira invocation with optional subcommand as first argument: /jira bulk, /jira sync, /jira search, /jira transition, /jira comment, /jira link, /jira create, /jira update, /jira adopt, /jira triage. Handles Epic / Task / Bug only — no sub-tasks.
 argument-hint: "[subcommand] [args...]"
-allowed-tools: mcp__atlassian__jira_get_issue mcp__atlassian__jira_search mcp__atlassian__jira_search_fields mcp__atlassian__jira_get_project_issue_types mcp__atlassian__jira_get_create_fields mcp__atlassian__jira_create_issue mcp__atlassian__jira_update_issue mcp__atlassian__jira_add_comment mcp__atlassian__jira_transition_issue mcp__atlassian__jira_get_transitions mcp__atlassian__jira_create_issue_link mcp__atlassian__jira_get_link_types mcp__atlassian__jira_get_all_projects mcp__atlassian__jira_batch_create_issues Bash(node .claude/skills/jira/scripts/ba-tasks.mjs:*) Bash(bash .claude/lib/team-tracker.sh which) Bash(bash .claude/lib/backlog-source.sh owner) Bash(node .claude/lib/jira-search-read.mjs:*) Bash(node .claude/lib/jira-adopt.mjs:*)
+allowed-tools: mcp__atlassian__jira_get_issue mcp__atlassian__jira_search mcp__atlassian__jira_search_fields mcp__atlassian__jira_get_project_issue_types mcp__atlassian__jira_get_create_fields mcp__atlassian__jira_create_issue mcp__atlassian__jira_update_issue mcp__atlassian__jira_add_comment mcp__atlassian__jira_transition_issue mcp__atlassian__jira_get_transitions mcp__atlassian__jira_create_issue_link mcp__atlassian__jira_get_link_types mcp__atlassian__jira_get_all_projects mcp__atlassian__jira_batch_create_issues Bash(node .claude/skills/jira/scripts/ba-tasks.mjs:*) Bash(bash .claude/lib/team-tracker.sh which) Bash(bash .claude/lib/backlog-source.sh owner) Bash(node .claude/lib/jira-search-read.mjs:*) Bash(node .claude/lib/jira-adopt.mjs:*) Bash(node .claude/lib/jira-triage.mjs:*)
 ---
 
 # Jira skill
@@ -96,6 +96,7 @@ Inspect `$0` (first word of `$ARGUMENTS`). Route to the matching flow below:
 | `export <dir>` | Back up `.agents/jira/` outside the repo — local |
 | `resync <E<n> \| --all> [--dry-run] [--export <dir>]` | Read groomed Jira text back into `sent/` (approved sections only), report structural and AC drift, learn grooming patterns — read-only toward Jira (Flow I → `references/resync-pattern.md`) |
 | `adopt <EPIC-KEY> [--epic-field parent\|epic-link]` | Stage one Jira Epic and its children read-only into `.agents/backlog/adoption/<EPIC-KEY>.md` for the order author; publish with `/update-backlog <that file>` (Flow J → `references/adopt-pattern.md`) |
+| `triage [<EPIC-KEY>…]` | Compare adopted rows with the client's live issues, list the intake queue and the order view; decisions go to the Order author — read-only toward Jira (Flow K → `references/triage-pattern.md`) |
 | `search` | JQL search (Flow D) |
 | `comment` | Add comment (Flow E) |
 | `link` | Create issue link (Flow F) |
@@ -380,6 +381,17 @@ staging file). It reads one Epic and its children and stages them with
 `node .claude/lib/jira-adopt.mjs stage` for the order author, who decides every row; the publish is
 `/update-backlog <staging file>`. Adopted rows are bare keys: `/jira sync` creates no link on them
 (Step 7), and `/jira send` writes no Epic scope onto an adopted Epic.
+
+## Flow K — Triage (adopted rows ↔ the client's Jira)
+
+Delegate entirely to [`references/triage-pattern.md`](references/triage-pattern.md). **Read-only
+toward Jira.** Refused under plan owner `tracker`, `none` or `invalid` (nothing is adopted there).
+It reads the adopted bindings, their watched dependencies and the slices' children, and
+`node .claude/lib/jira-triage.mjs triage` classifies them against the reviewed baseline
+`.agents/backlog/adoption-reviewed.json`: drift becomes a refresh or a decision for the
+`adoption.md` Order author, new children an intake queue, board rank an order view. It writes the
+local report `.agents/jira/triage/<UTC>.md` and, through `jira-triage.mjs accept`, the committed
+baseline; a team role session closes no decision.
 
 ---
 
