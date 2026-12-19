@@ -3759,6 +3759,14 @@ TG --draft "$T/d637-ok.md" --overlap beta "$RUN" "$OD1"; sub '[ "$LGRC" = 0 ]' "
 odraft other "$OB637" x:def
 TG --draft "$T/d637-other.md" --overlap beta "$RUN" "$OD1"; sub '[ "$LGRC" = 7 ] && grep -q "^refused: followed-up" "$T/lg.out"' "a second draft ($(TGO))"
 TG --draft "$T/d637-other.md" --overlap beta "$RUN" "$OD1" --check; sub '[ "$LGRC" = 7 ] && grep -q "^refused: followed-up" "$T/lg.out"' "the preview refuses it too ($(TGO))"
+# Two drafts for one decision at once: exactly one wins the reservation, the other is refused.
+mv "$FU637" "$T/fu637.race"
+TGV() { (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor CLAUDE_CODE_SESSION_ID=sup-1 bash "$MAIN/.claude/lib/team-delegate.sh" ticket-gate --draft "$1" --overlap beta "$RUN" "$OD1") > "$2" 2>&1 < /dev/null; echo "$?" > "$2.rc"; }
+TGV "$T/d637-ok.md" "$T/ra637.out" & B1=$!; TGV "$T/d637-other.md" "$T/rb637.out" & B2=$!; wait "$B1" "$B2"
+RA="$(cat "$T/ra637.out.rc")"; RB="$(cat "$T/rb637.out.rc")"; WIN="$(head -n 1 "$FU637" 2>/dev/null)"
+sub '{ [ "$RA" = 0 ] && [ "$RB" = 7 ] && grep -q "^refused: followed-up" "$T/rb637.out" && [ "$WIN" = "<!-- create-task:2099-01-01:x:abc -->" ]; } || { [ "$RB" = 0 ] && [ "$RA" = 7 ] && grep -q "^refused: followed-up" "$T/ra637.out" && [ "$WIN" = "<!-- create-task:2099-01-01:x:def -->" ]; }' \
+  "two drafts at once: one reserved, the other refused ($RA $RB $WIN)"
+mv "$T/fu637.race" "$FU637"
 odraft nor "Overlap entry: main and #1 edit the same file."
 TG --draft "$T/d637-nor.md" --overlap beta "$RUN" "$OD1"; sub '[ "$LGRC" = 7 ] && grep -q "^refused: entry" "$T/lg.out"' "no entry named ($(TGO))"
 odraft r10 "Overlap entry r10: main and #1 edit the same file."

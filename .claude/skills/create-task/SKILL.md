@@ -127,8 +127,9 @@ is unknown (no confirmed key — §7, `references/github.md` → Create and Part
 carries the invocation's `--overlap <team> <run> d-<n>` or `--proposal <n> --text '<words>'` as given; without it
 the gate would turn the retry into a proposal under the grant. The same marker passes the follow-up
 check again and `create-issue` answers `exists` for an issue already made. After a confirmed key (a
-failed label, status or parent step) the report prints the adapter's repair commands against that
-key (`team-tracker.sh add-labels <key> …`, `set-status`, `add-sub-issue`),
+failed board, label, status or parent step) the report prints the adapter's repair commands against
+that key (`team-tracker.sh project-add <key>` first, then `add-labels <key> …`, `set-status`,
+`add-sub-issue`),
 never a `/create-task` replay — the proposal is already closed and the gate would refuse it.
 
 ## 5. Print

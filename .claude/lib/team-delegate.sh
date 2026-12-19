@@ -508,18 +508,19 @@ gate_overlap() {
   mk="$(grep '^<!-- create-task:' "$draft" | tail -n 1 || true)"
   [ -n "$mk" ] || ov_refuse "marker — the draft has no <!-- create-task: line"
   fu="$DD_L/$team-$run-$d.followup"
-  if [ -f "$fu" ] && [ "$(head -n 1 "$fu")" != "$mk" ]; then
-    ov_refuse "followed-up — $d already has a follow-up draft ($(head -n 1 "$fu"))"
-  fi
   if [ -z "$check" ] && [ ! -f "$fu" ]; then
-    # One creation identity per decision: written once (ln never replaces), a retry of the same draft passes.
+    # One creation identity per decision: written once (ln never replaces); the winner is whatever
+    # the file holds after the link, compared below on every path.
     tmp="$DD_L/.followup.$$"
     ( umask 077; mkdir -p "$DD_L" && printf '%s\n' "$mk" > "$tmp" ) 2>/dev/null || die 4 "the follow-up marker could not be written — not created"
-    if ! ln "$tmp" "$fu" 2>/dev/null; then
-      rm -f "$tmp"
-      [ "$(head -n 1 "$fu" 2>/dev/null)" = "$mk" ] || ov_refuse "followed-up — $d already has a follow-up draft"
-    fi
+    ln "$tmp" "$fu" 2>/dev/null || true
     rm -f "$tmp"
+    [ -f "$fu" ] || die 4 "the follow-up marker could not be written — not created"
+  fi
+  # After the reservation, so a call that lost the race to another marker is refused too; a retry
+  # of the same draft passes.
+  if [ -f "$fu" ] && [ "$(head -n 1 "$fu")" != "$mk" ]; then
+    ov_refuse "followed-up — $d already has a follow-up draft ($(head -n 1 "$fu"))"
   fi
   echo "create: overlap answer $team $run $d"
 }
