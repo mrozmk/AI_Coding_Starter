@@ -179,8 +179,10 @@ clearance entries, as quoted:
     "command": "bash \"{{MAIN}}/.claude/hooks/supervisor-no-wait-hook.sh\""}]} ]
 ```
 
-The `PermissionRequest` entry has no matcher (every tool). Then restart the Supervisor with `/roles`
-and check the materialised profile from the main checkout — exit 0 means both entries are in:
+The `PermissionRequest` entry has no matcher (every tool). Then restart the Supervisor —
+`roles.sh stop Supervisor` + `roles.sh up Supervisor` (`up` alone leaves a running window on its old
+profile; the restart is a new session, so a grant typed before it ends with it) — and check the
+materialised profile from the main checkout — exit 0 means both entries are in:
 
 ```bash
 jq -e --arg m "$PWD" 'def nw: any(.hooks[]?; .timeout == 30 and (.command | type == "string") and (.command | endswith($m + "/.claude/hooks/supervisor-no-wait-hook.sh\""))); any(.hooks.PermissionRequest[]?; (has("matcher") | not) and nw) and any(.hooks.PreToolUse[]?; .matcher == "AskUserQuestion" and nw)' .agents/team/watch/profiles/Supervisor.settings.json
