@@ -76,7 +76,7 @@
 #   A refusal prints `refused: <check> — <why>` (7). --check writes nothing.
 #   proposal note|done|list|copy (#637): the registered Supervisor session's only — the Advisor's
 #   one line; closed after a confirmed key (once); the open ones; a byte copy of a proposal's draft
-#   to a new path outside delegated/. ledger, show and summary --ended print the open proposals
+#   to a new scratch path (under ${TMPDIR:-/tmp} or /tmp, outside the checkout; any other → exit 1). ledger, show and summary --ended print the open proposals
 #   first (summary --ended: each once, `proposal:<n>` in delegated/reported), then the not-done
 #   rows, the other open items, the decisions.
 #   Supervisor only, from the main checkout; a team clone is refused. The writers (summary --ended,
@@ -618,12 +618,20 @@ proposal_verb() {
   esac
   [[ "$n" =~ ^[1-9][0-9]*$ ]] || usage
   if [ "$v" = copy ]; then
-    local src="$DD_L/proposals/$n.md" dir dd
+    local src="$DD_L/proposals/$n.md" dir tmp root ok=""
     [ -f "$src" ] || die 1 "no draft of proposal $n"
     [ ! -e "$4" ] && [ ! -L "$4" ] || die 1 "$4 exists — nothing copied"
     dir="$(cd "$(dirname "$4")" 2>/dev/null && pwd -P)" || die 1 "no directory for $4"
-    dd="$(cd "$DD_L" 2>/dev/null && pwd -P)" || dd="$DD_L"
-    case "$dir/" in "$dd/"*) die 1 "the copy must lie outside .agents/team/delegated/ — nothing copied" ;; esac
+    # Only a scratch target: its physical directory under the physical ${TMPDIR:-/tmp} or /tmp, and
+    # never inside the checkout (a checkout kept under /tmp included) — the Supervisor runs this
+    # unprompted at night.
+    for tmp in "${TMPDIR:-/tmp}" /tmp; do
+      tmp="$(cd "$tmp" 2>/dev/null && pwd -P)" && [ "$tmp" != / ] || continue
+      case "$dir/" in "$tmp/"*) ok=1 ;; esac
+    done
+    root="$(cd "$MAIN" && pwd -P)" || root="$MAIN"
+    case "$dir/" in "$root/"*) ok="" ;; esac
+    [ -n "$ok" ] || { echo "refused: target — $4 is not a scratch path under \${TMPDIR:-/tmp} or /tmp outside the checkout — nothing copied"; exit 1; }
     cp "$src" "$4" || die 4 "the copy failed"
     echo "copied: proposal $n → $4"
     return 0

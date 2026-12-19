@@ -3692,8 +3692,11 @@ NW "$(nwq 'Which branch?')"
 sub '[ "$NWRC" = 0 ] && [ "$(nwj .hookSpecificOutput.permissionDecision)" = deny ] && nwj .hookSpecificOutput.permissionDecisionReason | grep -qF "not done — needs the Operator: AskUserQuestion: Which branch?" && slitem "AskUserQuestion: Which branch?"' \
   "the Supervisor's own question is denied and recorded ($(cat "$T/nw.out"))"
 NW "$(nwp 'gh secret set X --body fictitious637')"
-sub '[ "$(nwj .hookSpecificOutput.decision.behavior)" = deny ] && jq -se "any(.[]; .item == \"Bash: gh secret set X …\")" "$(SLF)" >/dev/null && ! grep -q fictitious637 "$(SLF)" && ! grep -q fictitious637 "$T/nw.out"' \
+sub '[ "$(nwj .hookSpecificOutput.decision.behavior)" = deny ] && jq -se "any(.[]; .item == \"Bash: gh secret …\")" "$(SLF)" >/dev/null && ! grep -q fictitious637 "$(SLF)" && ! grep -q fictitious637 "$T/nw.out"' \
   "a flag value never reaches the row or the message ($(cat "$T/nw.out"))"
+NW "$(nwp 'redis-cli AUTH s3cr3t')"
+sub '[ "$(nwj .hookSpecificOutput.decision.behavior)" = deny ] && jq -se "any(.[]; .item == \"Bash: redis-cli AUTH …\")" "$(SLF)" >/dev/null && ! grep -q s3cr3t "$(SLF)" && ! grep -q s3cr3t "$T/nw.out"' \
+  "a positional value never reaches the row or the message ($(cat "$T/nw.out"))"
 ok '[ -z "$SUBF" ]' '#637 hook denies a Supervisor ask under no-human-needed'"$SUBF"
 
 SUBF=""
@@ -3794,6 +3797,14 @@ NA="$(pnum "$T/pa637.out")"; NB="$(pnum "$T/pb637.out")"
 sub '[ -n "$NA" ] && [ -n "$NB" ] && [ "$NA" != "$NB" ] && [ "$(jq -s "[.[] | select(.type == \"proposal\")] | length" "$PF637")" = 3 ] && [ ! -e "$PF637.lock" ]' \
   "two at once get two numbers ($(cat "$T/pa637.out") / $(cat "$T/pb637.out"))"
 ok '[ -z "$SUBF" ]' '#637 ticket-gate proposes a draft without a reference'"$SUBF"
+
+SUBF=""
+mkdir -p "$T/scr637"
+TMPDIR="$T/scr637" LG proposal copy "$P1" --to .claude/hooks/x.md; R1="$LGRC"; O1="$(TGO)"
+sub '[ "$R1" = 1 ] && grep -q "^refused: target" <<<"$O1" && [ ! -e "$MAIN/.claude/hooks/x.md" ]' "a target in the checkout ($R1 $O1)"
+TMPDIR="$T/scr637" LG proposal copy "$P1" --to "$T/scr637/p1.md"; R2="$LGRC"
+sub '[ "$R2" = 0 ] && cmp -s "$T/scr637/p1.md" "$DLG/proposals/$P1.md"' "a target under \$TMPDIR ($R2 $(TGO))"
+ok '[ -z "$SUBF" ]' '#637 proposal copy writes only a scratch path'"$SUBF"
 
 SUBF=""
 LG proposal copy "$P1" --to "$T/p1.md"; R1="$LGRC"; LG proposal copy "$P1" --to "$DLG/x.md"; R2="$LGRC"

@@ -35,14 +35,16 @@ m="$(mandate_verified "$MAIN" 2>/dev/null)" && mandate_no_human "$m" || exit 0
 GID="$(jq -r '.id // empty' <<<"$m" 2>/dev/null)"
 [ -n "$GID" ] && [ "$(jq -r '.session_id // ""' <<<"$m" 2>/dev/null)" = "$SID" ] || exit 0
 
-# bash_head <command> — its leading words up to an option, an assignment or an operator, then `…`:
-# a flag value (`--body <secret>`) never reaches the row.
+# bash_head <command> — at most the program and one more word, stopping earlier at an option, an
+# assignment or an operator, then `…` when anything was left out: neither a flag value
+# (`--body <secret>`) nor a positional one (`redis-cli AUTH <secret>`) reaches the row.
 bash_head() {
-  local w out="" cut=""
+  local w out="" cut="" k=0
   set -f
   for w in $1; do
     case "$w" in -*|*=*|*'|'*|*';'*|*'&'*|*'>'*|*'<'*) cut=1; break ;; esac
-    out="${out:+$out }$w"
+    [ "$k" -lt 2 ] || { cut=1; break; }
+    out="${out:+$out }$w"; k=$((k + 1))
   done
   set +f
   printf '%s%s' "$out" "${cut:+${out:+ }…}"
