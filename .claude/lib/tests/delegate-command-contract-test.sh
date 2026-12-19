@@ -129,5 +129,14 @@ check $? "#578 ladder once"
   && grep -E 'what the AI will decide:.*overlap decision.*verif' "$ROOT/$CMD" >/dev/null
 check $? "#584 card overlap decision"
 
+ST=.claude/commands/start-team.md
+ordered "$ST" 'team-scope\.sh memory-only' 'team-scope\.sh operator-start' '3b\. \*\*Claim the ticket\*\*' \
+  && has "$ST" 'An Operator-ordered start skips 3c' && has "$ST" 'the start check failed'
+check $? "#637 start-team holds a marked ticket before the claim"
+has "$SUP" 'supervisor-no-wait-hook.sh' && has "$SUP" 'not done — needs the Operator' && has "$SUP" 'team-delegate.sh ticket-gate' \
+  && has "$SUP" 'proposals (open):' && has "$SUP" 'team-scope.sh operator-start' && has "$SUP" '"załóż 1 i 3"' \
+  && has "$ST" 'team-scope.sh operator-start' && has .agents/reference/supervisor-sessions.md 'supervisor-no-wait-hook.sh'
+check $? "#637 supervisor contract names the night rules"
+
 [ "${#FAILS[@]}" -eq 0 ] || exit 1
 echo "delegate-command-contract-test: OK ($N checks)"

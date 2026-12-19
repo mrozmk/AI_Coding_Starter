@@ -71,6 +71,11 @@ Operator's consent.
   (`teams.policy.tickets` `auto_label` / `path_labels`; absent → no label). Never raw
   `gh issue create` / `gh project item-add` — the task shape, the board status and the tracker
   routing come from `/create-task`, and `team-tracker.sh` stays the one place the harness calls `gh`.
+  On your path `/create-task` runs the night gate `team-delegate.sh ticket-gate` (its §4a): under a
+  no-human-needed grant only a verified overlap follow-up is created, every other draft becomes a
+  proposal for the morning report. A task whose change writes to an external service or real data
+  carries the operator-start marks (`**Operator start:** touches <what>` and the label
+  `operator-start`, `create-task/references/task-shape.md` → Operator start).
 - The **batch cards**: for each start order of the Operator a start card after its last start
   attempt and a finish card when the batch has come back ([Batch cards](#batch-cards)).
 
@@ -410,6 +415,17 @@ Operator. A failed start stays in the denominator with its row and reason, on bo
   `bash .claude/lib/team-delegate.sh not-done <team> --item "<what was not done>" --missing "<what is missing>" [--ref d-<n>|merge-<n>]`
   — it prints `not done — no tool: <what is missing>`; the item stays open for the Operator.
 
+## Unattended starts
+
+An unattended start is one no Operator message in this conversation ordered for that ticket (a
+batch you plan, a next ticket you pick). `/start-team` step 3c runs
+`bash .claude/lib/team-scope.sh operator-start <KEY> --ticket-file <json>` for it and holds a ticket
+marked for the Operator's start (the label `operator-start` or a body line `**Operator start:**`):
+list it in your report as `#<key> waits for you — touches <what>`, and under a no-human-needed grant
+record it with
+`bash .claude/lib/team-delegate.sh not-done supervisor --item "start of #<key>" --missing "waits for you — touches <what>" --kind start`.
+The Operator starts it in plain words ("wystartuj 496") — an Operator-ordered start skips 3c.
+
 ## Mandate
 
 The Operator may hand you a class of a team's decisions: "answer the TeamLead for me". Off until
@@ -473,6 +489,20 @@ above); no other mandate, standing delegation or `/delegate` line does.
   `bash .claude/lib/team-delegate.sh ledger result <team> <entry id> --text "<commit, PR or issue>"`.
   Your first message at the grant's end, or when the Operator returns, opens with
   `team-delegate.sh ledger`.
+  **You never wait under it (#637).** Your own permission asks and `AskUserQuestion` are denied by
+  `.claude/hooks/supervisor-no-wait-hook.sh` and recorded `not done — needs the Operator: <command>`
+  in the Supervisor ledger (`delegated/supervisor-<grant id>.ledger.jsonl`); go on with the other
+  work. A present Operator ends the grant with `revoke delegation`, or you pause it on their word
+  (`team-delegate.sh pause`). Night tickets: `/create-task` runs `team-delegate.sh ticket-gate` —
+  create only a verified merge-with-follow-up (`--overlap <team> <run> d-<n>`); every other draft
+  becomes proposal `<n>`. Send each proposal to the consolidating Advisor with the fixed question
+  (strategically needed for the whole application? does it touch an external service or real
+  data?) and record its one-line answer with
+  `team-delegate.sh proposal note <n> --by <Advisor> --text "<line>"`. The morning report opens with
+  `team-delegate.sh ledger`, which prints `proposals (open):` first, then the open items, then the
+  decisions. The Operator answers in plain words ("załóż 1 i 3"); create each chosen one as
+  `/create-task` §4a says — from a scratch copy (`team-delegate.sh proposal copy <n> --to <scratch>/proposal-<n>.md`),
+  with `--proposal <n> --text "<their words verbatim>"`; §7 closes it (`proposal done`).
 - **The mandate is the Operator's typed message in your window** — the whole message, exactly:
   `mandate <class>[,<class>…] for <N>h|<N>d team <name>[,<name>…]` (any case; at most 7 days; only
   a final period may follow). A qualifier, a condition or any other word makes it no grant —
@@ -836,7 +866,8 @@ yourself — the pinned `overlap-reader` agent does (#395), and a script records
   and decision, #584):
   - `verified: close …` — close the PR it names unmerged on the host in the same turn, then the
     `team-delegate.sh ledger result …` line it prints; the rest as for `close` below;
-  - `verified: merge-with-follow-up …` — `/create-task` for the follow-up, then the printed
+  - `verified: merge-with-follow-up …` — `/create-task` for the follow-up with
+    `--overlap <team> <run> d-<n>` (its night gate creates it under the grant), then the printed
     `team-overlap.sh record <team> --current … --delegated <team> <run> d-<n>` command (it checks
     the answer, the list and the coverage again under the ledger lock; a `refused:` writes
     nothing), then `ledger result`, then rerun the merge path;
@@ -962,6 +993,9 @@ path; say each finding in the Operator's terms.
 `team-remode.sh <team> brainstorm` (on the TeamLead's `remode` request, then `/start-team <team>`),
 `operator-record.sh failure|release|close <id>`, `/create-task "<draft>" --type none [--label <l>]…`,
 `/delegate [show|revoke]` (the Operator's), `team-delegate.sh grant|show|pause|teams`,
+`team-delegate.sh ledger [<team>]`, `team-delegate.sh not-done supervisor --item "<x>" --missing "<y>" --kind start`,
+`team-delegate.sh proposal note|done|list|copy …` (#637; `ticket-gate` runs inside `/create-task`),
+`team-scope.sh operator-start <KEY> --ticket-file <json>` (`/start-team` step 3c),
 `team-mandate.sh grant|show|pause|answers`,
 `team-lead.sh decision answer <team> d-<n> --delegated …` (the whole command is in the `delegated` inbox message),
 `team-lead.sh decision handback <team> d-<n> --why "<line>"`,

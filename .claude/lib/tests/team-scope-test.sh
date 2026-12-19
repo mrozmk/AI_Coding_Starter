@@ -11,9 +11,9 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 FAILS=()
 N=0
-check() {  # check <rc> <what>
+check() {  # check <rc> <what> — a passing check prints PASS <what> (the named proofs of #637)
   N=$((N + 1))
-  [ "$1" -eq 0 ] || FAILS+=("$2")
+  if [ "$1" -eq 0 ]; then echo "PASS $2"; else FAILS+=("$2"); fi
 }
 sc() { bash "$ROOT/.claude/lib/team-scope.sh" "$@" > "$T/out" 2>&1; echo $?; }
 
@@ -39,6 +39,33 @@ check $? "usage errors exit 2"
 
 [ "$(sc memory-only '#9' .agents/memory/x)" = 3 ] && grep -q '^refused: #9 —' "$T/out"
 check $? "a leading # in the key is not doubled"
+
+# operator-start (#637): /start-team step 3c holds a ticket marked by the label or the body line.
+tk() { jq -n --argjson l "$1" --arg b "$2" '{key: "496", title: "t", labels: $l, body: $b}' > "$T/$3.json"; }   # tk <labels json> <body> <name>
+DEF='held: #496 waits for you — touches an external service or real data'
+tk '["operator-start"]' 'Deploy the report.' lab
+[ "$(sc operator-start 496 --ticket-file "$T/lab.json")" = 3 ] && [ "$(cat "$T/out")" = "$DEF" ]
+check $? 'operator-start holds a labelled ticket'
+
+tk '[]' "$(printf 'Intro.\n**Operator start:** touches the production database\nMore.')" body
+[ "$(sc operator-start 496 --ticket-file "$T/body.json")" = 3 ] \
+  && [ "$(cat "$T/out")" = 'held: #496 waits for you — touches the production database' ]
+check $? 'operator-start holds a ticket by its body line'
+
+tk '[]' "$(printf 'Intro.\n**Operator start:**\n')" bare; tk '[]' '**Operator start:** the cloud bucket' nt
+[ "$(sc operator-start 496 --ticket-file "$T/bare.json")" = 3 ] && [ "$(cat "$T/out")" = "$DEF" ] \
+  && [ "$(sc operator-start '#496' --ticket-file "$T/nt.json")" = 3 ] \
+  && [ "$(cat "$T/out")" = 'held: #496 waits for you — touches the cloud bucket' ]
+check $? 'operator-start holds a ticket by the bare body prefix'
+
+tk '["bug"]' 'An Operator start: is only mentioned here, **Operator start:** mid-line.' plain
+[ "$(sc operator-start 496 --ticket-file "$T/plain.json")" = 0 ] && [ ! -s "$T/out" ]
+check $? 'operator-start passes an unmarked ticket'
+
+printf '{' > "$T/bad.json"
+[ "$(sc operator-start 496)" = 2 ] && [ "$(sc operator-start 496 --ticket-file "$T/none.json")" = 2 ] \
+  && [ "$(sc operator-start 496 --ticket-file "$T/bad.json")" = 2 ] && [ "$(sc operator-start --ticket-file "$T/lab.json")" = 2 ]
+check $? 'operator-start usage errors exit 2'
 
 for f in "${FAILS[@]+"${FAILS[@]}"}"; do echo "FAIL [$f]"; done
 [ "${#FAILS[@]}" -eq 0 ] || exit 1

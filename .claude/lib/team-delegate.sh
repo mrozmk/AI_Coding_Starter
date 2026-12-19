@@ -5,8 +5,12 @@
 #        bash .claude/lib/team-delegate.sh ledger [<team>] [--grant m-<id>]
 #        bash .claude/lib/team-delegate.sh ledger result <team> <entry id> --text "<line>"
 #        bash .claude/lib/team-delegate.sh not-done <team> --item "<x>" --missing "<y>" [--ref d-<n>|merge-<n>] [--run <run>]
+#        bash .claude/lib/team-delegate.sh not-done supervisor --item "<x>" --missing "<y>" [--kind start]
 #        bash .claude/lib/team-delegate.sh batch <team> d-<n>
 #        bash .claude/lib/team-delegate.sh overlap <team> <run> d-<n>
+#        bash .claude/lib/team-delegate.sh ticket-gate --draft <f> [--overlap <team> <run> d-<n> | --proposal <n> --text "<words>"] [--check]
+#        bash .claude/lib/team-delegate.sh proposal note <n> --by <Advisor> --text "<line>" | proposal done <n> --key <key> [--words "<w>"]
+#        bash .claude/lib/team-delegate.sh proposal list | proposal copy <n> --to <path>
 #   The grant IS the Operator's typed message in the registered Supervisor window — the whole
 #   message, exactly (any case; at most 7 days; `all` only alone; one final period at most):
 #       delegate <questions|permissions|both|everything|no-human-needed> for <N>h|<N>d team <all|name[,name…]>
@@ -55,10 +59,30 @@
 #   command; an Operator's answer prints `operator: …` (today's path); `already acted — …` when
 #   the record or the close result is on file; anything else `refused: <check> — <why>` (exit 7).
 #   Every run of this version writes the scope marker delegated/overlap-scope.since once: a
-#   no-human-needed line typed before it never covers the overlap decision.
+#   no-human-needed line typed before it never covers the overlap decision (ticket-gate excepted).
+#   not-done supervisor (#637): an item of the Supervisor's own — an unattended start it held (kind
+#   start) — on the grant's Supervisor ledger delegated/supervisor-<grant id>.ledger.jsonl (the
+#   no-wait hook writes its kind ask rows there); under a no-human-needed grant only.
+#   ticket-gate (#637): /create-task's night gate on the Supervisor path, after the draft and before
+#   any tracker write. Outside the registered Supervisor session → `create: not the Supervisor
+#   session`; no no-human-needed grant in force (none, paused, expired, revoked, an earlier
+#   session's, another scope) → `create: no no-human-needed grant in force` (0); a grant that cannot
+#   be read → exit 4, nothing created. Under the grant: --overlap passes only a verified
+#   merge-with-follow-up answer (the overlap verb above) whose draft names the entry and every side
+#   of its findings, one create marker per decision (delegated/<team>-<run>-<d-n>.followup; jira →
+#   record it not done; none → refused); --proposal passes an open proposal whose draft title is its
+#   own and whose words the Operator typed in the Supervisor window after it; anything else becomes
+#   proposal <n> (delegated/proposals.jsonl, the draft in delegated/proposals/<n>.md) → exit 7.
+#   A refusal prints `refused: <check> — <why>` (7). --check writes nothing.
+#   proposal note|done|list|copy (#637): the registered Supervisor session's only — the Advisor's
+#   one line; closed after a confirmed key (once); the open ones; a byte copy of a proposal's draft
+#   to a new scratch path (under ${TMPDIR:-/tmp} or /tmp, outside the checkout; any other → exit 1). ledger, show and summary --ended print the open proposals
+#   first (summary --ended: each once, `proposal:<n>` in delegated/reported), then the not-done
+#   rows, the other open items, the decisions.
 #   Supervisor only, from the main checkout; a team clone is refused. The writers (summary --ended,
-#   ledger result, not-done) are the registered Supervisor session's only.
-# Exit 0 ok · 1 refused · 2 usage · 4 state · 7 the Operator's binding is missing
+#   ledger result, not-done, proposal) are the registered Supervisor session's only.
+# Exit 0 ok · 1 refused · 2 usage · 4 state · 7 the Operator's binding is missing (ticket-gate:
+# not created)
 # Limit: the same-account model (.agents/reference/roles/supervisor.md → Mandate).
 LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$LIB/team-lib.sh" && . "$LIB/team-lead-lib.sh" && . "$LIB/team-evidence.sh" \
@@ -66,7 +90,7 @@ LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   || { echo "error: team-lib.sh, team-lead-lib.sh, team-evidence.sh, team-mandate.sh or team-clearance.sh missing" >&2; exit 4; }
 set -euo pipefail
 
-usage() { sed -n '2,62p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,86p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "error: $2" >&2; exit "$1"; }
 case "${1:-}" in
   grant|show|pause|teams) [ $# -eq 1 ] || usage ;;
@@ -77,6 +101,8 @@ case "${1:-}" in
   not-done) [ $# -ge 6 ] && [ $# -le 10 ] || usage ;;
   batch) [ $# -eq 3 ] || usage ;;
   overlap) [ $# -eq 4 ] || usage ;;
+  ticket-gate) [ $# -ge 3 ] && [ $# -le 9 ] || usage ;;
+  proposal) [ $# -ge 2 ] && [ $# -le 7 ] || usage ;;
   *) usage ;;
 esac
 # The writer is the registered Supervisor session's only — refused before anything is looked up.
@@ -92,7 +118,8 @@ NEED="the Operator runs /delegate and types the line it prints, as a whole messa
 DD_L="$MAIN/.agents/team/delegated"
 # #584: the scope marker, written once (ln: never replaced) — a no-human-needed line typed before
 # this version's first run keeps the overlap decision with the Operator (mandate_covering).
-if [ ! -e "$DD_L/overlap-scope.since" ]; then
+# ticket-gate (#637) writes no delegation state of its own but a proposal and a follow-up marker.
+if [ "$1" != ticket-gate ] && [ ! -e "$DD_L/overlap-scope.since" ]; then
   ( umask 077; mkdir -p "$DD_L" && date -u +%Y-%m-%dT%H:%M:%SZ > "$DD_L/.overlap-scope.$$" \
       && ln "$DD_L/.overlap-scope.$$" "$DD_L/overlap-scope.since"; rm -f "$DD_L/.overlap-scope.$$" ) 2>/dev/null || true
 fi
@@ -121,9 +148,46 @@ def lline($rs):
     "decision \(.id): \(.at) · \(.team) #\(.ticket // "") · \(.ref) · \(.tier) · asked \(.asked) · options \(.options)"
     + " · chose \(.chosen) · recommended \(.recommendation | dash) · why \(.why) · did \(.action) · result: \(lres($rs))"
   elif .type == "interrupted" then "open \(.id): \(.at) · \(.team) #\(.ticket // "") · \(.ref) · interrupted — answer not recorded"
+  elif .type == "not-done" and .kind == "ask" then "open \(.id): \(.at) · Supervisor · not done — needs the Operator: \(.item) · result: \(lres($rs))"
+  elif .type == "not-done" and .kind == "start" then "open \(.id): \(.at) · Supervisor · \(.missing): \(.item) · result: \(lres($rs))"
   else "open \(.id): \(.at) · \(.team) #\(.ticket // "") · \(.ref | dash) · "
     + (if .unreachable == true then .missing else "not done — no tool: \(.missing)" end) + " — \(.item) · result: \(lres($rs))" end;
-def lorder: (map(select(.type != "decision")) | sort_by(.at)) + (map(select(.type == "decision")) | sort_by(.at));'
+# #637: the not-done rows (of the Supervisor and of the teams), then the other open items
+# (unreachable, interrupted), then the decisions; by time within each.
+def lrank: if .type == "decision" then 3 elif .unreachable == true then 2 elif .type == "not-done" then 1 else 2 end;
+def lorder: sort_by([lrank, .at]);'
+
+# The proposals of the night gate (#637): one JSON row per event in delegated/proposals.jsonl —
+# proposal {n, at, sid, tline, mandate, tracker, title, draft}, assessment {of, by, text, at},
+# done {of, key, words, at}.
+PF="$DD_L/proposals.jsonl"
+PROP_JQ='def popen($rs): . as $p | ([$rs[] | select(.type == "done" and .of == $p.n)] | length) == 0;
+def pline($rs): . as $p | "proposal \(.n): \(.title) · advisor: "
+  + (([$rs[] | select(.type == "assessment" and .of == $p.n)] | last | .text) // "pending") + " · draft \(.draft)";'
+prop_rows() {  # every readable row of the proposals file, as one JSON array
+  if [ -f "$PF" ]; then jq -cR 'fromjson? | objects' "$PF" 2>/dev/null | jq -cs . 2>/dev/null || echo '[]'; else echo '[]'; fi
+}
+prop_lock() {  # the proposals lock, held until the script exits
+  local i=0
+  ( umask 077; mkdir -p "$DD_L" ) 2>/dev/null || die 4 "no delegation directory — nothing written"
+  until mkdir "$PF.lock" 2>/dev/null; do
+    [ "$i" -lt 25 ] || die 4 "another writer holds $PF.lock — nothing written"
+    sleep 0.2; i=$((i + 1))
+  done
+  trap 'rm -f "$WHY"; rmdir "$PF.lock" 2>/dev/null || true' EXIT
+}
+prop_append() { ( umask 077; jq -c . <<<"$1" >> "$PF" ) 2>/dev/null || die 4 "the proposals file could not be written"; }
+# prop_open_lines <grant id|""> — one line per open proposal (of that grant).
+prop_open_lines() {
+  jq -r --arg g "$1" "$PROP_JQ"'. as $rs | [.[] | select(.type == "proposal" and ($g == "" or .mandate == $g)) | select(popen($rs))]
+    | sort_by(.n) | .[] | pline($rs)' <<<"$(prop_rows)"
+}
+# proposals_block <grant id|""> — the open proposals (of that grant), under their heading.
+proposals_block() {
+  local out
+  out="$(prop_open_lines "$1")"
+  [ -z "$out" ] || { echo "proposals (open):"; printf '%s\n' "$out"; }
+}
 
 # ledger_entries → every ledger entry of every run as one JSON array (a line that does not parse is
 # skipped), plus an `interrupted` entry for each no-human-needed pin its decision never recorded.
@@ -147,29 +211,44 @@ ledger_lines() {
     | lorder | .[] | lline($rs)' <<<"$(ledger_entries)"
 }
 
-# sup_session <what> [<why>] — the registered Supervisor session only (TEAM_SESSION_ROLE and its
-# session id).
-sup_session() {
+# is_sup_session — rc 0 in the registered Supervisor session only (TEAM_SESSION_ROLE and its session id).
+is_sup_session() {
   local sid
   sid="$(jq -r '.session_id // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null || true)"
-  [ "${TEAM_SESSION_ROLE:-}" = Supervisor ] && [ -n "$sid" ] && [ "${CLAUDE_CODE_SESSION_ID:-}" = "$sid" ] \
-    || die 1 "$1 is the registered Supervisor session's only${2:+ — $2}"
+  [ "${TEAM_SESSION_ROLE:-}" = Supervisor ] && [ -n "$sid" ] && [ "${CLAUDE_CODE_SESSION_ID:-}" = "$sid" ]
 }
+# sup_session <what> [<why>] — dies outside the registered Supervisor session.
+sup_session() { is_sup_session || die 1 "$1 is the registered Supervisor session's only${2:+ — $2}"; }
 
 # not_done <team> --item <x> --missing <y> [--ref d-<n>|merge-<n>] [--run <run>] — one open item.
 not_done() {
-  local team="$1" item="" missing="" ref="" nrun="" m run tk id e
+  local team="$1" item="" missing="" ref="" nrun="" kind="" m run tk id e gid
   shift
   while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage
-    case "$1" in --item) item="$2" ;; --missing) missing="$2" ;; --ref) ref="$2" ;; --run) nrun="$2" ;; *) usage ;; esac
+    case "$1" in --item) item="$2" ;; --missing) missing="$2" ;; --ref) ref="$2" ;; --run) nrun="$2" ;; --kind) kind="$2" ;; *) usage ;; esac
     shift 2
   done
   [ -n "$item" ] && [ -n "$missing" ] && [[ "$item$missing" != *$'\n'* ]] || usage
   case "$ref" in ""|d-[0-9]*|merge-[0-9]*) ;; *) usage ;; esac
+  if [ "$team" = supervisor ]; then
+    [ -z "$ref" ] && [ -z "$nrun" ] && [ "${kind:-start}" = start ] || usage
+  else
+    [ -z "$kind" ] || usage
+  fi
   sup_session "not-done"
   m="$(mandate_verified "$MAIN" 2>/dev/null)" && mandate_no_human "$m" \
     || die 1 "not-done records under a no-human-needed grant only"
+  # #637: an item of the Supervisor's own, on the grant's Supervisor ledger (team supervisor, run = the grant id).
+  if [ "$team" = supervisor ]; then
+    gid="$(jq -r .id <<<"$m")"
+    id="$(new_uuid)"; [ -n "$id" ] || die 4 "no id could be made (new_uuid)"
+    e="$(jq -cn --arg i "$id" --arg at "$(team_utc)" --arg g "$gid" --arg it "$item" --arg mi "$missing" \
+      '{id: $i, type: "not-done", kind: "start", at: $at, team: "supervisor", run: $g, ticket: "", mandate: $g, ref: "", item: $it, missing: $mi}')"
+    mandate_ledger_append "$MAIN" "$e" 2> "$WHY" || die 4 "nothing recorded — $(head -n 1 "$WHY")"
+    echo "not done — $missing: $item — recorded $id"
+    return 0
+  fi
   run="$(mandate_active_run "$MAIN" "$team")" || die 1 "team $team has no active run"
   [ -z "$nrun" ] || [ "$nrun" = "$run" ] || die 1 "team $team is on run $run, not $nrun — nothing recorded"
   mandate_bound "$MAIN" "$team" "$run" "$m" \
@@ -217,6 +296,7 @@ batch_show() {
 # ledger_block <grant json> — under a no-human-needed grant, its ledger first (show, summary).
 ledger_block() {
   mandate_no_human "$1" || return 0
+  proposals_block "$(jq -r .id <<<"$1")"
   echo "ledger (open items first):"
   ledger_lines "" "$(jq -r .id <<<"$1")"
 }
@@ -234,7 +314,7 @@ summary_rows() {
 
 # summary_ended — the writer: the answers of every grant that no longer governs, reported once.
 summary_ended() {
-  local rep="$DD_L/reported" i=0 rc=0 gid="" all sel lall lsel
+  local rep="$DD_L/reported" i=0 rc=0 gid="" all sel lall lsel prows psel
   SUMMARY_LOCK="$DD_L/.summary.lock"
   sup_session "summary --ended" "it marks the answers it prints as reported"
   ( umask 077; mkdir -p "$DD_L" )
@@ -247,7 +327,17 @@ summary_ended() {
   mandate_instructions "$MAIN" >/dev/null 2>&1 || rc=$?
   [ "$rc" = 0 ] || die 4 "the Supervisor session's history cannot be read whole — nothing printed or marked; the next pass retries"
   gid="$(mandate_verified "$MAIN" 2>/dev/null | jq -r '.id // empty' 2>/dev/null || true)"
-  # The ledger entries of every ended grant first (#578), each once by its id.
+  # The open proposals of every ended grant first (#637), each once by proposal:<n>.
+  prows="$(prop_rows)"
+  psel="$(jq -c --arg g "$gid" --rawfile r <(cat "$rep" 2>/dev/null || true) "$PROP_JQ"'
+    ($r | split("\n") | map(select(. != ""))) as $done | . as $rs
+    | [.[] | select(.type == "proposal" and .mandate != $g and ("proposal:\(.n)" as $k | $done | index($k) | not))
+       | select(popen($rs))] | sort_by(.n)' <<<"$prows")"
+  if [ -n "$psel" ] && [ "$psel" != "[]" ]; then
+    jq -r --argjson rs "$prows" "$PROP_JQ"'group_by(.mandate) | sort_by(map(.n) | min) | .[]
+      | "delegation \(.[0].mandate) ended — proposals:", (.[] | pline($rs))' <<<"$psel"
+  else psel="[]"; fi
+  # The ledger entries of every ended grant (#578), each once by its id.
   mandate_ledger_reconcile "$MAIN" >/dev/null 2>&1 || true
   lall="$(ledger_entries)"
   lsel="$(jq -c --arg g "$gid" --rawfile r <(cat "$rep" 2>/dev/null || true) '
@@ -267,8 +357,8 @@ summary_ended() {
       | "delegation \(.[0].mandate) ended — answers given under it:", (.[] | row)' <<<"$sel"
   else sel="[]"; fi
   [ "$lsel" != "[]" ] && [ -n "$lsel" ] || lsel="[]"
-  [ "$sel$lsel" != "[][]" ] || return 0
-  ( umask 077; { jq -r '.[].id' <<<"$lsel"; jq -r '.[].file' <<<"$sel"; } >> "$rep" )
+  [ "$sel$lsel$psel" != "[][][]" ] || return 0
+  ( umask 077; { jq -r '.[] | "proposal:\(.n)"' <<<"$psel"; jq -r '.[].id' <<<"$lsel"; jq -r '.[].file' <<<"$sel"; } >> "$rep" )
 }
 
 # show_grant — the grant in force, or why there is none.
@@ -382,6 +472,187 @@ overlap_verb() {
   fi
 }
 
+# has_word <text> <word> — the text holds the word whole (no letter, digit or _ on either side).
+has_word() {
+  jq -Rse --arg w "$2" 'def esc: gsub("(?<c>[\\\\.^$|?*+()\\[\\]{}])"; "\\\(.c)");
+    test("(^|[^A-Za-z0-9_])" + ($w | esc) + "([^A-Za-z0-9_]|$)")' <<<"$1" >/dev/null 2>&1
+}
+draft_title() { { sed -n 's/^# //p' "$1" | head -n 1 | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'; } 2>/dev/null || true; }
+tracker_kind() { { (cd "$MAIN" && bash "$LIB/team-tracker.sh" which) 2>/dev/null | sed -n 's/^tracker=//p' | head -n 1; } || true; }
+
+# gate_overlap <team> <run> <d-n> <draft> <check> — a follow-up of a verified merge-with-follow-up answer.
+gate_overlap() {
+  local team="$1" run="$2" d="$3" draft="$4" check="$5" out first pin led ent e pub s w tr mk fu tmp
+  out="$( (overlap_verb "$team" "$run" "$d") 2>&1 )" || true
+  first="$(head -n 1 <<<"$out")"
+  case "$first" in "verified: merge-with-follow-up — "*) ;; *) ov_refuse "verify — ${first:-the overlap verifier printed nothing}" ;; esac
+  # The published part: title and body, never the intent or the marker line.
+  pub="$(grep -v -e '^<!-- create-task-intent:' -e '^<!-- create-task:' "$draft" || true)"
+  pin="$DD_L/$team-$run-$d.json"
+  led="$(jq -r '.overlap.ledger // empty' "$pin" 2>/dev/null || true)"; ent="$(jq -r '.overlap.entry // empty' "$pin" 2>/dev/null || true)"
+  e="$(mandate_overlap_entry "$MAIN" "$led" "$ent" 2>/dev/null || true)"
+  [ -n "$e" ] && jq -e '((.reader.findings // []) | length) > 0' <<<"$e" >/dev/null 2>&1 || ov_refuse "entry — no findings"
+  has_word "$pub" "$ent" || ov_refuse "entry — the draft does not name the overlap entry $ent"
+  while IFS= read -r s; do
+    [ -n "$s" ] || continue
+    case "$s" in *[!0-9]*) w="$s" ;; *) w="#$s" ;; esac
+    has_word "$pub" "$w" || ov_refuse "tickets — the draft does not name $w"
+  done < <(jq -r '[(.reader.findings // [])[] | (.tickets // [])[] | tostring | gsub("^\\s+|\\s+$"; "")] | unique | .[]' <<<"$e")
+  tr="$(tracker_kind)"
+  case "$tr" in
+    jira) echo "create: overlap answer $team $run $d — jira: record it not done, the create needs the Operator"; return 0 ;;
+    none) ov_refuse "tracker — none: /create-task refuses it before the gate" ;;
+    github) ;;
+    *) die 4 "the tracker cannot be read — not created" ;;
+  esac
+  mk="$(grep '^<!-- create-task:' "$draft" | tail -n 1 || true)"
+  [ -n "$mk" ] || ov_refuse "marker — the draft has no <!-- create-task: line"
+  fu="$DD_L/$team-$run-$d.followup"
+  if [ -z "$check" ] && [ ! -f "$fu" ]; then
+    # One creation identity per decision: written once (ln never replaces); the winner is whatever
+    # the file holds after the link, compared below on every path.
+    tmp="$DD_L/.followup.$$"
+    ( umask 077; mkdir -p "$DD_L" && printf '%s\n' "$mk" > "$tmp" ) 2>/dev/null || die 4 "the follow-up marker could not be written — not created"
+    ln "$tmp" "$fu" 2>/dev/null || true
+    rm -f "$tmp"
+    [ -f "$fu" ] || die 4 "the follow-up marker could not be written — not created"
+  fi
+  # After the reservation, so a call that lost the race to another marker is refused too; a retry
+  # of the same draft passes.
+  if [ -f "$fu" ] && [ "$(head -n 1 "$fu")" != "$mk" ]; then
+    ov_refuse "followed-up — $d already has a follow-up draft ($(head -n 1 "$fu"))"
+  fi
+  echo "create: overlap answer $team $run $d"
+}
+
+# gate_proposal <n> <words> <draft> <session> — a proposal the Operator answered while present.
+gate_proposal() {
+  local n="$1" text="$2" draft="$3" sid="$4" rows row tr at psid tl since u ln
+  [ -n "$(printf '%s' "$text" | tr -d '[:space:]')" ] || ov_refuse "words — --text holds no words"
+  prop_lock
+  rows="$(prop_rows)"
+  row="$(jq -c --argjson n "$n" '[.[] | select(.type == "proposal" and .n == $n)] | first // empty' <<<"$rows")"
+  [ -n "$row" ] || ov_refuse "proposal — no proposal $n"
+  jq -e --argjson n "$n" 'any(.[]; .type == "done" and .of == $n)' <<<"$rows" >/dev/null && ov_refuse "proposal — proposal $n is done"
+  [ "$(draft_title "$draft")" = "$(jq -r '.title // ""' <<<"$row")" ] \
+    || ov_refuse "draft — the draft's title is not proposal $n's ($(jq -r '.title // ""' <<<"$row"))"
+  tr="$(mandate_transcript "$MAIN" 2>/dev/null)" || die 4 "the Supervisor's history cannot be read — not created"
+  at="$(jq -r '.at // ""' <<<"$row")"; psid="$(jq -r '.sid // ""' <<<"$row")"; tl="$(jq -r '.tline // 0' <<<"$row")"
+  # The same session: after the proposal's line (its whole-second time alone lets an earlier message of
+  # that second through); a later session: from the next second on.
+  if [ "$psid" = "$sid" ]; then since="$at"
+  else since="$(jq -rn --arg a "$at" '$a | fromdateiso8601 + 1 | todateiso8601' 2>/dev/null || true)"; fi
+  [ -n "$since" ] || die 4 "proposal $n has no readable time — not created"
+  u="$(team_evidence_match "$tr" "$text" "$since" "$n" "")"
+  if [ -n "$u" ] && [ "$psid" = "$sid" ]; then
+    ln="$(jq -rR '(fromjson? // {}) | if type == "object" then (.uuid // "" | tostring) else "" end' "$tr" 2>/dev/null \
+      | grep -nxF -- "$u" | tail -n 1 | cut -d: -f1 || true)"
+    [ -n "$ln" ] && [ "$ln" -gt "$tl" ] || u=""
+  fi
+  [ -n "$u" ] || ov_refuse "presence — no message the Operator typed after proposal $n holds those words"
+  echo "create: proposal $n — the Operator's words on file"
+}
+
+# gate_propose <draft> <check> <session> <grant id> — anything else: a numbered proposal, not created.
+gate_propose() {
+  local draft="$1" n tr tl tk row
+  [ -z "$2" ] || { echo "would propose — not created"; exit 7; }
+  prop_lock
+  n="$(jq -r '[.[] | select(.type == "proposal") | .n] | max // 0' <<<"$(prop_rows)")"; n=$((n + 1))
+  ( umask 077; mkdir -p "$DD_L/proposals" && cp "$draft" "$DD_L/proposals/$n.md" ) 2>/dev/null \
+    || die 4 "the draft could not be stored — not created"
+  tl=0; tr="$(mandate_transcript "$MAIN" 2>/dev/null || true)"
+  [ -z "$tr" ] || tl="$(wc -l < "$tr" | tr -d ' ')"
+  tk="$(tracker_kind)"
+  row="$(jq -cn --argjson n "$n" --arg at "$(team_utc)" --arg s "$3" --argjson tl "${tl:-0}" --arg m "$4" --arg tk "$tk" \
+    --arg ti "$(draft_title "$draft")" --arg d ".agents/team/delegated/proposals/$n.md" \
+    '{type: "proposal", n: $n, at: $at, sid: $s, tline: $tl, mandate: $m, tracker: $tk, title: $ti, draft: $d}')"
+  prop_append "$row"
+  echo "proposed $n — not created; the Operator decides in the morning report"
+  exit 7
+}
+
+# ticket_gate <args> — /create-task's night gate on the Supervisor path (#637).
+ticket_gate() {
+  local draft="" ot="" orun="" od="" pn="" ptext="" hasp="" check="" m st
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --draft) [ $# -ge 2 ] || usage; draft="$2"; shift 2 ;;
+      --overlap) [ $# -ge 4 ] || usage; ot="$2"; orun="$3"; od="$4"; shift 4 ;;
+      --proposal) [ $# -ge 2 ] || usage; pn="$2"; shift 2 ;;
+      --text) [ $# -ge 2 ] || usage; ptext="$2"; hasp=1; shift 2 ;;
+      --check) check=1; shift ;;
+      *) usage ;;
+    esac
+  done
+  [ -n "$draft" ] && { [ -z "$ot" ] || [ -z "$pn" ]; } || usage
+  if [ -n "$pn" ]; then [[ "$pn" =~ ^[1-9][0-9]*$ ]] && [ -n "$hasp" ] || usage; else [ -z "$hasp" ] || usage; fi
+  [ -f "$draft" ] && [ -r "$draft" ] || die 2 "no readable draft $draft"
+  is_sup_session || { echo "create: not the Supervisor session"; return 0; }
+  if m="$(mandate_verified "$MAIN" 2>/dev/null)"; then
+    mandate_no_human "$m" || { echo "create: no no-human-needed grant in force"; return 0; }
+  else
+    # No grant verifies: only a determinate answer of the status reader lets the draft through.
+    st="$( (cd "$MAIN" && bash "$LIB/team-delegate-status.sh") 2>/dev/null | jq -r '.reason // empty' 2>/dev/null || true)"
+    case "$st" in
+      none|paused|expired|revoked|previous-session) echo "create: no no-human-needed grant in force"; return 0 ;;
+    esac
+    die 4 "the grant cannot be read — not created"
+  fi
+  if [ -n "$ot" ]; then gate_overlap "$ot" "$orun" "$od" "$draft" "$check"
+  elif [ -n "$pn" ]; then gate_proposal "$pn" "$ptext" "$draft" "$CLAUDE_CODE_SESSION_ID"
+  else gate_propose "$draft" "$check" "$CLAUDE_CODE_SESSION_ID" "$(jq -r .id <<<"$m")"; fi
+}
+
+# proposal_verb note|done|list|copy … — the registered Supervisor session's proposal verbs (#637).
+proposal_verb() {
+  local v="$1" n="${2:-}" rows row
+  sup_session "proposal"
+  case "$v" in
+    list) [ $# -eq 1 ] || usage
+      prop_open_lines ""
+      return 0 ;;
+    note) [ $# -eq 6 ] && [ "$3" = --by ] && [ "$5" = --text ] && [ -n "$4" ] && [ -n "$6" ] && [[ "$4$6" != *$'\n'* ]] || usage ;;
+    done) { [ $# -eq 4 ] || { [ $# -eq 6 ] && [ "$5" = --words ]; }; } && [ "$3" = --key ] && [ -n "$4" ] && [[ "$4${6:-}" != *$'\n'* ]] || usage ;;
+    copy) [ $# -eq 4 ] && [ "$3" = --to ] && [ -n "$4" ] || usage ;;
+    *) usage ;;
+  esac
+  [[ "$n" =~ ^[1-9][0-9]*$ ]] || usage
+  if [ "$v" = copy ]; then
+    local src="$DD_L/proposals/$n.md" dir tmp root ok=""
+    [ -f "$src" ] || die 1 "no draft of proposal $n"
+    [ ! -e "$4" ] && [ ! -L "$4" ] || die 1 "$4 exists — nothing copied"
+    dir="$(cd "$(dirname "$4")" 2>/dev/null && pwd -P)" || die 1 "no directory for $4"
+    # Only a scratch target: its physical directory under the physical ${TMPDIR:-/tmp} or /tmp, and
+    # never inside the checkout (a checkout kept under /tmp included) — the Supervisor runs this
+    # unprompted at night.
+    for tmp in "${TMPDIR:-/tmp}" /tmp; do
+      tmp="$(cd "$tmp" 2>/dev/null && pwd -P)" && [ "$tmp" != / ] || continue
+      case "$dir/" in "$tmp/"*) ok=1 ;; esac
+    done
+    root="$(cd "$MAIN" && pwd -P)" || root="$MAIN"
+    case "$dir/" in "$root/"*) ok="" ;; esac
+    [ -n "$ok" ] || { echo "refused: target — $4 is not a scratch path under \${TMPDIR:-/tmp} or /tmp outside the checkout — nothing copied"; exit 1; }
+    cp "$src" "$4" || die 4 "the copy failed"
+    echo "copied: proposal $n → $4"
+    return 0
+  fi
+  prop_lock
+  rows="$(prop_rows)"
+  row="$(jq -c --argjson n "$n" '[.[] | select(.type == "proposal" and .n == $n)] | first // empty' <<<"$rows")"
+  [ -n "$row" ] || die 1 "no proposal $n"
+  if jq -e --argjson n "$n" 'any(.[]; .type == "done" and .of == $n)' <<<"$rows" >/dev/null; then
+    die 1 "already done — proposal $n ($(jq -r --argjson n "$n" '[.[] | select(.type == "done" and .of == $n)] | first | .key' <<<"$rows"))"
+  fi
+  if [ "$v" = note ]; then
+    prop_append "$(jq -cn --argjson n "$n" --arg b "$4" --arg x "$6" --arg at "$(team_utc)" '{type: "assessment", of: $n, by: $b, text: $x, at: $at}')"
+    echo "proposal $n: advisor line recorded"
+  else
+    prop_append "$(jq -cn --argjson n "$n" --arg k "$4" --arg w "${6:-}" --arg at "$(team_utc)" '{type: "done", of: $n, key: $k, words: $w, at: $at}')"
+    echo "proposal $n done — $4"
+  fi
+}
+
 case "$1" in
   grant)
     m="$(mandate_derive "$MAIN" 2> "$WHY")" || die 7 "nothing recorded — $(head -n 1 "$WHY"). $NEED"
@@ -435,11 +706,14 @@ case "$1" in
           *) [ -z "$lt" ] || usage; lt="$1"; shift ;;
         esac
       done
+      [ -n "$lt" ] || proposals_block "$lg"
       ledger_lines "$lt" "$lg"
     fi ;;
   not-done) shift; not_done "$@" ;;
   batch) batch_show "$2" "$3" ;;
   overlap) overlap_verb "$2" "$3" "$4" ;;
+  ticket-gate) shift; ticket_gate "$@" ;;
+  proposal) shift; proposal_verb "$@" ;;
   teams)
     for f in "$MAIN"/.agents/team/anchors/*.json; do
       if [ -f "$f" ]; then basename "$f" .json; fi

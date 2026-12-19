@@ -163,7 +163,7 @@ again, never enable a disabled one.
 asking (wrapup follow-ups, QA findings, analysis). Each carries the recommendation line —
 `teams.policy.tickets.recommendation_line` from the profile, else "Created from a recommendation —
 the Operator verifies it when the work starts" — and the Operator verifies it when the work
-starts. Labels (`auto_label`, `path_labels`) only when the profile sets them; absent → no label. Search the tracker for a duplicate first; no ticket for cosmetics. In a
+starts. Labels (`auto_label`, `path_labels`) only when the profile sets them; absent → no label — except `operator-start`, added whenever the task shape's rule marks the task (#637). Search the tracker for a duplicate first; no ticket for cosmetics. In a
 wrapup the wrapup role creates the ticket after the selection; outside a wrapup the TeamLead asks
 the Supervisor or the Advisor.
 

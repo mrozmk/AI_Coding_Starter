@@ -95,6 +95,7 @@ own .claude/hooks/guard-team-question.sh
 own .claude/hooks/team-attention.sh
 own .claude/hooks/team-ask-hook.sh
 own .claude/hooks/team-clearance-hook.sh
+own .claude/hooks/supervisor-no-wait-hook.sh
 own .claude/team/stage-hooks.json
 own .claude/lib/costs/bindings.py
 own .claude/lib/costs/claude_adapter.py

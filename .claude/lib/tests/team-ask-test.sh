@@ -27,10 +27,10 @@ printf '[user]\n  name = t\n  email = t@example.invalid\n[init]\n  defaultBranch
   "$T/origin.git" > "$GIT_CONFIG_GLOBAL"
 n=0; fail=0; n322=0
 # A #322 case also prints its PASS line, so the gate can read the #322 cases ran (AC-5/8/9); a
-# #584, #619, #620 and #636 case too (their named proofs).
+# #584, #619, #620, #636 and #637 case too (their named proofs).
 ok() { n=$((n + 1)); if ! eval "$1"; then echo "FAIL [$2]"; fail=1
   elif [[ "$2" == "#322"* ]]; then n322=$((n322 + 1)); echo "PASS [$2]"
-  elif [[ "$2" == "#584"* || "$2" == "#619"* || "$2" == "#620"* || "$2" == "#636"* ]]; then echo "PASS [$2]"; fi; }
+  elif [[ "$2" == "#584"* || "$2" == "#619"* || "$2" == "#620"* || "$2" == "#636"* || "$2" == "#637"* ]]; then echo "PASS [$2]"; fi; }
 # no_cmd <file> — no command the Operator would be told to run (#619).
 no_cmd() { ! grep -qE 'bash \.claude/|team-lead\.sh|session-host\.sh|tmux attach|hc attach' "$1"; }
 
@@ -3657,6 +3657,247 @@ touch "$T/cw4/go"; wait "$OBP"; R1=$?; wait "$DFP"; R2=$?
 sub '[ "$R0" = 0 ] && [ "$ALIVE" = 0 ] && [ "$R2" = 0 ] && grep -q "recorded: deferred" "$T/odf.out" && { { [ "$R1" = 0 ] && grep -q "(delegated beta $D1, m-" "$T/obg.out"; } || { [ "$R1" = 3 ] && grep -q "— coverage" "$T/obg.out"; }; }' \
   "a deferral waits for the delegated record's lock ($R0 $ALIVE $R1 $R2; $(cat "$T/obg.out") / $(cat "$T/odf.out"))"
 ok '[ -z "$SUBF" ]' "#584 overlap commit point rechecks the grant$SUBF"
+
+# ---- the Supervisor never waits (#637) -----------------------------------------------------------
+# Under a no-human-needed grant the registered Supervisor's own asks are denied and recorded
+# (supervisor-no-wait-hook.sh); /create-task's night gate (team-delegate.sh ticket-gate) creates only
+# a verified overlap follow-up or a proposal the Operator answered while present; the ledger prints
+# the proposals and the open items first.
+NW() {  # NW <payload json> [VAR=value…] — the no-wait hook in the Supervisor session → NWRC, $T/nw.out
+  printf '%s' "$1" | (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor CLAUDE_PROJECT_DIR="$MAIN" "${@:2}" \
+    bash "$MAIN/.claude/hooks/supervisor-no-wait-hook.sh") > "$T/nw.out" 2> "$T/nw.err"; NWRC=$?
+}
+nwp() {  # nwp <command> [<session>] — a Bash PermissionRequest of the Supervisor session
+  jq -cn --arg c "$1" --arg s "${2:-sup-1}" --arg w "$MAIN" '{hook_event_name: "PermissionRequest", session_id: $s, cwd: $w,
+    tool_name: "Bash", tool_input: {command: $c}}'
+}
+nwq() {  # nwq <question> — the Supervisor's own AskUserQuestion
+  jq -cn --arg q "$1" --arg w "$MAIN" '{hook_event_name: "PreToolUse", session_id: "sup-1", cwd: $w, tool_name: "AskUserQuestion",
+    tool_input: {questions: [{question: $q, header: "Branch", multiSelect: false,
+      options: [{label: "main", description: "the trunk"}, {label: "dev", description: "the other one"}]}]}}'
+}
+nwj() { jq -r "$1" "$T/nw.out" 2>/dev/null; }
+SLF() { printf '%s/supervisor-%s.ledger.jsonl' "$DLG" "$(jq -r .id "$MF")"; }   # the grant in force's Supervisor ledger
+slrows() { cat "$DLG"/supervisor-*.ledger.jsonl 2>/dev/null | grep -c . || true; }   # every Supervisor ledger row
+slitem() {  # slitem <item prefix> — an ask row of the grant's Supervisor ledger starts with it
+  jq -se --arg p "$1" 'any(.[]; .type == "not-done" and .kind == "ask" and .team == "supervisor"
+    and .missing == "needs the Operator" and (.item | startswith($p)))' "$(SLF)" >/dev/null 2>&1
+}
+C637='curl -H "Authorization: Bearer s3cr3t637" https://x.example.invalid'
+
+mrun4 20990101-063601; GL "delegate no-human-needed for 7d team all"
+SUBF=""
+NW "$(nwp "$C637")"
+sub '[ "$NWRC" = 0 ] && [ "$(nwj .hookSpecificOutput.decision.behavior)" = deny ] && nwj .hookSpecificOutput.decision.message | grep -qF "not done — needs the Operator: Bash: curl" && ! grep -q s3cr3t637 "$T/nw.out"' \
+  "a Bash PermissionRequest is denied ($NWRC $(cat "$T/nw.out") / $(cat "$T/nw.err"))"
+sub 'slitem "Bash: curl" && ! grep -q s3cr3t637 "$(SLF)"' "the masked Bash row ($(cat "$(SLF)" 2>/dev/null))"
+NW "$(nwq 'Which branch?')"
+sub '[ "$NWRC" = 0 ] && [ "$(nwj .hookSpecificOutput.permissionDecision)" = deny ] && nwj .hookSpecificOutput.permissionDecisionReason | grep -qF "not done — needs the Operator: AskUserQuestion: Which branch?" && slitem "AskUserQuestion: Which branch?"' \
+  "the Supervisor's own question is denied and recorded ($(cat "$T/nw.out"))"
+NW "$(nwp 'gh secret set X --body fictitious637')"
+sub '[ "$(nwj .hookSpecificOutput.decision.behavior)" = deny ] && jq -se "any(.[]; .item == \"Bash: gh secret …\")" "$(SLF)" >/dev/null && ! grep -q fictitious637 "$(SLF)" && ! grep -q fictitious637 "$T/nw.out"' \
+  "a flag value never reaches the row or the message ($(cat "$T/nw.out"))"
+NW "$(nwp 'redis-cli AUTH s3cr3t')"
+sub '[ "$(nwj .hookSpecificOutput.decision.behavior)" = deny ] && jq -se "any(.[]; .item == \"Bash: redis-cli AUTH …\")" "$(SLF)" >/dev/null && ! grep -q s3cr3t "$(SLF)" && ! grep -q s3cr3t "$T/nw.out"' \
+  "a positional value never reaches the row or the message ($(cat "$T/nw.out"))"
+ok '[ -z "$SUBF" ]' '#637 hook denies a Supervisor ask under no-human-needed'"$SUBF"
+
+SUBF=""
+C0="$(slrows)"; NW "$(nwp "$C637")"; C1="$(slrows)"
+LONG637="echo $(printf '%0310d' 0 | tr 0 a)"
+NW "$(nwp "${LONG637}x")"; C2="$(slrows)"; NW "$(nwp "${LONG637}y")"; C3="$(slrows)"
+sub '[ "$C1" = "$C0" ] && [ "$C2" = $((C1 + 1)) ] && [ "$C3" = $((C2 + 1)) ] && [ "$(nwj .hookSpecificOutput.decision.behavior)" = deny ]' \
+  "a repeated request adds nothing, two requests past character 300 add two ($C0 $C1 $C2 $C3)"
+sub '[ "$(jq -s "[.[] | select(.item | startswith(\"Bash: echo aaa\")) | .item] | unique | length" "$(SLF)")" = 1 ]' "both rows show the same 300 characters"
+ok '[ -z "$SUBF" ]' '#637 hook writes one row per distinct request'"$SUBF"
+
+SUBF=""
+C0="$(slrows)"; NC637='curl https://z637.example.invalid'
+DG pause; NW "$(nwp "$NC637")"; sub '[ "$NWRC" = 0 ] && [ ! -s "$T/nw.out" ]' "no grant in force ($(cat "$T/nw.out"))"
+DG grant; NW "$(nwp "$NC637" sup-x)"; sub '[ "$NWRC" = 0 ] && [ ! -s "$T/nw.out" ]' "another session ($(cat "$T/nw.out"))"
+NW "$(nwp "$NC637")" TEAM_SESSION_ROLE=Advisor; sub '[ "$NWRC" = 0 ] && [ ! -s "$T/nw.out" ]' "an Advisor ($(cat "$T/nw.out"))"
+GL "delegate questions for 24h team all"; NW "$(nwp "$NC637")"; sub '[ "$NWRC" = 0 ] && [ ! -s "$T/nw.out" ]' "a grant of another scope ($(cat "$T/nw.out"))"
+GL "delegate no-human-needed for 7d team all"; cp "$SREG" "$T/sreg637.keep"; jq '.session_id = "sup-2"' "$T/sreg637.keep" > "$SREG"
+NW "$(nwp "$NC637" sup-2)"; cp "$T/sreg637.keep" "$SREG"
+sub '[ "$NWRC" = 0 ] && [ ! -s "$T/nw.out" ]' "a registered session the grant does not name ($(cat "$T/nw.out"))"
+sub '[ "$(slrows)" = "$C0" ]' "no row written ($C0 $(slrows))"
+GL "delegate no-human-needed for 7d team all"
+ok '[ -z "$SUBF" ]' '#637 hook keeps the ask without the grant'"$SUBF"
+
+SUBF=""
+LK637="$(SLF).lock"; mkdir -p "$DLG" && mkdir "$LK637"; NW "$(nwp 'curl https://y637.example.invalid')"; rmdir "$LK637"
+sub '[ "$NWRC" = 0 ] && [ "$(nwj .hookSpecificOutput.decision.behavior)" = deny ] && nwj .hookSpecificOutput.decision.message | grep -qF "ledger: not written" && ! grep -qF y637 "$(SLF)" 2>/dev/null' \
+  "a locked ledger still denies ($(cat "$T/nw.out"))"
+ok '[ -z "$SUBF" ]' '#637 hook denies even when the ledger write fails'"$SUBF"
+
+# night tickets: the gate, the proposals and the report order — the overlap case first (ovprep
+# types its own grant), then every case under one grant GID637
+TG() { LG ticket-gate "$@"; }
+TGO() { cat "$T/lg.out"; }
+d637() { printf '# %s\n\nThe change: %s\n' "$2" "$3" > "$T/d637-$1.md"; }   # d637 <name> <title> <body> — a plain draft
+odraft() {  # odraft <name> <body> [<marker> | none] [<intent labels>] — an overlap follow-up draft (intent line, title, body, marker)
+  { printf '<!-- create-task-intent: tracker=github repo=acme/widgets type=enhancement status=todo labels=%s parent=- -->\n' "${4:--}"
+    printf '# Follow-up of an overlap\n\n## Problem\n%s\n' "$2"
+    [ "${3:-x:abc}" = none ] || printf '<!-- create-task:2099-01-01:%s -->\n' "${3:-x:abc}"; } > "$T/d637-$1.md"
+}
+PROF637() {  # PROF637 <tracker> — tracker=github needs the six Project fields (team_profile_gh_project)
+  jq --arg t "$1" '.teams.tracker = $t | .teams.github += {project_owner: "acme", project_number: 1, project_id: "P1",
+    status_field_id: "F1", status_options: {started: "o1", delivered: "o2"}} | .teams.jira //= {project_key: "ACME"}' \
+    "$T/pp637.keep" > "$MAIN/.claude/project-profile.json"
+}
+pnum() { sed -n 's/^proposed \([0-9][0-9]*\) — .*/\1/p' "${1:-$T/lg.out}" | head -n 1; }   # pnum [<out>] — the proposal number printed
+
+SUBF=""
+ovprep 20990101-063701 merge-with-follow-up; FU637="$DLG/beta-$RUN-$OD1.followup"
+cp "$MAIN/.claude/project-profile.json" "$T/pp637.keep"; PROF637 github
+W637="$( (cd "$MAIN" && bash "$MAIN/.claude/lib/team-tracker.sh" which) 2>&1 | sed -n 's/^tracker=//p')"
+sub '[ -n "$OD1" ] && [ "$OVE" = 0 ] && [ "$OVR" = 0 ] && [ "$W637" = github ]' "the fixture: a delegated merge-with-follow-up answer, tracker github ($OD1 $W637)"
+OB637="Overlap entry r1: main and #1 edit the same file."
+odraft ok "$OB637"
+TG --draft "$T/d637-ok.md" --overlap beta "$RUN" "$OD1" --check
+sub '[ "$LGRC" = 0 ] && grep -qx "create: overlap answer beta $RUN $OD1" "$T/lg.out" && [ ! -e "$FU637" ]' "--check passes and reserves nothing ($(TGO))"
+TG --draft "$T/d637-ok.md" --overlap beta "$RUN" "$OD1"
+sub '[ "$LGRC" = 0 ] && grep -qx "create: overlap answer beta $RUN $OD1" "$T/lg.out" && grep -qxF "<!-- create-task:2099-01-01:x:abc -->" "$FU637"' "the follow-up is reserved ($(TGO))"
+TG --draft "$T/d637-ok.md" --overlap beta "$RUN" "$OD1"; sub '[ "$LGRC" = 0 ]' "the same draft again ($(TGO))"
+odraft other "$OB637" x:def
+TG --draft "$T/d637-other.md" --overlap beta "$RUN" "$OD1"; sub '[ "$LGRC" = 7 ] && grep -q "^refused: followed-up" "$T/lg.out"' "a second draft ($(TGO))"
+TG --draft "$T/d637-other.md" --overlap beta "$RUN" "$OD1" --check; sub '[ "$LGRC" = 7 ] && grep -q "^refused: followed-up" "$T/lg.out"' "the preview refuses it too ($(TGO))"
+# Two drafts for one decision at once: exactly one wins the reservation, the other is refused.
+mv "$FU637" "$T/fu637.race"
+TGV() { (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor CLAUDE_CODE_SESSION_ID=sup-1 bash "$MAIN/.claude/lib/team-delegate.sh" ticket-gate --draft "$1" --overlap beta "$RUN" "$OD1") > "$2" 2>&1 < /dev/null; echo "$?" > "$2.rc"; }
+TGV "$T/d637-ok.md" "$T/ra637.out" & B1=$!; TGV "$T/d637-other.md" "$T/rb637.out" & B2=$!; wait "$B1" "$B2"
+RA="$(cat "$T/ra637.out.rc")"; RB="$(cat "$T/rb637.out.rc")"; WIN="$(head -n 1 "$FU637" 2>/dev/null)"
+sub '{ [ "$RA" = 0 ] && [ "$RB" = 7 ] && grep -q "^refused: followed-up" "$T/rb637.out" && [ "$WIN" = "<!-- create-task:2099-01-01:x:abc -->" ]; } || { [ "$RB" = 0 ] && [ "$RA" = 7 ] && grep -q "^refused: followed-up" "$T/ra637.out" && [ "$WIN" = "<!-- create-task:2099-01-01:x:def -->" ]; }' \
+  "two drafts at once: one reserved, the other refused ($RA $RB $WIN)"
+mv "$T/fu637.race" "$FU637"
+odraft nor "Overlap entry: main and #1 edit the same file."
+TG --draft "$T/d637-nor.md" --overlap beta "$RUN" "$OD1"; sub '[ "$LGRC" = 7 ] && grep -q "^refused: entry" "$T/lg.out"' "no entry named ($(TGO))"
+odraft r10 "Overlap entry r10: main and #1 edit the same file."
+TG --draft "$T/d637-r10.md" --overlap beta "$RUN" "$OD1"; sub '[ "$LGRC" = 7 ] && grep -q "^refused: entry" "$T/lg.out"' "r10 is not r1 ($(TGO))"
+odraft nomain "Overlap entry r1: the trunk and #1 edit the same file."
+TG --draft "$T/d637-nomain.md" --overlap beta "$RUN" "$OD1"; sub '[ "$LGRC" = 7 ] && grep -q "^refused: tickets" "$T/lg.out"' "a side missing ($(TGO))"
+odraft two "Overlap entry r1: main and #2 edit the same file."
+TG --draft "$T/d637-two.md" --overlap beta "$RUN" "$OD1"; sub '[ "$LGRC" = 7 ] && grep -q "^refused: tickets" "$T/lg.out"' "another ticket in its place ($(TGO))"
+odraft nomark "$OB637" none
+TG --draft "$T/d637-nomark.md" --overlap beta "$RUN" "$OD1"; sub '[ "$LGRC" = 7 ] && grep -q "^refused: marker" "$T/lg.out"' "no marker ($(TGO))"
+odraft intent "Overlap entry r1: the trunk and #1 edit the same file." x:abc main
+TG --draft "$T/d637-intent.md" --overlap beta "$RUN" "$OD1"; sub '[ "$LGRC" = 7 ] && grep -q "^refused: tickets" "$T/lg.out"' "a side only in the intent line ($(TGO))"
+mv "$FU637" "$T/fu637.keep"; PROF637 jira
+TG --draft "$T/d637-nomark.md" --overlap beta "$RUN" "$OD1"
+sub '[ "$LGRC" = 0 ] && grep -q "^create: overlap answer beta $RUN $OD1 — jira: record it not done" "$T/lg.out" && [ ! -e "$FU637" ]' "jira: recorded not done, nothing reserved ($(TGO))"
+PROF637 none; TG --draft "$T/d637-ok.md" --overlap beta "$RUN" "$OD1"
+sub '[ "$LGRC" = 7 ] && grep -q "^refused: tracker" "$T/lg.out" && [ ! -e "$FU637" ]' "none: refused ($(TGO))"
+mv "$T/fu637.keep" "$FU637"; cp "$T/pp637.keep" "$MAIN/.claude/project-profile.json"
+ovprep 20990101-063702 close; TG --draft "$T/d637-ok.md" --overlap beta "$RUN" "$OD1"
+sub '[ "$LGRC" = 7 ] && grep -q "^refused: verify" "$T/lg.out"' "a close answer ($(TGO))"
+ok '[ -z "$SUBF" ]' '#637 ticket-gate accepts a verified overlap follow-up'"$SUBF"
+
+GL "delegate no-human-needed for 7d team all" 2099-01-02T00:00:00Z; GID637="$(jq -r .id "$MF")"; PF637="$DLG/proposals.jsonl"
+SUBF=""
+d637 plain "Add a cache to the report" "the report is slow"
+TG --draft "$T/d637-plain.md" --check
+sub '[ "$LGRC" = 7 ] && grep -qx "would propose — not created" "$T/lg.out" && [ ! -e "$PF637" ]' "--check proposes nothing ($(TGO))"
+TG --draft "$T/d637-plain.md"; P1="$(pnum)"
+sub '[ "$LGRC" = 7 ] && grep -qx "proposed 1 — not created; the Operator decides in the morning report" "$T/lg.out" && [ "$P1" = 1 ] && jq -se --arg g "$GID637" "any(.[]; .type == \"proposal\" and .n == 1 and .mandate == \$g)" "$PF637" >/dev/null' \
+  "proposed 1 ($(TGO))"
+sub 'cmp -s "$T/d637-plain.md" "$DLG/proposals/1.md"' "the draft is stored as it is"
+TGB() { (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor CLAUDE_CODE_SESSION_ID=sup-1 bash "$MAIN/.claude/lib/team-delegate.sh" ticket-gate --draft "$1") > "$2" 2>&1 < /dev/null; }
+d637 pa "Rename the flag" "a"; d637 pb "Drop the alias" "b"
+TGB "$T/d637-pa.md" "$T/pa637.out" & B1=$!; TGB "$T/d637-pb.md" "$T/pb637.out" & B2=$!; wait "$B1" "$B2"
+NA="$(pnum "$T/pa637.out")"; NB="$(pnum "$T/pb637.out")"
+sub '[ -n "$NA" ] && [ -n "$NB" ] && [ "$NA" != "$NB" ] && [ "$(jq -s "[.[] | select(.type == \"proposal\")] | length" "$PF637")" = 3 ] && [ ! -e "$PF637.lock" ]' \
+  "two at once get two numbers ($(cat "$T/pa637.out") / $(cat "$T/pb637.out"))"
+ok '[ -z "$SUBF" ]' '#637 ticket-gate proposes a draft without a reference'"$SUBF"
+
+SUBF=""
+mkdir -p "$T/scr637"
+TMPDIR="$T/scr637" LG proposal copy "$P1" --to .claude/hooks/x.md; R1="$LGRC"; O1="$(TGO)"
+sub '[ "$R1" = 1 ] && grep -q "^refused: target" <<<"$O1" && [ ! -e "$MAIN/.claude/hooks/x.md" ]' "a target in the checkout ($R1 $O1)"
+TMPDIR="$T/scr637" LG proposal copy "$P1" --to "$T/scr637/p1.md"; R2="$LGRC"
+sub '[ "$R2" = 0 ] && cmp -s "$T/scr637/p1.md" "$DLG/proposals/$P1.md"' "a target under \$TMPDIR ($R2 $(TGO))"
+ok '[ -z "$SUBF" ]' '#637 proposal copy writes only a scratch path'"$SUBF"
+
+SUBF=""
+LG proposal copy "$P1" --to "$T/p1.md"; R1="$LGRC"; LG proposal copy "$P1" --to "$DLG/x.md"; R2="$LGRC"
+sub '[ "$R1" = 0 ] && cmp -s "$T/p1.md" "$DLG/proposals/$P1.md" && [ "$R2" = 1 ] && [ ! -e "$DLG/x.md" ]' "the scratch copy, never into the store ($R1 $R2)"
+TG --draft "$T/p1.md" --proposal "$P1" --text "załóż 1"
+sub '[ "$LGRC" = 7 ] && grep -q "^refused: presence" "$T/lg.out"' "nothing typed yet ($(TGO))"
+PAT637="$(jq -rs --argjson n "$P1" '[.[] | select(.type == "proposal" and .n == $n)][0].at' "$PF637")"
+cp "$SUPT" "$T/supt637.keep"; : > "$T/early637.jsonl"; say_row "$T/early637.jsonl" u637e "{timestamp: \"$PAT637\"}" "załóż 1"
+cat "$T/early637.jsonl" "$T/supt637.keep" > "$SUPT"
+TG --draft "$T/p1.md" --proposal "$P1" --text "załóż 1"; cp "$T/supt637.keep" "$SUPT"
+sub '[ "$LGRC" = 7 ] && grep -q "^refused: presence" "$T/lg.out"' "a message of the proposal's second, typed before it ($(TGO))"
+cp "$PF637" "$T/pf637.keep"
+jq -c --argjson n "$P1" 'if .type == "proposal" and .n == $n then .sid = "sup-0" | .tline = 999999 else . end' "$T/pf637.keep" > "$PF637"
+say_sup u637l "zakładaj 1 później" "$(jq -rn --arg a "$PAT637" '$a | fromdateiso8601 + 2 | todateiso8601')"
+TG --draft "$T/p1.md" --proposal "$P1" --text "zakładaj 1 później"; cp "$T/pf637.keep" "$PF637"
+sub '[ "$LGRC" = 0 ] && grep -q "^create: proposal $P1 — " "$T/lg.out"' "a proposal of an earlier session is judged by time ($(TGO))"
+TG --draft "$T/p1.md" --proposal "$P1" --text "  "; sub '[ "$LGRC" = 7 ] && grep -q "^refused: words" "$T/lg.out"' "no words ($(TGO))"
+say_sup u637a "załóż 1 i 3" 2099-12-31T00:00:00Z
+TG --draft "$T/p1.md" --proposal "$P1" --text "załóż 1 i 3"
+sub '[ "$LGRC" = 0 ] && grep -qx "create: proposal $P1 — the Operator'"'"'s words on file" "$T/lg.out"' "the Operator's words typed after it ($(TGO))"
+d637 p1b "Another title" "the report is slow"
+TG --draft "$T/d637-p1b.md" --proposal "$P1" --text "załóż 1 i 3"; sub '[ "$LGRC" = 7 ] && grep -q "^refused: draft" "$T/lg.out"' "another draft ($(TGO))"
+ok '[ -z "$SUBF" ]' '#637 ticket-gate takes a proposal the Operator answered while present'"$SUBF"
+
+SUBF=""
+P0="$(grep -c . "$PF637")"; cp "$SUPT" "$T/supt637.keep"; printf '%s' '{"type": "user", "uuid": "cut637"' >> "$SUPT"
+TG --draft "$T/d637-plain.md"; R1="$LGRC"; O1="$(TGO)"; cp "$T/supt637.keep" "$SUPT"
+sub '[ "$R1" = 4 ] && grep -q "the grant cannot be read — not created" <<<"$O1" && [ "$(grep -c . "$PF637")" = "$P0" ]' "an unreadable history ($R1 $O1)"
+ok '[ -z "$SUBF" ]' '#637 ticket-gate stops when the grant cannot be read'"$SUBF"
+
+SUBF=""
+LG proposal note "$P1" --by Fable --text "not needed for the app; no external service"; R1="$LGRC"
+LG proposal list; L1="$(TGO)"
+sub '[ "$R1" = 0 ] && grep -q "^proposal $P1: Add a cache to the report · advisor: not needed for the app; no external service · draft " <<<"$L1" && grep -q "^proposal $NA: .* · advisor: pending · " <<<"$L1"' "the Advisor line is listed ($R1 $L1)"
+LG proposal done "$P1" --key 9 --words "załóż 1 i 3"; R2="$LGRC"; LG proposal list; L2="$(TGO)"
+LG proposal done "$P1" --key 9; R3="$LGRC"; O3="$(TGO)"
+sub '[ "$R2" = 0 ] && ! grep -q "^proposal $P1: " <<<"$L2" && grep -q "^proposal $NA: " <<<"$L2" && [ "$R3" = 1 ] && grep -q "already done" <<<"$O3"' "done closes it once ($R2 $R3; $L2 / $O3)"
+ok '[ -z "$SUBF" ]' '#637 proposal note, done and list'"$SUBF"
+
+SUBF=""
+d637 plain2 "Add a health page" "nobody sees the state"; TG --draft "$T/d637-plain2.md"; N2="$(pnum)"
+NW "$(nwp "$C637")"; NW "$(nwq 'Which branch?')"
+LA "$(lent l637-dec "$GID637" 2026-01-01T00:00:00Z)"
+LA "$(jq -cn --arg r "$RUN" --arg m "$GID637" '{id: "l637-unr", type: "not-done", at: "2026-01-02T00:00:00Z", team: "beta", run: $r,
+  ticket: "1", mandate: $m, ref: "d-9", item: "rename the alias", missing: "unreachable — the stage was replaced", unreachable: true}')"
+LG not-done beta --item "set the DNS record 637" --missing "no Cloudflare MCP connected"; RT="$LGRC"
+LG not-done supervisor --item "start of #496" --missing "waits for you — touches the production database"; RS="$LGRC"
+LG ledger --grant "$GID637"; LO="$(TGO)"
+lfirst() { grep -n -- "$2" <<<"$1" | head -n 1 | cut -d: -f1; }   # lfirst <text> <regex> — the first line number
+PLN="$(lfirst "$LO" "^proposal $N2: ")"; ULN="$(lfirst "$LO" '^open l637-unr: ')"; DLN="$(lfirst "$LO" '^decision ')"
+OFN="$(grep -n '^open ' <<<"$LO" | grep -v ':open l637-unr: ' | head -n 1 | cut -d: -f1)"; OLN="$(grep -n '^open ' <<<"$LO" | grep -v ':open l637-unr: ' | tail -n 1 | cut -d: -f1)"
+sub '[ "$RT" = 0 ] && [ "$RS" = 0 ] && [ -n "$N2" ] && [ -n "$PLN" ] && [ -n "$OFN" ] && [ -n "$ULN" ] && [ -n "$DLN" ] && [ "$PLN" -lt "$OFN" ] && [ "$OLN" -lt "$ULN" ] && [ "$ULN" -lt "$DLN" ] && [ "$(lfirst "$LO" "^proposals (open):")" -lt "$PLN" ]' \
+  "proposals, then not-done, then unreachable, then decisions ($RT $RS; $LO)"
+sub 'grep -q "^open [^:]*: [^ ]* · Supervisor · waits for you — touches the production database: start of #496 · result: pending$" <<<"$LO"' "the start row ($LO)"
+sub 'grep -qF " · Supervisor · not done — needs the Operator: Bash: curl" <<<"$LO" && grep -qF " · Supervisor · not done — needs the Operator: AskUserQuestion: Which branch?" <<<"$LO" && ! grep -q s3cr3t637 <<<"$LO"' "the ask rows, masked ($LO)"
+sub 'grep -q " · beta #1 · .*no Cloudflare MCP connected — set the DNS record 637" <<<"$LO"' "the team row ($LO)"
+LG show; SO="$(TGO)"
+sub '[ -n "$(lfirst "$SO" "^proposal $N2: ")" ] && [ "$(lfirst "$SO" "^proposal $N2: ")" -lt "$(lfirst "$SO" "^open ")" ] && [ "$(lfirst "$SO" "^open ")" -lt "$(lfirst "$SO" "^decision ")" ]' "show keeps the order ($SO)"
+ok '[ -z "$SUBF" ]' '#637 ledger shows proposals and open items first'"$SUBF"
+
+SUBF=""
+P0="$(grep -c . "$PF637")"; SUP2="$(dirname "$SUPT")/sup-2.jsonl"
+cp "$SREG" "$T/sreg637.keep"; jq '.session_id = "sup-2"' "$T/sreg637.keep" > "$SREG"; say_row "$SUP2" u637h '{}' "hello"
+ST637="$( (cd "$MAIN" && bash "$MAIN/.claude/lib/team-delegate-status.sh") 2>/dev/null | jq -r '.reason // empty' 2>/dev/null)"
+LGSID=sup-2 TG --draft "$T/d637-plain.md"; R1="$LGRC"; O1="$(TGO)"
+cp "$T/sreg637.keep" "$SREG"; rm -f "$SUP2"
+sub '[ "$ST637" = previous-session ] && [ "$R1" = 0 ] && grep -qx "create: no no-human-needed grant in force" <<<"$O1"' "an earlier session's grant ($ST637 $R1 $O1)"
+say_sup rv637 "revoke delegation" 2099-12-31T00:00:01Z
+TG --draft "$T/d637-plain.md"; R2="$LGRC"; O2="$(TGO)"
+sub '[ "$R2" = 0 ] && grep -qx "create: no no-human-needed grant in force" <<<"$O2" && [ "$(grep -c . "$PF637")" = "$P0" ]' "a revoked grant ($R2 $O2)"
+ok '[ -z "$SUBF" ]' '#637 ticket-gate creates with no grant'"$SUBF"
+
+SUBF=""
+DGS summary --ended; E1="$(cat "$T/dg.out")"; DGS summary --ended; E2="$(cat "$T/dg.out")"
+sub 'grep -q "^delegation $GID637 ended — proposals:" <<<"$E1" && [ "$(grep -c "^proposal $N2: " <<<"$E1")" = 1 ] && ! grep -q "^proposal " <<<"$E2"' "the ended grant's proposals once ($E1 / $E2)"
+GL "delegate no-human-needed for 7d team all" 2099-12-31T00:00:02Z; GP637="$(jq -r .id "$MF")"
+d637 only "Add a changelog" "c"; TG --draft "$T/d637-only.md"; PP="$(pnum)"
+say_sup rv637b "revoke delegation" 2099-12-31T00:00:03Z
+DGS summary --ended; E3="$(cat "$T/dg.out")"; DGS summary --ended; E4="$(cat "$T/dg.out")"
+sub '[ -n "$PP" ] && grep -q "^delegation $GP637 ended — proposals:" <<<"$E3" && grep -q "^proposal $PP: " <<<"$E3" && ! grep -q "^proposal $PP: " <<<"$E4" && grep -qx "proposal:$PP" "$DLG/reported"' \
+  "a proposal-only grant is reported once ($E3 / $E4)"
+ok '[ -z "$SUBF" ]' '#637 summary --ended reports a proposal once'"$SUBF"
 
 mv "$ALFA" "$T/alfa-gone"; rm -f "$MAIN/.agents/team/anchors/alfa.json" "$GH_LIST.view"
 for a in "$OVA"/*.json; do [ ! -f "$a" ] || mv "$a" "$MAIN/.agents/team/anchors/"; done
