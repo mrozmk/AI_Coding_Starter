@@ -59,6 +59,7 @@ the `.claude/` and `.agents/` folders that shape how the AI works.
 /jira sync             mirror the backlog into Jira epics and tasks
 /github-sync           or into GitHub issues
 /setup:teams           once, to run parallel AI teams (opt-in)
+/setup:personal        optional, per developer: your trust level (0–4) and local settings
 /start-team            a team takes the first CORE task
 ```
 

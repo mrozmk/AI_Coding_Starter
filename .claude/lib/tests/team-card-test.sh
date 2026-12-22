@@ -97,6 +97,7 @@ ok '[ "$ra" = 1 ] && [ "$rb" = 1 ]' "unknown team or decision exits 1"
 bash "$LIB/team-card.sh" --main "$M" >/dev/null 2>"$T/eu"; ru=$?
 card decision theta x-1 >/dev/null 2>&1; rx=$?
 ok '[ "$ru" = 2 ] && grep -q usage "$T/eu" && [ "$rx" = 2 ]' "no verb or a bad decision id is usage, exit 2"
+ok 'tail -n 1 "$T/eu" | grep -q "e\.g\. bash"' "usage ends with the example line"
 
 # ---- #619: the decision's route decides the card's ending ------------------------------------------
 OKNO="Okno TeamLeada nie przyjmie tej odpowiedzi — jeśli wisi tam pytanie, zamknij je bez odpowiedzi; odpowiedź wpisz tutaj."
@@ -226,6 +227,68 @@ ok 'grep -qxF "**PR:** #41 · projekt" <<<"$sz1" && grep -qxF "**PR:** #41 · pr
 jq '.answers = [{card: "merge-3", answer: "approve", uuid: "u1"}] | .decision = "approved"' "$TREC" > "$T/r" && mv "$T/r" "$TREC"
 card merge-policy theta >/dev/null 2>&1; rc=$?
 ok '[ "$rc" = 3 ]' "merge-policy card: no card when answered"
+
+# ---- the always-ask card (#639): every team merge on this machine asks ------------------------------
+# `kontrole zielone` only when the newest gate attempt was green for exactly this run, PR and halves.
+AMD="$M/.agents/team/watch/automerge"; mkdir -p "$AMD" || die "automerge dir"
+AB="$(jq -c '.starter = {source: "ddd", target: "eee", tree: "fff"}' <<<"$B")"
+jq --argjson b "$AB" '.decision = "open" | .answers = [] | .obligations = ["always-ask@project"] | .binding = $b
+  | .halves.starter = {source: "ddd", target: "eee", tree: "fff", from: "worktree"}
+  | .hits = [{rule: "always-ask", half: "project", paths: [], detail: "personal level 3"}]
+  | .cards[0].binding = $b | .cards[0].obligations = ["always-ask@project"]' "$T/mp-rec.keep" > "$TREC" || die "always-ask record"
+cp "$TREC" "$T/aa-rec"
+jq -n '{id: "i", run: "theta-r1", state: "yes", reason: null, pr_id: 41, source: "aaa", target: "bbb", tree: "ccc",
+  starter: {from: "worktree", source: "ddd", target: "eee", tree: null, moved: false}, at: "x"}' > "$T/aa-att"
+jq -n '{pr_id: 41, source: "aaa", target: "bbb", run: "theta-r1", at: "x"}' > "$T/aa-store"
+GREEN="> **Pytanie:** PR #41 gotowy, kontrole zielone — scalić?"
+NOTGREEN="> **Pytanie:** PR #41 czeka na Twoją decyzję, kontrole nie są zielone dla tej wersji — scalić?"
+# aa <attempt filter|-> [record filter] [store filter|-] → the card for that attempt (-: no such file)
+aa() {
+  cp "$T/aa-rec" "$TREC"; [ -z "${2:-}" ] || jq "$2" "$T/aa-rec" > "$TREC"
+  rm -f "$AMD"/theta*; [ "$1" = - ] || jq "$1" "$T/aa-att" > "$AMD/theta.attempt.json"
+  [ "${3:-.}" = - ] || jq "${3:-.}" "$T/aa-store" > "$AMD/theta.json"
+  out=$(card merge-policy theta 2>"$T/err"); rc=$?; mb=$(before_card "$out")
+}
+isgreen() { [ "$rc" = 0 ] && grep -qxF "$GREEN" <<<"$mb" && ! grep -qF "**Kontrole:**" <<<"$mb"; }
+LANDED='.halves.starter = {source: "ddd", target: "eee", tree: "fff", from: "receipt"}'
+LATT='.starter = {from: "receipt", source: "ddd", target: null, tree: "fff", moved: false}'
+aa .; g1=1; isgreen && grep -qxF "gate: yes" <<<"$out" && ! grep -qF "**Reguły:**" <<<"$mb" || g1=0
+aa "$LATT" "$LANDED"; isgreen || g1=0
+aa '.starter = null' '.halves.starter = null | .binding.starter = null | .cards[0].binding.starter = null'; isgreen || g1=0
+ok '[ "$g1" = 1 ]' "always-ask card: green only for the matching attempt"
+
+ng=1
+notgreen() {  # notgreen <gate line of the fill block> <aa arguments…>
+  local w="$1"; shift; aa "$@"
+  [ "$rc" = 0 ] && grep -qxF "$NOTGREEN" <<<"$mb" && grep -qxF "**Kontrole:** ‹co nie przeszło, prostymi słowami›" <<<"$mb" \
+    && ! grep -qF "kontrole zielone" <<<"$out" && ! grep -q '^gate:' <<<"$mb" && grep -qxF "$w" <<<"$out" \
+    || { ng=0; echo "  not refused as green: $* → rc=$rc $(grep -E 'Pytanie|^gate:' <<<"$out")"; }
+}
+notgreen "gate: none" -
+notgreen "gate: running — the gate has not finished" '.state = "running" | .source = null | .target = null | .tree = null | .starter = null'
+notgreen "gate: no — merge-check: VERDICT: fail" '.state = "no" | .reason = "merge-check: VERDICT: fail" | .source = null | .target = null | .tree = null | .starter = null'
+notgreen "gate: none" '.run = "theta-r0"'
+notgreen "gate: none" '.pr_id = 42'
+notgreen "gate: none" '.source = "zzz"'
+notgreen "gate: none" '.tree = "zzz"'
+notgreen "gate: none" '.tree = null'
+notgreen "gate: none" '.starter.target = "zzz"'
+notgreen "gate: none" '.starter = null'
+notgreen "gate: none" "$LATT | .starter.tree = \"zzz\"" "$LANDED"
+notgreen "gate: none" . "$LANDED"
+notgreen "gate: none" '.starter.from = "merge"' '.halves.starter.from = "merge"'
+notgreen "gate: yes — the starter half moved during the gate" '.starter.moved = true'
+notgreen "gate: yes — no stored gate result of this run and PR" . . -
+notgreen "gate: yes — no stored gate result of this run and PR" . . '.run = "theta-r0"'
+ok '[ "$ng" = 1 ]' "always-ask card: any other attempt is not green"
+
+aa . '.binding.project.tree = "new"'
+ok '[ "$rc" = 1 ] && [ -z "$out" ] && grep -qF "error: the card is for another revision — run team-merge-policy.sh theta again" "$T/err"' \
+  "always-ask card: a card bound to another revision is not rendered"
+aa . '.obligations = ["always-ask@project","guards@project"] | .cards[0].obligations = ["always-ask@project","guards@project"]'
+ok '[ "$rc" = 0 ] && [ "$(tail -n 1 <<<"$mb")" = "**Wpisz:** merge | hold | close — albo: theta merge-3 approve | close | hold" ] && grep -qxF "**Reguły:** hooki i strażnicy" <<<"$mb" && ! grep -qE "\b(aaa|bbb|ccc|ddd)\b" <<<"$mb" && grep -qxF "obligation: always-ask @ project — personal level 3" <<<"$out"' \
+  "always-ask card: the last line prints both reply forms"
+rm -rf "$M/.agents/team/watch"
 rm -rf "$M/.agents/team/merge-policy" "$M/.agents/team/anchors"
 
 # ---- batch cards ---------------------------------------------------------------------------------

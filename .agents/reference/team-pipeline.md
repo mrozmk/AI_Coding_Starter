@@ -330,7 +330,10 @@ team question.
    every run and before the starter half, the merge-policy evaluator
    `bash .claude/lib/team-merge-policy.sh <team>` ([supervisor-sessions.md → Auto-merge](supervisor-sessions.md#auto-merge)
    item 2): no output = no policy; in `observe` it records and never stops; in `enforce` go on to
-   step 3 only on `approved` or `none`.
+   step 3 only on `approved` or `none`. A card with an `always-ask` rule (a personal level of 3 or
+   lower, or the trunk's rule) is sent only after the auto-merge gate ran, before the starter half
+   ([always-ask](supervisor-sessions.md#always-ask)); after the word: step 3, then the integration,
+   without a second full gate.
 3. **The starter half** — only in the project that develops the starter (`teams.starter_root` set),
    when the PR description names starter commits: `bash .claude/lib/team-starter-land.sh <team>`.
    It merges the run's starter worktree branch (`<starter>-<team>-<ticket>`, or `--worktree`) into

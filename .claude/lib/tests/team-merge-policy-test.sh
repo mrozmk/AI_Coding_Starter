@@ -170,6 +170,9 @@ chk '[ "$RC" = 2 ]'
 OUT="$(python3 -I "$CORE" 2>"$T/err")"; RC=$?; ERR="$(cat "$T/err")"
 chk '[ "$RC" = 2 ] && grep -q "usage:" <<<"$ERR"'
 fin "usage: no argument exits 2 with the usage line"
+OUT="$(cd "$M" && HOME="$T/home" TMPDIR="$T/tmp" bash "$WRAP" 2>"$T/err")"; ERR="$(cat "$T/err")"
+chk '[ "$(tail -n 1 <<<"$ERR")" = "compatible (macOS /bin/bash)." ]'
+fin "usage: prints the whole header and no code line"
 
 set_policy '{"mode":"observe"}'
 
@@ -833,6 +836,282 @@ dans() {  # dans <text> <why> → RC OUT ERR of the delegated answer, after its 
 }
 lrows() { jq -s --arg c "$1" '[.[] | select(.type == "decision" and .ref == $c)] | length' "$M/.agents/team/delegated/alfa-$RUN.ledger.jsonl" 2>/dev/null || echo 0; }
 
+# ==== #639 — the personal trust level: a level of 3 or lower in the main checkout's
+# .claude/personal.local.json makes every team merge on this machine stop on the card, and one typed
+# word answers it. The groups share nothing (each has its own $T), so they run beside the cases below;
+# groups_report at the end of this file prints them.
+LVF=.claude/personal.local.json
+plevel() {  # plevel <json> — the main checkout's level file, ignored per clone
+  printf '%s\n' "$1" > "$M/$LVF"
+  grep -qxF "$LVF" "$M/.git/info/exclude" || printf '%s\n' "$LVF" >> "$M/.git/info/exclude"
+}
+hsay() {  # hsay <uuid> <text> <timestamp|-> — a row a person typed at the terminal (-: without a time)
+  jq -nc --arg u "$1" --arg t "$2" --arg ts "$3" '{type: "user", uuid: $u, timestamp: $ts, origin: {kind: "human"},
+    promptSource: "typed", message: {role: "user", content: $t}} | if $ts == "-" then del(.timestamp) else . end' >> "$SUPT"
+}
+# gates → the three publication gates with the pins their callers pass: GRC (exit codes), GOUT (lines)
+gates() {
+  GRC=""; GOUT=""
+  gate land ${W:+--pin "starter=$(git -C "$W" rev-parse HEAD):$(smain)"}; GRC="$GRC$RC"; GOUT="$GOUT$OUT
+"
+  gi; GRC="$GRC$RC"; GOUT="$GOUT$OUT
+"
+  gate recheck --pr 7 --pin "project=$(ptip):$(ltip)"; GRC="$GRC$RC"; GOUT="$GOUT$OUT
+"
+}
+every() { [ "$(grep -cF -- "$1" <<<"$GOUT")" = 3 ]; }
+norm() { sed -E 's/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z/<at>/g; s/merge-[0-9]+/merge-N/g'; }
+# wfx <name> — level 3 without a trunk policy, a docs change, its card issued and sent
+wfx() { efx "$1"; plevel '{"level":3}'; case_branch docs e_docs; mp; sent merge-1; chk '[ "$RC" = 0 ]'; }
+wno() {  # wno <option> — the answer was refused, nothing recorded, the full line printed
+  chk '[ "$RC" != 0 ] && [ "$(nans)" = 0 ]'; chk "outhas 'type exactly: alfa merge-1 $1'"
+}
+
+grp_overlay() {
+  efx p1; case_branch docs e_docs; plevel '{"level":3}'; mp
+  chk '[ "$(l1)" = "MERGE-POLICY: enforce · ask" ] && has "ask — always-ask: personal level 3" && has "decision: open — card: merge-1 (unsent)"'
+  chk '[ "$(jq -c .obligations "$REC")" = "[\"always-ask@project\"]" ]'
+  gates; chk '[ "$GRC" = 111 ] && every "merge policy: refused — ask — always-ask (card merge-1, unanswered)"'
+  plevel '{"level":0}'; gi; chk '[ "$RC" = 1 ] && outhas "always-ask"'
+  fin "personal level 3: no trunk policy stops every gate on a card"
+
+  plevel '{"level":3}'
+  jput "$M/.agents/team/anchors/alfa.json" '.clone = $c' --arg c "$(cd "$CL" && pwd -P)"
+  jq -n --arg m "$M" '{main_root: $m}' > "$CL/.agents/team/teamlead.json"
+  git -C "$M" worktree add -q "$D/main-wt" -b wt || die "p1 worktree"
+  for x in "$CL" "$D/main-wt"; do
+    OUT="$(cd "$x" && HOME="$T/home" TMPDIR="$T/tmp" bash "$WRAP" --policy-mode 2>"$T/err")"; RC=$?; ERR="$(cat "$T/err")"
+    chk '[ "$RC" = 0 ] && [ "$OUT" = enforce ]'
+  done
+  fin "personal level 3: policy mode in a team clone and a linked worktree"
+
+  set_policy '{"mode":"observe","rules":{"zz":{"paths":["docs/**"]}}}'; mp
+  chk '[ "$(l1)" = "MERGE-POLICY: enforce · ask" ] && has "ask — always-ask: personal level 3" && has "ask — zz: docs/a.md"'
+  gates; chk '[ "$GRC" = 111 ] && every "ask — always-ask, zz (card "'
+  fin "personal level 3: observe keeps the trunk rules and asks"
+
+  for pol in - '{"mode":"off"}' '{"mode":"observe"}'; do
+    [ "$pol" = - ] && jput "$M/.claude/project-profile.json" '.teams.note = "x"'
+    set_policy "$pol"; plevel '{"level":9}'
+    gates; chk '[ "$GRC" = 111 ] && every "merge policy: refused — error — personal settings: " && every personal.local.json && every repair'
+  done
+  fin "personal level 3: a malformed file refuses every gate"
+}
+
+grp_invalid() {
+  local m r
+  efx pi; case_branch docs e_docs; plevel '{"level":3}'
+  for m in off observe enforce bogus; do for r in '{"gate":false}' '[]' '{"always-ask":"yes"}'; do
+    set_policy "{\"mode\":\"$m\",\"rules\":$r}"
+    gates; chk '[ "$GRC" = 111 ] && every "merge policy: refused — error — policy invalid: "'
+  done; done
+  chk 'every "mode must be off, observe or enforce"'
+  jput "$M/.claude/project-profile.json" '.teams.policy.merge = null'
+  git -C "$M" commit -qam null && git -C "$M" push -q origin main || die "pi null"
+  gates; chk '[ "$GRC" = 111 ] && every "policy invalid: "'
+  fin "personal level 3: an invalid trunk policy of any mode refuses every gate"
+}
+
+grp_same() {
+  local pol lv
+  efx ps; case_branch guards e_guards
+  snap() {  # snap <file> — the plain step, a gate, the policy JSON and the record, times and card numbers dropped
+    mp; { echo "$RC $OUT $ERR"; gi; echo "$RC $OUT $ERR"; (cd "$M" && python3 -I "$CORE" policy "$M"); cat "$REC" 2>/dev/null; } | norm > "$1"
+  }
+  jput "$M/.claude/project-profile.json" '.teams.note = "x"'
+  for pol in - '{"mode":"off"}' '{"mode":"observe"}' '{"mode":"enforce"}'; do
+    set_policy "$pol"
+    rm -f "$M/$LVF" "$REC"; snap "$T/no-file"
+    plevel '{"level":4}'; rm -f "$REC"; snap "$T/level-4"
+    chk 'cmp "$T/no-file" "$T/level-4" && [ -s "$T/no-file" ] && ! grep -q "always.ask" "$T/no-file"'
+  done
+  fin "personal level 4 or no file leaves every policy mode unchanged"
+
+  rm -f "$M/$LVF"; set_policy '{"mode":"enforce","rules":{"always-ask":true}}'
+  case_branch docs e_docs; mp
+  chk '[ "$(l1)" = "MERGE-POLICY: enforce · ask" ] && has "ask — always-ask: repo minimum" && [ "$(rj ".hits[0].detail")" = "repo minimum" ]'
+  plevel '{"level":4}'; mp; chk 'has "ask — always-ask: repo minimum"'
+  set_policy '{"mode":"enforce","rules":{"always-ask":"yes"}}'; mp
+  chk 'outhas "always-ask must be true or false"'
+  set_policy '{"mode":"enforce","rules":{"always-ask":false}}'; mp
+  chk '[ "$(l1)" = "MERGE-POLICY: enforce · proceed" ]'
+  fin "repo minimum: always-ask on the trunk asks for everyone"
+}
+
+grp_delegated() {
+  efx pd; case_branch gate e_gate; plevel '{"level":3}'; mp; dlibs
+  grant_nhn "delegate no-human-needed for 7d team all"; chk '[ "$DGRC" = 0 ]'
+  dans "alfa merge-1 approve" "rules read"
+  chk '[ "$RC" = 7 ] && outhas "lands only on the Operator" && [ "$(nans)" = 0 ]'
+  fin "personal level 3: a delegated answer is refused for a gate change"
+  efx pd2; case_branch docs e_docs; plevel '{"level":3}'; mp; dlibs
+  grant_nhn "delegate no-human-needed for 7d team all"
+  dans "alfa merge-1 approve" "rules read"
+  chk '[ "$RC" = 0 ] && [ "$(rj ".answers[-1].via")" = supervisor-delegated ]'
+  gi; chk '[ "$RC" = 0 ] && outhas "approved by the Supervisor (delegated m-g$GNN, merge-1, "'
+  fin "personal level 3: a delegated answer is accepted for always-ask only"
+}
+
+grp_probe() {
+  local refs before P
+  probe() { OUT="$(cd "${1:-$M}" && HOME="$T/home" TMPDIR="$T/tmp" bash "$WRAP" --always-ask 2>"$T/err")"; RC=$?; ERR="$(cat "$T/err")"; }
+  efx pp; mv "$O" "$O.away"; refs="$(git -C "$M" for-each-ref)"
+  probe; chk '[ "$RC" = 0 ] && [ "$OUT" = no ]'
+  plevel '{"level":3}'; probe; chk '[ "$RC" = 0 ] && [ "$OUT" = "yes — personal level 3" ]'
+  plevel '{"level":4}'; probe; chk '[ "$OUT" = no ]'
+  plevel '{"level":true}'; probe; chk '[ "$RC" = 0 ] && case "$OUT" in "error — personal settings: "*) true ;; *) false ;; esac'
+  chk '[ "$(git -C "$M" for-each-ref)" = "$refs" ]'
+  rm "$M/$LVF"; mv "$O.away" "$O"; set_policy '{"mode":"enforce","rules":{"always-ask":true}}'
+  mv "$O" "$O.away"; probe; chk '[ "$OUT" = "yes — repo minimum" ]'
+  mkdir -p "$T/nopy" && printf '#!/bin/sh\nexit 1\n' > "$T/nopy/python3" && chmod +x "$T/nopy/python3" || die "pp nopy"
+  OUT="$(cd "$M" && PATH="$T/nopy:$PATH" bash "$WRAP" --always-ask 2>/dev/null)"; RC=$?
+  chk '[ "$RC" = 0 ] && [ "$OUT" = "error — policy step failed" ]'
+  OUT="$(cd "$M" && bash "$WRAP" --always-ask x 2>/dev/null)"; RC=$?; chk '[ "$RC" = 2 ]'
+  efx ppl legacy; plevel '{"level":3}'; probe; chk '[ "$OUT" = "yes — personal level 3" ]'
+  set_policy '{"mode":"enforce"}'; probe; chk '[ "$OUT" = "yes — personal level 3" ]'
+  # A partial clone: a blob that is not there is an error, never a fetch and never the legacy layout.
+  efx ppc; P="$D/partial"; mkdir -p "$D/stub"
+  printf '%s\n' '#!/bin/sh' "echo \"\$*\" >> '$D/transport.log'" \
+    'while [ $# -gt 0 ]; do case "$1" in -o|-p) shift 2 ;; -*) shift ;; *) break ;; esac; done' 'shift' 'exec sh -c "$*"' > "$D/stub/ssh"
+  chmod +x "$D/stub/ssh"; git --git-dir="$O" config uploadpack.allowFilter true
+  git clone -q -c core.sshCommand="$D/stub/ssh" --filter=blob:none --no-checkout "ssh://stub.example.invalid$O" "$P" 2>/dev/null || die "partial clone"
+  mkdir -p "$P/.claude"; printf '{"level":3}\n' > "$P/$LVF"; printf '%s\n' "$LVF" >> "$P/.git/info/exclude"
+  before="$(cat "$D/transport.log")"; chk '[ -n "$before" ]'
+  probe "$P"; chk '[ "$RC" = 0 ] && case "$OUT" in "error — "*) true ;; *) false ;; esac && [ "$(cat "$D/transport.log")" = "$before" ]'
+  for x in CLAUDE.md .claude/lib/branch-model.sh; do git -C "$P" cat-file -p "origin/main:$x" >/dev/null || die "blob $x"; done
+  before="$(cat "$D/transport.log")"
+  probe "$P"; chk 'case "$OUT" in "error — "*) true ;; *) false ;; esac && [ "$(cat "$D/transport.log")" = "$before" ]'
+  git -C "$P" cat-file -p origin/main:.claude/project-profile.json >/dev/null || die "blob profile"
+  before="$(cat "$D/transport.log")"
+  probe "$P"; chk '[ "$OUT" = "yes — personal level 3" ] && [ "$(cat "$D/transport.log")" = "$before" ]'
+  fin "always-ask probe answers yes, no and error"
+}
+
+grp_word() {
+  wfx w1; hsay w1 merge 2099-01-01T00:00:00Z; ans merge
+  chk '[ "$RC" = 0 ] && [ "$(rj ".answers[0].answer")" = approve ] && [ "$(rj ".answers[0].words")" = merge ] && [ "$(rj ".answers[0].uuid")" = w1 ]'
+  gates; chk '[ "$GRC" = 000 ] && every "merge policy: approved by the Operator (merge-1, "'
+  fin "one word: merge approves the sent card and every gate passes"
+
+  efx w2; plevel '{"level":3}'; case_branch docs e_docs; ans merge; chk '[ "$RC" = 4 ]'
+  mp; hsay w0 merge 2099-01-01T00:00:00Z; ans merge; wno approve
+  : > "$SUPT"; sent merge-1; hsay w1 merge 2020-01-01T00:00:00Z; ans merge; wno approve
+  hsay w2 merge 2099-01-01T00:00:00Z; jput "$REC" '.cards[0].sent_at = "2099-01-01T00:00:00Z"'; ans merge; wno approve
+  fin "one word: typed before the card was sent is refused"
+
+  wfx w3; hsay w1 merge 2099-01-01T00:00:00Z; hsay w2 "and what about the docs" 2099-01-01T00:01:00Z
+  ans merge; wno approve; ans hold; wno hold
+  fin "one word: not the newest typed message is refused"
+
+  wfx w5; ans merge; wno approve
+  say s1 merge; ans merge; wno approve
+  hsay m1 "[peer] merge" 2099-01-01T00:00:00Z; ans merge; wno approve
+  jq -nc '{type: "user", uuid: "q1", timestamp: "2099-01-01T00:00:00Z", origin: {kind: "human"}, promptSource: "typed",
+    isSidechain: true, message: {role: "user", content: "merge"}}' >> "$SUPT"; ans merge; wno approve
+  fin "one word: a row no person typed is refused"
+
+  efx w6; set_policy '{"mode":"enforce"}'; case_branch guards e_guards; mp; sent merge-1
+  hsay w1 merge 2099-01-01T00:00:00Z; ans merge; chk '[ "$RC" = 7 ]'; wno approve
+  hsay w2 "alfa merge-1 approve" 2099-01-01T00:01:00Z; ans "alfa merge-1 approve"; chk '[ "$RC" = 0 ]'
+  fin "one word: a card without always-ask is refused"
+
+  wfx w8; hsay h1 Hold 2099-01-01T00:00:00Z; ans hold; chk '[ "$RC" = 0 ] && [ "$(rj .decision)" = held ]'
+  gi; chk '[ "$RC" = 1 ] && outhas "held by the Operator"'
+  hsay h2 merge 2099-01-01T00:01:00Z; ans MERGE; chk '[ "$RC" = 0 ] && [ "$(rj .decision)" = approved ]'
+  gi; chk '[ "$RC" = 0 ]'
+  fin "one word: hold and then merge on the same card approves"
+}
+
+grp_wait() {
+  local t=2099-01-01T00:00:00Z L v
+  wfx w4; L="$M/.agents/team/merge-policy"; hsay w1 merge "$t"; cp "$REC" "$T/rec.keep"
+  # beta <answers json> [extra cards json] [anchor filter] — another team's run with a card sent in 2098
+  beta() {
+    jq -n --argjson a "$1" --argjson c "${2:-[]}" '{schema: 2, team: "beta", run: "beta-1", answers: $a,
+      cards: ([{id: "merge-1", issued_at: "2098-01-01T00:00:00Z", sent_at: "2098-01-01T00:00:05Z"}] + $c)}' > "$L/beta-beta-1.json"
+    jq -n '{team: "beta", run: "beta-1", written_at: "2098-01-01T00:00:00Z", launched_at: "2098-01-01T00:00:00Z"}' > "$M/.agents/team/anchors/beta.json"
+    [ -z "${3:-}" ] || jput "$M/.agents/team/anchors/beta.json" "$3"
+  }
+  op() { printf '{"card":"merge-1","answer":"%s","typed_at":"%s","via":"%s","uuid":"b"}' "$1" "$2" "${3:-supervisor-window}"; }
+  waits() { ans merge; wno approve; chk 'outhas beta'; }
+  beta '[]'; waits
+  beta "[$(op approve 2099-06-01T00:00:00Z)]"; waits
+  beta "[$(op approve "$t")]"; waits
+  beta "[$(op approve 2098-02-01T00:00:00Z),$(op hold 2098-03-01T00:00:00Z)]"; waits
+  beta "[$(op approve 2098-02-01T00:00:00Z supervisor-delegated)]"; waits
+  beta '[]' "[{\"id\":\"merge-2\",\"issued_at\":\"$t\",\"sent_at\":null}]"; waits
+  beta '[]' '[]' 'del(.run, .launched_at) | .written_at = "2099-02-01T00:00:00Z"'; waits
+  beta '[]' '[]' '.run = "beta-2" | .launched_at = "2099-02-01T00:00:00Z"'; waits
+  beta '[]'; printf 'not json\n' > "$L/beta-beta-1.json"; ans merge; wno approve; chk 'outhas beta-beta-1.json'
+  # … and what does not wait: answered or replaced before the word, relaunched before it, no team left
+  clears() { ans merge; chk '[ "$RC" = 0 ] && [ "$(nans)" = 1 ]'; cp "$T/rec.keep" "$REC"; }
+  beta "[$(op approve 2098-02-01T00:00:00Z)]"; clears
+  beta "[$(op close 2098-02-01T00:00:00Z)]"; clears
+  beta '[]' '[{"id":"merge-2","issued_at":"2098-02-01T00:00:00Z","sent_at":null}]'; clears
+  beta '[]' '[]' '.run = "beta-2" | .launched_at = "2098-06-01T00:00:00Z"'; clears
+  beta '[]'; rm "$M/.agents/team/anchors/beta.json"; clears
+  fin "one word: typed while another sent card waited is refused"
+
+  beta '[{"card":"merge-1","answer":"approve","typed_at":"2098-02-01T00:00:00Z","via":"supervisor-window","uuid":"w1"}]'
+  ans merge; wno approve; chk 'outhas "already answered another card"'
+  fin "one word: a message that answered another team is refused"
+}
+
+grp_later() {
+  local late full
+  wfx wl
+  for full in "alfa merge-1 " ""; do
+    for late in 2099-01-01T00:01:00Z - 2020-01-01T00:00:00Z; do
+      : > "$SUPT"; v="${full:+approve}"; v="$full${v:-merge}"
+      hsay a1 "$v" 2099-01-01T00:00:00Z; hsay a2 "${full}hold" "$late"
+      ans "$v"; wno approve
+    done
+  done
+  : > "$SUPT"; hsay a1 "alfa merge-1 approve" 2099-01-01T00:00:00Z; hsay a2 hold 2099-01-01T00:01:00Z
+  ans "alfa merge-1 approve"; wno approve
+  hsay a3 "alfa merge-1 approve" 2099-01-01T00:02:00Z; ans "alfa merge-1 approve"; chk '[ "$RC" = 0 ] && [ "$(nans)" = 1 ]'
+  fin "always-ask: a later hold beats an earlier approve in the full form"
+}
+
+grp_landing() {
+  local not="merge policy: refused — starter half not landed — run team-starter-land.sh alfa, then retry"
+  lfx() { efx "$1"; starter; }
+  word() { mp; sent "$(card_id)"; hsay "$1" merge 2099-01-01T00:00:00Z; ans merge; chk '[ "$RC" = 0 ]'; }
+  waitland() { gates; chk '[ "$GRC" = 011 ] && [ "$(grep -cxF -- "$not" <<<"$GOUT")" = 2 ]'; }
+  lfx wa; plevel '{"level":3}'; case_branch docs e_docs; printf 'n\n' > "$W/n.md"; wcommit n
+  word w1; waitland
+  land; chk '[ "$RC" = 0 ] && [ -f "$(RCPT)" ]'
+  gi; chk '[ "$RC" = 0 ] && [ "$(card_id)" = merge-1 ]'
+  gate recheck --pr 7 --pin "project=$(ptip):$(ltip)"; chk '[ "$RC" = 0 ] && [ "$(rj ".cards | length")" = 1 ]'
+  lfx wb; plevel '{"level":3}'; case_branch docs e_docs; printf 'n\n' > "$W/n.md"; wcommit n; word w1
+  printf '#!/bin/sh\necho "remote: refused" >&2\nexit 1\n' > "$SO/hooks/pre-receive" && chmod +x "$SO/hooks/pre-receive" || die "wb hook"
+  land; chk '[ "$RC" = 4 ] && [ ! -e "$(RCPT)" ]'
+  gi; chk '[ "$RC" = 1 ] && [ "$OUT" = "$not" ]'
+  lfx wc; plevel '{"level":3}'; case_branch docs e_docs; word w1; waitland
+  land; chk '[ "$RC" = 0 ] && [ -f "$(RCPT)" ]'
+  gi; chk '[ "$RC" = 0 ] && [ "$(card_id)" = merge-1 ]'
+  lfx wd; set_policy '{"mode":"enforce"}'; case_branch docs e_docs; whook; mp; approve s1
+  gi; chk '[ "$RC" = 0 ]'
+  fin "always-ask: integrate and recheck wait for the starter landing"
+}
+
+GROUPS_639="overlay invalid same delegated probe word wait later landing"
+GTOP="$T"
+for g in $GROUPS_639; do
+  ( T="$GTOP/g-$g"; mkdir -p "$T/home" "$T/tmp"; n=0; fail=0; W=""; "grp_$g"; echo "END $g $n $fail" ) > "$GTOP/g-$g.log" 2>&1 &
+done
+# groups_report — waits for the groups, prints them and adds their counts; one that stopped early fails
+groups_report() {
+  local g e
+  wait
+  for g in $GROUPS_639; do
+    grep -v '^END ' "$GTOP/g-$g.log"
+    e="$(sed -n "s/^END $g //p" "$GTOP/g-$g.log")"
+    if [ -n "$e" ]; then n=$((n + ${e% *})); [ "${e#* }" = 0 ] || fail=1
+    else echo "FAIL [group $g stopped early]"; fail=1; fi
+  done
+}
+
 efx d1; set_policy '{"mode":"enforce"}'; case_branch ci e_ci; mp
 chk 'has "decision: open — card: merge-1 (unsent)"'
 dlibs; grant_nhn "delegate no-human-needed for 7d team all"; chk '[ "$DGRC" = 0 ]'
@@ -1240,6 +1519,22 @@ done
 OUT="$(payload "$CL/notes.md" | CLAUDE_PROJECT_DIR="$CL" bash "$SRC/.claude/hooks/guard-team-memory.sh" 2>&1)"; RC=$?
 chk '[ "$RC" = 0 ]'
 fin "ledger: memory guard denies a ledger edit"
+# #639: the personal level is the developer's — for every session of a clone, between stages too.
+mv "$CL/.agents/team/session.json" "$T/ledger-session.json"
+for s in between role; do
+  [ "$s" = between ] || mv "$T/ledger-session.json" "$CL/.agents/team/session.json"
+  for f in "$M/.claude/personal.local.json" "$M/.claude/lib/../personal.local.json" "$M/.CLAUDE/Personal.Local.json" \
+    "$CL/.claude/personal.local.json" .claude/personal.local.json; do
+    OUT="$(cd "$CL" && payload "$f" | CLAUDE_PROJECT_DIR="$CL" bash "$SRC/.claude/hooks/guard-team-memory.sh" 2>&1)"; RC=$?
+    chk '[ "$RC" = 2 ] && grep -qF "the personal level is the developer" <<<"$OUT"'
+  done
+  OUT="$(payload "$CL/notes.md" | CLAUDE_PROJECT_DIR="$CL" bash "$SRC/.claude/hooks/guard-team-memory.sh" 2>&1)"; RC=$?
+  chk '[ "$RC" = 0 ]'
+done
+OUT="$(payload "$M/.claude/personal.local.json" | CLAUDE_PROJECT_DIR="$M" bash "$SRC/.claude/hooks/guard-team-memory.sh" 2>&1)"; RC=$?
+chk '[ "$RC" = 0 ]'
+fin "personal level: memory guard denies an edit of the level file"
 
+groups_report
 echo "checks=$n"
 if [ "$fail" = 0 ]; then echo "team-merge-policy-test: OK"; else echo "team-merge-policy-test: FAILED"; exit 1; fi

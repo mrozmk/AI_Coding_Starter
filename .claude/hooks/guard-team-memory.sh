@@ -12,13 +12,15 @@
 # docs/**; the wrapup writes it through team-standards.sh) in team mode; contract:
 # .agents/reference/team-mode.md. Also blocks, for every role, a write into the Supervisor's overlap
 # review ledger <main>/.agents/team/overlap/ (#394) and its merge-policy ledger
-# <main>/.agents/team/merge-policy/ (#452). MUST be registered synchronously. Fails open.
+# <main>/.agents/team/merge-policy/ (#452), and — in any team clone, between stages too — of a
+# .claude/personal.local.json, the developer's personal level (#639). MUST be registered
+# synchronously. Fails open.
 
 command -v jq >/dev/null 2>&1 || exit 0
 
 ROOT="${CLAUDE_PROJECT_DIR:-$PWD}"
 SESSION="$ROOT/.agents/team/session.json"
-[ -f "$SESSION" ] || exit 0
+[ -f "$SESSION" ] || [ -f "$ROOT/.agents/team/team.json" ] || exit 0
 
 PAYLOAD=$(cat)
 FILE=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.file_path // ""' 2>/dev/null)
@@ -33,6 +35,12 @@ ledger_hit() { case "$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')" in
 real() { python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1" 2>/dev/null; }
 OVF="$FILE"; case "$OVF" in /*) ;; *) OVF="$ROOT/$OVF" ;; esac
 OVR="$(real "$OVF" || true)"
+case "$(printf '%s\n%s\n' "$OVF" "$OVR" | tr '[:upper:]' '[:lower:]')" in
+  */.claude/personal.local.json$'\n'*|*/.claude/personal.local.json)
+    echo "team mode: the personal level is the developer's, from the main checkout — /setup:personal (refused)" >&2
+    exit 2 ;;
+esac
+[ -f "$SESSION" ] || exit 0
 if ledger_hit overlap "$OVF" || { [ -n "$OVR" ] && ledger_hit overlap "$OVR"; }; then
   echo "team mode: the overlap review ledger is the Supervisor's — team-overlap.sh record and team-starter-land.sh only (refused)" >&2
   exit 2

@@ -62,10 +62,10 @@ while IFS= read -r line; do
 done < <(printf '%s\n' "$BODY" | grep -E -- '--auto-complete|--bypass-policy|gh pr merge' || true)
 N=$((N + 1))
 
-# (6) Identity is never claimed for Azure; profile example defaults off.
+# (6) Identity is never claimed for Azure; the profile example shows the recommended level-4 value.
 has 'not verified — the identity behind your `az repos` credentials'
-jq -e '.workflow.pr_open == false and (.workflow._pr_open_doc | length) > 0' \
-  "$ST/.claude/project-profile.json.example" >/dev/null || fail "profile example: workflow.pr_open must default to false, with a doc line"
+jq -e '.workflow.pr_open == true and (.workflow._pr_open_doc | length) > 0' \
+  "$ST/.claude/project-profile.json.example" >/dev/null || fail "profile example: workflow.pr_open must be the recommended true, with a doc line"
 N=$((N + 2))
 
 # ---- #611: the resolver, the typed outcome, the solo merge handoff, /hot-fix ----
@@ -226,7 +226,7 @@ done
 echo "PASS hot-fix names the no-question case"; N=$((N + 1))
 
 # (13)
-jq -e '.workflow.solo_merge == false and (.workflow._solo_merge_doc | length) > 0 and (.workflow._pr_local_doc | test("Never local"))' \
+jq -e '.workflow.solo_merge == true and (.workflow._solo_merge_doc | length) > 0 and (.workflow._pr_local_doc | test("Never local"))' \
   "$ST/.claude/project-profile.json.example" >/dev/null || fail "profile example: solo_merge and _pr_local_doc"
 echo "PASS profile example documents solo_merge and pr.local.json"; N=$((N + 1))
 

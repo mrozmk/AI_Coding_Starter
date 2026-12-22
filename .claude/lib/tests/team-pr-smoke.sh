@@ -1537,6 +1537,32 @@ echo "PASS [enforce: integrate publishes an approved revision]"
 rm -f "$MAIN/.claude/claude-profile"
 c_policy 'del(.teams.policy.merge)'
 
+# (C-level3, #639) no trunk policy, but this machine's personal level is 3: the real integrator stops
+# on the card and publishes after the one typed word.
+L="level 3: integrate publishes only after the word merge"
+mk_ready lvl 191
+jq --arg r "$RUNC" '.run = $r | .mode = "cli"' "$MAIN/.agents/team/anchors/lvl.json" > "$WORK/anc" \
+  && mv "$WORK/anc" "$MAIN/.agents/team/anchors/lvl.json"
+printf '.claude/personal.local.json\n' >> "$MAIN/.git/info/exclude"
+printf '{"level":3}\n' > "$MAIN/.claude/personal.local.json"
+run "$MAIN" $MC lvl
+expect 0 "VERDICT: ok" "merge check lvl"
+MC_LV="$(cksum < "$RDC/merge-check.json")"; T_LV="$(bare rev-parse "refs/heads/$TRUNK")"
+run "$MAIN" $IT lvl
+expect 3 "merge policy: refused — ask — always-ask" "$L (before the word)"
+[ "$(bare rev-parse "refs/heads/$TRUNK")" = "$T_LV" ] || fail "$L: the trunk moved on a refusal"
+CID="$(jq -r '.cards[-1].id' "$MAIN/.agents/team/merge-policy/lvl-$RUNC.json")"
+run "$MAIN" env TEAM_SESSION_ROLE=Supervisor bash .claude/lib/team-merge-policy.sh lvl sent "$CID"
+expect 0 "sent: $CID" "$L (sent)"
+smoke_operator_types u-lvl merge human
+run "$MAIN" env TEAM_SESSION_ROLE=Supervisor bash .claude/lib/team-merge-policy.sh lvl answer --text merge
+expect 0 "recorded: lvl $CID approve" "$L (the word)"
+run "$MAIN" $IT lvl
+expect 0 "integrated: PR #191 into $TRUNK" "$L"
+[ "$(cksum < "$RDC/merge-check.json")" = "$MC_LV" ] || fail "$L: the merge check ran again"
+echo "PASS [$L]"
+rm -f "$MAIN/.claude/claude-profile" "$MAIN/.claude/personal.local.json"
+
 # (C-settings) #455 — integrate runs the settings classifier itself, under its lock
 pty_run() { if [ "$(uname)" = Darwin ]; then script -q /dev/null "$@"; else script -qec "$(printf '%q ' "$@")" /dev/null; fi; }
 pty_feed() {  # pty_feed <answer> — types <answer> once the prompt shows; never before it

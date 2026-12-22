@@ -1174,7 +1174,8 @@ smoke_repos() {
     "$SRC/.claude/lib/team_transcript.py" "$SRC/.claude/lib/team_settings_diff.py" \
     "$SRC/.claude/lib/team_audit.py" "$SRC/.claude/lib/team_prompt_authority.py" \
     "$SRC/.claude/lib/team_wrapup.py" "$SRC/.claude/lib/team_overlap.py" \
-    "$SRC/.claude/lib/team_merge_policy.py" "$SRC/.claude/lib/team_prompt_ansi.py" "$SEED/.claude/lib/"
+    "$SRC/.claude/lib/team_merge_policy.py" "$SRC/.claude/lib/personal_settings.py" \
+    "$SRC/.claude/lib/team_prompt_ansi.py" "$SEED/.claude/lib/"
   # The merge policy gate (#453) of integrate and the recheck reads the trunk through trunk-trust.
   mkdir -p "$SEED/.claude/lib/trunk-trust" && cp "$SRC/.claude/lib/trunk-trust/trunk_trust.py" "$SEED/.claude/lib/trunk-trust/"
   mkdir -p "$SEED/.claude/hooks/lib"
@@ -1275,15 +1276,17 @@ cancelled_by_event() {  # cancelled_by_event <label> — the runner stopped on C
 }
 on_event() { export CANCEL_ON="$1" CANCEL_AT=60; }  # on_event <line> — stop the runner on that line
 
-# smoke_operator_types <uuid> <text> — the Supervisor's window: a registered session in $MAIN whose
-# transcript ($SUPT, under the declared Claude profile $WORK/cc) gets the Operator's typed line.
+# smoke_operator_types <uuid> <text> [human] — the Supervisor's window: a registered session in $MAIN
+# whose transcript ($SUPT, under the declared Claude profile $WORK/cc) gets the Operator's typed line;
+# `human` marks the row as typed by a person, as Claude Code does (#639: a one-word answer needs it).
 smoke_operator_types() {
   mkdir -p "$WORK/cc" "$MAIN/.agents/team/registry"
   printf '%s\n' "$WORK/cc" > "$MAIN/.claude/claude-profile"
   jq -n --arg c "$MAIN" '{address: "Supervisor", session_id: "sup-1", cwd: $c}' > "$MAIN/.agents/team/registry/Supervisor.json"
   SUPT="$WORK/cc/projects/$(printf '%s' "$MAIN" | sed 's/[^A-Za-z0-9]/-/g')/sup-1.jsonl"; mkdir -p "$(dirname "$SUPT")"
-  jq -nc --arg u "$1" --arg t "$2" '{type: "user", uuid: $u, timestamp: "2099-01-01T00:00:00Z",
-    message: {role: "user", content: $t}}' >> "$SUPT"
+  jq -nc --arg u "$1" --arg t "$2" --arg h "${3:-}" '{type: "user", uuid: $u, timestamp: "2099-01-01T00:00:00Z",
+    message: {role: "user", content: $t}}
+    + (if $h == "human" then {origin: {kind: "human"}, promptSource: "typed"} else {} end)' >> "$SUPT"
 }
 
 # mkdir_spy <path glob> — writes $WORK/spy/mkdir (put "$WORK/spy" first on PATH) and empties
