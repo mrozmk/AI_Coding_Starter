@@ -51,6 +51,7 @@ case "$1" in
   new-session) shift; n=""
     while [ $# -gt 0 ]; do case "$1" in -s) n="$2"; shift 2 ;; -c|-e) shift 2 ;; *) shift ;; esac; done
     [ ! -f "$D/$n" ] || { echo "duplicate session: $n" >&2; exit 1; }
+    [ -z "${STUB_STORE_AT_LAUNCH:-}" ] || cp "$MAINP/.agents/team/registry/Supervisor.hooks.jsonl" "$STUB_STORE_AT_LAUNCH"
     echo "${STUB_FG:-claude}" > "$D/$n"; exit 0 ;;
   display-message)
     case "$*" in
@@ -519,6 +520,39 @@ noline "--session-id" "$WORK/res" "(13) a new session id"; noline "You are Super
 run "$MAIN" $RS resume Astra; expect 2 "Codex roles restore fresh" "(13) Codex"
 rm -f "$REG/Fable.json"; run "$MAIN" $RS resume Fable; expect 1 "no previous session for Fable" "(13) no record"
 run "$MAIN" $RS stop all; expect 0 "" "(13) stop all"
+# #633: a resume leaves an unfinished line before the launch, so no older clean line of the
+# conversation vouches for a window whose own hook never reported.
+HK="$REG/Supervisor.hooks.jsonl"; C633="$(cd "$WORK" && pwd -P)"
+clean633() {
+  jq -nc --arg s "$S1" --arg c "$C633" '{session_id: $s, at: "2026-01-01T00:00:00Z", proc: "1 p1", config_dir: $c, clean: false, digest: "",
+    cause: "launch snapshot not finished", safe_cause: "launch snapshot not finished", foreign: false}
+    | ., (. + {clean: true, digest: "d", cause: "", safe_cause: ""})'
+}
+pv633() { ( . "$SRC/.claude/lib/team-evidence.sh"; team_evidence_sup_provenance "$MAINP" "$S1" "$C633" ) 2>&1 || true; }
+clean633 > "$HK"; rm -f "$WORK/at-launch"
+[ -z "$(pv633)" ] || fail "(13) #633 fixture: the store is not clean: $(pv633)"
+STUB_STORE_AT_LAUNCH="$WORK/at-launch" run "$MAIN" $RS resume Supervisor; expect 0 "Supervisor: resumed $S1" "(13) #633 resume"
+[ "$(wc -l < "$WORK/at-launch" | tr -d ' ')" = 3 ] && tail -n 1 "$WORK/at-launch" | jq -e --arg s "$S1" '.session_id == $s and .proc == ""
+  and .clean == false and .cause == "launch snapshot not finished"' >/dev/null || { cp "$WORK/at-launch" "$WORK/out"; fail "(13) #633 no unfinished line at the launch"; }
+[ "$(pv633)" = "launch snapshot not finished" ] || fail "(13) #633 the older clean line still vouches: $(pv633)"
+run "$MAIN" $RS stop Supervisor; expect 0 "" "(13) #633 stop"
+rm -f "$HK"; mkdir "$HK"; clr; run "$MAIN" $RS resume Supervisor; expect 1 "cannot write the launch snapshot of Supervisor" "(13) #633 no write"
+noline "new-session" "$STUB_LOG" "(13) #633 launched without its line"; rmdir "$HK"
+# A resume that waited for the lock while another one brought the role up.
+clean633 > "$HK"; cp "$HK" "$WORK/hk.keep"
+( . "$SRC/.claude/lib/roles-lib.sh"; roles_lock "$REG" 5; : > "$WORK/locked"; while [ ! -e "$WORK/unlock" ]; do sleep 0.1; done; roles_unlock "$REG" ) & LK633=$!
+for i in $(seq 1 50); do [ ! -e "$WORK/locked" ] || break; sleep 0.1; done
+(cd "$MAIN" && TEAM_ROLES_LOCK_WAIT=20 $RS resume Supervisor) > "$WORK/waited" 2>&1 & W633=$!
+sleep 2; echo claude > "$STUB_TMUX_DIR/smk-supervisor"; : > "$WORK/unlock"
+rc=0; wait "$W633" || rc=$?; wait "$LK633" || true
+cp "$WORK/waited" "$WORK/out"; [ "$rc" = 1 ] && grep -q "Supervisor is running" "$WORK/out" || fail "(13) #633 a resume that waited: rc $rc"
+cmp -s "$HK" "$WORK/hk.keep" || fail "(13) #633 a refused resume wrote a line"
+run "$MAIN" $RS stop Supervisor; expect 0 "" "(13) #633 stop again"
+run "$MAIN" $RS up Fable; expect 0 "Fable: started" "(13) #633 Fable"; run "$MAIN" $RS stop Fable; expect 0 "" "(13) #633 stop Fable"
+run "$MAIN" $RS resume Fable; expect 0 "Fable: resumed" "(13) #633 resume Fable"
+cmp -s "$HK" "$WORK/hk.keep" || fail "(13) #633 an Advisor's resume wrote a line"
+run "$MAIN" $RS stop all; expect 0 "" "(13) #633 stop all"; rm -f "$HK" "$REG/Fable.json"
+echo "PASS #633 (13) a resume leaves an unfinished snapshot line before the launch"
 echo "team-smoke-roles: (13) resume, stopped OK"
 
 # ---- (13b) resume rings a role whose inbox holds messages, once; an empty inbox → no ring ------------

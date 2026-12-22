@@ -966,8 +966,17 @@ sup_on() {
   jq -n --arg c "$MAIN" '{address: "Supervisor", backend: "tmux", name: "smk-Supervisor", session_id: "sup-1", cwd: $c}' > "$SREG22"
   grep -qx Supervisor "$WORK/alive" 2>/dev/null || echo Supervisor >> "$WORK/alive"
   echo "- **Relayed by the Supervisor.** apply it" > "$RD/lead-99.prompt.md"
+  # #633: the window's generated profile and its launch snapshot.
+  mkdir -p "$MAIN/.agents/team/watch/profiles"
+  echo '{"env":{"CLAUDE_CODE_PLUGIN_DIRS":""}}' > "$MAIN/.agents/team/watch/profiles/Supervisor.settings.json"
+  sup_snap22 '{clean: true, digest: "d", cause: "", safe_cause: ""}'
 }
-sup_off() { rm -f "$SREG22" "$RD/lead-99.prompt.md"; }
+SUPH22="$MAIN/.agents/team/registry/Supervisor.hooks.jsonl"
+sup_snap22() {  # sup_snap22 <result fields> — the store: one process, a boundary and that result
+  jq -nc --arg c "$(cd "$HOME/.claude" && pwd -P)" '"launch snapshot not finished" as $x | {session_id: "sup-1", at: "2000-01-01T00:00:00Z",
+    proc: "1 p1", config_dir: $c, clean: false, digest: "", cause: $x, safe_cause: $x, foreign: false} | ., (. + '"$1"')' > "$SUPH22"
+}
+sup_off() { rm -f "$SREG22" "$RD/lead-99.prompt.md" "$SUPH22"; }
 fresh; TEAM_UNASKED_GRACE_SECS=3600 unasked
 [ "$(nb)" = 0 ] || fail "(m) a reminder inside the grace: $(cat "$WORK/bells")"
 fresh; TEAM_UNASKED_GRACE_SECS=0 TEAM_ASK_RERING_SECS=3600 unasked
@@ -994,6 +1003,16 @@ fresh; TEAM_UNASKED_GRACE_SECS=0 TEAM_ASK_RERING_SECS=0 unasked
   && grep -qF "W oknie Supervisora wpisz \`alfa $DR " "$WORK/bells" && no_cmd "$WORK/bells" \
   && grep -q "^warn: $DR waits for the Operator's reply in the Supervisor window — dialog unreliable (" "$WORK/uq.out" \
   || fail "(m) a registration change after launch: $(cat "$WORK/bells") $(cat "$WORK/uq.out")"
+SH22="$( . "$MAIN/.claude/lib/team-evidence.sh"; team_evidence_sup_hooks "$MAIN" "$HOME/.claude" || true)"
+[ "${SH22%% *}" = clean ] || fail "(m) fixture: the Supervisor's profile is not clean: $SH22"
+sup_snap22 '{cause: "user mod x", safe_cause: "user mod x"}'
+fresh; TEAM_UNASKED_GRACE_SECS=0 TEAM_ASK_RERING_SECS=0 unasked
+[ "$(nb)" = 1 ] && grep -qF "no trusted channel is open (the Supervisor window cannot prove a typed reply" "$WORK/bells" \
+  && grep -qF "$DR waits and why; no command, no typed reply" "$WORK/bells" \
+  && ! grep -qF "W oknie Supervisora" "$WORK/bells" && no_cmd "$WORK/bells" \
+  || fail "(m) #633 a shared cause: $(cat "$WORK/bells") $(cat "$WORK/uq.out")"
+sup_on
+echo "PASS #633 (m) a shared cause keeps the ring on pending"
 if [ -f "$WORK/slj.keep" ]; then cp "$WORK/slj.keep" "$SLJ"; else rm -f "$SLJ"; fi
 echo "team-smoke-22: (m) a registration change after launch degrades the reminder OK"
 jq '.lead_ask_hooks["sid-lead"].clean = false | .lead_ask_hooks["sid-lead"].cause = "user profile: .* matcher"' "$WORK/anc.keep" > "$ANC22"

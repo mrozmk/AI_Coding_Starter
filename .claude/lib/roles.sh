@@ -593,6 +593,18 @@ resume_ring() {
   else echo ", inbox $n waiting — ring $rc"; fi
 }
 
+# resume_ready <role> → sets resume's `sid`, or refuses (rc 1): the role is gone and has a conversation.
+resume_ready() {
+  sh_alive "$1" --main "$MAIN" 2>/dev/null
+  case $? in
+    3) ;;
+    0) echo "refused: $1 is running" >&2; return 1 ;;
+    *) echo "refused: $1: liveness probe failed" >&2; return 1 ;;
+  esac
+  sid="$(sh_record_get "$MAIN" "$1" session_id)"
+  [[ "$sid" =~ ^[A-Za-z0-9-]{8,64}$ ]] || { echo "refused: no previous session for $1" >&2; return 1; }
+}
+
 # resume <Role> — a gone Claude role on its previous conversation, started like `up` otherwise.
 resume() {
   local r="${1:-}" sid name cmd ch err rc=0 lb
@@ -600,20 +612,19 @@ resume() {
   roles_validate || exit 2
   standing "$r" || { echo "error: $r is not a standing, enabled role of teams.sessions" >&2; exit 2; }
   [ "$(roles_cfg "$r" cli)" = claude ] || { echo "refused: Codex roles restore fresh — bash .claude/lib/roles.sh up $r" >&2; exit 2; }
-  sh_alive "$r" --main "$MAIN" 2>/dev/null
-  case $? in
-    3) ;;
-    0) echo "refused: $r is running" >&2; exit 1 ;;
-    *) echo "refused: $r: liveness probe failed" >&2; exit 1 ;;
-  esac
-  sid="$(sh_record_get "$MAIN" "$r" session_id)"
-  [[ "$sid" =~ ^[A-Za-z0-9-]{8,64}$ ]] || { echo "refused: no previous session for $r" >&2; exit 1; }
+  resume_ready "$r" || exit 1
   roles_lock "$REG" "${TEAM_ROLES_LOCK_WAIT:-30}" || exit 1
   trap 'roles_unlock "$REG"' EXIT
+  resume_ready "$r" || exit 1   # again: another resume may have held the lock
   ch="$(codex_home)" || { echo "refused: $ch" >&2; exit 1; }
   ch="${ch:-${CODEX_HOME:-}}"
   materialize "$r" || exit 1
   cmd="$(launch_cmd "$r" "$sid" resume)" || exit 2
+  # #633: until the new window's hook reports, no older clean snapshot may vouch for this conversation.
+  if [ "$r" = Supervisor ]; then
+    { . "$LIB/team-evidence.sh" && team_evidence_sup_boundary "$MAIN" "$sid"; } \
+      || { echo "refused: cannot write the launch snapshot of $r" >&2; exit 1; }
+  fi
   err="$(mktemp "${TMPDIR:-/tmp}/roles-start.XXXXXX")"
   lb=(); ! is_advisor "$r" || lb=(--label class=Advisor)
   # --session-id: the record keeps the conversation's id until the live session's hook confirms it.

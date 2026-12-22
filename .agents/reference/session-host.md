@@ -227,6 +227,10 @@ Sourced callers use these; they are not CLI verbs.
     new one) and `last_seen`. With Claude's messaging socket in the environment it also writes
     `<address>.reg.json` (socket, token, pid, session_id, the doorbell's registration) and names
     it in the record's `reg`;
+  - the Supervisor window in the main checkout: `Supervisor.hooks.jsonl` beside the records, 0600,
+    append only — the launch snapshot a relayed reply needs (#633; [team-lead.md](team-lead.md) §7,
+    "The Supervisor window's snapshot"). `roles.sh resume` appends its unfinished line before the
+    launch and refuses the resume when it cannot;
   - a TeamLead in its clone: the identity guard, `teamlead.json`, the `<team>-lead` record, and
     `<team>-lead.reg.json` in the main registry;
   - a role session (`TEAM_SESSION_ROLE`): the contract line on every source, so the role is back in

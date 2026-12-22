@@ -418,9 +418,9 @@ echo "hc $*" >> "$STUB_LOG"
 echo '{"name":"fix-login","tab":{"name":"Main"},"state":"live"}'
 STUB
 chmod +x "$B2/tmux" "$B2/hc"
-hr() {  # hr <hook> <dir> <session id> [env…] → RC, $WORK/out
+hr() {  # [SRC_EV=<source>] hr <hook> <dir> <session id> [env…] → RC, $WORK/out
   local h="$1" d="$2" sid="$3"; shift 3
-  set +e; printf '{"session_id":"%s","transcript_path":"/nonexistent","hook_event_name":"SessionStart","source":"startup"}' "$sid" \
+  set +e; printf '{"session_id":"%s","transcript_path":"/nonexistent","hook_event_name":"SessionStart","source":"%s"}' "$sid" "${SRC_EV:-startup}" \
     | env "$@" PATH="$B2:$PATH" HC_BIN="$B2/hc" CLAUDE_PROJECT_DIR="$d" bash "$h" > "$WORK/out" 2>&1; RC=$?; set -e
 }
 NOV="-u HARNESS_ADDRESS -u HARNESS_REGISTRY -u HARNESS_MAIN -u TEAM_SESSION_ROLE -u HC_TERMINAL_ID -u TMUX -u TMUX_PANE -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN"
@@ -460,6 +460,132 @@ hr "$SR" "$MAIN" sess-0005-eeee $NOV HARNESS_ADDRESS=Supervisor HARNESS_REGISTRY
   && [ "$(head -n 1 "$SS" | jq -r .session_id)" = sess-old-0012 ] \
   || fail "(24) the Supervisor's session history: $(wc -l < "$SS" | tr -d ' ') lines, last $(tail -n 1 "$SS" | jq -r .session_id), not the last 50"
 echo "team-smoke-host: (24) the Supervisor's session history OK"
+
+# #633: the Supervisor window's launch snapshot. A fake window: a `claude` that is bash, started with
+# roles.sh's flags; its driver runs the hook once per event, so several events share one process.
+HK="$REG/Supervisor.hooks.jsonl"; rm -f "$HK"
+C633="$WORK/cc633"; mkdir -p "$C633"; C633="$(cd "$C633" && pwd -P)"
+PF633=".agents/team/watch/profiles/Supervisor.settings.json"; mkdir -p "$MP/$(dirname "$PF633")"
+echo '{"env":{"CLAUDE_CODE_PLUGIN_DIRS":""}}' > "$MP/$PF633"
+ln -s /bin/bash "$B2/claude"
+# The inventory's temporary directory: slow, or held until a release file, when a case asks for it.
+printf '#!/usr/bin/env bash\n[ -z "${STUB_SLOW:-}" ] || sleep 6\nif [ -n "${STUB_HOLD:-}" ]; then for i in $(seq 1 60); do [ ! -e "$STUB_HOLD" ] || break; sleep 0.03; done; fi\nexec %s "$@"\n' \
+  "$(command -v mktemp)" > "$B2/mktemp"; chmod +x "$B2/mktemp"
+cat > "$WORK/drv633.sh" <<'DRV'
+for e in $EV633; do
+  printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"%s"}' "${e#*:}" "${e%%:*}" | bash "$SR633"
+done
+DRV
+win() {  # [LN=<launch flags>] win "<source>:<id> …" [env…] -- [claude flags…] → $WORK/out
+  local ev="$1" e=() l; shift; l="${ev%% *}"; l="${LN:---session-id ${l#*:}}"
+  while [ "$1" != -- ]; do e+=("$1"); shift; done; shift
+  # shellcheck disable=SC2086
+  (cd "$MP" && env $NOV -u CLAUDE_CODE_PLUGIN_DIRS -u CLAUDE_CODE_PLUGIN_CACHE_DIR HARNESS_ADDRESS=Supervisor HARNESS_REGISTRY="$REG" \
+    CLAUDE_PROJECT_DIR="$MP" CLAUDE_CONFIG_DIR="$C633" PATH="$B2:$PATH" HC_BIN="$B2/hc" EV633="$ev" SR633="$SR" ${e[@]+"${e[@]}"} \
+    "$B2/claude" "$WORK/drv633.sh" --name Supervisor $l --model opus --settings "$PF633" "$@" -- "You are Supervisor") > "$WORK/out" 2>&1
+}
+hl() { jq -c --arg s "sess-633-$1" 'select(.session_id == $s)' "$HK" 2>/dev/null; }   # hl <nn> — that conversation's lines
+hn() { hl "$1" | grep -c . || true; }
+hq() { hl "$1" | jq -se "$2" >/dev/null 2>&1; }                                      # hq <nn> <jq on the array>
+sfail() { cp "$HK" "$WORK/out" 2>/dev/null || true; fail "(24) #633 $1"; }
+pv() {  # pv <nn> → PV, PRC: what a reader says about that conversation
+  PV="$(. "$SRC/.claude/lib/team-evidence.sh"; team_evidence_sup_provenance "$MP" "sess-633-$1" "$C633" 2>&1)" && PRC=0 || PRC=$?
+}
+BND='.clean == false and .cause == "launch snapshot not finished" and .foreign == false'
+FGN='.foreign == true and .clean == false and .cause == "resumed outside the Supervisor window"'
+
+win "startup:sess-633-01" --
+[ ! -s "$WORK/out" ] || fail "(24) #633 the hook printed something"
+hq 01 "length == 2 and (.[0] | $BND) and .[1].clean == true and (.[1].digest | length) == 64 and .[1].config_dir == \"$C633\"
+  and .[0].proc == .[1].proc and (.[0].proc | test(\"^[0-9]+ .+\")) and .[1].foreign == false" || sfail "a start: not a boundary and a clean result"
+[ "$(mode "$HK")" = 600 ] || sfail "the store's mode $(mode "$HK")"
+pv 01; [ "$PRC" = 0 ] || sfail "a clean start is refused: $PV"
+LN="--resume sess-633-01" win "resume:sess-633-01" --
+hq 01 "length == 4 and (.[2] | $BND) and .[3].clean == true and .[2].proc == .[3].proc and .[3].proc != .[1].proc" || sfail "a relaunch on --resume"
+echo "PASS #633 (24) a start records a boundary and a clean result"
+
+win "startup:sess-633-02 compact:sess-633-02 clear:sess-633-03" --
+[ "$(hn 02)" = 2 ] && [ "$(hn 03)" = 1 ] || sfail "clear or compaction: $(hn 02) and $(hn 03) lines, want 2 and 1"
+[ "$(hl 02 | tail -n 1 | jq -cS 'del(.session_id, .at)')" = "$(hl 03 | jq -cS 'del(.session_id, .at)')" ] || sfail "/clear did not carry the line"
+pv 03; [ "$PRC" = 0 ] || sfail "after /clear: $PV"
+echo "PASS #633 (24) clear carries the snapshot and a compaction adds nothing"
+
+# The process's own launch was never seen (the hook failed then): what it loaded is unknown for good.
+LN="--session-id sess-633-90" win "clear:sess-633-04 clear:sess-633-08 resume:sess-633-01" --
+hq 04 "length == 1 and (.[0] | $BND)" && hq 08 "length == 1 and (.[0] | $BND)" && hq 01 "length == 5 and (.[4] | $BND)" || sfail "an unseen launch, /clear first"
+pv 01; [ "$PRC" = 1 ] && [ "$PV" = "launch snapshot not finished" ] || sfail "an older clean line vouched for it: $PV"
+LN="--session-id sess-633-91" win "compact:sess-633-05" --; hq 05 "length == 1 and (.[0] | $BND)" || sfail "an unseen launch, compaction first"
+LN="--session-id sess-633-92" win "resume:sess-633-01" --; hq 01 "length == 6 and (.[5] | $BND)" || sfail "an unseen launch, a known conversation resumed"
+echo "PASS #633 (24) an unseen launch never becomes clean"
+
+T0=$SECONDS; win "startup:sess-633-20 clear:sess-633-21" STUB_SLOW=1 --
+[ $((SECONDS - T0)) -le 5 ] || sfail "a slow inventory held the hook $((SECONDS - T0)) s"
+hq 20 "length == 1 and (.[0] | $BND)" && hq 21 "length == 1 and (.[0] | $BND)" || sfail "an unfinished inventory"
+echo "PASS #633 (24) an unfinished inventory leaves the boundary"
+
+unc() {  # unc <nn> <text of the cause> — the boundary, then an unclean result naming it
+  hl "$1" | jq -se --arg c "$2" "length == 2 and (.[0] | $BND) and .[1].clean == false and (.[1].safe_cause | contains(\$c))" >/dev/null \
+    || sfail "$1: no unclean result naming '$2'"
+}
+win "startup:sess-633-30" -- --plugin-dir /x; unc 30 "--plugin-dir"
+win "startup:sess-633-31" -- --plugin-dir=/x; unc 31 "--plugin-dir"
+win "startup:sess-633-32" -- --disallowedTools "Bash(git checkout -- *)" --plugin-dir /x; unc 32 "--plugin-dir"
+LN="--resume sess-633-33" win "resume:sess-633-33" -- --disallowedTools "Bash(git checkout -- *)" --plugin-dir /x; unc 33 "--plugin-dir"
+P633="$WORK/pd633"; mkdir -p "$P633/.claude-plugin" "$P633/hooks"
+echo '{"name":"p"}' > "$P633/.claude-plugin/plugin.json"; echo '{"modules":["./m.js"]}' > "$P633/hooks/hooks.json"
+win "startup:sess-633-34" CLAUDE_CODE_PLUGIN_DIRS="$P633" --; unc 34 "plugin directory $P633"
+mkdir -p "$C633/skills/um/hooks"; win "startup:sess-633-35" --; unc 35 "user mod um"; rm -rf "$C633/skills"
+mkdir -p "$C633/plugins/mk/.claude-plugin"; echo '{"enabledPlugins":{"p@mk":true}}' > "$C633/settings.json"
+echo '{"plugins":[{"name":"p"}]}' > "$C633/plugins/mk/.claude-plugin/marketplace.json"
+jq -n --arg p "$P633" '{plugins: {"p@mk": [{installPath: $p}]}}' > "$C633/plugins/installed_plugins.json"
+jq -n --arg p "$C633/plugins/mk" '{mk: {installLocation: $p}}' > "$C633/plugins/known_marketplaces.json"
+win "startup:sess-633-36" --; unc 36 "enabled plugin p@mk"
+rm -rf "$C633/plugins" "$C633/settings.json"
+pv 36; [ "$PRC" = 1 ] && [[ "$PV" == "launch snapshot unclean: enabled plugin p@mk"* ]] || sfail "a plugin disabled after the launch: $PV"
+echo "PASS #633 (24) unclean launches are recorded unclean"
+
+win "startup:sess-633-06" --
+SRC_EV=resume hr "$SR" "$MP" sess-633-06 $NOV; SRC_EV=resume hr "$SR" "$MP" sess-633-06 $NOV
+hq 06 "length == 3 and (.[2] | $FGN)" || sfail "a hand resume, twice: not one foreign line"
+LN="--resume sess-633-06" win "resume:sess-633-06 clear:sess-633-07" --
+hq 06 "length == 5 and (.[3] | $BND) and .[4].clean == true" || sfail "the window took it back: no two lines"
+pv 06; [ "$PRC" = 1 ] && [ "$PV" = "resumed outside the Supervisor window" ] || sfail "a hand-resumed conversation: $PV"
+pv 07; [ "$PRC" = 0 ] || sfail "its /clear: $PV"
+cp "$HK" "$WORK/hk.keep"; hr "$SR" "$MP" sess-633-40 $NOV; hr "$SR" "$CL" sess-633-06 $NOV
+cmp -s "$HK" "$WORK/hk.keep" && [ ! -e "$CL/.agents/team/registry" ] || sfail "an unknown hand session or a team clone wrote a line"
+echo "PASS #633 (24) a hand resume marks the conversation for good"
+
+hr "$SR" "$MP" sess-633-09 $NOV; [ "$(hn 09)" = 0 ] || sfail "a hand session wrote a line"
+win "startup:sess-633-10 resume:sess-633-09 clear:sess-633-11 resume:sess-633-10" --
+hq 09 "length == 1 and (.[0] | $FGN)" && [ "$(hn 10)" = 2 ] && hq 11 'length == 1 and .[0].clean == true' || sfail "an unknown conversation resumed in the window"
+pv 09; [ "$PRC" = 1 ] || sfail "that conversation passes"
+pv 11; [ "$PRC" = 0 ] || sfail "the /clear after it: $PV"
+pv 10; [ "$PRC" = 0 ] || sfail "the window's own conversation: $PV"
+LN="--session-id sess-633-93" win "resume:sess-633-12" --
+hq 12 "length == 2 and (.[0] | $BND) and (.[1] | $FGN)" || sfail "an unseen launch with an unknown conversation"
+LN="--resume sess-633-12" win "resume:sess-633-12 clear:sess-633-13" --
+pv 12; [ "$PRC" = 1 ] || sfail "a clean process whitened a foreign conversation"
+pv 13; [ "$PRC" = 0 ] || sfail "the /clear of that process: $PV"
+win "startup:sess-633-15 compact:sess-633-14 clear:sess-633-16" --
+hq 14 "length == 1 and (.[0] | $FGN)" || sfail "a missed switch, seen at a compaction"
+pv 14; [ "$PRC" = 1 ] || sfail "that conversation passes (compaction)"
+pv 16; [ "$PRC" = 0 ] || sfail "the /clear after the compaction: $PV"
+echo "PASS #633 (24) an unknown conversation resumed in the window is marked"
+
+rm -f "$WORK/release"; win "startup:sess-633-17" STUB_HOLD="$WORK/release" -- & W633=$!
+for i in $(seq 1 60); do [ "$(hn 17)" = 0 ] || break; sleep 0.05; done
+( . "$SRC/.claude/lib/team-evidence.sh"; team_evidence_sup_boundary "$MP" sess-633-17 ) || sfail "no boundary written"
+: > "$WORK/release"; wait "$W633"
+hq 17 "length == 3 and (.[1] | $BND) and .[1].proc == \"\" and .[2].clean == true" || sfail "fixture: no late clean line"
+pv 17; [ "$PRC" = 1 ] && [ "$PV" = "launch snapshot not finished" ] || sfail "a late result counted: $PV"
+LN="--resume sess-633-17" win "resume:sess-633-17" --; pv 17; [ "$PRC" = 0 ] || sfail "the next launch: $PV"
+echo "PASS #633 (24) a late result of a crashed start is ignored"
+
+mv "$HK" "$WORK/hk.real"; cp "$WORK/hk.real" "$WORK/hk.keep"; ln -s "$WORK/hk.real" "$HK"
+win "startup:sess-633-50" --; SRC_EV=resume hr "$SR" "$MP" sess-633-02 $NOV
+cmp -s "$WORK/hk.real" "$WORK/hk.keep" || fail "(24) #633 a symlinked store was written"
+rm -f "$HK" "$B2/claude" "$B2/mktemp"
+echo "PASS #633 (24) a symlinked store is not written"
 
 # ---- (25) session-registry: a team stage in its clone ------------------------------------------------
 echo '{"address":"alfa-coder","backend":"tmux","session_id":"s1"}' > "$REG/alfa-coder.json"

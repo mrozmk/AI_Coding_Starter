@@ -275,6 +275,14 @@ git -C "$MAIN" add -A >/dev/null && git -C "$MAIN" commit -qm profile || die "ma
 SUPT="$T/cc/projects/$(printf '%s' "$MAIN" | sed 's/[^A-Za-z0-9]/-/g')/sup-1.jsonl"; mkdir -p "$(dirname "$SUPT")"
 mkdir -p "$MAIN/.agents/team/registry"
 jq -n --arg c "$MAIN" '{address: "Supervisor", session_id: "sup-1", cwd: $c}' > "$MAIN/.agents/team/registry/Supervisor.json"
+# #633: the window's generated profile and a clean launch snapshot, which a relay needs.
+mkdir -p "$MAIN/.agents/team/watch/profiles"
+echo '{"env":{"CLAUDE_CODE_PLUGIN_DIRS":""}}' > "$MAIN/.agents/team/watch/profiles/Supervisor.settings.json"
+jq -nc --arg c "$(cd "$T/cc" && pwd -P)" '"launch snapshot not finished" as $x | {session_id: "sup-1", at: "2000-01-01T00:00:00Z", proc: "1 p1",
+  config_dir: $c, clean: false, digest: "", cause: $x, safe_cause: $x, foreign: false}
+  | ., (. + {clean: true, digest: "d", cause: "", safe_cause: ""})' > "$MAIN/.agents/team/registry/Supervisor.hooks.jsonl"
+SUPH="$(. "$MAIN/.claude/lib/team-evidence.sh"; team_evidence_sup_hooks "$MAIN" "$T/cc")"
+[ "${SUPH%% *}" = clean ] || die "the Supervisor profile of the fixture is not clean: $SUPH"
 SR() { (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor bash "$MAIN/.claude/lib/team-lead.sh" decision relay "$@") > "$T/sr.out" 2>&1; SRRC=$?; }
 newrun g9; fresh_web; mkdir -p "$DDIR"; echo "- **Relayed by the Supervisor.** apply it" > "$RD/lead-1.prompt.md"; : > "$SUPT"
 bfile "$T/b11.json" "[$(ent "$C3")]"

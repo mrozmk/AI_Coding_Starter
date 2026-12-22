@@ -41,7 +41,7 @@ CLASSES = os.path.join(HERE, "clearance-classes.json")
 FILE_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 TOOLS = ("Bash", "WebFetch") + FILE_TOOLS
 MANAGED = "/Library/Application Support/ClaudeCode/managed-settings.json"
-LEDGER = re.compile(r"/\.agents/team/(?:clearance|relays|delegated|mandate\.json)(?:$|[./-])"
+LEDGER = re.compile(r"/\.agents/team/(?:clearance|relays|delegated|mandate\.json|registry/supervisor\.hooks\.jsonl)(?:$|[./-])"
                     r"|/\.agents/team/runs/[^/]+/(?:r[0-9]+/)?(?:asks|decisions)(?:$|/)")
 HOOK_CMD = re.compile(r'^(?:[A-Z_][A-Z0-9_]*=\S*\s+)*bash\s+"?([^"\s]+)"?(?:\s+[A-Z]+)?$')
 PROTECTED_BASE = ("settings*.json", "*.settings.json")

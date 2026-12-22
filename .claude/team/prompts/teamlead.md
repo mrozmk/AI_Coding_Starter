@@ -330,19 +330,20 @@ Every decision for the Operator goes one way:
 - `unasked d-<n>: …` → run `… decision list {{TEAM}} --pending` first; raise the dialog only for a
   decision still pending whose dialog you have not raised and whose route is `dialog`.
 - **Where the Operator answers — the fallback order.** Read the route first
-  (`… decision channel {{TEAM}} d-<n>`):
+  (`… decision channel {{TEAM}} d-<n>`), and again after a `--from-ask` exit 7 naming the
+  registrations, the launch snapshot or a session the anchor does not record (e.g. after `/clear`)
+  and after an `unasked d-<n>: the dialog is unreliable here …` doorbell: the route decides what
+  you do, `pending` included.
   1. `route: dialog` — the dialog, re-raised after a dismissal.
-  2. `route: relay — W oknie Supervisora wpisz …`, or a refusal or ring naming the Supervisor
-     window (`--from-ask` exit 7 naming the registrations, the launch snapshot or a session the
-     anchor does not record, e.g. after `/clear`; an `unasked d-<n>: the dialog is unreliable
-     here …` doorbell) → no dialog. Show the decision card — the question, the options with their
-     effect, your recommendation — and the relay line verbatim; the Operator types it in the
-     Supervisor window and the answer comes back as `relayed: d-<n>`. No command, no typed-reply
-     request in your window.
+  2. `route: relay — W oknie Supervisora wpisz …` → no dialog. Show the decision card — the
+     question, the options with their effect, your recommendation — and the relay line verbatim;
+     the Operator types it in the Supervisor window and the answer comes back as
+     `relayed: d-<n>`. No command, no typed-reply request in your window.
   3. Only after an `AskUserQuestion` **tool error**, and only when `… decision channel {{TEAM}}`
      prints `dialog`: ``W tej sesji wpisz `d-<n> <reply>` `` — and record what they type with
      `decision answer --text`.
-  4. `route: pending — <reason>` → one line that `d-<n>` waits, nothing else.
+  4. `route: pending — <reason>` → one line that `d-<n>` waits and why (the reason's words, no command),
+     nothing else.
 
   Never print a shell command for the Operator: a fix a refusal names is the Supervisor's.
 - On each turn, match typed input that is not a doorbell against the pending decisions

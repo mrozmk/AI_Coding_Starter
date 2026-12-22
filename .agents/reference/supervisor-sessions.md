@@ -157,6 +157,9 @@ hooks come from the repo (#323): every hook command gets `{{MAIN}}` → this che
 the sha256 of `.agents/team/clearance.json` at this launch (or `off`), then `{{RULES}}` → the digest
 of the launch rules (`guard_team_egress_clear.py rules-digest`); the kit's `Stop` is appended to the
 template's events, never replacing them. A template with no hooks and no kit writes no `hooks` key.
+The Supervisor's profile alone gets `env.CLAUDE_CODE_PLUGIN_DIRS = ""` (#633): its window loads none
+of the Operator's plugin directories, because a mod there could rewrite a reply typed to be relayed
+([team-lead.md](team-lead.md) §7, "The Supervisor window's snapshot").
 The Advisor and Supervisor templates register the clearance hook for `PermissionRequest` and its
 write guard for `PreToolUse` Edit/Write/MultiEdit/NotebookEdit ([security-egress.md](security-egress.md)
 → Supervisor clearance).

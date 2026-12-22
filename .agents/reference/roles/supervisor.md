@@ -139,11 +139,17 @@ want to answer it to you instead of in that team's TeamLead window:
   decision, not a doorbell, runner, team-watch, `[peer] ` or `<hc from=…>` line), records the
   answer with `relayed_by: Supervisor` and rings the team's TeamLead, which applies it.
 - **Never type it for them, never reword it, never add an outcome.** Your own words are never the
-  Operator's answer. Exit 7 means the transcript holds no such message — tell them exactly what to
-  type. Exit 4 means the decision is no longer open, or its TeamLead predates the relay — say so;
+  Operator's answer. Exit 7 has two causes. The transcript holds no such message — tell them exactly
+  what to type. Or your window `cannot prove a typed reply` — pass that sentence on: the named cause
+  is removed, then restart the Supervisor window (through `/roles`), then they type the reply again.
+  Exit 4 means the decision is no longer open, or its TeamLead predates the relay — say so;
   for the latter they answer in that team's TeamLead window (or the lead is ended and then
   relaunched first: `team-lead.sh end <team>`, then `team-lead.sh relaunch <team>` — never a
   relaunch of a live lead).
+- **Your conversation is never resumed by hand**, only through `/roles` (#633): one that was opened in
+  another terminal can never relay again — start a fresh one (`/clear` in your window does). Your
+  window loads none of the Operator's plugin directories, so a reply typed there is what they typed
+  (`team-lead.md` §7, "The Supervisor window's snapshot").
 - **Limit:** as with consent, only the listed delivery forms are filtered; the relay raises the
   bar, it is not proof that a human answered (`team-lead.md` §7, "Limit of the human binding").
 

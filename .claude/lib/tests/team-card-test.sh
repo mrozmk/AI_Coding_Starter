@@ -142,6 +142,14 @@ jq -n --arg c "$(cd "$CT" && pwd -P)" '{team: "theta", ticket: "432", run: "thet
   lead_sessions: {run: "theta-r1", ids: ["lid-1"], current_id: "lid-1"}}' > "$M/.agents/team/anchors/theta.json"
 printf '%s\n' "$T/cc" > "$M/.claude/claude-profile"
 jq -n --arg c "$M" '{address: "Supervisor", session_id: "sup-1", cwd: $c}' > "$M/.agents/team/registry/Supervisor.json"
+# #633: the window's generated profile and a clean launch snapshot, which a relay needs.
+SUPP="$M/.agents/team/watch/profiles/Supervisor.settings.json"; SUPH="$M/.agents/team/registry/Supervisor.hooks.jsonl"
+mkdir -p "$(dirname "$SUPP")"; echo '{"env":{"CLAUDE_CODE_PLUGIN_DIRS":""}}' > "$SUPP"
+jq -nc --arg c "$(cd "$T/cc" && pwd -P)" '"launch snapshot not finished" as $x | {session_id: "sup-1", at: "2000-01-01T00:00:00Z", proc: "1 p1",
+  config_dir: $c, clean: false, digest: "", cause: $x, safe_cause: $x, foreign: false}
+  | ., (. + {clean: true, digest: "d", cause: "", safe_cause: ""})' > "$SUPH"
+x="$(. "$LIB/team-evidence.sh"; team_evidence_sup_hooks "$M" "$T/cc")"
+[ "${x%% *}" = clean ] || die "#633 the Supervisor profile of the fixture is not clean: $x"
 SUPT="$T/cc/projects/$(printf '%s' "$M" | sed 's/[^A-Za-z0-9]/-/g')/sup-1.jsonl"; mkdir -p "$(dirname "$SUPT")" && : > "$SUPT"
 printf '#!/bin/sh\n[ -e "%s/.sup-alive" ]\n' "$M" > "$M/.claude/lib/session-host.sh"; touch "$M/.sup-alive"
 QM='{"questions":[{"question":"Which storage?","header":"Storage","multiSelect":false,"options":[{"label":"Files","description":"plain"},{"label":"SQLite","description":"local"}]},{"question":"Which outputs?","header":"Outputs","multiSelect":true,"options":[{"label":"JSON","description":"j"},{"label":"Markdown","description":"m"}]}]}'
@@ -150,6 +158,10 @@ dec 9 "$PEND"$'\nask_kind: question\nbind_ask: a-9' "Which storage and outputs?"
 u9=$(rcard decision theta d-9 2>"$T/e9"); b9=$(before_card "$u9")
 ok '[ "$(tail -n 1 <<<"$b9")" = "**Wpisz:** theta d-9 Storage: SQLite; Outputs: ‹etykieta›" ] && grep -qxF "$OKNO" <<<"$b9" && no_cmd "$u9"' \
   "#619 the card computes the route itself ($(tail -n 1 <<<"$b9") $(cat "$T/e9"))"
+mkdir -p "$T/cc/skills/x/hooks"; u9=$(rcard decision theta d-9 2>"$T/e9"); b9=$(before_card "$u9"); rm -rf "$T/cc/skills"
+ok '[[ "$(tail -n 1 <<<"$b9")" == "**Czeka:** the Supervisor window cannot prove a typed reply (user mod x)"* ]] && ! grep -qxF "$OKNO" <<<"$b9" && no_cmd "$u9"' \
+  "#633 the card says why it waits when the Supervisor shares the cause"
+rm -f "$SUPP" "$SUPH"; rmdir "$M/.agents/team/watch/profiles" "$M/.agents/team/watch" 2>/dev/null
 rm -f "$M/.sup-alive" "$M/.claude/lib/session-host.sh" "$M/.claude/claude-profile" "$M/.agents/team/registry/Supervisor.json" \
   "$C/teamlead.json" "$R/d-8.md" "$R/d-9.md" "$R/d-10.md" "$R/d-11.md" "$R/d-11.batch.json" "$R/d-12.md" "$R/d-13.md"
 rm -f "$C/runs/theta-r1/asks/a-9.json" "$SUPT" "$C/runs/theta-r1/lead-1.prompt.md"

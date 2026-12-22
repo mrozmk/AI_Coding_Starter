@@ -845,8 +845,9 @@ decision in plain text and the Operator types the reply.
   (`teamlead.settings.json`, which overrides the user, project and local `env` and the inherited
   environment), and only below those the union of the rest (fails closed). `materialize` writes
   `CLAUDE_CODE_PLUGIN_DIRS = ""` there, so the lead loads none of the Operator's plugin directories:
-  a mod in the user settings (a status band, `/hc`) keeps working in every other session and never
-  blocks a lead start. `preflight` (and only it, by an explicit argument) takes that value before the launch has written
+  a mod in the user settings (a status band, `/hc`) keeps working in every session but the lead's
+  and the Supervisor's (its generated profile blanks the directories too, #633) and never blocks a
+  lead start. `preflight` (and only it, by an explicit argument) takes that value before the launch has written
   the file; the launch and every answer check read the actual file (#316).
   A value that is no plain one-line string (a newline, a tab,
   another JSON type) is unclean: its directories cannot be established. Plugin content (a manifest, a hooks file, an `.md`) under
@@ -885,8 +886,9 @@ decision in plain text and the Operator types the reply.
   → `dialog` (the live lead id in `teamlead.json` for this run is one the anchor records, not
   legacy, and its provenance is clean) | `relay<TAB><safe cause>` (else, when `decision relay`
   can work: the team's session is on the run, a Supervisor session is recorded with its
-  transcript, `session-host.sh alive Supervisor`, the anchor holds the team on the run, and the
-  newest `lead-<n>.prompt.md` carries the relay rule) | `pending<TAB><reason><TAB><cause>`.
+  transcript, `session-host.sh alive Supervisor`, the anchor holds the team on the run, the
+  newest `lead-<n>.prompt.md` carries the relay rule, and the window can prove a typed reply —
+  "The Supervisor window's snapshot" below) | `pending<TAB><reason><TAB><cause>`.
   `team_decision_route … <decision file>` adds the reply on `relay` — built from the ask
   (`allow`/`deny: <co zamiast>`, the recommended label, `<key>: <label>; …` for several
   questions) and checked with the ask's own parser; a reply it would refuse makes the route
@@ -919,7 +921,7 @@ decision in plain text and the Operator types the reply.
   (`.degraded-carded-<id>`; one already in `new/` or `done/` → the marker only). Then, every
   interval, the ring `unasked d-<n>: the dialog is unreliable here (<cause>) — show the Operator
   the decision card (…) and this line, verbatim, no command: W oknie Supervisora wpisz `<team>
-  d-<n> <reply>` …`. On `pending` the ring says only that `d-<n>` waits (`warn: <id> waits — no
+  d-<n> <reply>` …`. On `pending` the ring says that `d-<n>` waits and why, nothing else (`warn: <id> waits — no
   trusted channel (<reason>)` once, `.pending-warned-<id>`), no notification, no card. No ring,
   warn or notification carries a shell command for the Operator. This is a narrowing, stated
   plainly.
@@ -961,6 +963,32 @@ decision in plain text and the Operator types the reply.
   refuses with 4 — answer in its window, or end the lead and relaunch it first
   (`team-lead.sh end <team>`, then `team-lead.sh relaunch <team>`; a relaunch of a running lead
   replaces its identity while the old session keeps running, without authority).
+- **The Supervisor window's snapshot** (#633). A mod can rewrite a typed prompt and the row still
+  reads as human, so a relayed reply counts only when the window it was typed in is known to have
+  loaded nothing that can.
+  - *What is inventoried* (`team_evidence_sup_hooks`): the enabled plugins, the plugin directories,
+    account-synced plugin content and user mods, by the rules of "Plugin inventory", with the
+    generated `watch/profiles/Supervisor.settings.json` in the place of `teamlead.settings.json`. A
+    `--plugin-dir` / `--plugin-url` argument is unclean. Settings hooks are no cause here: one on
+    `AskUserQuestion` answers dialogs, one on `UserPromptSubmit` adds context but replaces nothing.
+  - *The store*: `<main>/.agents/team/registry/Supervisor.hooks.jsonl`, one line per event with the
+    process (pid and start time) and its Claude profile. `session-registry.sh` appends `launch
+    snapshot not finished` when a window process starts and the result after its other work; `/clear`
+    copies the process's line to the new id, a compaction adds nothing. `roles.sh resume` writes the
+    unfinished line itself before the launch, so a hook that never runs leaves no older clean line in
+    force. A process whose launch the hook did not see stays unfinished.
+  - *The line in force* (`team_evidence_sup_provenance`): the conversation's newest line before the
+    reply's second, plus every line within that second; all must be clean, of the process that
+    opened last, and of the declared Claude profile. A line never vouches for another process.
+  - *A hand resume*: a conversation started or resumed outside the window is marked `resumed outside
+    the Supervisor window`; replies typed there from then on never count, also after a clean restart.
+  - *Today's files* are inventoried too, at the relay and again at the delivery (`verify_relay`), and
+    must be clean. No digest is compared: a plugin update while the Supervisor runs changes the
+    digest but adds no way to rewrite a prompt, and the window lives for days.
+  - *Refused*: `decision relay` exits 7, the decision stays pending, no ledger is written, and the
+    message names the cause and the recovery (`team_evidence_sup_fix`) — restart the Supervisor
+    window, or remove the cause first, or start a fresh conversation; then the Operator types the
+    reply again. The same sentence is the reason of a `pending` route.
 - **Delegated to the Supervisor** (`team-mandate.sh`, [roles/supervisor.md](roles/supervisor.md) →
   Mandate). **Who unblocks a team:** the TeamLead answers its team's questions; the Supervisor
   answers clearable permission asks and, under the Operator's `/delegate` grant, the lead's
@@ -1216,8 +1244,9 @@ decision in plain text and the Operator types the reply.
   only), `decision list <team> [--pending]`; `team-lead.sh pending` lists pending decisions first.
 - **Guard:** `guard-team-verdict.sh` refuses `team-lead.sh decision open|answer|withdraw` from any
   session but the lead's (payload session id), like the verdict and authority calls. It refuses
-  `team-lead.sh decision relay` and any command naming `.agents/team/relays/` in a team clone for
-  every session, the lead included; the stage hook's write guard denies an Edit/Write there.
+  `team-lead.sh decision relay` and any command naming `.agents/team/relays/` or
+  `.agents/team/registry/Supervisor.hooks.jsonl` in a team clone for every session, the lead
+  included; the stage hook's write guard denies an Edit/Write there.
 - **Reserved team names.** `team-new.sh` refuses a team named like a one-word machine prefix
   (`stop`, `gate`, `prompt`, `ask`, `attention`, `unasked`, `rejected`, `round`, `human-only`): its replies
   `<team> d-<n> …` would read as machine lines.
@@ -1247,9 +1276,17 @@ decision in plain text and the Operator types the reply.
   `typed|queued` — #620), and a mod that rewrites a typed prompt keeps the row's human origin: on
   the TeamLead window the clean launch snapshot covers that — it proves no user mod, project mods
   equal to the main checkout's and no code-module plugin at launch, so a prompt handler of a
-  main-checkout mod is trusted (none registers one today); on the Supervisor window it stays a
-  residual — there is
-  no launch snapshot of the Supervisor session.
+  main-checkout mod is trusted (none registers one today); on the Supervisor window the launch
+  snapshot of the process and a check of today's files cover the same ("The Supervisor window's
+  snapshot"), a main-checkout mod trusted there too. Outside that guarantee stay four narrow cases,
+  each only when all its conditions hold together: (a) the launch hook wrote nothing, and the first
+  event seen later is an in-window resume of the very conversation the process was launched with;
+  (b) a conversation older than the store is still open in a hand-started session when `/roles`
+  resumes it for the first time; (c) a second session resumes the Supervisor's conversation by hand,
+  its hook writes nothing, and it loads a plugin that rewrites the reply (a transcript row carries no
+  process id); (d) a rewriting mod is loaded at the start and deleted from the disk before the hook's
+  inventory, within the first seconds. The Supervisor's conversation is therefore resumed only
+  through `/roles`.
 - **Limit of the write lock.** The lead's profile denies `tmux send-keys|send|paste-buffer`,
   `hc keys|send|interrupt`, `session-host.sh keys|type` and `session-host.sh send` to a stage
   address, and `guard-teamlead-bash.sh` refuses the same and any command writing a script-owned

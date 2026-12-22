@@ -205,9 +205,14 @@ jq -e --arg c "Read(//$(dirname "$MP" | sed 's|^/||')/main-*/**)" \
    and (.permissions.deny | index("Bash(az repos pr update*)") | not)
    and (.permissions.deny | index("Bash(gh pr merge*)") | not)' "$PF" >/dev/null \
   || { cp "$PF" "$WORK/out"; fail "(2) materialised Supervisor: clones, env or a PR deny"; }
+jq -e '.env.CLAUDE_CODE_PLUGIN_DIRS == ""' "$PF" >/dev/null \
+  || { cp "$PF" "$WORK/out"; fail "(2) #633 the Supervisor profile does not blank CLAUDE_CODE_PLUGIN_DIRS"; }
 run "$MAIN" $SS materialize Fable; expect 0 "profile Fable:" "(2) materialize Fable from the Advisor template"
 jq -e '.env.TEAM_SESSION_ROLE == "Fable"' "$WD/profiles/Fable.settings.json" >/dev/null \
   || fail "(2) the Fable profile carries the template's role"
+jq -e '(.env | has("CLAUDE_CODE_PLUGIN_DIRS")) | not' "$WD/profiles/Fable.settings.json" >/dev/null \
+  || fail "(2) #633 an Advisor profile sets CLAUDE_CODE_PLUGIN_DIRS"
+echo "PASS #633 (2) only the Supervisor profile blanks the plugin directories"
 run "$MAIN" $SS materialize Astra; expect 2 "Astra has no settings profile" "(2) a Codex role has no profile"
 run "$MAIN" $SS materialize Advisor; expect 2 "Advisor has no settings profile" "(2) the legacy name is no role"
 run "$CLONE" bash "$MAIN/.claude/lib/supervisor-sessions.sh" check; expect 1 "team clone" "(2) in a clone"

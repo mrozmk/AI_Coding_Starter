@@ -1040,7 +1040,7 @@ d_relay_ring() {
 }
 
 decision_relay() {
-  local id="${1:-}" text f team re reply rest="" ask kind lf rd u pl sid cwd cfg tx floor sel uuid
+  local id="${1:-}" text f team re reply rest="" ask kind lf rd u pl sid cwd cfg tx floor sel uuid row
   local p outcome="" aval="" amap="" w tmp x
   [ -n "$id" ] || usage; shift
   [ $# -eq 2 ] && [ "$1" = --text ] || usage; text="$2"
@@ -1123,6 +1123,17 @@ decision_relay() {
   uuid="$(cut -f1 <<<"$sel")"
   [ -n "$sel" ] && [ "$(cut -f2- <<<"$sel")" = "$text" ] \
     || { ask_unlock; d_bad 7 "the newest Supervisor-window reply to $team $id is not this text"; }
+  # #633: a hook in that window could have rewritten it. After the check nothing slow: what it judged
+  # must still be what is there.
+  row="$(team_evidence_sup_msg "$tx" "$uuid" "$floor")"
+  [ -n "$row" ] && [ "${row#*$'\t'}" = "$text" ] \
+    || { ask_unlock; d_bad 7 "the newest Supervisor-window reply to $team $id is not this text"; }
+  x="$(team_evidence_sup_provenance "$MAIN" "$sid" "$cfg" "${row%%$'\t'*}")" \
+    || { ask_unlock; d_bad 7 "$(team_evidence_sup_fix "$x"); the decision stays pending — the Operator types the reply again"; }
+  [ "$(jq -r '.session_id // empty' "$MAIN/.agents/team/registry/Supervisor.json" 2>/dev/null || true)" = "$sid" ] \
+    && [ "$(team_evidence_latest "$tx" "$team" "$id" "$floor" || true)" = "$sel" ] \
+    && [ "$(team_evidence_sup_msg "$tx" "$uuid" "$floor")" = "$row" ] \
+    || { ask_unlock; d_bad 7 "the Supervisor window changed during the check — the decision stays pending, relay the newest reply"; }
   for x in "$MAIN"/.agents/team/relays/*.json; do
     [ -f "$x" ] && [ "$x" != "$lf" ] || continue
     ! jq -e --arg u "$uuid" '.uuid == $u' "$x" >/dev/null 2>&1 \
