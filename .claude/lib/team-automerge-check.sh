@@ -96,8 +96,7 @@ recheck() {
   [ "$src" = "$(jq -r .source "$STORE")" ] && [ "$tgt" = "$(jq -r .target "$STORE")" ] \
     || { echo "RECHECK: no — moved tip (source ${src:-absent}, target ${tgt:-absent})"; exit 1; }
   # Before the policy gate too: its pass marks the card as cleared, and a later hold would be refused.
-  # A record left by a stricter level than today's does not count.
-  [ "$(cd "$root" && bash "$LIB/team-merge-policy.sh" --always-ask 2>/dev/null)" = no ] || attempt_green
+  attempt_green
   # The merge policy gate (#453) right before the completion; silent unless the policy is enforce.
   g=0; gl="$(cd "$root" && bash "$LIB/team-merge-policy.sh" "$TEAM" --gate recheck --run "$RUN" --pr "$pr" --pin "project=$src:$tgt" 2>&1)" || g=$?
   [ "$g" = 0 ] || { echo "RECHECK: no — ${gl:-merge policy: refused}"; exit 1; }
@@ -107,9 +106,11 @@ recheck() {
 
 # attempt_green — exits `no` when the run's record asks for the Operator's word (always-ask) and its
 # newest gate attempt is not green. They answered a card that says whether the checks passed; STORE
-# alone does not tell, a later gate with a failed build leaves it in place.
+# alone does not tell, a later gate with a failed build leaves it in place. A record left by a stricter
+# level than today's does not count: an off or observe policy never rewrites it.
 attempt_green() {
   local r
+  [ "$(cd "$root" && bash "$LIB/team-merge-policy.sh" --always-ask 2>/dev/null)" != no ] || return 0
   jq -e 'any(.obligations[]?; startswith("always-ask@"))' \
     "$root/.agents/team/merge-policy/$TEAM-$RUN.json" >/dev/null 2>&1 || return 0
   r="$(jq -r --arg r "$RUN" 'if .run != $r then "no attempt of this run" elif .state == "yes" then "yes"

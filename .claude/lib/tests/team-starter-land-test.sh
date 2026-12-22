@@ -550,6 +550,12 @@ attempts() {
     && { printf 'Verdict: not-ready\n' > "$CL/.agents/team/runs/$RUN/qa-report-1.md"; gate; } \
     && same "$L" "$(aj '[.state, .reason] | join("|")')" "no|QA Verdict: not-ready" && pass "$L"
 
+  L="attempt record: a card left by a stricter level does not hold the recheck"
+  mkdir -p "$D/main/.agents/team/merge-policy" \
+    && jq -n '{obligations: ["always-ask@project"]}' > "$D/main/.agents/team/merge-policy/alfa-$RUN.json" || die "stale card"
+  gate --recheck 9
+  same "$L" "$(aj .state)" no && ok "$L" 0 "RECHECK: ok" && pass "$L"
+
   L="attempt record: a gate in progress reads running"
   gfx attr; att; mkmc "cp '$ATT' '$D/aside.json'"; gate
   ok "$L" 0 "AUTOMERGE: yes" && same "$L" "$(jq -r '[.state, .run] | join("|")' "$D/aside.json" 2>&1)" "running|$RUN" \

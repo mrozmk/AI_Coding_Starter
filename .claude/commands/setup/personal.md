@@ -26,6 +26,10 @@ repo's level, the repo minimum and the setting behind it, what a team merge does
 (`team_merge_asks`), the solo path with the source of `pr_open` and `solo_merge`. Then every `note:`
 line in plain words.
 
+A refusal because the stored level 4 is looser than the repo minimum does not end the command: quote it,
+then go on to Step 2 and Step 3 without *keep the current level* — `set` takes level 3 or lower, or
+`default`. Any other refusal ends it.
+
 ## Step 2 — The ladder
 
 | Level | Work | PR | Merge | Team merges on this machine |
