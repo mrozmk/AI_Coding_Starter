@@ -271,8 +271,9 @@ every other verb runs first.
    reads the brief and passes on to the Operator only what matters.
 2. **Merge policy.** Before the starter landing, run `bash .claude/lib/team-merge-policy.sh <team>`. No output = no policy. In `observe` note its `MERGE-POLICY:` line — it never stops the merge, whatever it says (`ask`, `blocked`, `error`); the finish card carries one line per would-ask (roles/supervisor.md → Finish card).
    In `enforce` dispatch on the outcome first, then on the `decision:` line. On Azure DevOps, while the decision is `open` (unsent or sent) or `held`, first clear an armed auto-complete on the team PR (`az repos pr update --id <id> --org "$ORG_URL" --auto-complete false -o none`, re-read) and say so:
-   - `blocked` / `error` → repair the prerequisite it names, rerun item 2; `blocked — merge conflict (starter)` → merge by hand as the lander's refusal says, resolve only the conflicted paths, commit on the starter's `main`, then run `bash .claude/lib/team-starter-land.sh <team> --resolved <the merge commit>` (full sha); a card it opens is answered like any other, and after the Operator's approve you rerun that same `--resolved` command, not item 2's plain evaluator (which recomputes the original conflicting candidate). Item 3's pre-landing condition holds on this route too: when the PR description shows a `.claude/**/*settings*.json` change in the starter half, run item 4's gate **before** `--resolved` (and before the rerun after an approve) and land only after it passes — once a receipt exists that gate no longer reads the starter half (`team-automerge-check.sh:116`). Once the landing receipt exists, compare each resolved path the team PR also carries with the PR's version (team-pipeline.md §6 step 3 — a difference stops for the Operator), then continue with item 4;
+   - `blocked` / `error` → repair the prerequisite it names, rerun item 2; `blocked — merge conflict (starter)` → merge by hand as the lander's refusal says, resolve only the conflicted paths, commit on the starter's `main`, then run `bash .claude/lib/team-starter-land.sh <team> --resolved <the merge commit>` (full sha); a card it opens is answered like any other, and after the Operator's approve you rerun that same `--resolved` command, not item 2's plain evaluator (which recomputes the original conflicting candidate). Item 3's pre-landing condition holds on this route too: when the PR description shows a `.claude/**/*settings*.json` change in the starter half, run item 4's gate **before** `--resolved` (and before the rerun after an approve) and land only after it passes — once a receipt exists that gate no longer reads the starter half (`team-automerge-check.sh` → `starter_pair`). Once the landing receipt exists, compare each resolved path the team PR also carries with the PR's version (team-pipeline.md §6 step 3 — a difference stops for the Operator), then continue with item 4;
    - `decision: open` under a `delegate no-human-needed …` grant in force covering the team (#578) → answer the card yourself instead of sending it and waiting (a card issued during a publication recovery too): `bash .claude/lib/team-merge-policy.sh <team> answer --delegated --mandate m-<id> --text "<team> merge-<n> approve|close|hold" --why "<line>"`, then rerun item 2 (or that `--resolved` landing). A card hit by the `gate`, `settings` or `guards` rule refuses it (exit 7) and stays the card path below: send it and record `team-delegate.sh not-done … --ref merge-<n>`. A card the Operator holds (their latest answer `hold`) refuses it too (exit 7): record it not-done, never answer over their hold. No grant, or one that ended → the card path below;
+   - `decision: open` with an `always-ask` rule on the card (a personal level of 3 or lower on this machine, or the trunk's own rule — #639) and no grant that answers it → [the checks first](#always-ask), then the card;
    - `decision: open — card: merge-<n> (unsent)` → render the card (`bash .claude/lib/team-card.sh merge-policy <team>`), send it, mark it (`bash .claude/lib/team-merge-policy.sh <team> sent merge-<n>`); the batch member line becomes `waits: Operator — zgoda na scalenie (<rule words>)`;
    - `open — card: … (sent …)` or `held` → keep waiting (no timeout; other runs go on);
    - the Operator's typed `<team> merge-<n> approve|close|hold` → `bash .claude/lib/team-merge-policy.sh <team> answer --text "<their line>"`, then rerun item 2 — for a card a `--resolved` landing opened, rerun that landing instead;
@@ -286,7 +287,9 @@ every other verb runs first.
    check (§6 step 2): no landing during a freeze. Exception: when the PR description shows a
    `.claude/**/*settings*.json` change in the starter half, run the gate of item 4 **before** the
    landing (team-pipeline.md §6 step 5) — the starter half is public once landed, so a settings
-   refusal must stop it first; land only after the gate passes. That gate reads the unlanded
+   refusal must stop it first; land only after the gate passes. The second
+   exception is a card with an `always-ask` rule ([always-ask](#always-ask)): the gate runs before
+   the card is sent, the landing after the approval. That gate reads the unlanded
    starter half itself (worktree tip vs the starter's `origin/main`), and the lander checks it again
    before its merge (exit 3, `settings (starter): …`).
 4. `bash .claude/lib/team-automerge-check.sh <team>` with `run_in_background: true` (the merge
@@ -329,6 +332,35 @@ every other verb runs first.
 8. Any other `AUTOMERGE: no — <reason>` → ask the Operator `Merge <team>?` with that reason. A `merge policy:` refusal of the lander, the integrator or the recheck is not a `Merge <team>?` question — follow item 2.
    A `settings (starter): … — refuse: …` refusal (of the gate or the lander) is the `Merge <team>?` question with that reason, never delegable; a yes → land by hand with the lander's printed recipe, rerun the lander, then the gate. `settings check failed` in either slot is no approval case.
    On Azure DevOps a plain `/pr-merge <id>` (without `--auto <team>`) on a team PR under an enforced merge policy stops before any change.
+
+### always-ask
+
+An open card with an `always-ask` rule waits for the Operator's word on every ready merge, so it is
+sent after the checks, not before them. In item 2, before you send it:
+
+1. Run item 4's gate **before** the starter landing; it reads the unlanded starter half itself.
+2. **Green** → rerun item 2. The same card → render and send it. A new card (a tip moved) → the gate
+   again.
+3. **Refused** → by cause:
+   - a reviewed overlap (items 6–7, the source tip unchanged) → rerun the gate, or on GitHub the
+     reviewed merge check, then send the card — it names what is not green;
+   - a fix or a hand merge that moves the team branch → the evaluator answers `blocked — source
+     moved` and there is no card; it stays the Operator's stop, as item 7 says;
+   - a release freeze → no card, wait for `freeze off`;
+   - any other refusal: in push merge mode (GitHub, GitLab) send the card with that reason; in host
+     mode (Azure DevOps) send none, because `--recheck` needs a green newest attempt — remove the
+     cause and rerun the gate, or ask item 8's `Merge <team>?`;
+   - a conflicting starter half keeps the `--resolved` route of item 2.
+4. **The reply** is one word, `merge`, `hold` or `close`, or the full line. Record it with
+   `bash .claude/lib/team-merge-policy.sh <team> answer --text "merge"`. A bare word counts only when
+   (a) the card is the team's current one, marked `sent`, and the word came in a later second, (b) it
+   is the newest message a person typed in your window, (c) no other team's sent card was waiting
+   when it was typed, and (d) it has answered no other card. Exit 7 prints the full line to ask for.
+5. **After the approval:** land, then integrate, with no second full gate. The wait has no limit, so
+   run `bash .claude/lib/supervisor-sessions.sh freeze status` right before the landing and again
+   right before the integration; `freeze: on` stops there. When the run's starter worktree exists,
+   run the lander even if the PR names no starter commits (it records a no-op receipt). `starter half
+   not landed` from the integrator or the recheck → land, then retry; the approval still counts.
 
 Freeze: `supervisor-sessions.sh freeze on <release>|status` (the Supervisor's own call), `freeze
 off` (an Operator action — never cleared without the Operator). Denied to the Advisors.

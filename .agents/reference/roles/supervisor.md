@@ -238,6 +238,15 @@ Operator answers (#453). The evaluator (or a refusing lander, integrator or rech
   records only when that is the newest such line they typed after the card was issued, for the
   current card of the team's anchored run; exit 7 prints the exact line to ask for. Never type it
   for them; your words are never the answer.
+- **A card with the `always-ask` rule (#639)** — a personal level of 3 or lower on this machine, or
+  the trunk's own rule: every ready merge asks. Run the checks before you send it
+  ([supervisor-sessions.md → always-ask](../supervisor-sessions.md#always-ask)). The card says
+  `kontrole zielone — scalić?` only when the newest gate attempt was green for exactly this revision;
+  otherwise it says they are not, and you fill `**Kontrole:**` from the `gate:` line of the fill
+  block. Its last line takes both forms, `merge | hold | close` or the full line; record a bare word
+  the same way, `answer --text "merge"`. It counts only as the newest message the Operator typed,
+  after this card was sent, while no other team's sent card waited; exit 7 prints the full line to
+  ask for. Exit 1 `the card is for another revision` → rerun the evaluator, then render again.
 - **One card per stopped revision:** the same run, PR, policy and revisions reuse the card; any
   change (a moved target or source, a changed policy, a new hit) issues `merge-<n+1>` and the
   earlier card expires. No timeout: silence or a restart never merges.

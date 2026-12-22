@@ -252,6 +252,25 @@ ok=0
 has "$START" 'Automatically, with a merge policy' && has "$START" '(`confirm` | `auto` | `policy`)' || ok=1
 check "$ok" "start: Q7 offers the policy answer"
 
+# ---- case 16b: the recommended answers are trust level 4 (#639) ----
+ok=0
+# opts <question number> → the option line under that question (the line after its heading)
+opts() { awk -v q="$1. **" 'f { print; exit } index($0, q) == 1 { f = 1 }' "$ROOT/$START"; }
+[ "$(opts 7)" = "   Automatycznie (Recommended) · Potwierdzam każdy merge · Automatycznie, z polityką merge'a / Automatically (Recommended) · I confirm each merge · Automatically, with a merge policy" ] \
+  || { ok=1; echo "  Q7: $(opts 7)"; }
+[ "$(opts 12)" = "   Agent, po podglądzie i Create · Deweloper (link i tekst) / Agent, after the preview and Create · Developer (link and text)" ] \
+  || { ok=1; echo "  Q12: $(opts 12)"; }
+[ "$(opts 13)" = "   Agent, po utworzeniu i wymaganych checkach · Deweloper (\`/pr-merge\` na żądanie) / Agent, after creation and the required checks · Developer (\`/pr-merge\` on request)" ] \
+  || { ok=1; echo "  Q13: $(opts 13)"; }
+for k in pr_open solo_merge; do
+  has "$START" "\`workflow.$k\` (\`false\` | \`true\`); *Agent* is (Recommended) unless a recorded value." || { ok=1; echo "  $k: Agent is not recommended"; }
+done
+has "$START" '`workflow.pr_open_unasked` (`false` | `true`); *No* is (Recommended) unless a recorded value.' || { ok=1; echo "  Q14 changed"; }
+has "$START" '`confirm (default)`' || { ok=1; echo "  the absent-key text changed"; }
+section "$START" '^## Report' '$' | grep -qF '/setup:personal' || { ok=1; echo "  the report does not name /setup:personal"; }
+jq -e '.workflow.team_merge == "auto"' "$ROOT/.claude/project-profile.json.example" > /dev/null || { ok=1; echo "  example team_merge"; }
+check "$ok" "level-4 defaults are the recommended answers"
+
 # ---- case 17 ----
 ok=0
 s="$(section "$START" '^\*\*Screen 3' '^### A\.3')" && printf '%s\n' "$s" | grep -qF 'Merge policy mode' \

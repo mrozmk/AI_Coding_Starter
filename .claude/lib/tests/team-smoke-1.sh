@@ -328,6 +328,7 @@ pr_json false "$C1"
 run "$MAIN" bash .claude/lib/team-merge-check.sh alfa
 expect 0 "VERDICT: ok" "merge-check ok"
 has "validated source=$C1 target=$BASE" "$WORK/out" || fail "merge-check validated pair"
+has "tested tree=$(git -C "$CLONE" rev-parse "$C1^{tree}")" "$WORK/out" || fail "merge-check names no tested tree"
 [ "$(git -C "$CLONE" rev-parse --abbrev-ref HEAD)" = feature/AB-790-x ] || fail "merge-check left clone detached"
 rm -f "$QA_REC.accepted" "$WR_REC" "$WR_REC.accepted"
 

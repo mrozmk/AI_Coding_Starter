@@ -29,6 +29,7 @@ Thumbs.db
 
 # Per-developer PR delivery override (/setup:start, .claude/lib/pr-delivery.sh) — never committed
 .claude/pr.local.json
+.claude/personal.local.json
 *.pem
 *.key
 *secret*

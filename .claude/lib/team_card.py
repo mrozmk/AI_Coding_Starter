@@ -329,7 +329,8 @@ def titles(clones):
 
 MP_LABELS = {"gate": "bramka scalania", "settings": "ustawienia i uprawnienia", "guards": "hooki i strażnicy",
              "ci": "CI", "removed-gate": "usunięty test lub krok testów", "test-skip": "pominięty test",
-             "sensitive-paths": "wrażliwe ścieżki", "size": "rozmiar zmiany", "run-mode": "tryb przebiegu"}
+             "sensitive-paths": "wrażliwe ścieżki", "size": "rozmiar zmiany", "run-mode": "tryb przebiegu",
+             "always-ask": "każde scalenie na Twoje słowo"}
 RUN_ID = re.compile(r"[a-z0-9][a-z0-9-]*")
 
 
@@ -394,6 +395,39 @@ def would_ask(rec):
     return [MP_LABELS.get(r, r) for r in rules]
 
 
+def same(x, y, keys):
+    return all(x.get(k) and x.get(k) == y.get(k) for k in keys)
+
+
+def gate_state(rec, att, stored):
+    """→ (green, the fill line): the newest gate attempt against the record's run, PR and halves
+    (#639). Green only when the checks passed for exactly this revision and the result is stored."""
+    none, pr = (False, "none"), str(rec.get("pr") or "")
+    halves = rec.get("halves") or {}
+    project, starter = halves.get("project") or {}, halves.get("starter")
+    if not att or not pr or att.get("run") != rec.get("run"):
+        return none
+    state = att.get("state")
+    if state != "yes":
+        # A running or refused gate names only what it had read; any of it that differs is another revision.
+        known = [(att.get("pr_id"), pr)] + [(att.get(k), project.get(k)) for k in ("source", "target")]
+        if state not in ("running", "no") or any(v is not None and str(v) != str(w) for v, w in known):
+            return none
+        return False, f"{state} — {att.get('reason') or 'the gate has not finished'}"
+    if str(att.get("pr_id")) != pr or not same(att, project, ("source", "target", "tree")):
+        return none
+    half = att.get("starter")
+    if half or starter:
+        keys = {"worktree": ("source", "target"), "receipt": ("source", "tree")}.get((half or {}).get("from"))
+        if not half or not starter or not keys or not same(half, starter, ("from",) + keys):
+            return none
+        if half.get("moved") is not False:
+            return False, "yes — the starter half moved during the gate"
+    if not stored or stored.get("run") != rec.get("run") or str(stored.get("pr_id")) != pr:
+        return False, "yes — no stored gate result of this run and PR"
+    return True, "yes"
+
+
 def render_merge_policy(rec, a, title):
     """The enforced stop's card (#453, roles/supervisor.md → Merge-policy card): no paths or shas in
     the card body — the fill-from block lists them."""
@@ -409,6 +443,9 @@ def render_merge_policy(rec, a, title):
         r = o.rsplit("@", 1)[0]
         if r not in rules:
             rules.append(r)
+    always = "always-ask" in rules
+    if always and c.get("binding") != rec.get("binding"):
+        raise Unreadable(f"the card is for another revision — run team-merge-policy.sh {a.team} again")
     # The repos the approved revision publishes, from the record's halves — not from the rule hits.
     starter = (rec.get("halves") or {}).get("starter")
     if starter and starter.get("from") == "receipt":
@@ -420,21 +457,37 @@ def render_merge_policy(rec, a, title):
     ticket = f"#{a.ticket}" if a.ticket else "#?"
     # The URL counts only for the PR it was looked up for: the record may have changed since.
     url = a.pr_url if a.pr_url_for and a.pr_url_for == str(rec.get("pr") or "") else ""
-    labels = ", ".join(MP_LABELS.get(r, r) for r in rules)
+    labels = ", ".join(MP_LABELS.get(r, r) for r in rules if r != "always-ask")
+    question = [f"> **Pytanie:** Ta zmiana trafia w regułę polityki scalania: {labels}. Scalić tę wersję?", ""]
+    proof = "‹czego dotyka trafienie, prostymi słowami — np. dwa pliki hooków›"
+    reply = f"{a.team} {c.get('id')} approve | close | hold"
+    if always:
+        green, gate = gate_state(rec, json_file(a.attempt), json_file(a.gate_result))
+        n = rec.get("pr") or "?"
+        question = [f"> **Pytanie:** PR #{n} gotowy, kontrole zielone — scalić?", ""] if green else [
+            f"> **Pytanie:** PR #{n} czeka na Twoją decyzję, kontrole nie są zielone dla tej wersji — scalić?", "",
+            "**Kontrole:** ‹co nie przeszło, prostymi słowami›", ""]
+        if labels:
+            question += [f"**Reguły:** {labels}", ""]
+        else:
+            proof = "‹co się zmienia, prostymi słowami›"
+        reply = f"merge | hold | close — albo: {reply}"
     out = [f"## 🔴 {a.team} · {ticket} · scalanie czeka na Ciebie ({c.get('id')})", "",
            "**Zadanie:** ‹co zadanie dostarcza, jedna prosta linia›", "",
-           f"> **Pytanie:** Ta zmiana trafia w regułę polityki scalania: {labels}. Scalić tę wersję?", "",
+           *question,
            f"**PR:** #{rec.get('pr') or '?'} · {what}" + (f" · {url}" if url else ""), "",
-           "**Dowód:** ‹czego dotyka trafienie, prostymi słowami — np. dwa pliki hooków›", "",
+           f"**Dowód:** {proof}", "",
            "| | Opcja | Skutek |", "|---|---|---|",
            "| ‹✅› | **1. zatwierdź tę wersję** | scalenie rusza; zgoda obejmuje tylko te reguły i tylko tę wersję |",
            "| ‹✅› | 2. zamknij bez scalenia | przebieg zamknięty; restart zadania albo zadanie uzupełniające |",
            "| ‹✅› | 3. wstrzymaj | nic się nie scala, dopóki nie odpowiesz inaczej |", "",
            "**Polecam ‹n›:** ‹jedna linia dlaczego›", "",
-           f"**Wpisz:** {a.team} {c.get('id')} approve | close | hold"]
+           f"**Wpisz:** {reply}"]
     fill = [FILL, f"record: {a.record}", f"decision: {rec.get('decision')}", f"pr: {rec.get('pr') or '-'}"]
     if url:
         fill.append(f"pr url: {url}")
+    if always:
+        fill.append(f"gate: {gate}")
     hits = [h for h in rec.get("hits") or [] if isinstance(h, dict)]
     for o in obl:
         r, _, hv = o.rpartition("@")
@@ -683,7 +736,7 @@ def main():
     u.add_argument("--inbox", required=True)
     u.add_argument("--plan", required=True)
     mp = sub.add_parser("merge-policy")
-    for k in ("record", "team", "ticket", "ticket-json", "pr-url", "pr-url-for"):
+    for k in ("record", "team", "ticket", "ticket-json", "pr-url", "pr-url-for", "attempt", "gate-result"):
         mp.add_argument(f"--{k}", required=k in ("record", "team"), default="")
     a = p.parse_args()
     try:

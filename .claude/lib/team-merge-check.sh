@@ -385,6 +385,7 @@ fi
 
 orig="$(git rev-parse --abbrev-ref HEAD)"
 git switch --quiet --detach "$MERGE_OBJ" || die 3 "cannot check out $MERGE_OBJ"
+tested_tree="$(git rev-parse 'HEAD^{tree}')"
 # What the gates are about to run on, by sha. The verdict below reports THIS commit, so if the
 # checkout did not land where we think it did, there is no verdict to write. push only: host mode
 # keeps its pre-#394 checks here; only the overlap check is shared (#410).
@@ -462,5 +463,6 @@ fi
 echo "VERDICT: $verdict"
 echo "build: exit $build_rc (log: $TD/merge-check-build.log)"
 grep -E '^test-gate:|NEW FAILURE' <<<"$gate_out" || echo "test-gate: exit $gate_rc"
+echo "tested tree=$tested_tree"
 echo "validated source=$SRC target=$TGT"
 [ "$verdict" = ok ]
