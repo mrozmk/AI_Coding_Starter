@@ -524,7 +524,7 @@ run "$MAIN" $RS stop all; expect 0 "" "(13) stop all"
 # conversation vouches for a window whose own hook never reported.
 HK="$REG/Supervisor.hooks.jsonl"; C633="$(cd "$WORK" && pwd -P)"
 clean633() {
-  jq -nc --arg s "$S1" --arg c "$C633" '{session_id: $s, at: "2026-01-01T00:00:00Z", proc: "1 p1", config_dir: $c, clean: false, digest: "",
+  jq -nc --arg s "$S1" --arg c "$C633" '{session_id: $s, at: "2026-01-01T00:00:00Z", proc: "1 Thu Jan  1 00:00:00 2026", config_dir: $c, clean: false, digest: "",
     cause: "launch snapshot not finished", safe_cause: "launch snapshot not finished", foreign: false}
     | ., (. + {clean: true, digest: "d", cause: "", safe_cause: ""})'
 }

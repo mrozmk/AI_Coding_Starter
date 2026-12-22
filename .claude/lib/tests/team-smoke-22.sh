@@ -974,7 +974,7 @@ sup_on() {
 SUPH22="$MAIN/.agents/team/registry/Supervisor.hooks.jsonl"
 sup_snap22() {  # sup_snap22 <result fields> — the store: one process, a boundary and that result
   jq -nc --arg c "$(cd "$HOME/.claude" && pwd -P)" '"launch snapshot not finished" as $x | {session_id: "sup-1", at: "2000-01-01T00:00:00Z",
-    proc: "1 p1", config_dir: $c, clean: false, digest: "", cause: $x, safe_cause: $x, foreign: false} | ., (. + '"$1"')' > "$SUPH22"
+    proc: "1 Sat Jan  1 00:00:00 2000", config_dir: $c, clean: false, digest: "", cause: $x, safe_cause: $x, foreign: false} | ., (. + '"$1"')' > "$SUPH22"
 }
 sup_off() { rm -f "$SREG22" "$RD/lead-99.prompt.md" "$SUPH22"; }
 fresh; TEAM_UNASKED_GRACE_SECS=3600 unasked

@@ -979,7 +979,9 @@ decision in plain text and the Operator types the reply.
     force. A process whose launch the hook did not see stays unfinished.
   - *The line in force* (`team_evidence_sup_provenance`): the conversation's newest line before the
     reply's second, plus every line within that second; all must be clean, of the process that
-    opened last, and of the declared Claude profile. A line never vouches for another process.
+    opened last, and of the declared Claude profile. A line never vouches for another process. A
+    boundary of a process that started before the opening it would replace does not make that process
+    current again, nor do its later lines; a start time that cannot be read makes no process current.
   - *A hand resume*: a conversation started or resumed outside the window is marked `resumed outside
     the Supervisor window`; replies typed there from then on never count, also after a clean restart.
   - *Today's files* are inventoried too, at the relay and again at the delivery (`verify_relay`), and

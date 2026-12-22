@@ -145,7 +145,7 @@ jq -n --arg c "$M" '{address: "Supervisor", session_id: "sup-1", cwd: $c}' > "$M
 # #633: the window's generated profile and a clean launch snapshot, which a relay needs.
 SUPP="$M/.agents/team/watch/profiles/Supervisor.settings.json"; SUPH="$M/.agents/team/registry/Supervisor.hooks.jsonl"
 mkdir -p "$(dirname "$SUPP")"; echo '{"env":{"CLAUDE_CODE_PLUGIN_DIRS":""}}' > "$SUPP"
-jq -nc --arg c "$(cd "$T/cc" && pwd -P)" '"launch snapshot not finished" as $x | {session_id: "sup-1", at: "2000-01-01T00:00:00Z", proc: "1 p1",
+jq -nc --arg c "$(cd "$T/cc" && pwd -P)" '"launch snapshot not finished" as $x | {session_id: "sup-1", at: "2000-01-01T00:00:00Z", proc: "1 Sat Jan  1 00:00:00 2000",
   config_dir: $c, clean: false, digest: "", cause: $x, safe_cause: $x, foreign: false}
   | ., (. + {clean: true, digest: "d", cause: "", safe_cause: ""})' > "$SUPH"
 x="$(. "$LIB/team-evidence.sh"; team_evidence_sup_hooks "$M" "$T/cc")"

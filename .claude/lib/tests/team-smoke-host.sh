@@ -471,6 +471,9 @@ ln -s /bin/bash "$B2/claude"
 # The inventory's temporary directory: slow, or held until a release file, when a case asks for it.
 printf '#!/usr/bin/env bash\n[ -z "${STUB_SLOW:-}" ] || sleep 6\nif [ -n "${STUB_HOLD:-}" ]; then for i in $(seq 1 60); do [ ! -e "$STUB_HOLD" ] || break; sleep 0.03; done; fi\nexec %s "$@"\n' \
   "$(command -v mktemp)" > "$B2/mktemp"; chmod +x "$B2/mktemp"
+# The start-time read, the hook's last step before its first write: held when a case asks for it.
+printf '#!/usr/bin/env bash\no="$(%s "$@")"; rc=$?\ncase " $* " in *" lstart= "*) if [ -n "${STUB_PS:-}" ]; then : > "$STUB_PS.at"; for i in $(seq 1 400); do [ ! -e "$STUB_PS" ] || break; sleep 0.05; done; fi ;; esac\n[ -z "$o" ] || printf "%%s\\n" "$o"; exit $rc\n' \
+  "$(command -v ps)" > "$B2/ps"; chmod +x "$B2/ps"
 cat > "$WORK/drv633.sh" <<'DRV'
 for e in $EV633; do
   printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"%s"}' "${e#*:}" "${e%%:*}" | bash "$SR633"
@@ -581,10 +584,26 @@ pv 17; [ "$PRC" = 1 ] && [ "$PV" = "launch snapshot not finished" ] || sfail "a 
 LN="--resume sess-633-17" win "resume:sess-633-17" --; pv 17; [ "$PRC" = 0 ] || sfail "the next launch: $PV"
 echo "PASS #633 (24) a late result of a crashed start is ignored"
 
+# The same hook held before its FIRST write: its boundary and its result both follow the next window's.
+late() {  # late <nn> [claude flags of the next window…] — A held, B started a second later, A let go
+  local n="$1" h="$WORK/ps-$1"; shift
+  win "startup:sess-633-$n" STUB_PS="$h" -- & W633=$!
+  for i in $(seq 1 100); do [ ! -e "$h.at" ] || break; sleep 0.05; done
+  [ -e "$h.at" ] && [ "$(hn "$n")" = 0 ] || sfail "$n: the hook was not held before its first write"
+  sleep 1.1; LN="--resume sess-633-$n" win "resume:sess-633-$n" -- "$@"
+  : > "$h"; wait "$W633"
+  hq "$n" "length == 4 and (.[0] | $BND) and (.[2] | $BND) and .[3].clean == true and .[0].proc == .[1].proc
+    and .[2].proc == .[3].proc and .[0].proc != .[2].proc" || sfail "$n: fixture: no late boundary and clean result"
+}
+late 18 --plugin-dir /x
+pv 18; [ "$PRC" = 1 ] && [[ "$PV" == "launch snapshot unclean: "*"--plugin-dir"* ]] || sfail "a late boundary brought the ended start back: rc $PRC $PV"
+late 19; pv 19; [ "$PRC" = 0 ] || sfail "the next window's own clean result: $PV"
+echo "PASS #633 (24) a late boundary of a crashed start is ignored"
+
 mv "$HK" "$WORK/hk.real"; cp "$WORK/hk.real" "$WORK/hk.keep"; ln -s "$WORK/hk.real" "$HK"
 win "startup:sess-633-50" --; SRC_EV=resume hr "$SR" "$MP" sess-633-02 $NOV
 cmp -s "$WORK/hk.real" "$WORK/hk.keep" || fail "(24) #633 a symlinked store was written"
-rm -f "$HK" "$B2/claude" "$B2/mktemp"
+rm -f "$HK" "$B2/claude" "$B2/mktemp" "$B2/ps"
 echo "PASS #633 (24) a symlinked store is not written"
 
 # ---- (25) session-registry: a team stage in its clone ------------------------------------------------

@@ -752,7 +752,9 @@ team_evidence_sup_boundary() {
 }
 
 # One process per line in force: a boundary opens a process, a later line counts only when it is of
-# the process opened last, so a clean line never vouches for another one. "Newest" is file order.
+# the process opened last, so a clean line never vouches for another one. "Newest" is file order,
+# except that a process started before the opening in force (its start; its `at` for the line of
+# `roles.sh resume`) stays closed: a hook held before its first write brings its boundary late too.
 team_evidence_sup_provenance() {
   local s="$1/.agents/team/registry/Supervisor.hooks.jsonl" cfg="" now c
   [ -f "$s" ] && [ ! -L "$s" ] || { echo "no launch snapshot of the Supervisor window"; return 1; }
@@ -761,14 +763,20 @@ team_evidence_sup_provenance() {
   now="$(TEAM_EVIDENCE_SAFE=1 team_evidence_sup_hooks "$1" "$cfg")" || true
   c="$(jq -Rrn --arg sid "$2" --arg cfg "$cfg" --arg t "${4:-}" '
     def bnd: .clean == false and .cause == "launch snapshot not finished";
+    # `<pid> <ps lstart, UTC>` as an `at`, or null. By hand: strptime differs between platforms.
+    def start: (.proc | capture("^[0-9]+ [A-Z][a-z]{2} (?<m>[A-Z][a-z]{2}) +(?<d>[0-9]{1,2}) (?<t>[0-9]{2}:[0-9]{2}:[0-9]{2}) (?<y>[0-9]{4})$")
+        | .m as $m | (["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"] | (index($m) // empty) + 1) as $n
+        | "\(.y)-\("0\($n)"[-2:])-\("0\(.d)"[-2:])T\(.t)Z" | select(. == (fromdateiso8601 | todateiso8601)))? // null;
     [inputs | (try fromjson catch null)] as $all
     | if any($all[]; type != "object" or (.session_id | type) != "string" or (.at | type) != "string"
           or (.at | length) != 20 or (.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$") | not))
       then "the launch snapshot file .agents/team/registry/Supervisor.hooks.jsonl cannot be read"
       else [$all[] | select($t == "" or .at <= $t)] as $l
-      | (reduce ($l[] | select(.foreign != true)) as $x ({cur: null, ok: []};
-          if ($x | bnd) then .cur = $x.proc | .ok += [$x]
-          elif $x.proc == .cur then .ok += [$x] else . end)) as $w
+      | (reduce ($l[] | select(.foreign != true)) as $x ({cur: null, since: "", ok: []};
+          if ($x | bnd) then (if $x.proc == "" then $x.at else ($x | start) end) as $o
+            | if $o != null and $o < .since then .
+              else .cur = (if $o == null then null else $x.proc end) | .since = ([.since, $o // $x.at] | max) | .ok += [$x] end
+          elif .cur != null and $x.proc == .cur then .ok += [$x] else . end)) as $w
       | [$w.ok[] | select(.session_id == $sid)] as $m
       | (if $t == "" then $m[-1:]
          else ([$m[] | select(.at < $t)][-1:] + [$m[] | select(.at == $t)]) end) as $f
