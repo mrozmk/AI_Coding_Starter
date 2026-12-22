@@ -186,7 +186,8 @@ sup_snapshot() {  # after the hook's own work: a run cut short leaves the bounda
     *) h="$(timebox 2 bash -c '. "$1" && team_evidence_sup_hooks "$2" "$3" launch' _ "$HKL" "$ROOT" "$sup_cfg" </dev/null)" ;;
   esac
   case "$h" in "clean "*|"unclean "*) ;; *) return 0 ;; esac
-  sup_add '{session_id: $s, at: $at, proc: $p, config_dir: $c} + $o + {foreign: false}' --argjson o "$(team_evidence_snapshot "$h")"
+  # Defined: this trap is set only after sup_boundary sourced the library.
+  team_evidence_sup_put "$ROOT" "$sid" "$sup_proc" "$sup_cfg" "$h"
 }
 sup_line() {
   local src p st a win="" k known mine other last launch=""

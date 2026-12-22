@@ -50,8 +50,10 @@
 #     content, user mods); `launch` (the SessionStart hook) also counts the environment's directories
 #   team_evidence_sup_msg <transcript> <uuid> <since> → "<time>\t<text>" of that row, under the rules
 #     of team_evidence_msg_at; nothing when more than one row of the file carries the uuid
-#   team_evidence_sup_boundary <main> <session id> [<proc> <config dir>] → appends the unfinished line
-#     of a new Supervisor process to its snapshot store; rc 1 when it cannot
+#   team_evidence_sup_put <main> <session id> <proc> <config dir> <ask hooks line> → appends that
+#     inventory result to the Supervisor's snapshot store; rc 1 when it cannot
+#   team_evidence_sup_boundary <main> <session id> [<proc> <config dir>] → the same for the unfinished
+#     line of a new Supervisor process
 #   team_evidence_sup_provenance <main> <session id> <config dir> [<message time>] → rc 0 when the
 #     Supervisor process that message was typed in had a clean launch snapshot and the profile is
 #     clean now, else one safe cause (rc 1); without a time: the conversation's newest line
@@ -754,13 +756,17 @@ team_evidence_sup_hooks() {
   else (unset CLAUDE_CODE_PLUGIN_DIRS CLAUDE_CODE_PLUGIN_CACHE_DIR; team_evidence_ask_hooks "$1" "$1" "$2" supervisor-profile); fi
 }
 
-team_evidence_sup_boundary() {
+team_evidence_sup_put() {
   local s="$1/.agents/team/registry/Supervisor.hooks.jsonl" l
   [ ! -L "$s" ] || return 1
-  l="$(jq -nc --arg s "$2" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg p "${3:-}" --arg c "${4:-}" \
-    --argjson o "$(team_evidence_snapshot "unclean launch snapshot not finished")" \
+  l="$(jq -nc --arg s "$2" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg p "$3" --arg c "$4" \
+    --argjson o "$(team_evidence_snapshot "$5")" \
     '{session_id: $s, at: $at, proc: $p, config_dir: $c} + $o + {foreign: false}')" && [ -n "$l" ] || return 1
   (umask 077; printf '%s\n' "$l" >> "$s") 2>/dev/null
+}
+
+team_evidence_sup_boundary() {
+  team_evidence_sup_put "$1" "$2" "${3:-}" "${4:-}" "unclean launch snapshot not finished"
 }
 
 # One process per line in force: a boundary opens a process, a later line counts only when it is of
