@@ -127,7 +127,8 @@ stated in full in one place:
   before the start (`/start-team`, the runner), and unclean or unknown refuses the start with the
   cause and the fix. The lead never asks for a typed reply; where the dialog cannot be trusted
   after the start, the Operator answers in the Supervisor window through its relay (never with a
-  shell command), and words typed in the lead's window on the Operator's own are
+  shell command). That window needs its own clean launch snapshot, else the decision waits and says
+  why. Words typed in the lead's window on the Operator's own are
   still recorded. None of these bindings is proof that a human answered —
   [team-lead.md](team-lead.md) §7, "Provenance guard", "Plugin inventory" and "Limit of the human
   binding";

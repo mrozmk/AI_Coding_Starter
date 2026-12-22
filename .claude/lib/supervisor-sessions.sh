@@ -102,7 +102,9 @@ materialize() {
       (.[2] // {}) as $l | [.[0], .[1], $l] as $all
       | ((.[0].hooks // {}) | map_values(map(.hooks |= map(subst)))) as $th
       | ($th + (if $kh then {Stop: (($th.Stop // []) + $kh.Stop)} else {} end)) as $hooks
-      | {env: ((.[0].env // {}) + {TEAM_SESSION_ROLE: $r}),
+      # A mod from a plugin directory could rewrite a typed reply (#633; team-lead.sh materialize for the lead).
+      | {env: ((.[0].env // {}) + {TEAM_SESSION_ROLE: $r}
+           + (if $r == "Supervisor" then {CLAUDE_CODE_PLUGIN_DIRS: ""} else {} end)),
          permissions: {allow: [.[0].permissions.allow // [] | .[] | gsub("\\{\\{CLONES\\}\\}"; $c)],
                        deny: ([$all[] | .permissions.deny // [] | .[]] | unique),
                        ask: ([$all[] | .permissions.ask // [] | .[]] | unique)}}

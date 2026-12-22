@@ -193,8 +193,8 @@ team_relay_line_of() {
 
 # team_decision_channel <main> <clone> <run> → one line, rc 0: `dialog` (the lead's live session is
 # one the anchor records and its ask provenance is clean) | `relay<TAB><safe cause>` (the Supervisor
-# window can take the reply: decision relay's prerequisites hold) | `pending<TAB><reason><TAB><cause>`.
-# It only routes: every writer keeps its own evidence checks.
+# window can take the reply: decision relay's prerequisites hold, the window's own launch snapshot
+# (#633) included) | `pending<TAB><reason><TAB><cause>`. It only routes: every writer keeps its own evidence checks.
 team_decision_channel() {
   local main="$1" clone="$2" run="$3" td="$2/.agents/team" lid x cause="" team sreg sid cwd cfg tx pl
   local ASK_TD="" ASK_RUN="" ASK_D=""
@@ -224,6 +224,9 @@ team_decision_channel() {
   pl="$(ls "$td/runs/$run" 2>/dev/null | sed -n 's/^lead-\([0-9]*\)\.prompt\.md$/\1/p' | sort -n | tail -n 1 || true)"
   [ -n "$pl" ] && grep -q 'Relayed by the Supervisor' "$td/runs/$run/lead-$pl.prompt.md" 2>/dev/null \
     || { team_route_pend "the TeamLead's prompt has no Supervisor relay rule" "$cause"; return 0; }
+  # Last: the slowest prerequisite, and the runner asks on every poll of a degraded lead.
+  x="$(team_evidence_sup_provenance "$main" "$sid" "$cfg")" \
+    || { team_route_pend "$(team_evidence_sup_fix "$x")" "$cause"; return 0; }
   printf 'relay\t%s\n' "$cause"
 }
 

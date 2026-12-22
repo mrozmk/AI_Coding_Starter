@@ -14,7 +14,8 @@
 # answer, --authority teamlead|operator), and changes the run's pending decisions (team-lead.sh
 # decision open|answer|withdraw). 3. The ask channel — a command naming runs/<run>/asks/ or
 # decisions/ is the lead's too; a stage may only run `bash <abs>/.claude/lib/team-ask.sh wait a-<n>`.
-# `team-lead.sh decision relay` and a command naming the relay ledger (.agents/team/relays/) are the
+# `team-lead.sh decision relay` and a command naming the relay ledger (.agents/team/relays/) or the
+# Supervisor window's launch snapshots (.agents/team/registry/Supervisor.hooks.jsonl, #633) are the
 # Supervisor's, from the main checkout: refused for every session in a clone, the lead included.
 # So are the Operator's mandate (team-mandate.sh grant|pause, team-delegate.sh grant|pause — #437,
 # .agents/team/mandate.json), the
@@ -46,7 +47,7 @@ shopt -s nocasematch
 case "$PAYLOAD" in *personal.local*|*personal_settings.py*) PERSONAL=1 ;; esac
 shopt -u nocasematch
 [ -n "$PERSONAL" ] || case "$PAYLOAD" in
-  *team-verdict.sh*|*team-answer.sh*|*team-lead.sh*|*asks*|*decisions*|*relays*|*delegated*|*mandate*|*team-delegate*) ;;
+  *team-verdict.sh*|*team-answer.sh*|*team-lead.sh*|*asks*|*decisions*|*relays*|*delegated*|*mandate*|*team-delegate*|*hooks.jsonl*) ;;
   *team-merge-check.sh*|*team-integrate*|*team-automerge-check.sh*|*team-starter-land.sh*) ;;
   *team-overlap*|*team_overlap*|*team/overlap*) ;;
   *team-merge-policy*|*team_merge_policy*|*merge-policy*) ;;
@@ -94,8 +95,9 @@ ASKS='(^|[^[:alnum:]_.-])(\./)?(\.agents/team/runs/|[^[:space:]]*/\.agents/team/
 WAITF='^[[:space:]]*bash[[:space:]]+/[^[:space:]]*/\.claude/lib/team-ask\.sh[[:space:]]+wait[[:space:]]+a-[0-9]+([[:space:]]+--secs[[:space:]]+[0-9]+)?[[:space:]]*$'
 RELAY='team-lead\.sh["'"'"']?[[:space:]]+["'"'"']?decision["'"'"']?[[:space:]]+["'"'"']?relay'
 RELAYS='(^|[^[:alnum:]_.-])(\./)?(\.agents/team/relays|[^[:space:]]*/\.agents/team/relays)(/|[[:space:]]|$)'
-if [[ "$CMD" =~ $RELAY ]] || [[ "$CMD" =~ $RELAYS ]]; then
-  refuse "team-lead.sh decision relay and the relay ledger (.agents/team/relays/) are the Supervisor's, from the main checkout — never from a team clone (refused)"
+SUPSNAP='(^|[^[:alnum:]_.-])(\./)?(\.agents/team/|[^[:space:]]*/\.agents/team/)registry/Supervisor\.hooks\.jsonl(/|[[:space:]]|["'"'"';|&)<>]|$)'
+if [[ "$CMD" =~ $RELAY ]] || [[ "$CMD" =~ $RELAYS ]] || [[ "$CMD" =~ $SUPSNAP ]]; then
+  refuse "team-lead.sh decision relay, the relay ledger (.agents/team/relays/) and the launch snapshots (.agents/team/registry/Supervisor.hooks.jsonl) are the Supervisor's, from the main checkout — never from a team clone (refused)"
 fi
 # The Operator's mandate (team-mandate.sh grant|pause and its file), the Supervisor's delegated
 # answer and handback, and the delegation ledger: the main checkout's, never a clone's — a stage or

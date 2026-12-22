@@ -27,10 +27,10 @@ printf '[user]\n  name = t\n  email = t@example.invalid\n[init]\n  defaultBranch
   "$T/origin.git" > "$GIT_CONFIG_GLOBAL"
 n=0; fail=0; n322=0
 # A #322 case also prints its PASS line, so the gate can read the #322 cases ran (AC-5/8/9); a
-# #584, #619, #620, #636 and #637 case too (their named proofs).
+# #584, #619, #620, #633, #636 and #637 case too (their named proofs).
 ok() { n=$((n + 1)); if ! eval "$1"; then echo "FAIL [$2]"; fail=1
   elif [[ "$2" == "#322"* ]]; then n322=$((n322 + 1)); echo "PASS [$2]"
-  elif [[ "$2" == "#584"* || "$2" == "#619"* || "$2" == "#620"* || "$2" == "#636"* || "$2" == "#637"* ]]; then echo "PASS [$2]"; fi; }
+  elif [[ "$2" == "#584"* || "$2" == "#619"* || "$2" == "#620"* || "$2" == "#633"* || "$2" == "#636"* || "$2" == "#637"* ]]; then echo "PASS [$2]"; fi; }
 # no_cmd <file> — no command the Operator would be told to run (#619).
 no_cmd() { ! grep -qE 'bash \.claude/|team-lead\.sh|session-host\.sh|tmux attach|hc attach' "$1"; }
 
@@ -1514,6 +1514,27 @@ SUPT="$T/cc/projects/$(printf '%s' "$MAIN" | sed 's/[^A-Za-z0-9]/-/g')/sup-1.jso
 mkdir -p "$MAIN/.agents/team/registry"
 jq -n --arg c "$MAIN" '{address: "Supervisor", session_id: "sup-1", cwd: $c}' > "$MAIN/.agents/team/registry/Supervisor.json"
 RLY="$MAIN/.agents/team/relays"
+# #633: a relay needs the Supervisor window's launch snapshot — its generated profile and its store,
+# one process per `proc`: a boundary, then the result of the same process and time.
+SUPH="$MAIN/.agents/team/registry/Supervisor.hooks.jsonl"
+SUPP="$MAIN/.agents/team/watch/profiles/Supervisor.settings.json"
+# Three processes in the order they started, `<pid> <ps lstart>` as the hook writes it.
+SUP_P1="1 Sat Jan  1 00:00:00 2000" SUP_P2="2 Thu Jan  1 10:00:01 2099" SUP_P3="3 Thu Jan  1 10:00:02 2099"
+sup_prof() { mkdir -p "$(dirname "$SUPP")" && echo '{"env":{"CLAUDE_CODE_PLUGIN_DIRS":""}}' > "$SUPP"; }
+sup_line() {  # sup_line [jq object] — one store line, the object merged last
+  local o="${1:-}"; [ -n "$o" ] || o='{}'
+  jq -nc --arg c "$(cd "$T/cc" && pwd -P)" --arg p "$SUP_P1" '{session_id: "sup-1", at: "2000-01-01T00:00:00Z", proc: $p, config_dir: $c,
+    clean: true, digest: "d", cause: "", safe_cause: "", foreign: false} + '"($o)" >> "$SUPH"
+}
+sup_bnd() {  # sup_bnd [jq object] — a process's boundary line alone
+  local o="${1:-}"; [ -n "$o" ] || o='{}'
+  sup_line "($o) + {clean: false, digest: \"\", cause: \"launch snapshot not finished\", safe_cause: \"launch snapshot not finished\"}"
+}
+sup_start() { sup_bnd "${1:-}"; sup_line "${1:-}"; }
+sup_reset() { rm -f "$SUPH"; sup_start; }
+sup_prof; sup_reset
+# The plugin of the provenance cases registers a PreToolUse hook: off in the Supervisor's profile too.
+jq '.enabledPlugins = {}' "$T/ccr.keep" > "$T/cc/settings.json"
 SR() { (cd "$MAIN" && env TEAM_SESSION_ROLE=Supervisor bash "$MAIN/.claude/lib/team-lead.sh" decision relay "$@") > "$T/sr.out" 2>&1; SRRC=$?; }
 say_sup() {  # say_sup <uuid> <text> [timestamp] — the Operator typed it in the Supervisor window
   say_row "$SUPT" "$1" "{timestamp: \"${3:-2099-01-01T00:00:00Z}\"}" "$2"
@@ -1640,6 +1661,16 @@ pl edit-asks "$MAIN/.agents/team/relays/beta-x.json"; H "$T/g7.out"
 ok '[ "$R1" = 2 ] && [ "$(j "$T/g7.out" .hookSpecificOutput.permissionDecision)" = deny ]' "a relay ledger write by a stage is refused"
 vg "bash $MAIN/.claude/lib/team-lead.sh decision relay beta d-1 --text x"
 ok '[ "$VRC" = 2 ]' "the verdict guard refuses decision relay in a clone"
+SUBF=""; SREL=".agents/team/registry/Supervisor.hooks.jsonl"
+for c in "echo x > $SUPH" "echo x > $SREL" "echo x > \"$SUPH\"" "echo x >'$SUPH'" "echo x >\"$SREL\"" "echo x > '$SREL'" \
+    "echo x >$SUPH; true" "echo x >$SREL&& true"; do
+  vg "$c"; sub '[ "$VRC" = 2 ]' "Bash: $c"
+done
+pl edit-asks "$SUPH"; H "$T/g8.out"; sub '[ "$(j "$T/g8.out" .hookSpecificOutput.permissionDecision)" = deny ]' "Edit"
+pl edit-asks "$MAIN/.agents/team/Registry/supervisor.HOOKS.jsonl"; H "$T/g8.out"
+sub '[ "$(j "$T/g8.out" .hookSpecificOutput.permissionDecision)" = deny ]' "Edit, another letter case"
+vg "cat $MAIN/.agents/team/registry/Supervisor.json"; sub '[ "$VRC" = 0 ]' "the session record stays readable"
+ok '[ -z "$SUBF" ]' "#633 guard: a stage cannot write the Supervisor snapshot file$SUBF"
 # Before the mode choice (#361): no stage, no session.json; the anchor names the run only in
 # .lead_sessions.run (its .run is written at a stage launch).
 srun pm1; rm -f "$TD/session.json"; cp "$TD/team.json" "$T/tj.keep"
@@ -2065,6 +2096,201 @@ mkdir -p "$AD/.lock"; sleep 30 & LKP=$!; echo "$LKP" > "$AD/.lock/pid"
 sleep 4; rm -f "$AD/.lock/pid"; rmdir "$AD/.lock"; kill "$LKP" 2>/dev/null; wait "$LKP" 2>/dev/null
 wait "$p1"; r1=$?; wait "$p2"; r2=$?
 ok '[ "$((r1 + r2))" = 7 ] && { [ "$r1" = 0 ] || [ "$r2" = 0 ]; } && [ "$(grep -l "^answered_via: teamlead-window uc19$" "$RD"/decisions/*.md | grep -c .)" = 1 ] && { [ "$(dst "$DX")" = pending ] || [ "$(dst "$DY2")" = pending ]; }' "#620 one unaddressed reply cannot answer two decisions at once ($r1 $r2; $(cat "$T/c1.out") / $(cat "$T/c2.out"))"
+
+# ================================================================================================
+# #633 the Supervisor window's launch snapshot: the relay, the hook and the route accept a reply
+# typed there only under a clean snapshot of the process it was typed in, and a clean profile now
+# ================================================================================================
+# The lead's inventory is unchanged: literals computed on the revision before #633.
+G="$T/g"; mkdir -p "$G/home" "$G/cc" "$G/clone/.claude/skills" "$G/main/.claude/skills/m1/hooks"
+printf '{"hooks": {}}\n' > "$G/main/.claude/skills/m1/hooks/hooks.json"; cp -R "$G/main/.claude/skills/m1" "$G/clone/.claude/skills/"
+gi() { GI="$(export HOME="$G/home"; unset CLAUDE_CODE_PLUGIN_DIRS CLAUDE_CODE_PLUGIN_CACHE_DIR; team_evidence_ask_hooks "$G/main" "$G/clone" "$G/cc" "$@")"; GI="$GI rc $?"; }
+gboth() { gi; sub '[ "$GI" = "'"$1"'" ]' "$2, default ($GI)"; gi lead-profile; sub '[ "$GI" = "'"$1"'" ]' "$2, lead-profile ($GI)"; }
+SUBF=""
+gboth "clean cdd33f60cafa2f84910e8f9ab71307a2a399d20b0239ca9eb34ea5e826261daf rc 0" "clean"
+mkdir -p "$G/cc/plugins/i/.claude-plugin" "$G/cc/plugins/i/hooks" "$G/cc/plugins/mk/.claude-plugin"
+echo '{"enabledPlugins":{"p@mk":true}}' > "$G/cc/settings.json"
+echo '{"name":"p"}' > "$G/cc/plugins/i/.claude-plugin/plugin.json"; echo '{"hooks":{}}' > "$G/cc/plugins/i/hooks/hooks.json"
+echo '{"plugins":[{"name":"p"}]}' > "$G/cc/plugins/mk/.claude-plugin/marketplace.json"
+jq -n --arg p "$G/cc/plugins/i" '{plugins: {"p@mk": [{installPath: $p}]}}' > "$G/cc/plugins/installed_plugins.json"
+jq -n --arg p "$G/cc/plugins/mk" '{mk: {installLocation: $p}}' > "$G/cc/plugins/known_marketplaces.json"
+gboth "clean 92558dacbcb35fceebb983287f92cf7311b875267b4fc3587b253f3b6a48171d rc 0" "an enabled plugin"
+mkdir -p "$G/cc/skills/um/hooks"; gboth "unclean user mod um rc 1" "a user mod"; rm -rf "$G/cc/skills"
+echo x >> "$G/clone/.claude/skills/m1/hooks/hooks.json"; gboth "unclean clone mod m1 rc 1" "a changed clone mod"
+ok '[ -z "$SUBF" ]' "#633 the lead inventory prints the same lines as before$SUBF"
+
+rs() { say_sup "$1" "beta $DN $2" "${3:-}"; SR beta "$DN" --text "beta $DN $2"; }   # rs <uuid> <reply> [time] — typed, relayed
+rno() {  # rno <text of the cause> — refused: exit 7, pending, no ledger, no command, that text named
+  [ "$SRRC" = 7 ] && [ "$(dst "$DN")" = pending ] && [ ! -e "$RLY/beta-$RUN-$DN.json" ] && no_cmd "$T/sr.out" && grep -qF -- "$1" "$T/sr.out"
+}
+rok() { [ "$SRRC" = 0 ] && [ "$(dst "$DN")" = answered ]; }
+hrs() {  # hrs <name> <cmd> [time] — a relay on the store as it stands (HR_RC), <cmd>, then the delivery
+  : > "$SUPT"; NA=$((NA + 1)); opask "$1" "$NA"; DN="$(did)"
+  say_sup "ur-$1" "beta $DN allow" "${3:-}"; SR beta "$DN" --text "beta $DN allow"; HR_RC=$SRRC; eval "$2"
+  L "a-$NA" --allow --authority operator --decision "$RD/decisions/$DN.md" --why w; wait "$HP"
+}
+UX='clean: false, digest: "", cause: "user mod x", safe_cause: "user mod x"'   # an unclean result's fields
+D10=2099-01-01T10; UMOD="$T/cc/skills/x/hooks"; RW="restart the Supervisor window"
+umod() { mkdir -p "$UMOD"; }; noumod() { rm -rf "$T/cc/skills/x"; }
+
+r20 t633a; sup_reset; hrs t633a :
+ok '[ "$HR_RC" = 0 ] && hok t633a' "#633 relay: accepted and delivered on a clean Supervisor snapshot ($(cat "$T/sr.out"))"
+
+r20 t633b; uopen; sup_start "{at: \"2001-01-01T00:00:00Z\", proc: \"$SUP_P2\", $UX}"; rs ub633a allow
+sub 'rno "user mod x" && grep -qF "$RW" "$T/sr.out"' "the snapshot names a user mod ($(cat "$T/sr.out"))"
+sup_start "{at: \"2002-01-01T00:00:00Z\", proc: \"$SUP_P3\"}"; umod; SR beta "$DN" --text "beta $DN allow"
+sub 'rno "user mod x" && grep -qF "$RW" "$T/sr.out"' "a user mod on the disk now ($(cat "$T/sr.out"))"
+noumod; plug sup633; manifest '{"name": "sup633"}'; hooksf '{"modules": ["./m.js"], "hooks": {}}'; SR beta "$DN" --text "beta $DN allow"
+sub 'rno "enabled plugin sup633@mk" && grep -qF "$RW" "$T/sr.out"' "an enabled plugin with hooks in code ($(cat "$T/sr.out"))"
+rm -rf "$PLG"; echo '{"enabledPlugins": {}}' > "$T/cc/settings.json"; SR beta "$DN" --text "beta $DN allow"
+sub 'rok' "the cause removed, the same reply ($(cat "$T/sr.out"))"
+ok '[ -z "$SUBF" ]' "#633 relay: refused when the Supervisor snapshot names a prompt-rewriting hook$SUBF"
+
+r20 t633c; uopen; say_sup uc633 "beta $DN allow"; again() { SR beta "$DN" --text "beta $DN allow"; }
+rm -f "$SUPH"; again; sub 'rno "no launch snapshot of the Supervisor window" && grep -qF "$RW" "$T/sr.out"' "no store ($(cat "$T/sr.out"))"
+sup_reset; mv "$SUPH" "$T/suph.real"; ln -s "$T/suph.real" "$SUPH"; again; rm -f "$SUPH"
+sub 'rno "no launch snapshot of the Supervisor window"' "a symlink ($(cat "$T/sr.out"))"
+sup_start '{session_id: "sup-9"}'; again; sub 'rno "no launch snapshot of the Supervisor window"' "only another conversation ($(cat "$T/sr.out"))"
+sup_reset; echo '{"session_id": "sup-1", bro' >> "$SUPH"; again; sub 'rno "cannot be read"' "a broken line ($(cat "$T/sr.out"))"
+sup_reset; sup_line '{at: "2000-01-01 00:00"}'; again; sub 'rno "cannot be read"' "a time off the form ($(cat "$T/sr.out"))"
+rm -f "$SUPH"; sup_bnd; again; sub 'rno "launch snapshot not finished" && grep -qF "$RW" "$T/sr.out"' "the boundary alone ($(cat "$T/sr.out"))"
+sup_reset; rm -f "$SUPP"; again; sub 'rno "generated profile is missing" && grep -qF "$RW" "$T/sr.out"' "no generated profile ($(cat "$T/sr.out"))"
+sup_prof; rm -f "$SUPH"; sup_start '{config_dir: "/elsewhere"}'; again; sub 'rno "another Claude profile"' "another config dir ($(cat "$T/sr.out"))"
+sup_reset; again; sub 'rok' "a usable snapshot ($(cat "$T/sr.out"))"
+ok '[ -z "$SUBF" ]' "#633 relay: refused without a usable snapshot$SUBF"
+
+r20 t633d; rm -f "$SUPH"; sup_start "{at: \"$D10:00:00Z\", $UX}"; sup_start "{at: \"$D10:05:00Z\", proc: \"$SUP_P2\"}"
+uopen; rs ud633a allow "$D10:03:00Z"; sub 'rno "user mod x"' "typed under the unclean process ($(cat "$T/sr.out"))"
+uopen; rs ud633b allow "$D10:05:00.500Z"; sub 'rno "cannot prove a typed reply"' "typed in the second of the restart ($(cat "$T/sr.out"))"
+uopen; rs ud633c allow "$D10:05:01Z"; sub 'rok' "typed after it ($(cat "$T/sr.out"))"
+: > "$SUPT"; rm -f "$SUPH"; sup_start "{at: \"$D10:00:00Z\"}"; sup_start "{at: \"$D10:05:00Z\", proc: \"$SUP_P2\", $UX}"
+uopen; rs ud633d allow "$D10:03:00Z"; sub 'rok' "reversed: typed under the clean process ($(cat "$T/sr.out"))"
+uopen; rs ud633e allow "$D10:05:00Z"; sub 'rno "cannot prove a typed reply"' "reversed: the second of the restart ($(cat "$T/sr.out"))"
+ok '[ -z "$SUBF" ]' "#633 relay: a reply is judged by the snapshot in force when it was typed$SUBF"
+
+FGN='clean: false, digest: "", foreign: true, cause: "resumed outside the Supervisor window", safe_cause: "resumed outside the Supervisor window"'
+r20 t633e; sup_reset; sup_line "{at: \"$D10:05:00Z\", proc: \"8 hand\", $FGN}"; sup_start "{at: \"$D10:10:00Z\", proc: \"$SUP_P2\"}"
+uopen; rs ue633a allow "$D10:03:00Z"; sub 'rok' "typed before the hand resume ($(cat "$T/sr.out"))"
+uopen; rs ue633b allow "$D10:05:00Z"; sub 'rno "start a fresh conversation in the Supervisor window"' "typed in its second ($(cat "$T/sr.out"))"
+uopen; rs ue633c allow "$D10:12:00Z"; sub 'rno "resumed outside the Supervisor window"' "typed after a clean restart ($(cat "$T/sr.out"))"
+ok '[ -z "$SUBF" ]' "#633 relay: a conversation resumed by hand is refused for good$SUBF"
+
+r20 t633f; T0=2099-01-01T00:00
+sup_reset; hrs t633fa 'rm -f "$SUPH"'; sub '[ "$HR_RC" = 0 ] && hno t633fa' "the store gone"
+sup_reset; hrs t633fb 'rm -f "$SUPH"; sup_start "{$UX}"'; sub '[ "$HR_RC" = 0 ] && hno t633fb' "the line in force unclean"
+sup_reset; hrs t633fc umod; noumod; sub '[ "$HR_RC" = 0 ] && hno t633fc' "a user mod now"
+sup_reset; hrs t633fd :; sub '[ "$HR_RC" = 0 ] && hok t633fd' "untouched"
+sup_reset; hrs t633fe 'sup_start "{at: \"$T0:05Z\", proc: \"$SUP_P2\", $UX}"'; sub '[ "$HR_RC" = 0 ] && hok t633fe' "an unclean process started after the reply"
+sup_reset; hrs t633ff 'rm -f "$SUPH"; sup_start "{$UX}"; sup_start "{at: \"$T0:05Z\", proc: \"$SUP_P2\"}"'
+sub '[ "$HR_RC" = 0 ] && hno t633ff' "unclean before the reply, clean after it"
+sup_reset; hrs t633fg 'rm -f "$SUPH"; sup_start "{at: \"$T0:00Z\", $UX}"; sup_start "{at: \"$T0:00Z\", proc: \"$SUP_P2\"}"'
+sub '[ "$HR_RC" = 0 ] && hno t633fg' "both in the reply's second"
+mkdir -p "$T/pd633/.claude-plugin" "$T/pd633/hooks"; echo '{"name": "c"}' > "$T/pd633/.claude-plugin/plugin.json"
+echo '{"modules": ["./r.js"]}' > "$T/pd633/hooks/hooks.json"
+sup_reset; export CLAUDE_CODE_PLUGIN_DIRS="$T/pd633"; hrs t633fh :; unset CLAUDE_CODE_PLUGIN_DIRS
+sub '[ "$HR_RC" = 0 ] && hok t633fh' "the stage's own plugin directory does not count"
+ok '[ -z "$SUBF" ]' "#633 hook: a recorded relay needs the Supervisor snapshot too$SUBF"
+
+r20 t633g; sup_reset; touch "$MAIN/.sup-alive"; umod; CX="$(chan)"; TL decision channel beta
+sub '[ "$(f1 "$CX")" = pending ] && [ "$(wc -l <<<"$CX" | tr -d " ")" = 1 ] && [ "$(awk -F "\t" "{ print NF }" <<<"$CX")" = 3 ]' "one pending line of three fields ($CX)"
+sub '[[ "$(cut -f2 <<<"$CX")" == *"user mod x"*"$RW"* ]] && [ "$(cut -f3 <<<"$CX")" = "user mod x" ]' "the shared cause, the recovery, the lead's cause ($CX)"
+sub '[ "$TLRC" = 0 ] && grep -q "^pending — .*user mod x.*$RW" "$T/tl.out" && no_cmd "$T/tl.out"' "decision channel prints it ($(cat "$T/tl.out"))"
+noumod; CX="$(chan)"; sub '[ "$(f1 "$CX")" = dialog ]' "the mod removed ($CX)"
+ok '[ -z "$SUBF" ]' "#633 channel: a profile-level cause shared with the Supervisor is pending$SUBF"
+SUBF=""; MH6="$CLONE/.claude/skills/ask-fixture-mod/hooks/hooks.json"; cp "$MH6" "$T/mh633"; echo x >> "$MH6"; CX="$(chan)"; cp "$T/mh633" "$MH6"
+sub '[ "$(f1 "$CX")" = relay ] && [[ "$CX" == *"clone mod ask-fixture-mod"* ]]' "a changed clone mod ($CX)"
+degrade; CX="$(chan)"; sub '[ "$(f1 "$CX")" = relay ] && [[ "$CX" == *"<hook command>"* ]]' "a settings hook on AskUserQuestion ($CX)"
+ok '[ -z "$SUBF" ]' "#633 channel: a clone-mod cause and a settings hook still route to the Supervisor$SUBF"
+rm -f "$MAIN/.sup-alive"
+
+# A mktemp that sources $T/mk.act on its first `-d` call (the inventory's), then runs the real one:
+# something changes while the check works.
+mkdir -p "$T/mkbin"; printf '#!/usr/bin/env bash\ncase " $* " in *" -d "*) if [ ! -e "%s/mk.done" ]; then : > "%s/mk.done"; . "%s/mk.act"; fi ;; esac\nexec %s "$@"\n' \
+  "$T" "$T" "$T" "$(command -v mktemp)" > "$T/mkbin/mktemp"; chmod +x "$T/mkbin/mktemp"
+during() {  # during <shell text> — relay `allow` for $DN while the text runs inside the check
+  rm -f "$T/mk.done"; printf '%s\n' "$1" > "$T/mk.act"; PATH="$T/mkbin:$PATH" SR beta "$DN" --text "beta $DN allow"
+}
+SREC="$MAIN/.agents/team/registry/Supervisor.json"; cp "$SREC" "$T/srec633"
+r20 t633h; sup_reset; uopen; say_sup uh633a "beta $DN allow"
+during "jq '.session_id = \"sup-2\"' '$T/srec633' > '$SREC'"; cp "$T/srec633" "$SREC"
+sub '[ -e "$T/mk.done" ] && rno "changed during the check"' "another conversation registered ($(cat "$T/sr.out"))"
+sup_line "{at: \"2001-01-01T00:00:00Z\", proc: \"8 hand\", $FGN}"; tail -n 1 "$SUPH" > "$T/fgn.line"; sup_reset
+during "cat '$T/fgn.line' >> '$SUPH'"; sub '[ -e "$T/mk.done" ] && rno "resumed outside the Supervisor window"' "a hand resume meanwhile ($(cat "$T/sr.out"))"
+sup_reset; say_row "$T/newer.row" uh633b '{timestamp: "2099-01-01T00:00:02Z"}' "beta $DN deny"
+during "cat '$T/newer.row' >> '$SUPT'"; sub '[ -e "$T/mk.done" ] && rno "changed during the check"' "a correction typed meanwhile ($(cat "$T/sr.out"))"
+SR beta "$DN" --text "beta $DN deny"; sub 'rok' "the correction itself is accepted ($(cat "$T/sr.out"))"
+rm -f "$SUPH"; sup_start "{at: \"$D10:00:00Z\"}"; sup_start "{at: \"$D10:05:00Z\", proc: \"$SUP_P2\", $UX}"
+uopen; say_sup uh633d "beta $DN allow" "$D10:03:00Z"; rs uh633d allow "$D10:06:00Z"; sub 'rno "is not this text"' "two rows of one uuid, equal text ($(cat "$T/sr.out"))"
+uopen; say_sup uh633e "beta $DN deny" "$D10:03:00Z"; rs uh633e allow "$D10:06:00Z"; sub 'rno "is not this text"' "two rows of one uuid, different text ($(cat "$T/sr.out"))"
+uopen; say_sup uh633f "beta $DN allow" "$D10:03:00Z"; again; sub 'rok' "one row ($(cat "$T/sr.out"))"
+sup_reset; echo '{bro' >> "$SUPH"; uopen; rs uh633g allow; sub 'rno "Supervisor.hooks.jsonl" && grep -qF "not resumed" "$T/sr.out"' "a damaged store ($(cat "$T/sr.out"))"
+mv "$SUPH" "$T/suph.broken"; sup_start '{session_id: "sup-2"}'; jq '.session_id = "sup-2"' "$T/srec633" > "$SREC"
+K1="$SUPT"; SUPT="$(dirname "$K1")/sup-2.jsonl"; rs uh633h allow; SUPT="$K1"; sub 'rok' "moved aside, a fresh conversation ($(cat "$T/sr.out"))"
+cp "$T/srec633" "$SREC"; uopen; rs uh633i allow; sub 'rno "no launch snapshot of the Supervisor window"' "… and the old one stays refused ($(cat "$T/sr.out"))"
+sup_reset; hrs t633hk 'say_sup ur-t633hk "beta $DN allow"'; sub '[ "$HR_RC" = 0 ] && hno t633hk' "hook: the pinned uuid on a second row"
+ok '[ -z "$SUBF" ]' "#633 relay: refused when the evidence changes or is ambiguous$SUBF"
+
+# One process per line: which lines a reply typed at 10:06 may rest on.
+st633() {  # st633 <case> — the store of that case
+  rm -f "$SUPH"
+  case "$1" in
+    clean) sup_start "{at: \"$D10:00:00Z\"}" ;;
+    missed) st633 clean; sup_start "{at: \"$D10:05:00Z\", proc: \"$SUP_P2\", session_id: \"sup-9\", $UX}" ;;
+    missed-tied) st633 missed; sup_line "{at: \"$D10:07:00Z\", proc: \"$SUP_P2\", $UX}" ;;
+    late) sup_bnd "{at: \"$D10:00:00Z\"}"; sup_bnd "{at: \"$D10:00:01Z\", proc: \"\", config_dir: \"\"}"; sup_line "{at: \"$D10:00:02Z\"}" ;;
+    late-b) sup_bnd "{at: \"$D10:00:00Z\"}"; sup_bnd "{at: \"$D10:00:01Z\", proc: \"\", config_dir: \"\"}"
+      sup_bnd "{at: \"$D10:00:01Z\", proc: \"$SUP_P2\"}"; sup_line "{at: \"$D10:00:02Z\"}" ;;
+    late-b-clean) st633 late-b; sup_line "{at: \"$D10:00:03Z\", proc: \"$SUP_P2\"}" ;;
+    b-unclean) sup_bnd "{at: \"$D10:00:00Z\"}"; sup_start "{at: \"$D10:00:01Z\", proc: \"$SUP_P2\", $UX}"; sup_line "{at: \"$D10:00:02Z\"}" ;;
+    # The late writer brings its boundary too, not only its result.
+    late-both) sup_bnd "{at: \"$D10:00:01Z\", proc: \"\", config_dir: \"\"}"; sup_start "{at: \"$D10:00:02Z\"}" ;;
+    late-both-b) sup_bnd "{at: \"$D10:00:01Z\", proc: \"\", config_dir: \"\"}"
+      sup_start "{at: \"$D10:00:01Z\", proc: \"$SUP_P2\", $UX}"; sup_start "{at: \"$D10:00:02Z\"}" ;;
+    late-both-b-clean) sup_bnd "{at: \"$D10:00:01Z\", proc: \"\", config_dir: \"\"}"
+      sup_start "{at: \"$D10:00:01Z\", proc: \"$SUP_P2\"}"; sup_start "{at: \"$D10:00:02Z\", $UX}" ;;
+    # April opened after 2 February, though "Apr" sorts before "Feb" and "10" before "2".
+    late-day) sup_start "{at: \"$D10:00:01Z\", proc: \"2 Fri Apr 10 09:00:00 2099\", $UX}"
+      sup_start "{at: \"$D10:00:02Z\", proc: \"1 Mon Feb  2 09:00:00 2099\"}" ;;
+    one-digit-day) sup_start "{at: \"$D10:00:01Z\", proc: \"1 Sat Jan 31 09:00:00 2099\", $UX}"
+      sup_start "{at: \"$D10:00:02Z\", proc: \"2 Mon Feb  2 09:00:00 2099\"}" ;;
+    no-start) st633 clean; sup_start "{at: \"$D10:00:02Z\", proc: \"2 yesterday\"}" ;;
+    no-month) st633 clean; sup_start "{at: \"$D10:00:02Z\", proc: \"2 Thu Foo  1 10:00:01 2099\"}" ;;
+    no-date) st633 clean; sup_start "{at: \"$D10:00:02Z\", proc: \"2 Mon Feb 30 10:00:01 2099\"}" ;;
+    no-hour) st633 clean; sup_start "{at: \"$D10:00:02Z\", proc: \"2 Thu Jan  1 99:00:01 2099\"}" ;;
+    # An unreadable line written late, with an older time than the opening before it.
+    no-start-back) sup_start "{at: \"$D10:00:03Z\", proc: \"$SUP_P3\", $UX}"; sup_bnd "{at: \"$D10:00:00Z\", proc: \"4 yesterday\"}"
+      sup_start "{at: \"$D10:00:03Z\", proc: \"$SUP_P2\"}" ;;
+    no-proc) st633 clean; sup_start "{at: \"$D10:00:02Z\", proc: null}" ;;
+  esac
+}
+r20 t633i; NP="cannot prove a typed reply"
+for c in missed missed-tied late late-b b-unclean; do
+  st633 "$c"; uopen; : > "$SUPT"; rs "ui633-$c" allow "$D10:06:00Z"; sub 'rno "$NP"' "relay, $c ($(cat "$T/sr.out"))"
+done
+st633 missed-tied; uopen; : > "$SUPT"; rs ui633-t8 allow "$D10:08:00Z"; sub 'rno "user mod x"' "relay, after the tied line ($(cat "$T/sr.out"))"
+st633 missed-tied; uopen; : > "$SUPT"; rs ui633-t3 allow "$D10:03:00Z"; sub 'rok' "relay, typed before the other process ($(cat "$T/sr.out"))"
+st633 late-b-clean; uopen; : > "$SUPT"; rs ui633-bc allow "$D10:06:00Z"; sub 'rok' "relay, the new process's own result ($(cat "$T/sr.out"))"
+for c in missed missed-tied late late-b b-unclean; do
+  st633 clean; hrs "t633i-$c" "st633 $c" "$D10:06:00Z"; sub '[ "$HR_RC" = 0 ] && hno "t633i-$c"' "hook, $c"
+done
+st633 clean; hrs t633i-bc "st633 late-b-clean" "$D10:06:00Z"; sub '[ "$HR_RC" = 0 ] && hok t633i-bc' "hook, the new process's own result"
+ok '[ -z "$SUBF" ]' "#633 relay: a clean line never vouches for another process$SUBF"
+
+# A start older than the opening in force never becomes current again, by its boundary or its result.
+r20 t633j
+lj() {  # lj <case> <text of the refusal, empty = accepted> — the relay, then the hook, on that store
+  local c="$1" w="$2" rv=rok hv=hok
+  [ -z "$w" ] || { rv='rno "$w"'; hv=hno; }
+  st633 "$c"; uopen; : > "$SUPT"; rs "uj633-$c" allow "$D10:06:00Z"; sub "$rv" "relay, $c ($(cat "$T/sr.out"))"
+  st633 clean; hrs "t633j-$c" "st633 $c" "$D10:06:00Z"; sub '[ "$HR_RC" = 0 ] && '"$hv"' "t633j-$c"' "hook, $c"
+}
+lj late-both "launch snapshot not finished"; lj late-both-b "user mod x"; lj late-both-b-clean ""
+ok '[ -z "$SUBF" ]' "#633 relay: a late boundary never brings an ended process back$SUBF"
+SUBF=""; lj late-day "user mod x"; lj one-digit-day ""; NS="no launch snapshot of the Supervisor window"
+lj no-start "$NS"; lj no-month "$NS"; lj no-date "$NS"; lj no-hour "$NS"; lj no-start-back "$NS"
+lj no-proc "launch snapshot not finished"
+ok '[ -z "$SUBF" ]' "#633 relay: start times are compared as dates and an unreadable one refuses$SUBF"
+sup_reset; rm -f "$(dirname "$SUPT")/sup-2.jsonl"
 
 if [ -f "$T/cc620.keep" ]; then cp "$T/cc620.keep" "$T/cc/settings.json"; else rm -f "$T/cc/settings.json"; fi
 cp "$T/local.keep" "$CLONE/.claude/settings.local.json"; : > "$LT"; : > "$SUPT"

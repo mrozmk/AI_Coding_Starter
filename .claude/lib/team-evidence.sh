@@ -45,10 +45,24 @@
 #   team_evidence_provenance <main> <clone> <run> <session id> → "<config dir>" (rc 0) when that
 #     session's launch snapshot is clean and the registrations still match it, else the cause (rc 1),
 #     safe to quote (never a hook command)
+#   team_evidence_sup_hooks <main> <config dir> [launch] → "clean <digest>" | "unclean <cause>": what
+#     can rewrite a prompt typed in the Supervisor window (#633: plugins, plugin directories, synced
+#     content, user mods); `launch` (the SessionStart hook) also counts the environment's directories
+#   team_evidence_sup_msg <transcript> <uuid> <since> → "<time>\t<text>" of that row, under the rules
+#     of team_evidence_msg_at; nothing when more than one row of the file carries the uuid
+#   team_evidence_sup_put <main> <session id> <proc> <config dir> <ask hooks line> → appends that
+#     inventory result to the Supervisor's snapshot store; rc 1 when it cannot
+#   team_evidence_sup_boundary <main> <session id> [<proc> <config dir>] → the same for the unfinished
+#     line of a new Supervisor process
+#   team_evidence_sup_provenance <main> <session id> <config dir> [<message time>] → rc 0 when the
+#     Supervisor process that message was typed in had a clean launch snapshot and the profile is
+#     clean now, else one safe cause (rc 1); without a time: the conversation's newest line
+#   team_evidence_sup_fix <cause> → that cause with the recovery, one line, no command
 # Callers: team-lead-decision.sh d_evidence (the TeamLead window), the dialog and decision relay
 # (the Supervisor window), team-lineage.sh consent (the Supervisor window), team-ask-hook.sh
-# (re-verification), the runner (snapshot, reminder), session-host-lib.sh sh_send / sh_type (the
-# [peer] marker). It raises the bar; it is not proof (team-lead.md §7).
+# (re-verification), the runner (snapshot, reminder), team-lead-lib.sh team_decision_channel,
+# session-registry.sh and roles.sh resume (the Supervisor's snapshot), session-host-lib.sh sh_send /
+# sh_type (the [peer] marker). It raises the bar; it is not proof (team-lead.md §7).
 # Its own file: team-lib.sh has no room, and the callers run from the clone and the main checkout.
 
 # Every line a script or a peer session puts into a supervised window starts with one of these.
@@ -114,6 +128,14 @@ team_evidence_msg_at() {
     select(ishuman($re) and .uuid == $u and wellformed and onetext and ((.timestamp | tsn) >= $since))
     | tetext | trim' "$1" 2>/dev/null)" || return 0
   [ -z "$out" ] || printf '%s\n' "${out%%$'\n'*}"
+}
+
+team_evidence_sup_msg() {
+  [ -n "$2" ] || return 0
+  jq -rn --arg u "$2" --arg since "$3" --arg re "$TEAM_EVIDENCE_MACHINE_RE" "$TEAM_EVIDENCE_ROW"'
+    [inputs | select(type == "object" and .uuid == $u)] | select(length == 1) | .[0]
+    | select(ishuman($re) and wellformed and onetext and ((.timestamp | tsn) >= $since))
+    | "\(.timestamp | tsn)\t\(tetext | trim)"' "$1" 2>/dev/null || return 0
 }
 
 team_evidence_typed_rows() {
@@ -491,7 +513,7 @@ team_evidence_start_mods() {
 }
 
 team_evidence_ask_hooks_in() {
-  local main="$1" clone="$2" cfg="${3:-}" proj="${4:-}" rev="${5:-}" src f k name ents="" e x plugins m g="" st="" list="" d h plist="" pd="" dirs="" mods="" mset="" mval="" fset="" fval=""
+  local main="$1" clone="$2" cfg="${3:-}" proj="${4:-}" rev="${5:-}" src f k name ents="" e x plugins m g="" st="" list="" d h plist="" pd="" dirs="" mods="" mset="" mval="" fset="" fval="" sup="" own="teamlead.settings.json" ownf="$2/.agents/team/teamlead.settings.json"
   [ -n "$cfg" ] || cfg="$HOME/.claude"
   # The process environment first: it reaches the lead through the runner's launch.
   [ -z "${CLAUDE_CODE_PLUGIN_CACHE_DIR:-}" ] \
@@ -500,12 +522,17 @@ team_evidence_ask_hooks_in() {
   case "${CLAUDE_CODE_PLUGIN_DIRS:-}" in *$'\n'*|*$'\t'*)
     echo "unclean environment: CLAUDE_CODE_PLUGIN_DIRS holds a newline or a tab, its directories cannot be established"; return 1 ;; esac
   [ -z "${CLAUDE_CODE_PLUGIN_DIRS:-}" ] || dirs="environment"$'\t'"$CLAUDE_CODE_PLUGIN_DIRS"$'\n'
+  # The Supervisor window (#633): its own generated profile is the --settings file.
+  case "$proj" in supervisor-profile|supervisor-launch)
+    sup=1; own="Supervisor.settings.json"; ownf="$main/.agents/team/watch/profiles/Supervisor.settings.json"
+    [ -f "$ownf" ] || { echo "unclean the Supervisor's generated profile is missing"; return 1; } ;;
+  esac
   # The managed settings file (macOS path) is one more source of hooks and enabledPlugins; no
   # override knob, so nothing a session sets can hide it.
   for src in "managed settings|/Library/Application Support/ClaudeCode/managed-settings.json" \
       "user settings.json|$cfg/settings.json" "project settings.json|$clone/.claude/settings.json" \
       "project settings.local.json|$clone/.claude/settings.local.json" \
-      "teamlead.settings.json|$clone/.agents/team/teamlead.settings.json"; do
+      "$own|$ownf"; do
     name="${src%%|*}"; f="${src#*|}"
     [ -f "$f" ] || continue
     k="$(team_evidence_take "$f")" && jq empty "$k" >/dev/null 2>&1 || { echo "unclean $name: unparseable"; return 1; }
@@ -526,7 +553,7 @@ team_evidence_ask_hooks_in() {
       dirs="$dirs$name env"$'\t'"${x#dirs }"$'\n'
       case "$name" in
         "managed settings") mset=1; mval="${x#dirs }" ;;
-        teamlead.settings.json) fset=1; fval="${x#dirs }" ;;
+        "$own") fset=1; fval="${x#dirs }" ;;
       esac ;;
     esac
     # A plugin brings its own hooks: every id any source enables (anything but `false`: a version
@@ -554,6 +581,8 @@ team_evidence_ask_hooks_in() {
       || { echo "unclean $name: unreadable hooks"; return 1; }
     [ -z "$e" ] || ents="$ents$e"$'\n'
   done
+  # A dialog's hooks cannot touch a typed prompt: the Supervisor's own are not judged, nor pinned.
+  [ -z "$sup" ] || ents=""
   while IFS= read -r e; do
     [ -n "$e" ] || continue
     if jq -e --arg c "$TEAM_EVIDENCE_GUARD" '.src == "project settings.json" and .event == "PreToolUse" and .cmds == [$c]' <<<"$e" >/dev/null 2>&1; then
@@ -580,7 +609,9 @@ team_evidence_ask_hooks_in() {
   # the launch and every answer check read the actual file.
   [ "$proj" != lead-profile ] || { fset=1; fval=""; }
   if [ -n "$mset" ]; then dirs="managed settings env"$'\t'"$mval"$'\n'
-  elif [ -n "$fset" ]; then dirs="teamlead.settings.json env"$'\t'"$fval"$'\n'; fi
+  elif [ -n "$fset" ]; then dirs="$own env"$'\t'"$fval"$'\n'; fi
+  # At the Supervisor's launch the environment its hook sees is the window's own: it counts too.
+  [ "$proj" != supervisor-launch ] || [ -z "${CLAUDE_CODE_PLUGIN_DIRS:-}" ] || dirs="${dirs}environment"$'\t'"$CLAUDE_CODE_PLUGIN_DIRS"$'\n'
   # Plugins the host loads with no enabledPlugins entry: each plugin directory named by
   # CLAUDE_CODE_PLUGIN_DIRS (colon-separated; the environment or a settings file's env) is
   # inventoried as a plugin tree, its resolved path in the digest; plugin content synced from the
@@ -638,7 +669,8 @@ team_evidence_ask_hooks_in() {
     [ -d "$d" ] || continue
     d="${d%/hooks}"; echo "unclean user mod ${d##*/}"; return 1
   done
-  if [ -z "$rev" ]; then
+  if [ -n "$sup" ]; then :
+  elif [ -z "$rev" ]; then
   for d in "$clone"/.claude/skills/*/hooks; do
     [ -d "$d" ] || continue
     d="${d%/hooks}"; d="${d##*/}"
@@ -713,4 +745,79 @@ team_evidence_provenance() {
   [ "$now" = "clean $(jq -r '.digest // ""' <<<"$snap")" ] \
     || { echo "registrations changed since launch"; return 1; }
   echo "$cfg"
+}
+
+# The Supervisor window's twins (#633). It has no anchor and no lead run: its generated profile takes
+# the place of teamlead.settings.json, and its AskUserQuestion hooks and clone mods do not matter —
+# only what can rewrite a typed prompt does.
+team_evidence_sup_hooks() {
+  if [ "${3:-}" = launch ]; then team_evidence_ask_hooks "$1" "$1" "$2" supervisor-launch
+  # The reader's own environment says nothing about the window.
+  else (unset CLAUDE_CODE_PLUGIN_DIRS CLAUDE_CODE_PLUGIN_CACHE_DIR; team_evidence_ask_hooks "$1" "$1" "$2" supervisor-profile); fi
+}
+
+team_evidence_sup_put() {
+  local s="$1/.agents/team/registry/Supervisor.hooks.jsonl" l
+  [ ! -L "$s" ] || return 1
+  l="$(jq -nc --arg s "$2" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg p "$3" --arg c "$4" \
+    --argjson o "$(team_evidence_snapshot "$5")" \
+    '{session_id: $s, at: $at, proc: $p, config_dir: $c} + $o + {foreign: false}')" && [ -n "$l" ] || return 1
+  (umask 077; printf '%s\n' "$l" >> "$s") 2>/dev/null
+}
+
+team_evidence_sup_boundary() {
+  team_evidence_sup_put "$1" "$2" "${3:-}" "${4:-}" "unclean launch snapshot not finished"
+}
+
+# One process per line in force: a boundary opens a process, a later line counts only when it is of
+# the process opened last, so a clean line never vouches for another one. "Newest" is file order,
+# except that a process started before the opening in force (its start; its `at` for the line of
+# `roles.sh resume`) stays closed: a hook held before its first write brings its boundary late too.
+team_evidence_sup_provenance() {
+  local s="$1/.agents/team/registry/Supervisor.hooks.jsonl" cfg="" now c
+  [ -f "$s" ] && [ ! -L "$s" ] || { echo "no launch snapshot of the Supervisor window"; return 1; }
+  [ -z "$3" ] || cfg="$(cd "$3" 2>/dev/null && pwd -P)" || cfg=""
+  # The slow part first: a line written meanwhile is still read below.
+  now="$(TEAM_EVIDENCE_SAFE=1 team_evidence_sup_hooks "$1" "$cfg")" || true
+  c="$(jq -Rrn --arg sid "$2" --arg cfg "$cfg" --arg t "${4:-}" '
+    def bnd: .clean == false and .cause == "launch snapshot not finished";
+    # `<pid> <ps lstart, UTC>` as an `at`, or null. By hand: strptime differs between platforms.
+    def start: (.proc | capture("^[0-9]+ [A-Z][a-z]{2} (?<m>[A-Z][a-z]{2}) +(?<d>[0-9]{1,2}) (?<t>[0-9]{2}:[0-9]{2}:[0-9]{2}) (?<y>[0-9]{4})$")
+        | .m as $m | (["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"] | (index($m) // empty) + 1) as $n
+        | "\(.y)-\("0\($n)"[-2:])-\("0\(.d)"[-2:])T\(.t)Z" | select(. == (fromdateiso8601 | todateiso8601)))? // null;
+    [inputs | (try fromjson catch null)] as $all
+    | if any($all[]; type != "object" or (.session_id | type) != "string" or (.at | type) != "string"
+          or (.at | length) != 20 or (.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$") | not))
+      then "the launch snapshot file .agents/team/registry/Supervisor.hooks.jsonl cannot be read"
+      else [$all[] | select($t == "" or .at <= $t)] as $l
+      | (reduce ($l[] | select(.foreign != true)) as $x ({cur: null, since: "", ok: []};
+          if ($x | bnd) then (if $x.proc == "" then $x.at else ($x | start) end) as $o
+            | if $o != null and $o < .since then .
+              else .cur = (if $o == null then null else $x.proc end) | .since = ([.since, $o // $x.at] | max) | .ok += [$x] end
+          elif .cur != null and $x.proc == .cur then .ok += [$x] else . end)) as $w
+      | [$w.ok[] | select(.session_id == $sid)] as $m
+      | (if $t == "" then $m[-1:]
+         else ([$m[] | select(.at < $t)][-1:] + [$m[] | select(.at == $t)]) end) as $f
+      | if any($l[]; .session_id == $sid and .foreign == true) then "resumed outside the Supervisor window"
+        elif ($f | length) == 0 or any($f[]; .proc != $w.cur) then "no launch snapshot of the Supervisor window"
+        elif any($f[]; bnd) then "launch snapshot not finished"
+        elif any($f[]; .clean != true) then "launch snapshot unclean: \(first($f[] | select(.clean != true)) | .safe_cause // "no cause recorded")"
+        elif $cfg == "" or any($f[]; .config_dir != $cfg) then "the Supervisor window runs on another Claude profile than the declared one"
+        else "ok" end end' "$s" 2>/dev/null)" && [ -n "$c" ] \
+    || c="the launch snapshot file .agents/team/registry/Supervisor.hooks.jsonl cannot be read"
+  [ "$c" = ok ] || { team_evidence_cause_safe "$c"; return 1; }
+  case "$now" in "clean "*) return 0 ;; esac
+  c="${now#unclean }"; team_evidence_cause_safe "${c:-no registration check}"; return 1
+}
+
+team_evidence_sup_fix() {
+  local c step
+  c="$(tr '\t\r\n' '   ' <<<"$1")"; c="${c% }"
+  case "$c" in
+    "no launch snapshot"*|"launch snapshot not finished"|*"generated profile is missing") step="restart the Supervisor window" ;;
+    "resumed outside the Supervisor window") step="start a fresh conversation in the Supervisor window" ;;
+    "the launch snapshot file "*) step="move that file aside and start the Supervisor window fresh, not resumed" ;;
+    *) step="remove that cause and restart the Supervisor window" ;;
+  esac
+  printf 'the Supervisor window cannot prove a typed reply (%s) — %s, then the Operator answers there\n' "$c" "$step"
 }

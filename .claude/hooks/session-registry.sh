@@ -10,6 +10,12 @@
 #     The Supervisor's session ids also go to Supervisor.sessions.jsonl ({session_id, at}, the last
 #     50): its one reader is team-delegate-status.sh, which looks there for a revoke typed in an
 #     intervening Supervisor session (#631); it grants nothing and no authority check reads it.
+#   the Supervisor window's launch snapshot (#633), main checkout only: Supervisor.hooks.jsonl, one
+#     line per event — which process, and whether anything loaded at its launch can rewrite a prompt
+#     typed there. Its one reader is team_evidence_sup_provenance (team-evidence.sh): a reply typed
+#     in that window counts only under a clean line. A launch appends `launch snapshot not finished`
+#     first and the result last; /clear carries the process's line to the new id; a conversation
+#     started or resumed anywhere else is marked `resumed outside the Supervisor window` for good.
 #   any other Claude session in the main checkout, inside Herdr or tmux, with no role: an ad-hoc
 #     record adhoc-<handle> (handle, name, tab, cwd, session_id, claude pid) so it can be resumed
 #     after a crash (`claude --resume <session_id>`); a plain terminal gets no record.
@@ -153,6 +159,78 @@ if [ "${TEAM_SESSION_ROLE:-}" = TeamLead ]; then
   printf '%s\n' "${p:-none}"
   exit 0
 fi
+
+# ---- the Supervisor window's launch snapshot (#633; rules: team-evidence.sh, team-lead.md §7) --------
+# The window is the process roles.sh launched with the Supervisor's generated profile; the address
+# alone is no proof, a child process inherits it.
+HK="$ROOT/.agents/team/registry/Supervisor.hooks.jsonl"
+HKL="$(dirname "$0")/../lib/team-evidence.sh"
+sup_proc="" sup_cfg="" sup_raw=""
+sup_add() {  # sup_add <jq filter> [jq args…] — append one line: $s this session, $at now, $p, $c
+  local l
+  l="$(jq -nc --arg s "$sid" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg p "$sup_proc" --arg c "$sup_cfg" "$@" 2>/dev/null)" \
+    && [ -n "$l" ] && printf '%s\n' "$l" >> "$HK"
+}
+sup_foreign() {
+  sup_add '"resumed outside the Supervisor window" as $x | {session_id: $s, at: $at, proc: $p, config_dir: $c,
+    clean: false, digest: "", cause: $x, safe_cause: $x, foreign: true}'
+}
+sup_boundary() {
+  [ -f "$HKL" ] && . "$HKL" && team_evidence_sup_boundary "$ROOT" "$sid" "$sup_proc" "$sup_cfg"
+}
+sup_snapshot() {  # after the hook's own work: a run cut short leaves the boundary, never a clean line
+  local h
+  case "$sup_raw" in
+    *" --plugin-dir "*|*" --plugin-dir="*|*" --plugin-url "*|*" --plugin-url="*)
+      h="unclean plugin directory on the command line (--plugin-dir)" ;;
+    *) h="$(timebox 2 bash -c '. "$1" && team_evidence_sup_hooks "$2" "$3" launch' _ "$HKL" "$ROOT" "$sup_cfg" </dev/null)" ;;
+  esac
+  case "$h" in "clean "*|"unclean "*) ;; *) return 0 ;; esac
+  # Defined: this trap is set only after sup_boundary sourced the library.
+  team_evidence_sup_put "$ROOT" "$sid" "$sup_proc" "$sup_cfg" "$h"
+}
+sup_line() {
+  local src p st a win="" k known mine other last launch=""
+  [ ! -f "$ROOT/.agents/team/team.json" ] && [ -d "${HK%/*}" ] && [ ! -L "$HK" ] || return 0
+  if [ "${HARNESS_ADDRESS:-}" = Supervisor ] && p="$(claude_pid)" && [ -n "$p" ]; then
+    # Untrimmed for the plugin flags: a tool rule may hold a ` -- ` of its own.
+    sup_raw=" $(ps -ww -o args= -p "$p" 2>/dev/null) "; a="${sup_raw%% -- *} "
+    st="$(TZ=UTC LC_ALL=C ps -o lstart= -p "$p" 2>/dev/null | sed 's/^ *//; s/ *$//')"
+    case "$a" in
+      *" --settings .agents/team/watch/profiles/Supervisor.settings.json "*|*" --settings $ROOT/.agents/team/watch/profiles/Supervisor.settings.json "*)
+        [ -z "$st" ] || win=1 ;;
+    esac
+  fi
+  if [ -z "$win" ]; then
+    [ -s "$HK" ] || return 0
+    # A store that cannot be read counts as naming this conversation.
+    k="$(jq -Rrn --arg s "$sid" '[inputs | fromjson | select(.session_id == $s)]
+      | if length == 0 then "none" elif any(.[]; .foreign == true) then "marked" else "known" end' "$HK" 2>/dev/null)" || k=known
+    [ "$k" != known ] || sup_foreign
+    return 0
+  fi
+  sup_proc="$p $st"
+  sup_cfg="$(cd "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" 2>/dev/null && pwd -P)" || sup_cfg=""
+  src="$(printf '%s' "$IN" | jq -r '.source // empty' 2>/dev/null)"
+  case "$a" in *" --session-id $sid "*|*" --resume $sid "*) launch=1 ;; esac
+  k="$({ [ ! -e "$HK" ] || cat "$HK"; } 2>/dev/null | jq -Rrn --arg s "$sid" --arg p "$sup_proc" '[inputs | fromjson] as $l
+    | [$l[] | select(.proc == $p)] as $m
+    | any($l[]; .session_id == $s), any($m[]; .session_id == $s), any($m[]; .session_id != $s),
+      ([$m[] | select(.foreign != true)][-1] // null | tojson)' 2>/dev/null)" || k=""
+  [ -n "$k" ] || k=$'false\nfalse\nfalse\nnull'
+  { read -r known; read -r mine; read -r other; IFS= read -r last; } <<<"$k"
+  [ "$mine" = false ] || return 0
+  if [ "$known" = false ] && [ -z "$launch" ] && [ "$src" != startup ] && [ "$src" != clear ] \
+      && { [ "$src" != compact ] || [ "$other" = true ]; }; then
+    [ "$other" = true ] || sup_boundary
+    sup_foreign
+  elif [ "$other" = true ] && [ "$last" != null ]; then
+    sup_add '$o + {session_id: $s, at: $at}' --argjson o "$last"
+  elif sup_boundary && [ -n "$launch" ] && { [ "$src" = startup ] || [ "$src" = resume ]; }; then
+    trap 'sup_snapshot >/dev/null 2>&1' EXIT
+  fi
+}
+sup_line >/dev/null 2>&1
 
 # role_contract — the role branch (was session-role.sh). Silent unless TEAM_SESSION_ROLE is a
 # standing, enabled role with a contract, in the main checkout.

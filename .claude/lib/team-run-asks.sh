@@ -216,7 +216,7 @@ lead_degraded_recover() {
 #             escalation is confirmed, on every poll and outside the ring interval: one warn, one
 #             notification variant addressed to the Supervisor window, one Supervisor card; then
 #             the ring names the Supervisor-window line;
-#   pending — no trusted channel: the ring says the decision waits, nothing else.
+#   pending — no trusted channel: the ring says that the decision waits and why, nothing else.
 # No ring carries a shell command for the Operator. Always returns 0.
 lead_unasked_decisions() {
   local f id c oldest="" list="" ch rt cause reason line lid cfg t raised="" grace q dir msg
@@ -266,7 +266,7 @@ lead_unasked_decisions() {
           printf '%s\n' "$reason" > "$dir/.pending-warned-$id"
           echo "warn: $id waits — no trusted channel ($reason)"
         fi
-        msg="the dialog is unreliable here (${cause:-no trusted TeamLead session}) and no trusted channel is open ($reason) — tell the Operator in one line that $id waits; no command, no typed reply" ;;
+        msg="the dialog is unreliable here (${cause:-no trusted TeamLead session}) and no trusted channel is open ($reason) — tell the Operator in one line that $id waits and why; no command, no typed reply" ;;
     esac
     lead_ring_due "$dir/.unasked-$id" $(( $(team_epoch "$(lfm "$f" created_at)") + grace )) || continue
     team_session_doorbell "$TD" lead "unasked $id: $msg" || true

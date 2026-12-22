@@ -53,10 +53,10 @@ if [ "$EV" = PreToolUse ]; then
         permissionDecisionReason: "asks/ and decisions/ are written by the hook and the TeamLead'"'"'s scripts only"}}'
       exit 0 ;;
     esac
-    # The Supervisor's relay ledger (team-lead-decision.sh decision relay), wherever it is reached from.
-    case "$P" in */.agents/team/relays|*/.agents/team/relays/*)
+    # The Supervisor's relay ledger and its launch snapshots (#633), wherever they are reached from.
+    case "$P" in */.agents/team/relays|*/.agents/team/relays/*|*/.agents/team/registry/supervisor.hooks.jsonl)
       jq -n '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny",
-        permissionDecisionReason: "the relay ledger is written by the Supervisor'"'"'s decision relay only"}}'
+        permissionDecisionReason: "the relay ledger and Supervisor.hooks.jsonl are written by the Supervisor'"'"'s own scripts only"}}'
       exit 0 ;;
     esac
     # The Operator's mandate and the delegation ledger (team-mandate.sh, decision answer --delegated).
@@ -263,7 +263,8 @@ reply_matches() {
 # verify_relay <id> <did> <uuid> <form> <val> <answer json> — a decision the Supervisor relayed: the
 # team and its active run from the main checkout's anchor, the ledger the relay pinned there, the
 # Supervisor's transcript under the declared profile, the message `<team> <d-n> …` at that uuid,
-# typed no earlier than the decision opened (the ledger's floor) nor before the run started.
+# typed no earlier than the decision opened (the ledger's floor) nor before the run started, in a
+# window process whose launch snapshot is clean (#633).
 verify_relay() {
   local x team lf cfg t floor msg re
   [ -n "$3" ] || return 1
@@ -274,11 +275,10 @@ verify_relay() {
   team_relay_pins "$lf" "$team" "$RUN" "$2" "${1#-batch}" "$3" || return 1
   cfg="$(team_supervisor_home "$MAIN")" || return 1
   t="$(team_role_transcript "$(jq -r '.cwd // ""' "$lf")" "$(jq -r '.session_id // ""' "$lf")" "$cfg")"
-  [ -f "$t" ] || return 1
-  floor="$(team_run_floor "$RUN" "$(jq -r '.created_at // ""' "$lf")")"
-  [ -n "$floor" ] || return 1
-  msg="$(team_evidence_msg_at "$t" "$3" "$floor")"
-  [ -n "$msg" ] || return 1
+  floor="$(team_run_floor "$RUN" "$(jq -r '.created_at // ""' "$lf")")"; [ -f "$t" ] && [ -n "$floor" ] || return 1
+  msg="$(team_evidence_sup_msg "$t" "$3" "$floor")"; [ -n "$msg" ] || return 1
+  team_evidence_sup_provenance "$MAIN" "$(jq -r '.session_id // ""' "$lf")" "$cfg" "${msg%%$'\t'*}" >/dev/null || return 1
+  msg="${msg#*$'\t'}"
   # The writer's boundary: `<team>`, whitespace, then the id (a tab after the team name passes).
   re="^${team}[[:space:]]+${2}([[:space:]]|\$)"
   [[ "$msg" =~ $re ]] || return 1
