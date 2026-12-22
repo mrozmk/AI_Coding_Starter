@@ -133,10 +133,12 @@ peer_beta() {
     && git -C "$WB2" add s.txt && git -C "$WB2" commit -qm b || die "beta worktree"
 }
 OVL="$SRC/.claude/lib/team-overlap.sh"
-# mkmc → the merge-check stub validates the clone's current HEAD against its origin/main.
+# mkmc [command] → the merge-check stub validates the clone's current HEAD against its origin/main;
+# <command> runs first, while the gate is in progress.
 mkmc() {
-  printf '#!/usr/bin/env bash\necho "VERDICT: ok"\necho "validated source=%s target=%s"\n' \
-    "$(git -C "$CL" rev-parse HEAD)" "$(git -C "$CL" rev-parse origin/main)" > "$D/mc.sh" || die "mc stub"
+  printf '#!/usr/bin/env bash\n%s\necho "VERDICT: ok"\necho "tested tree=%s"\necho "validated source=%s target=%s"\n' "${1:-}" \
+    "$(git -C "$CL" rev-parse 'HEAD^{tree}')" "$(git -C "$CL" rev-parse HEAD)" "$(git -C "$CL" rev-parse origin/main)" \
+    > "$D/mc.sh" || die "mc stub"
 }
 # gfx <name> → fx + proj, and a run the auto-merge gate accepts up to its settings check (PR 9).
 gfx() {
@@ -518,6 +520,76 @@ if ok "$L" 0 "AUTOMERGE: yes"; then
   fi
 fi
 
+# ---- the gate's attempt record (#639) --------------------------------------------------------------
+# Fixtures of their own, so these cases run beside the rest; the end of this file prints them.
+attempts() {
+  local L ATT want id i S5
+  att() { ATT="$D/main/.agents/team/watch/automerge/alfa.attempt.json"; }
+  aj() { jq -r "$1" "$ATT" 2>/dev/null; }
+  same() { [ "$2" = "$3" ] || { bad "$1" "got $2, expected $3"; return 1; }; }
+
+  L="attempt record: a green gate names the run, the PR and both halves"
+  gfx attg; att; gate
+  want="$(jq -ncS --arg r "$RUN" --arg s "$PS" --arg t "$(git --git-dir="$PO" rev-parse main)" \
+    --arg tr "$(git --git-dir="$PO" rev-parse "$PS^{tree}")" --arg ss "$TIPX" --arg st "$(omain)" \
+    '{run: $r, state: "yes", reason: null, pr_id: 9, source: $s, target: $t, tree: $tr,
+      starter: {from: "worktree", source: $ss, target: $st, tree: null, moved: false}}')"
+  ok "$L" 0 "AUTOMERGE: yes" && same "$L" "$(jq -cS 'del(.id, .at)' "$ATT")" "$want" \
+    && same "$L" "$(jq -r '[(.id | length > 0), (.at | test("Z$"))] | all' "$ATT")" true \
+    && same "$L" "$(jq -c 'keys' "$(AMSTORE)")" '["at","pr_id","run","source","target"]' && pass "$L"
+
+  L="attempt record: a recheck leaves it unchanged"
+  id="$(cksum < "$ATT")"; gate --recheck 9
+  ok "$L" 0 "RECHECK: ok" && same "$L" "$(cksum < "$ATT")" "$id" && pass "$L"
+
+  L="attempt record: a refused gate names its reason"
+  S5="$(cksum < "$(AMSTORE)")"; id="$(aj .id)"
+  printf '#!/usr/bin/env bash\necho "VERDICT: fail"; exit 1\n' > "$D/mc.sh"; gate
+  ok "$L" 1 "AUTOMERGE: no" && same "$L" "$(aj '[.state, .reason, .run] | join("|")')" "no|merge-check: VERDICT: fail|$RUN" \
+    && same "$L" "$(cksum < "$(AMSTORE)")" "$S5" && [ "$(aj .id)" != "$id" ] \
+    && { printf 'Verdict: not-ready\n' > "$CL/.agents/team/runs/$RUN/qa-report-1.md"; gate; } \
+    && same "$L" "$(aj '[.state, .reason] | join("|")')" "no|QA Verdict: not-ready" && pass "$L"
+
+  L="attempt record: a gate in progress reads running"
+  gfx attr; att; mkmc "cp '$ATT' '$D/aside.json'"; gate
+  ok "$L" 0 "AUTOMERGE: yes" && same "$L" "$(jq -r '[.state, .run] | join("|")' "$D/aside.json" 2>&1)" "running|$RUN" \
+    && same "$L" "$(jq -r .id "$D/aside.json")" "$(aj .id)" && pass "$L"
+
+  L="attempt record: an older gate never overwrites a newer one"
+  gfx atto; att; mkmc "printf '{\"id\": \"newer\", \"state\": \"running\"}\n' > '$ATT'"; gate
+  if ok "$L" 0 "AUTOMERGE: yes" && same "$L" "$(jq -c . "$ATT")" '{"id":"newer","state":"running"}'; then
+    # The last write waits for the lock; what a newer gate wrote under it stays.
+    rm -f "$(AMSTORE)"
+    mkmc ": > '$D/at-mc'; for i in \$(seq 200); do [ -e '$D/held' ] && break; sleep 0.1; done"
+    gate & i=$!
+    for _ in $(seq 200); do [ -e "$D/at-mc" ] && break; sleep 0.1; done
+    python3 -I -c 'import fcntl, os, sys, time
+att, held, store = sys.argv[1:]
+with open(att[:-len(".json")] + ".lock", "a") as fh:
+    fcntl.flock(fh, fcntl.LOCK_EX)
+    open(held, "w").close()
+    for _ in range(200):
+        if os.path.exists(store): break
+        time.sleep(0.1)
+    time.sleep(0.5)
+    with open(att, "w") as out: out.write("{\"id\": \"newest\", \"state\": \"no\"}\n")' "$ATT" "$D/held" "$(AMSTORE)"
+    wait "$i"
+    [ -e "$(AMSTORE)" ] && same "$L" "$(jq -c . "$ATT")" '{"id":"newest","state":"no"}' && pass "$L" \
+      || bad "$L" "the interleaved gate: $(cat "$ATT")"
+  fi
+
+  L="attempt record: a starter half that moved during the gate is marked"
+  gfx attm; att; mkmc "git -C '$W' commit -q --allow-empty -m moved"; gate
+  ok "$L" 0 "AUTOMERGE: yes" && same "$L" "$(aj '[.state, .starter.moved, .starter.from] | map(tostring) | join("|")')" "yes|true|worktree" && pass "$L"
+
+  L="attempt record: a landed half names the published tree"
+  gfx attl; att; land
+  ok "$L" 0 "landed:" && { mkmc; gate; ok "$L" 0 "AUTOMERGE: yes"; } \
+    && same "$L" "$(jq -cS .starter "$ATT")" "$(jq -ncS --arg s "$TIPX" --arg t "$(git --git-dir="$O" rev-parse 'main^{tree}')" \
+      '{from: "receipt", source: $s, target: null, tree: $t, moved: false}')" && pass "$L"
+}
+( attempts; echo "END attempts" ) > "$T/attempts.log" 2>&1 &
+
 # ---- the lander's own settings check (#475) ------------------------------------------------------
 L="lander: a starter settings change is refused before the merge"
 fx l1; ssettings "$W" "$CURL"
@@ -857,5 +929,8 @@ else
   bad "$L" "overlap $lo, classifier $lc, push $lp; block: $blk"
 fi
 
+wait
+grep -v '^END ' "$T/attempts.log"
+grep -qx 'END attempts' "$T/attempts.log" && ! grep -q '^FAIL ' "$T/attempts.log" || fail=1
 [ "$fail" = 0 ] || exit 1
 echo "team-starter-land-test: OK"

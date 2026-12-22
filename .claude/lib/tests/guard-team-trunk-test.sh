@@ -110,6 +110,33 @@ expect 2 role ".agents/team/merge-policy/" 'rm -r "/m/.agents/team/merge-policy"
 expect 2 role ".agents/team/merge-policy/" 'ls /m/.agents/team/merge-policy; true'
 expect 0 main "" 'bash .claude/lib/team-merge-policy.sh alfa'
 
+# --- the personal level (#639): the developer's file and its writer, from the main checkout only
+PL="personal level"
+for f in role between; do
+  for p in /m/.claude/personal.local.json /m/.claude/Personal.LOCAL.json; do
+    expect 2 "$f" "$PL" "printf '{\"level\":4}' > $p"
+    expect 2 "$f" "$PL" "cat /tmp/x > $p"
+    expect 2 "$f" "$PL" "cat /tmp/x > \"$p\" 2>/dev/null"
+    expect 2 "$f" "$PL" "grep level /tmp/x >> $p"
+    expect 2 "$f" "$PL" "git mv /tmp/x $p"
+    expect 2 "$f" "$PL" "rm $p"
+    expect 2 "$f" "$PL" "git -C /m rm -f $p"
+    expect 2 "$f" "$PL" "git diff --output=$p a b"
+    expect 0 "$f" "" "cat $p"
+  done
+  expect 2 "$f" "$PL" 'cat /tmp/x 2>/dev/null/../m/.claude/personal.local.json'
+  expect 2 "$f" "$PL" 'python3 -I .claude/lib/personal_settings.py set --level 4 --root /m'
+  expect 2 "$f" "$PL" 'python3 -I /m/.claude/lib/personal_settings.py --root /m alerts all'
+  expect 2 "$f" "$PL" 'python3 -I .claude/lib/personal_settings.py machine --text-file /tmp/t'
+  expect 0 "$f" "" 'python3 -I .claude/lib/personal_settings.py show'
+  expect 0 "$f" "" 'grep level /m/.claude/personal.local.json 2>/dev/null'
+  expect 0 "$f" "" 'grep level /m/.claude/personal.local.json 2>&1 | head -3'
+  expect 0 "$f" "" 'git commit -m "feat(setup): keep the level in personal.local.json > never in git; personal_settings.py set writes it"'
+  expect 0 "$f" "" 'git add .claude/lib/personal_settings.py'
+done
+expect 0 main "" 'python3 -I .claude/lib/personal_settings.py set --level 4'
+expect 0 main "" 'rm /m/.claude/personal.local.json'
+
 # --- the verdict rule is intact
 expect 2 role "not it (refused)" 'TEAM_SESSION_ROLE=TeamLead bash .claude/lib/team-verdict.sh plan approve'
 

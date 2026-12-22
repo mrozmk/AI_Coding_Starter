@@ -9,7 +9,7 @@
 #        bash .claude/lib/team-merge-policy.sh <team> answer --text "<the Operator's typed line>"
 #        bash .claude/lib/team-merge-policy.sh <team> answer --delegated --mandate m-<id> --text "<team> merge-<n> approve|close|hold" --why "<line>"
 #        bash .claude/lib/team-merge-policy.sh <team> sent merge-<n>
-#        bash .claude/lib/team-merge-policy.sh --policy-mode
+#        bash .claude/lib/team-merge-policy.sh --policy-mode | --always-ask
 #   e.g. bash .claude/lib/team-merge-policy.sh alfa
 #
 # Run from the main checkout, after the run's `accepted` event and before team-starter-land.sh
@@ -26,6 +26,12 @@
 # answer, sent: the Supervisor's (TEAM_SESSION_ROLE=Supervisor, no team.json) — `answer` records the
 # Operator's line `<team> merge-<n> approve|close|hold` only when it is the newest such line they typed
 # in the registered Supervisor transcript; `sent` marks the run's current card as sent.
+# The always-ask rule (#639) stops every team merge on the card: the trunk's `always-ask: true`, or a
+# personal level of 3 or lower on this machine (personal_settings.py), which also turns an absent, off
+# or observe policy into enforce. Such a card needs its answer typed after it was sent, and
+# `answer --text merge|hold|close` takes that one word (merge = approve) for the run's last card: only
+# when it is the newest line a person typed and no other team's sent card waited at that moment. Until
+# the starter half landed, integrate and recheck refuse it (`starter half not landed`).
 # answer --delegated (#578): the Supervisor's own answer under the Operator's no-human-needed grant —
 # recorded only when the caller is the registered Supervisor session, the grant in force (derived from
 # the Operator's message) covers merge-policy for the team's anchored run with exactly that id, the
@@ -34,6 +40,8 @@
 # under its lock. Its approval counts only while that grant covers it; the pass line then reads
 # `approved by the Supervisor (delegated m-<id>, merge-<n>, <UTC>)`.
 # --policy-mode prints off|observe|enforce|error — <reason> from the gate's read (read-only).
+# --always-ask prints yes — <personal level n|repo minimum> | no | error — <reason>: does every team
+# merge stop on the card? Read from the local refs alone — no network call, no ref moved; exit 0.
 #
 # Order: usage · policy (off → silent) · clone, team.json, run · the anchor · the run accepted and
 # idle · origin's branch and line tips, fetched into the main checkout (no git command ever runs in
@@ -47,7 +55,7 @@ set -uo pipefail
 
 usage() {
   echo "usage: bash .claude/lib/team-merge-policy.sh <team> [--gate … | answer --text … | answer --delegated … | sent merge-<n>]" >&2
-  sed -n '5,45p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '5,54p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 VERB=plain; TEAM=""; GATE=""; XRUN=""; XPR=""; PINS='{}'; WT_OPT=""; SMERGE=""; SBASE=""; TEXT=""; SCARD=""
@@ -55,6 +63,8 @@ DMID=""; DWHY=""
 HEX='^[0-9a-f]{4,64}$'
 if [ "${1:-}" = --policy-mode ]; then
   [ $# = 1 ] || usage; VERB=mode
+elif [ "${1:-}" = --always-ask ]; then
+  [ $# = 1 ] || usage; VERB=asks
 else
   [ $# -ge 1 ] && [[ "$1" =~ ^[a-z0-9][a-z0-9-]*$ ]] || usage
   TEAM="$1"; shift
@@ -105,6 +115,15 @@ if [ "$VERB" = mode ]; then
     else "error — \(.reason // "policy step failed")" end' <<<"$P" 2>/dev/null || echo "error — policy step failed"
   exit 0
 fi
+if [ "$VERB" = asks ]; then
+  # A blob missing from a partial clone is an error, never a fetch.
+  P="$(GIT_NO_LAZY_FETCH=1 python3 -I "$CORE" policy "$root" --offline 2>/dev/null)" || P=""
+  [ -n "$P" ] || { echo "error — policy step failed"; exit 0; }
+  jq -r 'if .state == "on" and .mode == "enforce" and .always_ask then "yes — \(.always_ask)"
+    elif .state == "on" or .state == "off" then "no"
+    else "error — \(.reason // "policy step failed")" end' <<<"$P" 2>/dev/null || echo "error — policy step failed"
+  exit 0
+fi
 
 # ---- 0. the Supervisor's verbs ---------------------------------------------------------------------
 
@@ -148,19 +167,34 @@ if [ -n "$DMID" ]; then
     || { echo "answer: the caller is not the registered Supervisor session — nothing recorded"; exit 3; }
 fi
 ANSJ=null
+WORD=""; EXACT=""  # EXACT: what a refusal of one word adds — the full line that names the card
 if [ "$VERB" = answer ]; then
   TEXT="$(jq -rn --arg m "$TEXT" '$m | sub("^\\s+"; "") | sub("\\s+$"; "")')"
   ARE="^${TEAM}[[:space:]]+(merge-[0-9]+)[[:space:]]+([A-Za-z]+)$"
-  [[ "$TEXT" =~ $ARE ]] || { echo "answer: the reply reads: $TEAM merge-<n> approve|close|hold" >&2; exit 2; }
-  ACARD="${BASH_REMATCH[1]}"; AOPT="$(printf '%s' "${BASH_REMATCH[2]}" | tr '[:upper:]' '[:lower:]')"
-  case "$AOPT" in approve|close|hold) ;; *) echo "answer: the reply reads: $TEAM merge-<n> approve|close|hold" >&2; exit 2 ;; esac
+  AHOW="$TEAM merge-<n> approve|close|hold, or the one word merge, hold or close for a card that asks for every merge"
+  [ -n "$DMID" ] || WORD="$(printf '%s' "$TEXT" | tr '[:upper:]' '[:lower:]')"
+  case "$WORD" in
+    merge|hold|close)
+      # One word names no card: it means the last one of the team's anchored run.
+      AOPT="$WORD"; [ "$WORD" != merge ] || AOPT=approve
+      arun="$(jq -r '.run // ""' "$root/.agents/team/anchors/$TEAM.json" 2>/dev/null)" || arun=""
+      ACARD="$(jq -r '(.cards // [])[-1].id // empty' "$root/.agents/team/merge-policy/$TEAM-$arun.json" 2>/dev/null)" || ACARD=""
+      [[ "$ACARD" =~ ^merge-[0-9]+$ ]] \
+        || { echo "answer: run ${arun:-none} of team $TEAM has no card — nothing recorded; type exactly: $TEAM merge-<n> $AOPT"; exit 4; }
+      TEXT="$TEAM $ACARD $AOPT"; EXACT="; type exactly: $TEXT" ;;
+    *)
+      WORD=""
+      [[ "$TEXT" =~ $ARE ]] || { echo "answer: the reply reads: $AHOW" >&2; exit 2; }
+      ACARD="${BASH_REMATCH[1]}"; AOPT="$(printf '%s' "${BASH_REMATCH[2]}" | tr '[:upper:]' '[:lower:]')"
+      case "$AOPT" in approve|close|hold) ;; *) echo "answer: the reply reads: $AHOW" >&2; exit 2 ;; esac ;;
+  esac
   # The registered Supervisor session's transcript, as the mandate reads it (never the caller's env).
   # The core reads its rows with mandate_read under the per-team lock and picks the governing line.
   TX="$( for f in team-lib.sh team-lead-lib.sh team-evidence.sh team-mandate.sh; do . "$HERE/$f" || exit 9; done
          mandate_transcript "$root" 2>/dev/null )" \
     || { echo "answer: no registered Supervisor transcript — nothing recorded; type exactly: $TEXT"; exit 7; }
-  ANSJ="$(jq -n --arg c "$ACARD" --arg o "$AOPT" --arg t "$TEXT" --arg x "$TX" \
-    '{card: $c, option: $o, text: $t, transcript: $x}')"
+  ANSJ="$(jq -n --arg c "$ACARD" --arg o "$AOPT" --arg t "$TEXT" --arg x "$TX" --arg w "$WORD" \
+    '{card: $c, option: $o, text: $t, transcript: $x} + (if $w == "" then {} else {word: $w} end)')"
   if [ -n "$DMID" ]; then
     # The grant in force, derived from the Operator's message now, names merge-policy for the team's
     # anchored run with exactly this id; the core checks it again under its lock.
@@ -189,14 +223,14 @@ case "$VERB" in
     [ "$pmode" = enforce ] || exit 0 ;;
   answer)
     [ "$state" = on ] && [ "$pmode" = enforce ] \
-      || { echo "answer: no enforce merge policy on the trunk ($(jq -r '.reason // .mode // "off"' <<<"$P")) — nothing recorded"; exit 3; } ;;
+      || { echo "answer: no enforce merge policy on the trunk ($(jq -r '.reason // .mode // "off"' <<<"$P")) — nothing recorded$EXACT"; exit 3; } ;;
 esac
 
 # bail <what> — a failure after the policy was read: the plain step reports it (exit 0), a gate refuses.
 bail() {
   case "$VERB" in
     gate) echo "merge policy: refused — error — $1"; exit 1 ;;
-    answer) echo "answer: $1 — nothing recorded"; exit 4 ;;
+    answer) echo "answer: $1 — nothing recorded$EXACT"; exit 4 ;;
     *) echo "MERGE-POLICY: error — $1"; exit 0 ;;
   esac
 }

@@ -3,6 +3,24 @@
 Changes that need an action, or a second look, in a project that already runs the team layer.
 Newest first.
 
+## A personal trust level and always-ask merges (#639)
+
+**Before:** who merges a ready team PR was one repo-wide choice (`workflow.team_merge`), and
+`/setup:start` recommended the cautious answers.
+
+**Now:** each developer can pick a trust level, 0–4, with `/setup:personal`. A level of 3 or lower
+makes every ready team merge on that machine stop on the merge-policy card, also without a
+`teams.policy.merge` block; the Operator answers with one word, `merge`, `hold` or `close`. A repo can
+ask for the same from everyone with `"always-ask": true` in an enforced `teams.policy.merge`. The
+auto-merge gate records each attempt, and the card says the checks are green only when the newest one
+was green for exactly that revision. `/setup:start` now recommends level 4 to a new project.
+
+**Do:** (1) take the core first with `/maintain:sync-from-starter` — `personal_settings.py` is a core
+file, and `/setup:teams` refuses a core without it — then run `/setup:teams`; (2) nothing else:
+recorded values are kept, an absent key keeps its cautious meaning, and with no personal level every
+merge works as before; (3) optional: `/setup:personal`, per developer. A level of 3 or lower is
+refused until the team layer is updated too.
+
 ## The TeamLead defaults to Opus at effort xhigh (#614)
 
 **Before:** with no `teams.sessions.TeamLead` the per-run TeamLead (and the cli path, which runs on

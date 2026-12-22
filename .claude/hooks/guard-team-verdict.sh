@@ -24,7 +24,9 @@
 # and the overlap ledger (.agents/team/overlap/) — `team-overlap.sh check` and an inspection form
 # that names a writer (grep, a commit message) pass. So are the merge-policy evaluator
 # (team-merge-policy.sh, team_merge_policy.py — #452) in a role session and its ledger
-# (.agents/team/merge-policy/) in every clone session.
+# (.agents/team/merge-policy/) in every clone session. So are the developer's personal level
+# (.claude/personal.local.json) and its writer (personal_settings.py set|alerts|machine — #639) in
+# every clone session: a clone reads them, it never raises its own level.
 #
 # Problem rule 2 solves: team-verdict.sh proves its caller with the role env and teamlead.json, and any
 # stage session can prefix TEAM_SESSION_ROLE=TeamLead to its own command — the planner could
@@ -38,8 +40,12 @@
 ROOT="${CLAUDE_PROJECT_DIR:-$PWD}"
 [ -f "$ROOT/.agents/team/team.json" ] || exit 0
 PAYLOAD=$(cat)
-# Cheap pre-filter: this hook runs on every Bash call in a clone.
-case "$PAYLOAD" in
+# Cheap pre-filter: this hook runs on every Bash call in a clone. nocasematch, not `tr`: no fork.
+PERSONAL=""
+shopt -s nocasematch
+case "$PAYLOAD" in *personal.local*|*personal_settings.py*) PERSONAL=1 ;; esac
+shopt -u nocasematch
+[ -n "$PERSONAL" ] || case "$PAYLOAD" in
   *team-verdict.sh*|*team-answer.sh*|*team-lead.sh*|*asks*|*decisions*|*relays*|*delegated*|*mandate*|*team-delegate*) ;;
   *team-merge-check.sh*|*team-integrate*|*team-automerge-check.sh*|*team-starter-land.sh*) ;;
   *team-overlap*|*team_overlap*|*team/overlap*) ;;
@@ -55,8 +61,8 @@ CMD=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.command // ""' 2>/dev/null)
 # brace could turn one into +n / -c.
 INSPECT='^[[:space:]]*(git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+(add|diff|show|log|status|ls-files|blame|commit|rm|mv)([[:space:]]|$)|(cat|head|tail|grep|wc|ls|diff|shellcheck)([[:space:]]|$))'
 SYNTAX='^[[:space:]]*(bash|sh)[[:space:]]+-n([[:space:]]+[[:alnum:]_./][[:alnum:]_./@%:,=+-]*)+[[:space:]]*$'
-# inspect_only <message> → refuses unless every segment of the command is an INSPECT or SYNTAX form
-# with no $( or backtick.
+# inspect_only <message> [<command>] → refuses unless every segment of the command is an INSPECT or
+# SYNTAX form with no $( or backtick.
 inspect_only() {
   { . "$(dirname "$0")/lib/git-segments.sh" && command -v git_segments >/dev/null; } 2>/dev/null \
     || refuse "$1 — git-segments.sh missing"
@@ -65,7 +71,7 @@ inspect_only() {
     masked=$(printf '%s' "$seg" | sed -E "s/'[^']*'/Q/g; s/\"([^\"\\\\]|\\\\.)*\"/Q/g")
     [[ "$masked" =~ $INSPECT ]] || [[ "$seg" =~ $SYNTAX ]] || refuse "$1"
   done <<EOF_SEG
-$(git_segments "$CMD")
+$(git_segments "${2:-$CMD}")
 EOF_SEG
 }
 
@@ -113,6 +119,31 @@ MPINV='(team-merge-policy\.sh|team_merge_policy\.py)'
 MPLED='(^|[^[:alnum:]_.-])(\./)?(\.agents/team/|[^[:space:]]*/\.agents/team/)merge-policy(/|[[:space:]]|["'"'"';|&)]|$)'
 [[ "$CMD" =~ $MPLED ]] && refuse "$MPMSG"
 [[ "$CMD" =~ $MPINV ]] && [ -f "$ROOT/.agents/team/session.json" ] && inspect_only "$MPMSG"
+# The personal level (#639). An inspection form can still write (`cat x > file`, `git mv`,
+# `git diff --output=`), so a segment naming the file has none of these either.
+if [ -n "$PERSONAL" ]; then
+  PLMSG="the personal level is the developer's, from the main checkout — /setup:personal (refused)"
+  PLSET='personal_settings\.py[^;&|]*[[:space:]"'"'"'](set|alerts|machine)([^[:alnum:]_-]|$)'
+  PLGIT='^[[:space:]]*git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+(rm|mv)([[:space:]]|$)'
+  # Harmless stderr redirects go first: `2>&1` would be split at its `&`.
+  PLCMD=$(printf '%s' "$CMD" | sed -E 's/2>(\/dev\/null|&1)([[:space:];|)]|$)/\2/g')
+  shopt -s nocasematch
+  if [[ "$CMD" =~ personal\.local ]] || [[ "$CMD" =~ $PLSET ]]; then
+    shopt -u nocasematch
+    inspect_only "$PLMSG" "$PLCMD"
+    shopt -s nocasematch
+    while IFS= read -r seg; do
+      [[ "$seg" =~ personal\.local ]] || continue
+      masked=$(printf '%s' "$seg" | sed -E "s/'[^']*'/Q/g; s/\"([^\"\\\\]|\\\\.)*\"/Q/g")
+      case "$masked" in *'>'*) refuse "$PLMSG" ;; esac
+      [[ "$masked" =~ $PLGIT ]] && refuse "$PLMSG"
+      [[ "$seg" =~ [[:space:]][\"\']?--ou ]] && refuse "$PLMSG"
+    done <<EOF_PL
+$(git_segments "$PLCMD")
+EOF_PL
+  fi
+  shopt -u nocasematch
+fi
 ASKCMD=""
 [[ "$CMD" =~ $ASKS ]] && ! [[ "$CMD" =~ $WAITF ]] && ASKCMD=1
 [ -n "$ASKCMD" ] || [[ "$CMD" =~ $INVOKE ]] || [[ "$CMD" =~ $ANSWER ]] || [[ "$CMD" =~ $DECIDE ]] || exit 0

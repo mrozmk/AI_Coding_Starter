@@ -13,6 +13,10 @@
 #       well-formed or not one-line text prints an empty field: it still wins, so no older reply matches.
 #   team_evidence_msg_at <transcript> <uuid> <since> → the trimmed text of that row when it is a
 #     well-formed, one-line human row at or after <since>; nothing otherwise (the hook's re-check).
+#   team_evidence_typed_rows <transcript> → every human row in transcript order, whatever its time, one
+#     compact JSON line {uuid, ts, m, ok} each: m the trimmed text, ok false for a row off the shape
+#     (no id or time, not one-line text), which still counts as the newest; rc 1 and nothing when the
+#     transcript does not read whole (#639: the caller picks the newest row and judges it itself).
 #   team_evidence_machine_line <text> → 0 when the text is a machine line.
 #   team_evidence_tool_call <transcript> <since> <main> <args> → the uuid of the session's newest
 #     own Bash tool call that is the standalone `bash [<main>/].claude/lib/team-lead.sh <args>…"`
@@ -110,6 +114,14 @@ team_evidence_msg_at() {
     select(ishuman($re) and .uuid == $u and wellformed and onetext and ((.timestamp | tsn) >= $since))
     | tetext | trim' "$1" 2>/dev/null)" || return 0
   [ -z "$out" ] || printf '%s\n' "${out%%$'\n'*}"
+}
+
+team_evidence_typed_rows() {
+  local out
+  out="$(jq -c --arg re "$TEAM_EVIDENCE_MACHINE_RE" "$TEAM_EVIDENCE_ROW"'
+    select(ishuman($re)) | {uuid: (.uuid // ""), ts: (if tsok then (.timestamp | tsn) else "" end),
+      m: (anytext | trim), ok: (wellformed and onetext)}' "$1" 2>/dev/null)" || return 1
+  [ -z "$out" ] || printf '%s\n' "$out"
 }
 
 # team_evidence_tool_call <transcript> <since> <main> <args> → the uuid of the newest assistant

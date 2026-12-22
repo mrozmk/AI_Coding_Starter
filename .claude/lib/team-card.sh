@@ -9,7 +9,8 @@
 #   decision: a TeamLead's pending decision (the clone's runs/<run>/decisions/d-<n>.md).
 #   merge-policy: the enforced merge stop of the team's anchored run (its open or held card), with
 #   the PR's own URL from `team-pr.sh prs <ticket>` (time-boxed, TEAM_DASH_PR_SECS, default 4 s;
-#   no URL on any failure).
+#   no URL on any failure). Under always-ask it says `kontrole zielone` only when the newest gate
+#   attempt was green for exactly the card's revision.
 #   start / finish: a batch of the day plan's `## Batches` (.agents/team/day-plan.md); finish
 #   reads the batch gate through `batch-gate.sh due --format json`.
 #   due: one `card due: <card> — <render command>` line per card due now (a `decision` message in
@@ -22,7 +23,7 @@
 # Contract: .agents/reference/roles/supervisor.md → Decision cards (Merge-policy card), Batch cards
 set -euo pipefail
 
-usage() { sed -n '5,17p' "$0" | sed 's/^# \{0,1\}//; s/^Usage:/usage:/' >&2; exit 2; }
+usage() { sed -n '5,19p' "$0" | sed 's/^# \{0,1\}//; s/^Usage:/usage:/' >&2; exit 2; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 MAIN=""
 if [ "${1:-}" = --main ]; then [ $# -ge 2 ] || usage; MAIN="$2"; shift 2; fi
@@ -104,7 +105,9 @@ case "$VERB" in
         rm -rf "$sd" || true
       fi
     fi
+    AMD="$MAIN/.agents/team/watch/automerge"
     exec python3 -I "$PY" merge-policy --record "$REC" --team "$team" \
+      --attempt "$AMD/$team.attempt.json" --gate-result "$AMD/$team.json" \
       --ticket "$TICKET" --ticket-json "$TD/ticket.json" ${URLARGS[@]+"${URLARGS[@]}"} ;;
   start|finish)
     [ $# -eq 1 ] || usage

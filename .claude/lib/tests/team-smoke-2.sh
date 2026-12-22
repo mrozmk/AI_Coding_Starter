@@ -337,6 +337,34 @@ expect 0 "recorded: alfa $CID approve" "(15c) the Operator's typed approve is re
 run "$MAIN" $AM alfa --recheck 8371
 expect 0 "RECHECK: ok" "(15c) enforce: recheck passes an approved revision"
 echo "PASS [(15c) enforce: recheck passes an approved revision]"
+# #639: under always-ask the stored result is not enough — a later gate that failed leaves it in place.
+L="level 3: recheck refuses when the newest gate attempt is not green"
+ATT="$MAIN/.agents/team/watch/automerge/alfa.attempt.json"; rm -f "$ATT"
+run "$MAIN" $AM alfa --recheck 8371
+expect 0 "RECHECK: ok" "$L (no level file, no attempt: as before)"
+printf '.claude/personal.local.json\n' >> "$MAIN/.git/info/exclude"
+printf '{"level":3}\n' > "$MAIN/.claude/personal.local.json"
+run "$MAIN" $AM alfa --recheck 8371
+expect 1 "RECHECK: no — merge policy: refused — ask" "$L (unanswered)"
+CID="$(jq -r '.cards[-1].id' "$MAIN/.agents/team/merge-policy/alfa-$RUN_ID.json")"
+run "$MAIN" env TEAM_SESSION_ROLE=Supervisor bash .claude/lib/team-merge-policy.sh alfa sent "$CID"
+smoke_operator_types u-15d merge human
+run "$MAIN" env TEAM_SESSION_ROLE=Supervisor bash .claude/lib/team-merge-policy.sh alfa answer --text merge
+expect 0 "recorded: alfa $CID approve" "$L (the word)"
+attempt15() { jq -n --arg r "$1" --arg s "$2" --arg w "$3" '{id: "x", run: $r, state: $s, reason: $w}' > "$ATT"; }
+run "$MAIN" $AM alfa --recheck 8371
+expect 1 "RECHECK: no — newest gate attempt is not green (no attempt of this run)" "$L (no attempt)"
+attempt15 "$RUN_ID" no "merge-check: VERDICT: fail"
+run "$MAIN" $AM alfa --recheck 8371
+expect 1 "RECHECK: no — newest gate attempt is not green (merge-check: VERDICT: fail)" "$L"
+attempt15 other-run yes ""
+run "$MAIN" $AM alfa --recheck 8371
+expect 1 "RECHECK: no — newest gate attempt is not green" "$L (another run)"
+attempt15 "$RUN_ID" yes ""
+run "$MAIN" $AM alfa --recheck 8371
+expect 0 "RECHECK: ok" "$L (green)"
+echo "PASS [$L]"
+rm -f "$ATT" "$MAIN/.claude/personal.local.json"
 rm -f "$STORE" "$MAIN/.claude/claude-profile" "$MAIN/.agents/team/registry/Supervisor.json"
 
 # Reset for (16), as the (15) reset does.

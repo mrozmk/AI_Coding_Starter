@@ -45,7 +45,7 @@ echo README > "$TPL/README"; git -C "$TPL" add README; git -C "$TPL" commit --qu
 mkdir -p "$TPL/.claude/lib/costs" "$TPL/.claude/hooks/lib"
 cp "$ST/.claude/lib/team-profile.sh" "$ST/.claude/lib/team-tracker.sh" "$ST/.claude/lib/subagent-policy.sh" \
   "$ST/.claude/lib/qa-ledger.sh" "$ST/.claude/lib/team-tracker-merged.sh" "$ST/.claude/lib/git_origin.py" \
-  "$ST/.claude/lib/pr-delivery.sh" "$TPL/.claude/lib/"
+  "$ST/.claude/lib/pr-delivery.sh" "$ST/.claude/lib/personal_settings.py" "$TPL/.claude/lib/"
 mkdir -p "$TPL/.claude/commands" && cp "$ST/.claude/commands/pr-merge.md" "$TPL/.claude/commands/"
 mkdir -p "$TPL/.agents/reference" && cp "$ST/.agents/reference/tracker-merged.md" "$TPL/.agents/reference/"
 cp "$ST/.claude/lib/costs/runtime-mark.sh" "$TPL/.claude/lib/costs/"
@@ -562,6 +562,15 @@ setup "$T"
 [ "$RC" = 2 ] && has "core file .claude/lib/git_origin.py is missing" && has "sync-from-starter" \
   || fail "20: a missing git_origin.py is not refused: $RC"
 [ "$(treehash "$T")" = "$before" ] || fail "20: a refused install (git_origin.py) wrote to the target"
+# … the personal level reader the merge policy core imports (#639)
+T=$(mktarget core-personal)
+rm -f "$T/.claude/lib/personal_settings.py"
+before=$(treehash "$T")
+setup "$T"
+[ "$RC" = 2 ] && has "core file .claude/lib/personal_settings.py is missing" && has "sync-from-starter" \
+  || fail "20: a missing personal_settings.py is not refused: $RC"
+[ "$(treehash "$T")" = "$before" ] || fail "20: a refused install (personal_settings.py) wrote to the target"
+echo "PASS (20) a missing personal_settings.py is refused as a stale core"
 # … the destructive-SQL classifier is core too (sqlcmd-write.sh and the team guards import it)
 T=$(mktarget core-classifier)
 rm -f "$T/.claude/hooks/lib/guard_destructive_sql.py"
@@ -615,11 +624,12 @@ git -C "$ST" ls-files | awk -v m="$MANIFEST" '
   /^\.claude\/lib\/.*\// || /^\.claude\/lib\/.*\.(sh|mjs)$/ { print; next }
   /^\.claude\/lib\/touches\.py$/ { print; next }
   /^\.claude\/lib\/git_origin\.py$/ { print; next }
+  /^\.claude\/lib\/personal_settings\.py$/ { print; next }
   /^\.claude\/lib\// { next }
   { print }' > "$WORK/solo.list"
 (cd "$ST" && tar cf - -T "$WORK/solo.list") | (cd "$D" && tar xf -)
 git -C "$D" init --quiet
-for f in team-tracker.sh team-profile.sh github-sync.mjs backlog-check.mjs prime-ba.mjs yaml-subset.mjs delivery-plan.mjs backlog-migrate.mjs plan-owner.mjs backlog-source.sh touches.sh touches.py git_origin.py; do
+for f in team-tracker.sh team-profile.sh github-sync.mjs backlog-check.mjs prime-ba.mjs yaml-subset.mjs delivery-plan.mjs backlog-migrate.mjs plan-owner.mjs backlog-source.sh touches.sh touches.py git_origin.py personal_settings.py; do
   [ -f "$D/.claude/lib/$f" ] || fail "21: a project without teams lacks .claude/lib/$f"
 done
 # The platform reader resolves its core import (.claude/hooks/lib/git_address.py) in the solo tree.

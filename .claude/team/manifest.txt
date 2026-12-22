@@ -34,6 +34,8 @@
 !.claude/commands/pr-merge.md
 # core, not team: the PR delivery resolver /setup:start, /pr-create, /pr-merge, /push and /hot-fix call (#611)
 !.claude/lib/pr-delivery.sh
+# core, not team: the personal trust level /setup:personal runs; the merge policy core imports it (#639)
+!.claude/lib/personal_settings.py
 # core, not team: the opt-in guarded-write kit (inert until workflow.guarded_writes; solo uses it too)
 !.claude/lib/guarded-writes/**
 # core, not team: the opt-in local env runner (inert until workflow.local_env) and the trunk-trust

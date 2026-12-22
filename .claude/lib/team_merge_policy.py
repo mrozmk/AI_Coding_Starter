@@ -1,11 +1,13 @@
 """Merge policy of a team run (#452 observe, #453 enforce): the core behind team-merge-policy.sh.
 
-Usage: python3 -I team_merge_policy.py policy <root> [--gate]
+Usage: python3 -I team_merge_policy.py policy <root> [--gate|--offline]
        python3 -I team_merge_policy.py evaluate <in.json> <record-path|->
        python3 -I team_merge_policy.py sent <record-path> <team> merge-<n>
 `policy` prints one JSON line — {"state": "off"} | {"state": "on", …} | {"state": "error", …} — with
 teams.policy.merge read only from the verified origin/<Trunk> (trunk_trust), never the working tree;
-`--gate` requires origin to answer (a publication gate). `evaluate` reads the wrapper's input, builds
+`--gate` requires origin to answer (a publication gate), `--offline` reads the local refs alone (the
+--always-ask probe). A personal level of 3 or lower (#639, personal_settings.py) is laid over what the
+trunk says: mode enforce with the always-ask rule. `evaluate` reads the wrapper's input, builds
 each half's candidate tree in an isolated bare repository, applies the rules, under `enforce` binds
 the revision and issues or reuses the decision card, writes the record atomically under the per-team
 lock (`-` writes none) and prints the MERGE-POLICY lines — or, with `gate` in the input, the one
@@ -32,6 +34,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "trunk-trust"))
 sys.path.insert(0, HERE)
+import personal_settings as ps  # noqa: E402
 import team_overlap as ov  # noqa: E402
 import trunk_trust as tt  # noqa: E402
 from team_settings_diff import is_settings  # noqa: E402
@@ -40,7 +43,7 @@ PROFILE = ".claude/project-profile.json"
 SUITE = ".claude/lib/tests/team-suite.sh"
 SMOKE = ".claude/lib/tests/team-smoke.sh"
 SHIPPED = ("gate", "settings", "guards", "ci", "removed-gate", "test-skip")
-OPTIONAL = ("sensitive-paths", "size", "run-mode")
+OPTIONAL = ("sensitive-paths", "size", "run-mode", "always-ask")
 TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 GATE = [".claude/lib/team-merge-policy.sh", ".claude/lib/team_merge_policy.py", ".claude/lib/team-merge-check.sh",
@@ -51,7 +54,9 @@ GATE = [".claude/lib/team-merge-policy.sh", ".claude/lib/team_merge_policy.py", 
         # dir and the ADO completion route — a change to how an Operator answer is recognised always asks.
         ".claude/lib/team-evidence.sh", ".claude/lib/team-mandate.sh", ".claude/lib/team-lead-lib.sh",
         ".claude/lib/team-lib.sh", ".claude/lib/team-profile.sh", ".claude/claude-profile",
-        ".claude/commands/pr-merge.md"]
+        ".claude/commands/pr-merge.md",
+        # The personal level (#639): what makes every merge of a machine ask.
+        ".claude/lib/personal_settings.py"]
 SETTINGS = [".claude/team/sessions/**", ".claude/team/roles.json"]
 GUARDS = [".claude/hooks/**", "**/guard-*", "**/guard_*", ".claude/team/stage-hooks.json",
           ".claude/lib/team-run*.sh", ".claude/lib/team-lib.sh", ".claude/lib/team-validate.sh",
@@ -149,6 +154,11 @@ def validate(merge, policy):
             if not isinstance(v, dict) or list(plain(v)) != ["modes"] or not strlist(v["modes"]):
                 raise Invalid("run-mode needs {modes: [<mode>, …]}")
             rules[rid] = {"modes": v["modes"]}
+        elif rid == "always-ask":
+            if not isinstance(v, bool):
+                raise Invalid("always-ask must be true or false")
+            if v:
+                rules[rid] = True
         else:
             if not isinstance(v, dict) or list(plain(v)) != ["paths"] or not strlist(v["paths"]):
                 raise Invalid("project rule %s needs {paths: [<glob>, …]}" % rid)
@@ -163,19 +173,35 @@ def validate(merge, policy):
             "sensitive_paths": sens, "digest": "sha256:" + digest}
 
 
-def legacy_layout(root, sha):
+def legacy_layout(root, sha, offline=False):
     """origin's default branch names no Trunk: no branch-model.sh there, or no Trunk in its CLAUDE.md
-    Branch model — decided by the files, never by a refusal's wording."""
+    Branch model — decided by the files, never by a refusal's wording. Offline the tree decides whether
+    a file is there; one that is listed but not readable (a partial clone) raises GitFail."""
+    if offline:
+        for path in (".claude/lib/branch-model.sh", "CLAUDE.md"):
+            if not ov.git(root, "ls-tree", sha, "--", path)[1].strip():
+                return True
+            text = ov.git(root, "cat-file", "blob", "%s:%s" % (sha, path))[1]
+        return not effective_trunk(text)
     if ov.git(root, "cat-file", "-e", "%s:.claude/lib/branch-model.sh" % sha, ok=(0, 1, 128))[0] != 0:
         return True
     rc, text = ov.git(root, "show", "%s:CLAUDE.md" % sha, ok=(0, 128))
     return not effective_trunk(text if rc == 0 else None)
 
 
-def trunk_at(root, gate):
+def trunk_at(root, gate, offline=False):
     """(sha, label) the policy is read at. A gate needs origin's answer (the default_branch call inside
     verified_trunk is the one that counts); the legacy layout reads the online-verified default branch.
-    The plain step keeps #452's read and falls back to the same legacy read."""
+    The plain step keeps #452's read and falls back to the same legacy read; <offline> does so over the
+    local refs, asking nobody and moving nothing."""
+    if offline:
+        try:
+            return tt.verified_trunk(root, offline=True)
+        except tt.Refused:
+            dsha, d, _ = tt.default_branch(root, offline=True)
+            if legacy_layout(root, dsha, offline=True):
+                return dsha, "origin/%s" % d
+            raise
     if gate:
         dsha, d, online = tt.default_branch(root, refresh=True)
         if not online:
@@ -192,12 +218,37 @@ def trunk_at(root, gate):
         raise
 
 
-def read_policy(root, gate=False):
+def read_policy(root, gate=False, offline=False):
+    """The trunk's policy with this machine's personal level laid over it. An error under a level of 3 or
+    lower carries mode enforce, so no gate takes it for a policy that only observes."""
     try:
-        sha, label = trunk_at(root, gate)
-        if not ov.git(root, "ls-tree", sha, "--", PROFILE)[1].strip():
+        level = ps.brake(root)
+    except ps.Refused as e:
+        return {"state": "error", "reason": "personal settings: %s" % e, "mode": "enforce"}
+    pol = trunk_policy(root, gate, offline, level)
+    if level is not None and pol["state"] == "error":
+        pol["mode"] = "enforce"
+    return pol
+
+
+def overlay(merge):
+    """→ (what a level of 3 or lower makes of a valid or absent <merge>, whether that changed it)."""
+    if merge is None or merge["mode"] == "off":
+        return {"mode": "enforce", "rules": {"always-ask": True}}, True
+    rules = merge.get("rules", {})
+    return dict(merge, mode="enforce", rules=dict(rules, **{"always-ask": True})), \
+        merge["mode"] != "enforce" or rules.get("always-ask") is not True
+
+
+def trunk_policy(root, gate, offline, level):
+    try:
+        sha, label = trunk_at(root, gate, offline)
+        if ov.git(root, "ls-tree", sha, "--", PROFILE)[1].strip():
+            raw = ov.git_bytes(root, "cat-file", "blob", "%s:%s" % (sha, PROFILE))[1]
+        elif level is None:
             return {"state": "off"}
-        raw = ov.git_bytes(root, "cat-file", "blob", "%s:%s" % (sha, PROFILE))[1]
+        else:
+            raw = b"{}"
     except (tt.Refused, ov.GitFail) as e:
         return {"state": "error", "reason": "trunk unreadable: %s" % e}
     try:
@@ -207,15 +258,25 @@ def read_policy(root, gate=False):
     teams = prof.get("teams") if isinstance(prof, dict) else None
     policy = teams.get("policy") if isinstance(teams, dict) else None
     merge = policy.get("merge") if isinstance(policy, dict) else None
-    if merge is None or (isinstance(merge, dict) and merge.get("mode") == "off"):
+    if level is None and (merge is None or (isinstance(merge, dict) and merge.get("mode") == "off")):
         return {"state": "off"}
+    source = "repo minimum"
     try:
+        if level is not None:
+            # What the trunk holds is judged as written, an explicit null included, then overlaid.
+            if isinstance(policy, dict) and "merge" in policy:
+                validate(merge, policy)
+            merge, changed = overlay(merge)
+            if changed:
+                source = "personal level %d" % level
         v = validate(merge, policy)
     except Invalid as e:
         mode = merge.get("mode") if isinstance(merge, dict) else None
         return {"state": "error", "reason": "policy invalid: %s" % e, "mode": mode if isinstance(mode, str) else None,
                 "trunk": label, "trunk_sha": sha}
     v.update(state="on", trunk=label, trunk_sha=sha)
+    if "always-ask" in v["rules"]:
+        v["always_ask"] = source
     return v
 
 
@@ -924,6 +985,8 @@ def rule_hits(half, pol, run_mode):
             add("test-skip", path)
     if half.name == "project" and isinstance(rules.get("run-mode"), dict) and run_mode in rules["run-mode"]["modes"]:
         add("run-mode", None, "mode %s" % run_mode)
+    if half.name == "project" and "always-ask" in rules:
+        add("always-ask", None, pol["always_ask"])
     return {r: v for r, v in hits.items() if r in rules}
 
 
@@ -944,6 +1007,13 @@ def take_lock(ledger, team):
     fd = os.open(os.path.join(ledger, "%s.lock" % team), os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(fd, fcntl.LOCK_EX)
     return fd
+
+
+def take_all_lock(ledger):
+    """The lock over every team's cards (`_all.lock`; no team name starts with `_`): which sent card
+    waited when a word was typed has one answer. Always after the team lock, never around the git work
+    of an evaluation, which would block every other team."""
+    return take_lock(ledger, "_all")
 
 
 def load_record(path):
@@ -1083,11 +1153,12 @@ def decision_line(decision, card, answers):
     return "decision: none"
 
 
-def gate_verdict(record, decision, card, mis, published, answers, indet=None):
+def gate_verdict(record, decision, card, mis, published, answers, point, indet=None):
     """→ (exit code, the one line) at a publication point under enforce (spec → Gate verdict, first
     match wins). A pass names both trees: the lander and the integrator push only those. <answers>:
     the answers that count (effective_answers); <indet>: the card whose delegated answer cannot be
-    verified now and would change the decision (#578) — every gate refuses it."""
+    verified now and would change the decision (#578) — every gate refuses it. <point>: the consent of
+    an always-ask card covers both halves, so the project half waits until the starter half landed."""
     hv = record["halves"]
     trees = " · project-tree %s · starter-tree %s" % ((hv.get("project") or {}).get("tree") or "-",
                                                       (hv.get("starter") or {}).get("tree") or "-")
@@ -1105,6 +1176,9 @@ def gate_verdict(record, decision, card, mis, published, answers, indet=None):
         why = "delegated answer of %s cannot be verified now" % indet
     elif not record["obligations"]:
         return 0, "merge policy: proceed" + trees
+    elif decision == "approved" and point in ("integrate", "recheck") and hv.get("starter") and not published \
+            and "always-ask@project" in record["obligations"]:
+        why = "starter half not landed — run team-starter-land.sh %s, then retry" % record["team"]
     elif decision == "approved":
         if delegated:
             return 0, "merge policy: approved by the Supervisor (delegated %s, %s, %s)%s" % (
@@ -1131,6 +1205,9 @@ READER = ('for f in team-lib.sh team-lead-lib.sh team-evidence.sh team-mandate.s
           '  [ -n "$r" ] || continue\n'
           '  team_evidence_machine_line "$(jq -r .m <<<"$r")" || printf "%s\\n" "$r"\n'
           'done\n')
+# Every row a person typed, whatever its time (#639): how the answer of an always-ask card is read.
+TYPED = '. "$1/team-evidence.sh" || exit 9\nteam_evidence_typed_rows "$2" || exit 7\n'
+WORDS = ("merge", "hold", "close")
 
 
 # ---- the Supervisor's delegated answer (#578) ------------------------------------------------------
@@ -1261,6 +1338,7 @@ def record_delegated(inp, record, rec_path, fresh, mis, d, cache):
         print("answer: %s was already cleared for publication at %s (%s) — check whether it landed; nothing "
               "recorded" % (cid, lp.get("at"), lp.get("point")))
         return 4
+    take_all_lock(os.path.dirname(rec_path))
     now = utc()
     answers.append({"card": cid, "answer": option, "words": text, "uuid": uuid, "typed_at": now,
                     "recorded_at": now, "via": "supervisor-delegated", "mandate": mid, "why": why})
@@ -1276,13 +1354,13 @@ def record_delegated(inp, record, rec_path, fresh, mis, d, cache):
     return 0
 
 
-def transcript_rows(path):
-    """→ the typed user messages naming `merge-` in transcript order ({uuid, ts, m}); None unless the
-    whole transcript reads (a write in progress gets three retries)."""
+def transcript_rows(path, reader=READER):
+    """→ the rows of <reader> in transcript order ({uuid, ts, m}; READER: the typed user messages naming
+    `merge-`); None unless the whole transcript reads (a write in progress gets three retries)."""
     if not path:
         return None
     for i in range(4):
-        r = subprocess.run(["bash", "-c", READER, "merge-policy-answer", HERE, path], capture_output=True,
+        r = subprocess.run(["bash", "-c", reader, "merge-policy-answer", HERE, path], capture_output=True,
                            text=True, stdin=subprocess.DEVNULL)
         if r.returncode == 0:
             break
@@ -1303,7 +1381,7 @@ def transcript_rows(path):
 
 def uuid_elsewhere(rec_path, team, answers, uuid, cid):
     """A transcript message answers one card only: its uuid on another card of this run or in any other
-    record of the ledger refuses."""
+    record of the ledger that <team> (`*`: any) matches refuses."""
     if any(a.get("uuid") == uuid and a.get("card") != cid for a in answers):
         return True
     for p in glob.glob(os.path.join(os.path.dirname(rec_path), "%s-*.json" % team)):
@@ -1318,59 +1396,118 @@ def uuid_elsewhere(rec_path, team, answers, uuid, cid):
     return False
 
 
+def waiting_at(record, t):
+    """Did a sent card of <record> still wait for the Operator at <t>? Stamps are whole seconds, so what
+    happened in the same second as <t> clears nothing; a hold and a delegated answer leave it waiting."""
+    cards = [c for c in record.get("cards") or [] if isinstance(c, dict)]
+    mine = [a for a in record.get("answers") or [] if isinstance(a, dict)
+            and a.get("via") != "supervisor-delegated" and (a.get("typed_at") or t) < t]
+    for i, c in enumerate(cards):
+        if not c.get("sent_at") or c["sent_at"] > t or any((k.get("issued_at") or t) < t for k in cards[i + 1:]):
+            continue
+        if (latest(mine, c.get("id")) or {}).get("answer") not in ("approve", "close"):
+            return True
+    return False
+
+
+def other_waiting(root, ledger, team, t):
+    """→ why a bare word typed at <t> may have meant another team, or None. A record counts while its run
+    is the one its team's anchor names, or may have been at <t> (the anchor was written since)."""
+    for p in sorted(glob.glob(os.path.join(ledger, "*.json"))):
+        try:
+            rec = load_record(p) or {}
+            other = str(rec.get("team") or "")
+            anchor = None if other == team else load_record(os.path.join(root, ".agents/team/anchors", other + ".json"))
+        except Unreadable:
+            return "%s or its team's anchor is unreadable, so another team may have waited" % os.path.basename(p)
+        if anchor is None:
+            continue
+        since = max(str(anchor.get("written_at") or ""), str(anchor.get("launched_at") or ""))
+        if (anchor.get("run") == rec.get("run") or not since or since >= t) and waiting_at(rec, t):
+            return "a merge card of team %s waited too when it was typed" % other
+    return None
+
+
+def strict_row(inp, team, ledger, known):
+    """→ (the Operator's row, None) or (None, why not) for a card that asks for every merge. The newest
+    row that could answer is picked first and judged only then: a later hold without a time must win."""
+    a, word = inp["answer"], inp["answer"].get("word")
+    if not known.get("sent_at"):
+        return None, "%s was not sent yet" % known.get("id")
+    rows = transcript_rows(a.get("transcript"), TYPED)
+    if rows is None:
+        return None, "the Supervisor transcript does not read whole"
+    if not word:
+        addr = re.compile(r"%s\s+merge-[0-9]+(\s|$)" % re.escape(team))
+        rows = [r for r in rows if addr.match(r["m"]) or r["m"].lower() in WORDS]
+    row = rows[-1] if rows else {"m": ""}
+    if row["m"].lower() != word if word else row["m"] != a["text"]:
+        return None, "the newest line the Operator typed is not \"%s\"" % (word or a["text"])
+    if not row["ok"] or row["ts"] <= known["sent_at"]:
+        return None, "the line was not typed after %s was sent (%s)" % (known.get("id"), known["sent_at"])
+    why = other_waiting(inp.get("root") or ".", ledger, team, row["ts"]) if word else None
+    return (None, why) if why else (row, None)
+
+
 def record_answer(inp, record, rec_path, fresh, mis, cache):
     """→ the answer verb's exit code; writes the record only when the answer is recorded (Verbs)."""
     if isinstance(inp["answer"].get("delegated"), dict):
         return record_delegated(inp, record, rec_path, fresh, mis, inp["answer"]["delegated"], cache)
     a, team = inp["answer"], record["team"]
-    cid, option, text = a["card"], a["option"], a["text"]
+    cid, option, text, word = a["card"], a["option"], a["text"], a.get("word")
     cards, answers = record["cards"], record["answers"]
+    exact = "%s %s %s" % (team, cid, option) if word else text
+
+    def no(rc, why, typed=False):
+        """A refusal. One of a word, and one a new line can heal (<typed>), name the line to type."""
+        print("answer: %s — nothing recorded%s" % (why, "; type exactly: " + exact if word or typed else ""))
+        return rc
+
     if record["outcome"] not in ("ask", "proceed"):
-        print("answer: the run is %s — %s; nothing recorded" % (record["outcome"], record["reason"]))
-        return 4
+        return no(4, "the run is %s — %s" % (record["outcome"], record["reason"]))
     if mis:
-        print("answer: the card's recovery no longer holds (%s) — nothing recorded" % mis)
-        return 4
+        return no(4, "the card's recovery no longer holds (%s)" % mis)
     known = next((c for c in cards if c.get("id") == cid), None)
     if known is None:
-        print("answer: %s is no card of run %s — nothing recorded" % (cid, record["run"]))
-        return 4
-    rows = transcript_rows(a.get("transcript"))
-    if rows is None:
-        print("answer: the Supervisor transcript does not read whole — nothing recorded; retry, or type exactly: %s" % text)
-        return 7
-    addr = re.compile(r"%s\s+merge-[0-9]+(\s|$)" % re.escape(team))
-    addressed = [r for r in rows if addr.match(str(r.get("m") or "").strip())]
-    if any(not r.get("uuid") or not TS.match(str(r.get("ts") or "")) for r in addressed):
-        print("answer: a line addressed to %s merge-… has no message id or time — nothing recorded" % team)
-        return 7
-    since = [r for r in addressed if r["ts"] >= (known.get("issued_at") or "")]
-    if not since or str(since[-1]["m"]).strip() != text:
-        print("answer: the newest line the Operator typed for %s merge-… after %s was issued is not \"%s\" — "
-              "nothing recorded; type exactly: %s" % (team, cid, text, text))
-        return 7
-    uuid, typed_at = since[-1]["uuid"], since[-1]["ts"]
+        return no(4, "%s is no card of run %s" % (cid, record["run"]))
+    if any(str(o).startswith("always-ask@") for o in known.get("obligations") or []):
+        ledger = os.path.dirname(rec_path)
+        take_all_lock(ledger)
+        row, why = strict_row(inp, team, ledger, known)
+        if why:
+            return no(7, why, typed=True)
+        uuid, typed_at, text = row["uuid"], row["ts"], row["m"]
+    elif word:
+        return no(7, "one word answers only a card that asks for every merge (always-ask)")
+    else:
+        rows = transcript_rows(a.get("transcript"))
+        if rows is None:
+            return no(7, "the Supervisor transcript does not read whole", typed=True)
+        addr = re.compile(r"%s\s+merge-[0-9]+(\s|$)" % re.escape(team))
+        addressed = [r for r in rows if addr.match(str(r.get("m") or "").strip())]
+        if any(not r.get("uuid") or not TS.match(str(r.get("ts") or "")) for r in addressed):
+            return no(7, "a line addressed to %s merge-… has no message id or time" % team)
+        since = [r for r in addressed if r["ts"] >= (known.get("issued_at") or "")]
+        if not since or str(since[-1]["m"]).strip() != text:
+            return no(7, "the newest line the Operator typed for %s merge-… after %s was issued is not \"%s\""
+                      % (team, cid, text), typed=True)
+        uuid, typed_at = since[-1]["uuid"], since[-1]["ts"]
     if any(x.get("card") == cid and x.get("uuid") == uuid for x in answers):
         print("answer: already recorded (%s %s)" % (cid, latest(answers, cid).get("answer")))
         return 0
-    if uuid_elsewhere(rec_path, team, answers, uuid, cid):
-        print("answer: message %s already answered another card — nothing recorded" % uuid)
-        return 4
+    if uuid_elsewhere(rec_path, "*" if word else team, answers, uuid, cid):
+        return no(4, "message %s already answered another card" % uuid)
     root = inp.get("root") or "."
     cl = closed_card(effective_answers(root, team, record["run"], answers, cache)[0])
     if cl:
-        print("answer: run %s was closed by the Operator (%s) — nothing recorded" % (record["run"], cl))
-        return 4
+        return no(4, "run %s was closed by the Operator (%s)" % (record["run"], cl))
     # A revision that asks nothing has no current card: a late reply to the old one changes nothing.
     if fresh or cards[-1].get("id") != cid or record.get("decision") == "none":
-        print("answer: %s is not the current card of run %s — the revision or the policy changed; nothing "
-              "recorded" % (cid, record["run"]))
-        return 4
+        return no(4, "%s is not the current card of run %s — the revision or the policy changed" % (cid, record["run"]))
     lp = record.get("last_pass") or {}
     if option in ("close", "hold") and lp.get("card") == cid:
-        print("answer: %s was already cleared for publication at %s (%s) — check whether it landed; nothing "
-              "recorded" % (cid, lp.get("at"), lp.get("point")))
-        return 4
+        return no(4, "%s was already cleared for publication at %s (%s) — check whether it landed"
+                  % (cid, lp.get("at"), lp.get("point")))
     answers.append({"card": cid, "answer": option, "words": text, "uuid": uuid, "typed_at": typed_at,
                     "recorded_at": utc(), "via": "supervisor-window"})
     eff = effective_answers(root, team, record["run"], answers, cache)[0]
@@ -1378,8 +1515,7 @@ def record_answer(inp, record, rec_path, fresh, mis, cache):
     try:
         write_atomic(rec_path, dump(record))
     except OSError as e:
-        print("answer: record not written — %s" % e)
-        return 4
+        return no(4, "record not written — %s" % e)
     print("recorded: %s %s %s — decision: %s" % (team, cid, option, record["decision"]))
     return 0
 
@@ -1529,7 +1665,7 @@ def evaluate(inp, rec_path):
         return record_answer(inp, record, rec_path, fresh, mis, dcache) if ledger else 4
     rc, verdict = 0, None
     if gate:
-        rc, verdict = gate_verdict(record, decision, card, mis, published, eff, indet)
+        rc, verdict = gate_verdict(record, decision, card, mis, published, eff, gate, indet)
         if rc == 0:
             record["last_pass"] = {"point": gate, "card": (card or {}).get("id"), "at": utc()}
     if rec_path == "-":
@@ -1548,7 +1684,7 @@ def evaluate(inp, rec_path):
             asks, decision = [], None
             last = "record: none — not written"
             if gate:
-                rc, verdict = gate_verdict(record, None, None, None, published, eff)
+                rc, verdict = gate_verdict(record, None, None, None, published, eff, gate)
     if gate:
         print(verdict)
         return rc
@@ -1581,8 +1717,9 @@ def sent(rec_path, team, cid):
         return 4
     c = cards[-1]
     if not c.get("sent_at"):
-        c["sent_at"] = utc()
         try:
+            take_all_lock(os.path.dirname(rec_path))
+            c["sent_at"] = utc()
             write_atomic(rec_path, dump(rec))
         except OSError as e:
             print("sent: record not written — %s" % e)
@@ -1592,8 +1729,9 @@ def sent(rec_path, team, cid):
 
 
 def main(argv):
-    if len(argv) in (3, 4) and argv[1] == "policy" and argv[3:] in ([], ["--gate"]):
-        print(json.dumps(read_policy(argv[2], gate=len(argv) == 4), sort_keys=True))
+    if len(argv) in (3, 4) and argv[1] == "policy" and argv[3:] in ([], ["--gate"], ["--offline"]):
+        tt.OFFLINE_READS = argv[3:] == ["--offline"]
+        print(json.dumps(read_policy(argv[2], gate=argv[3:] == ["--gate"], offline=tt.OFFLINE_READS), sort_keys=True))
         return 0
     if len(argv) == 4 and argv[1] == "evaluate":
         try:
