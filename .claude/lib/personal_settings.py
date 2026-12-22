@@ -258,6 +258,7 @@ class Minimum:
 
     def __init__(self, main):
         self.on, self.source, self.repair, self.absent, self.prompts, self.notes = False, "", "", False, False, []
+        self.rule = False  # the minimum comes from the always-ask rule, not from team_merge
         path = os.path.join(main, PROFILE_REL)
         prof = one_object(read_bytes(path, PROFILE_REL), PROFILE_REL, "fix the file, or run /setup:start --rerun") \
             if os.path.exists(path) else {}
@@ -271,16 +272,16 @@ class Minimum:
         for team_merge, merge, where in places:
             if dig(merge, "mode") == "enforce" and dig(merge, "rules", "always-ask") is True:
                 self.ask("teams.policy.merge always-ask under enforce %s" % where,
-                         "change the always-ask rule of teams.policy.merge on the trunk")
+                         "change the always-ask rule of teams.policy.merge on the trunk", rule=True)
             if team_merge not in ("auto", "policy"):
                 self.prompts = True
                 self.absent = self.absent or team_merge is None
                 self.ask("workflow.team_merge %s %s" % ("not recorded" if team_merge is None else json.dumps(team_merge), where),
                          "/setup:start --rerun (who merges the team PRs)")
 
-    def ask(self, source, repair):
+    def ask(self, source, repair, rule=False):
         if not self.on:
-            self.on, self.source, self.repair = True, source, repair
+            self.on, self.source, self.repair, self.rule = True, source, repair, rule
 
 
 OLD_LAYER = "brake not active — run /setup:teams"
@@ -325,7 +326,7 @@ def show(main):
     solo, repo = delivery(main), repo_delivery(main)
     path, notes = solo["path"], list(low.notes)
     team, direct = path == "team", path == "direct-push"
-    wanted = (stored is not None and stored <= 3) or "always-ask" in low.source
+    wanted = (stored is not None and stored <= 3) or low.rule
     asks = asks_line(always_ask(main), wanted, low.prompts)
     if stored is not None:
         level, source = str(stored), "personal"

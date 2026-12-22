@@ -97,6 +97,7 @@ ok '[ "$ra" = 1 ] && [ "$rb" = 1 ]' "unknown team or decision exits 1"
 bash "$LIB/team-card.sh" --main "$M" >/dev/null 2>"$T/eu"; ru=$?
 card decision theta x-1 >/dev/null 2>&1; rx=$?
 ok '[ "$ru" = 2 ] && grep -q usage "$T/eu" && [ "$rx" = 2 ]' "no verb or a bad decision id is usage, exit 2"
+ok 'tail -n 1 "$T/eu" | grep -q "e\.g\. bash"' "usage ends with the example line"
 
 # ---- #619: the decision's route decides the card's ending ------------------------------------------
 OKNO="Okno TeamLeada nie przyjmie tej odpowiedzi — jeśli wisi tam pytanie, zamknij je bez odpowiedzi; odpowiedź wpisz tutaj."

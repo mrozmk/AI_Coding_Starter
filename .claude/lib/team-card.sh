@@ -23,7 +23,7 @@
 # Contract: .agents/reference/roles/supervisor.md → Decision cards (Merge-policy card), Batch cards
 set -euo pipefail
 
-usage() { sed -n '5,19p' "$0" | sed 's/^# \{0,1\}//; s/^Usage:/usage:/' >&2; exit 2; }
+usage() { sed -n '5,18p' "$0" | sed 's/^# \{0,1\}//; s/^Usage:/usage:/' >&2; exit 2; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 MAIN=""
 if [ "${1:-}" = --main ]; then [ $# -ge 2 ] || usage; MAIN="$2"; shift 2; fi

@@ -357,6 +357,13 @@ expect 1 "RECHECK: no — newest gate attempt is not green (no attempt of this r
 attempt15 "$RUN_ID" no "merge-check: VERDICT: fail"
 run "$MAIN" $AM alfa --recheck 8371
 expect 1 "RECHECK: no — newest gate attempt is not green (merge-check: VERDICT: fail)" "$L"
+# That refusal cleared nothing, so the Operator can still hold the card.
+smoke_operator_types u-15e hold human
+run "$MAIN" env TEAM_SESSION_ROLE=Supervisor bash .claude/lib/team-merge-policy.sh alfa answer --text hold
+expect 0 "recorded: alfa $CID hold" "$L (a hold after the refusal)"
+smoke_operator_types u-15f merge human
+run "$MAIN" env TEAM_SESSION_ROLE=Supervisor bash .claude/lib/team-merge-policy.sh alfa answer --text merge
+expect 0 "recorded: alfa $CID approve" "$L (the word again)"
 attempt15 other-run yes ""
 run "$MAIN" $AM alfa --recheck 8371
 expect 1 "RECHECK: no — newest gate attempt is not green" "$L (another run)"

@@ -170,6 +170,9 @@ chk '[ "$RC" = 2 ]'
 OUT="$(python3 -I "$CORE" 2>"$T/err")"; RC=$?; ERR="$(cat "$T/err")"
 chk '[ "$RC" = 2 ] && grep -q "usage:" <<<"$ERR"'
 fin "usage: no argument exits 2 with the usage line"
+OUT="$(cd "$M" && HOME="$T/home" TMPDIR="$T/tmp" bash "$WRAP" 2>"$T/err")"; ERR="$(cat "$T/err")"
+chk '[ "$(tail -n 1 <<<"$ERR")" = "compatible (macOS /bin/bash)." ]'
+fin "usage: prints the whole header and no code line"
 
 set_policy '{"mode":"observe"}'
 

@@ -55,7 +55,7 @@ set -uo pipefail
 
 usage() {
   echo "usage: bash .claude/lib/team-merge-policy.sh <team> [--gate … | answer --text … | answer --delegated … | sent merge-<n>]" >&2
-  sed -n '5,54p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '5,53p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 VERB=plain; TEAM=""; GATE=""; XRUN=""; XPR=""; PINS='{}'; WT_OPT=""; SMERGE=""; SBASE=""; TEXT=""; SCARD=""

@@ -61,6 +61,8 @@ CMD=$(printf '%s' "$PAYLOAD" | jq -r '.tool_input.command // ""' 2>/dev/null)
 # brace could turn one into +n / -c.
 INSPECT='^[[:space:]]*(git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+(add|diff|show|log|status|ls-files|blame|commit|rm|mv)([[:space:]]|$)|(cat|head|tail|grep|wc|ls|diff|shellcheck)([[:space:]]|$))'
 SYNTAX='^[[:space:]]*(bash|sh)[[:space:]]+-n([[:space:]]+[[:alnum:]_./][[:alnum:]_./@%:,=+-]*)+[[:space:]]*$'
+# mask_quoted <segment> → the segment with every quoted span replaced by Q.
+mask_quoted() { printf '%s' "$1" | sed -E "s/'[^']*'/Q/g; s/\"([^\"\\\\]|\\\\.)*\"/Q/g"; }
 # inspect_only <message> [<command>] → refuses unless every segment of the command is an INSPECT or
 # SYNTAX form with no $( or backtick.
 inspect_only() {
@@ -68,7 +70,7 @@ inspect_only() {
     || refuse "$1 — git-segments.sh missing"
   while IFS= read -r seg; do
     case "$seg" in *'$('*|*'`'*) refuse "$1" ;; esac
-    masked=$(printf '%s' "$seg" | sed -E "s/'[^']*'/Q/g; s/\"([^\"\\\\]|\\\\.)*\"/Q/g")
+    masked=$(mask_quoted "$seg")
     [[ "$masked" =~ $INSPECT ]] || [[ "$seg" =~ $SYNTAX ]] || refuse "$1"
   done <<EOF_SEG
 $(git_segments "${2:-$CMD}")
@@ -134,7 +136,7 @@ if [ -n "$PERSONAL" ]; then
     shopt -s nocasematch
     while IFS= read -r seg; do
       [[ "$seg" =~ personal\.local ]] || continue
-      masked=$(printf '%s' "$seg" | sed -E "s/'[^']*'/Q/g; s/\"([^\"\\\\]|\\\\.)*\"/Q/g")
+      masked=$(mask_quoted "$seg")
       case "$masked" in *'>'*) refuse "$PLMSG" ;; esac
       [[ "$masked" =~ $PLGIT ]] && refuse "$PLMSG"
       [[ "$seg" =~ [[:space:]][\"\']?--ou ]] && refuse "$PLMSG"

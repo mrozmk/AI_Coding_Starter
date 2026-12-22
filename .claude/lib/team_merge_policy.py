@@ -194,14 +194,6 @@ def trunk_at(root, gate, offline=False):
     verified_trunk is the one that counts); the legacy layout reads the online-verified default branch.
     The plain step keeps #452's read and falls back to the same legacy read; <offline> does so over the
     local refs, asking nobody and moving nothing."""
-    if offline:
-        try:
-            return tt.verified_trunk(root, offline=True)
-        except tt.Refused:
-            dsha, d, _ = tt.default_branch(root, offline=True)
-            if legacy_layout(root, dsha, offline=True):
-                return dsha, "origin/%s" % d
-            raise
     if gate:
         dsha, d, online = tt.default_branch(root, refresh=True)
         if not online:
@@ -210,10 +202,10 @@ def trunk_at(root, gate, offline=False):
             return dsha, "origin/%s" % d
         return tt.verified_trunk(root, refresh=True, require_online=True)
     try:
-        return tt.verified_trunk(root, refresh=True)
+        return tt.verified_trunk(root, refresh=not offline, offline=offline)
     except tt.Refused:
-        dsha, d, _ = tt.default_branch(root)
-        if legacy_layout(root, dsha):
+        dsha, d, _ = tt.default_branch(root, offline=offline)
+        if legacy_layout(root, dsha, offline):
             return dsha, "origin/%s" % d
         raise
 
