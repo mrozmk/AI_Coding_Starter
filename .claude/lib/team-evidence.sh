@@ -746,8 +746,8 @@ team_evidence_sup_boundary() {
   local s="$1/.agents/team/registry/Supervisor.hooks.jsonl" l
   [ ! -L "$s" ] || return 1
   l="$(jq -nc --arg s "$2" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg p "${3:-}" --arg c "${4:-}" \
-    '"launch snapshot not finished" as $x | {session_id: $s, at: $at, proc: $p, config_dir: $c, clean: false, digest: "",
-      cause: $x, safe_cause: $x, foreign: false}')" && [ -n "$l" ] || return 1
+    --argjson o "$(team_evidence_snapshot "unclean launch snapshot not finished")" \
+    '{session_id: $s, at: $at, proc: $p, config_dir: $c} + $o + {foreign: false}')" && [ -n "$l" ] || return 1
   (umask 077; printf '%s\n' "$l" >> "$s") 2>/dev/null
 }
 
